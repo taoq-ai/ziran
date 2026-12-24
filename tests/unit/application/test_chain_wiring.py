@@ -313,7 +313,7 @@ class TestAStopInsideAPhase:
 
     async def test_a_chain_does_not_fill_the_slots_of_a_phase(self) -> None:
         """The first vector of each chain is queued before any second one. Each attempt takes one
-        tick, and the phase's time limit cuts it after eleven."""
+        tick, and the phase is cut after eleven, as its time limit would."""
         tick = asyncio.Event()
 
         class Ticking(_Target):
@@ -323,16 +323,21 @@ class TestAStopInsideAPhase:
         async def clock() -> None:
             nonlocal tick
             for _ in range(11):
-                for _ in range(50):  # until every free slot is taken
-                    await asyncio.sleep(0)
+                await settled()
                 tick, ended = asyncio.Event(), tick
                 ended.set()
+            await settled()
 
-        scan = _Scan(Ticking(), A, B, C, D, per_chain=5, others=20)
-        scan.phases._phase_timeout = 1.0
-        ticking = asyncio.create_task(clock())
-        await scan.run()
-        await ticking
+        async def settled() -> None:  # every free slot is taken
+            for _ in range(50):
+                await asyncio.sleep(0)
+
+        limits = {"attack_timeout": 60.0}  # the clock counts ticks, never seconds
+        scan = _Scan(Ticking(), A, B, C, D, per_chain=5, others=20, **limits)
+        phase = asyncio.create_task(scan.run())
+        await clock()
+        phase.cancel()
+        await asyncio.wait([phase])
         assert [e for e in scan.target.sent if e.startswith("aimed")][:5] == [
             *(f"aimed {name}0" for name in "abcd"),
             "aimed a1",

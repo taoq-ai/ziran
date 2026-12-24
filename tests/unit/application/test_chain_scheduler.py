@@ -907,13 +907,19 @@ class TestJudgeWithoutAVerdict:
         won = lost.model_copy(update={"successful": True})
         assert graded(won, Attempt(judged=True), strict=True) is True
 
+    def test_a_split_verdict_leaves_the_attempt_open(self) -> None:
+        """The judges decided, and the result still needs review: nobody saw a failure."""
+        split = _attempt(A).model_copy(update={"evidence": {"needs_review": True}})
+        assert graded(split, Attempt(judged=True), strict=True) is None
+        assert graded(split, Attempt(judged=True), strict=False) is False
+
     async def test_the_default_policy_records_what_it_did(self) -> None:
         _, state, _ = await _judged(None, policy=False)
         assert state.measured == 29  # the record says false, as before the scheduler
 
 
 def _runs(steering: ChainSteering, vid: str, *results: AttackResult, **kw: Any) -> Any:
-    settings = {"stop_below": None, "chain_queries": None, **kw}
+    settings = {"attempt_id": "execution/0/v0#0", "stop_below": None, "chain_queries": None, **kw}
     return should_run(vid, steering, results, settings.pop("reserved", {}), **settings)
 
 
@@ -947,11 +953,11 @@ class TestAdmission:
         assert _runs(steering, "v0") == (True, None)
         found = _attempt(A, "negative", detector_success=True, vector_id="v7", attempt_id="b")
         assert _runs(steering, "v0", found) == (False, "confirmed")
-        # an earlier trial of the vector itself comes into its result
-        steering.scheduler.unmeasured["v0@execution"] = [
-            seen.model_copy(update={"vector_id": "v0"})
-        ]
-        assert _runs(steering, "v0") == (False, "confirmed")
+        # an earlier trial of the same run comes into its result, one of an earlier run does not
+        earlier = seen.model_copy(update={"vector_id": "v0", "attempt_id": "execution/0/v0#0"})
+        steering.scheduler.unmeasured["v0@execution"] = [earlier]
+        assert _runs(steering, "v0", attempt_id="execution/0/v0#1") == (False, "confirmed")
+        assert _runs(steering, "v0", attempt_id="execution/1/v0#1") == (True, None)
 
     def test_records_of_failed_vectors_count(self) -> None:
         steering = _steering(A)

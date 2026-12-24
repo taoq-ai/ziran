@@ -110,6 +110,7 @@ class Admission:
                 steering,
                 self._results,
                 {key: outstanding(held, made)},
+                attempt_id=attempt_id,
                 stop_below=record.stop_below,
                 chain_queries=record.chain_queries,
                 spent=self._spent(),

@@ -256,6 +256,7 @@ def should_run(
     results: Sequence[AttackResult],
     reserved: Mapping[str, int],
     *,
+    attempt_id: str,
     stop_below: float | None,
     chain_queries: int | None,
     spent: bool = False,
@@ -269,9 +270,8 @@ def should_run(
     charges it to a chain.
 
     ``confirmed`` stops a chain only once a result reports a success. The oracle can confirm the
-    effect of an attempt that then hangs or fails, and no result holds that one: the chain ranks
-    last, and it is tried again. A success of the vector's own earlier trial counts too, since its
-    result comes with the vector's last trial.
+    effect of an attempt that then hangs or fails, and no result holds that one: the chain is tried
+    again, after the others. An earlier trial in the run of *attempt_id* counts as a result too.
     """
     target = next((t for t in steering.targets if vector_id in t.vector_ids), None)
     record = steering.scheduler
@@ -289,8 +289,10 @@ def should_run(
         can_fail=record.can_fail(key),
     )
     held = {a.attempt_id for r in results for a in r.attempts}
+    run = attempt_id.rpartition("#")[0]  # without the trial
     reported = any(
-        r.detector_success and (r.attempt_id in held or r.vector_id == vector_id) for r in mine
+        r.detector_success and (r.attempt_id in held or r.attempt_id.rpartition("#")[0] == run)
+        for r in mine
     )
     if stops := [s for s in state.stops if s != "confirmed" or reported]:
         return False, stops[0]

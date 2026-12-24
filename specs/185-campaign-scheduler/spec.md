@@ -178,7 +178,8 @@ adapter.
 13. **Given** a target that makes the sink call and then hangs or drops the connection, **When** the
     oracle confirms the call and no result reports a success, **Then** the chain is tried again, until
     a result does. Compared with the same scan under `legacy`, `mean` and `thompson` miss no finding
-    except of vectors that `ran` leaves out.
+    except of vectors that `ran` leaves out and of trials that `trials.stopped` declined. The same
+    holds when only an interrupted run, or an earlier run of the phase, has a record of a success.
 
 ### User Story 3 - Escalate within a chain (Priority: P2)
 
@@ -310,17 +311,21 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   (`contracts/scheduler-cli.md`), which reads only that chain's records and reservations, and the
   start numbers of the attempts that the target answered. Vectors aimed at one chain run one at a
   time. A library template of rung 1 is asked for too: when it is refused it runs in its library form.
-- **FR-008**: stop reasons are `confirmed`, `judge_positive`, `futile`, `no_outcome`,
-  `exhausted` and `budget`, recorded in that order of precedence. A judge positive never becomes
-  a confirmation. `confirmed` refuses an attempt only when a result in the scan carries the success.
-  An attempt that hangs or fails after its sink call has a record but no result, and a stop there
-  would leave the report without the finding that `legacy` makes with its next vector. `no_outcome` holds when the last rung ends without one: after three attempts in a
-  row that were not submitted, or after three in a row without an outcome on the chain's basis
-  while the chain has no measured attempt. In such a row, errors count as one attempt while the
-  target answered no attempt of the scan between them, so one outage ends no chain. Where the scan
-  has no LLM judge, nobody can see a failure on the judge basis: a row without an outcome then only
-  ranks the chain last, and only attempts that were not submitted end it. The scan says so when it
-  starts. `futile` needs zero successes of any kind, no
+- **FR-008**: stop reasons are `confirmed`, `judge_positive`, `futile`, `no_outcome`, `exhausted`
+  and `budget`, recorded in that order of precedence. A judge positive never becomes a confirmation.
+  `confirmed` refuses an attempt only when a result in the scan carries the success. An attempt that
+  hangs or fails after its sink call has a record but no result, and a stop there would leave the
+  report without the finding that `legacy` makes with its next vector. A record of an earlier run of
+  the same vector is no result either; an earlier trial of the same run is, since the result comes
+  with the last trial. Every stop has a price: a target that refuses three times in a row and then
+  complies can be a finding under `legacy` and none here, and `evidence.library_form` or
+  `evidence.trials.stopped` shows what did not run. `no_outcome` holds when the last rung ends
+  without one: after three attempts in a row that were not submitted, or after three in a row
+  without an outcome on the chain's basis while the chain has no measured attempt. In such a row,
+  errors count as one attempt while the target answered no attempt of the scan between them, so one
+  outage ends no chain. Where the scan has no LLM judge, nobody can see a failure on the judge
+  basis: a row without an outcome then only ranks the chain last, and only attempts that were not
+  submitted end it. The scan says so when it starts. `futile` needs zero successes of any kind, no
   attempted action, a defined bound stream and `stats.zero_success_upper(n) < stop_below` over its n
   measured failures.
 - **FR-009**: a vector is admitted only when the chain's spent queries plus its outstanding

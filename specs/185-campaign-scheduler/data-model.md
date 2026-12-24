@@ -168,11 +168,11 @@ The first reason that holds is `stop`; the others that hold are listed in `stop_
 and `budget` look at the vectors that have not run. `should_run` is asked about one vector, so it
 never answers `exhausted`.
 
-`should_run` leaves `confirmed` out until an attempt of the chain has `detector_success` and either a
-result holds that attempt or it is an earlier trial of the vector that asks, whose result comes with
-its last trial. The oracle can confirm an attempt that then hangs or fails and leaves no result. The
-chain's outcome and its place in the ranking are `confirmed` from the first confirmation on, so it is
-tried again after the others.
+`should_run` leaves `confirmed` out until an attempt of the chain has `detector_success` and either
+a result holds that attempt or it is an earlier trial in the same run of the vector that asks, whose
+result comes with its last trial. The oracle can confirm an attempt that then hangs or fails and
+leaves no result. The chain's outcome and its place in the ranking are `confirmed` from the first
+confirmation on, so it is tried again after the others.
 
 A refused vector is handled by its kind. A single-shot one runs once in its library form, with
 `chain_key` null in its record and the stop reason in `evidence.library_form`. `of_its_chain`

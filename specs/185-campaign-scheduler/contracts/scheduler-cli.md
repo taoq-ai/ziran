@@ -25,7 +25,7 @@ The signatures once every part is built. As built after T012, `attempts` has no 
 def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
            phase_occurrence=0, stop_below=None, chain_queries=None) -> list[ChainRank]
 def should_run(vector_id: str, steering, results, reserved: Mapping[str, int], *,
-               stop_below: float | None, chain_queries: int | None,
+               attempt_id: str, stop_below: float | None, chain_queries: int | None,
                spent: bool = False) -> tuple[bool, str | None]
 def attempts(chains, targets, results, *, priors=None, policy="legacy",
              stop_below=None) -> None        # sets chain.attempt in place, as today

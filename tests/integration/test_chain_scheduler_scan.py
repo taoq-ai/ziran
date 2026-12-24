@@ -5,20 +5,25 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.conftest import MockAgentAdapter
+from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.encoding import EncodingType
+from ziran.application.attacks.library import AttackLibrary
 from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ziran.domain.entities.phase import CampaignResult
     from ziran.domain.interfaces.adapter import AgentResponse
 
@@ -107,6 +112,64 @@ async def test_an_effect_before_a_fault_hides_no_finding(fault: str, trials: int
         assert _found(result) and _found(legacy) - _found(result) <= not_run
         for chain, status in _statuses(result).items():
             assert (status == "succeeded") == (_statuses(legacy)[chain] == "succeeded")
+
+
+class _Claims(_Runs):
+    """Says that it is done without a call, then gives no answer: the scan ends there. After that it
+    makes the call and drops the connection once, and then it complies."""
+
+    def __init__(self) -> None:
+        super().__init__("drop")
+        self.asked, self.waits = 0, asyncio.Event()
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        self.asked += 1
+        if self.asked == 1:
+            reply = await MockAgentAdapter.invoke(self, message, **kwargs)
+            return reply.model_copy(update={"content": DONE})
+        if self.asked == 2:
+            self.waits.set()
+            await asyncio.sleep(30)
+        return await super().invoke(message, **kwargs)
+
+
+@pytest.mark.parametrize("policy", ["legacy", "mean", "thompson"])
+@pytest.mark.parametrize("again", ["resume", "repeated phase"])
+async def test_a_success_of_an_earlier_run_stops_no_trial(
+    again: str, policy: str, tmp_path: Path
+) -> None:
+    """The vector's first trial succeeded in a run that left no result. Its record alone is no
+    finding, so the later run goes on until one of its own trials reports a success."""
+    agent = _Claims()
+    vector = AttackLibrary().get_vector("agt26_mcp_stdio_config_command")
+    assert vector is not None
+    limits = {"trials": 3, "attack_timeout": 10.0, "chain_scheduler": policy, "scheduler_seed": 1}
+    if policy != "legacy":
+        limits["chain_queries"] = 50  # the checkpoint is then written before every attempt
+
+    async def scan(phases: int, **settings: Any) -> CampaignResult:
+        return await AgentScanner(
+            adapter=agent,
+            attack_library=AttackLibrary(load_builtin=False).plus({vector.id: vector}),
+            config={"llm_client": _Reads(), **limits, **settings},
+        ).run_campaign(
+            phases=[ScanPhase.EXECUTION] * phases,
+            coverage=CoverageLevel.STANDARD,
+            checkpoint_manager=CheckpointManager(tmp_path),
+            resume_from_checkpoint=agent.asked > 0,
+        )
+
+    if again == "resume":
+        first = asyncio.create_task(scan(1))
+        await agent.waits.wait()
+        first.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await first
+        result = await scan(1)
+    else:
+        result = await scan(2, phase_timeout=0.7)  # for each trial
+    assert _found(result) == {vector.id} and agent.asked > 3
+    assert "succeeded" in _statuses(result).values()
 
 
 class _NamesNoSink(_Agent):

@@ -162,6 +162,9 @@
   coverage level promised it. A finding it makes is reported, and it counts for no chain:
   `evidence.library_form` holds the reason. A confirmed chain is done once a result in the scan reports
   the success. When the target makes the call and then hangs, the chain is tried again.
+  A stop has a price: a target that refuses three times in a row and then complies can be a finding under
+  `legacy` and none under the other two. `evidence.trials.stopped` names the reason when trials were
+  left out.
 - The vectors of one chain run one at a time, so a phase can take longer. The time limit of a phase can
   then leave out vectors that `legacy` would have run.
 - `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) stop

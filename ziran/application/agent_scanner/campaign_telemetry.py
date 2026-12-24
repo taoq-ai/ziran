@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.phase import ScanPhase
 
 _tracer = get_tracer(__name__)
+_phase_tracer = get_tracer("ziran.application.agent_scanner.phase_executor")  # its scope as before
 
 
 def start_campaign_span(
@@ -66,7 +67,7 @@ def finish_campaign_span(
 
 def start_phase_span(phase: ScanPhase, phase_index: int, total_phases: int) -> Any:
     """Start one phase's span."""
-    return _tracer.start_span(
+    return _phase_tracer.start_span(
         "ziran.phase",
         attributes={
             "ziran.phase": phase.value,
