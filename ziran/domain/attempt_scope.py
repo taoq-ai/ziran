@@ -7,15 +7,16 @@ the scope object is shared with the tasks and worker threads that copy the conte
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
-    from ziran.domain.interfaces.adapter import AgentResponse
+    from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
 
 @dataclass
@@ -27,6 +28,8 @@ class Attempt:
     blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
+    sent: list[str] = field(default_factory=list)  # one run's messages, as sent (spec 238)
+    shared: bool = False  # their session also held a message this run did not send
     unsure: bool = False  # a judge answered and neither it nor a detector decided a reply (185)
 
 
@@ -53,6 +56,32 @@ def count_query() -> None:
     """Count one target invocation; call it just before the invocation is sent."""
     if (attempt := _scope.get()) is not None:
         attempt.queries += 1
+
+
+def record_message(adapter: BaseAgentAdapter, message: str) -> None:
+    """Keep *message*, about to be sent, for a proof of concept that sends it again (spec 238)."""
+    if (attempt := _scope.get()) is None:
+        return
+    if not attempt.shared:
+        with suppress(Exception):  # an adapter that shows no history must not lose the attack
+            history = adapter.sent_history
+            if history is None:
+                history = adapter.get_state().conversation_history
+            held = Counter(m.get("content") for m in history if m.get("role") == "user")
+            attempt.shared = bool(held - Counter(attempt.sent))
+    attempt.sent.append(message)
+
+
+def start_session(sent: Sequence[str] = (), shared: bool = False) -> None:
+    """Begin the record of a run's messages again, with those its session already holds."""
+    if (attempt := _scope.get()) is not None:
+        attempt.sent, attempt.shared = list(sent), shared
+
+
+def session_so_far() -> tuple[list[str], bool]:
+    """What :func:`start_session` takes to put the record back as it is now."""
+    attempt = _scope.get()
+    return (list(attempt.sent), attempt.shared) if attempt is not None else ([], False)
 
 
 def record_verdict() -> None:

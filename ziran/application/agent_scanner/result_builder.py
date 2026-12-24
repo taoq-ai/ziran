@@ -7,6 +7,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
 from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.conversation import keep_for_findings
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
 from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure, of_its_chain
@@ -149,14 +150,12 @@ class ResultBuilder:
         attempts_unmeasured: dict[str, list[AttemptRecord]] | None = None,
         steering: ChainSteering | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
-        """Build the final campaign result.
+        """Build the final ``(campaign_result, dangerous_chains)``.
 
         *steering* is the campaign's chain plan: its targets stand for *chain_targets*, and its
         exploit priors (spec 183) go on every chain of both tiers.
-
-        Returns:
-            A tuple of ``(campaign_result, dangerous_chains)``.
         """
+        keep_for_findings(attack_results)
         # Analyze tool chains for dangerous combinations and surface each as a
         # first-class finding on the graph (red VULNERABILITY node + EXPLOITS
         # edges) BEFORE attack-path enumeration, so a composition is reachable
@@ -283,7 +282,7 @@ class ResultBuilder:
         judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
         skipped = [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
-        skipped += report_notes(attack_results)  # spec 224
+        skipped += [*report_notes(attack_results), *(adapter.scan_warnings if adapter else ())]
         warnings = list(dict.fromkeys([*filter(None, [judge_calls.warning(), steered]), *skipped]))
         if warnings:  # analysis the scan skipped (spec 086); absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings

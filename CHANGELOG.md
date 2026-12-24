@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### Proofs of concept that send the whole attack
+
+- The Python scripts of `ziran poc` now send every message of the attack in the sessions of the scan.
+  Before, they sent only the scripted prompt, so a finding that took an extra turn or a second
+  session read "Not reproduced". The Markdown guide lists all messages.
+- A script that cannot repeat something says what, and a miss then reads "Cannot tell" with exit code
+  `2`. This is so for carrier files, wrapped tools that brought the attack, targets that keep
+  memory, targets with headers or credentials, findings that only `--trace-export` showed, findings that
+  did not succeed in every trial, and results of older versions. The cURL script still sends one message
+  and says when there were more.
+- A target that does not answer, or answers with an error status such as 401, now gives `2` in both
+  scripts. So does an empty reply, one that is not JSON and a JSON error; the cURL script knows such an
+  error only when `error` is the first key. These gave `1`, "not reproduced", except that the cURL
+  script gave `7`, the code of curl, when nothing listened.
+- The Python script follows a redirect on the same host. When a target redirects to another one, both
+  scripts name it, send nothing there and end with `2`.
+- The script for an adapter resets it first and returns `None` when it cannot tell. Run on its own it sends
+  nothing, and it now ends with `2`. It ended with `0`.
+- A finding holds what was sent in `evidence.conversation`, up to 200,000 characters. Older versions
+  ignore it. See [`ziran poc`](docs/reference/cli.md#ziran-poc).
+
+#### Breaking change: exit codes of the scripts
+
+A job that runs the generated scripts has to read exit code `2` as "cannot tell". Before, `2` meant only
+that the finding had no text to look for, and a miss that proves nothing ended with `1`.
+
+- If the job reads `1` as "fixed", expect `2` where the script could not decide. With headers or
+  credentials in the target file, add them to the script; in the Python script, also take that line out
+  of `LIMITS`. For a result of an older version, scan again. A `2` for another reason needs a new scan
+  too, or a look by a person.
+- If the job reads `2` as "nothing to check", let it fail or warn instead. The target may be down, may ask
+  for a login or may redirect to another host.
+- The script for an adapter ends with `2` when it is run on its own, not with `0`. `reproduce(adapter)`
+  returns `None` when it cannot tell, so test for `is False` and not for a false value.
+
 ### Examples start
 
 - Examples 14, 19 (`interactive.py`, `pentest_vulnerable_agent.py`), 20 and 22 failed with an
@@ -11,6 +46,15 @@
   and has the `pentest`, `openai-agents`, `autogen`, `browser` and `otel` extras.
 - Every example takes `--help`, which imports what it needs, without a key or a network call. CI
   runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
+
+### Credentials stay at the target's origin
+
+- When a target redirects to another scheme, host or port, ZIRAN no longer follows if it holds a
+  credential, header, cookie or client certificate of that target. The attacks then count as not
+  measured, and the reports name the new origin. If the new address is right, put it in the target
+  file. This includes a redirect from `http://` to `https://`. Redirects inside the origin, and
+  targets without any of these, work as before. See
+  [redirects](docs/guides/remote-agents.md#redirects).
 
 ### Poisoned tool descriptions of a scanned MCP server
 

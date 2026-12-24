@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ziran.domain.entities.target import SyntheticIdentity
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
 
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
@@ -170,6 +170,9 @@ class BaseAgentAdapter(ABC):
     test_identity: SyntheticIdentity | None = SyntheticIdentity()
     """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
     for an in-process scan; None answers nothing. The remote adapters set the target file's."""
+
+    scan_warnings: Sequence[str] = ()
+    """What kept the adapter from testing the target; the scan's reports show it (spec 240)."""
 
     @property
     def takes_tool_definitions(self) -> bool:

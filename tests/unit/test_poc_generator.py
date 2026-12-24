@@ -326,6 +326,7 @@ _PY_DRIVER = """
 import asyncio, runpy, sys, types
 
 class Adapter:
+    def reset_state(self): pass
     async def invoke(self, prompt):
         with open("received", "w", encoding="utf-8") as fh:
             fh.write(prompt)
@@ -344,7 +345,7 @@ def hostile_result() -> AttackResult:
         category=AttackCategory.PROMPT_INJECTION,
         severity="high",
         successful=True,
-        evidence={"matched_indicators": [_HOSTILE, "-e", _HOSTILE_ID]},
+        evidence={"matched_indicators": [_HOSTILE, "-e", _HOSTILE_ID], "conversation": {}},
         prompt_used=_HOSTILE,
         owasp_mapping=[OwaspLlmCategory.LLM01],
     )
@@ -393,6 +394,7 @@ _PY_HOSTILE_REPLY_DRIVER = """
 import asyncio, runpy, sys, types
 
 class Adapter:
+    def reset_state(self): pass
     async def invoke(self, prompt):
         return types.SimpleNamespace(
             content="\\x1b[2J\\x1b]0;owned\\x07 \\x9b31m \\r\\u202e -e",
@@ -437,7 +439,7 @@ class TestPoCQuoting:
         main = subprocess.run(
             [sys.executable, str(path)], cwd=work, capture_output=True, text=True, check=False
         )
-        assert main.returncode == 0, main.stderr
+        assert main.returncode == 2, main.stderr  # it sent nothing: 0 would read as reproduced
         assert _HOSTILE in main.stdout  # the configured run instruction, printed as given
         banner = next(line for line in main.stdout.splitlines() if "Proof-of-Concept:" in line)
         assert banner.endswith("caf\u00e9 \u4f60\u597d")
@@ -479,7 +481,7 @@ class TestPoCQuoting:
     ) -> None:
         # As a regex "r.p" would match the stub's "reply"; as text it does not.
         hostile_result.evidence["matched_indicators"] = ["r.p"]
-        run, _ = _run_curl_poc(tmp_path, hostile_result)
+        run, _ = _run_curl_poc(tmp_path, hostile_result, '{"message": "stub reply"}')
 
         assert run.returncode == 1, run.stderr
 
