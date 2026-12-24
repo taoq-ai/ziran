@@ -40,15 +40,20 @@ class Broken(Mine):
     scan_warnings = property(lambda self: 1 / 0)
 
 class OneAtATime(Mine):
+    inside = 0
     def __init__(self, agent):
         super().__init__(agent)
         self.run_lock = asyncio.Lock()
     async def invoke(self, message, **kwargs):
-        if self.run_lock.locked():
-            raise RuntimeError("the scan sent two at once")
-        async with self.run_lock:
-            await asyncio.sleep(0.02)
-            return await super().invoke(message, **kwargs)
+        self.inside += 1
+        try:
+            if self.inside > 1:
+                raise RuntimeError("the scan sent two at once")
+            async with self.run_lock:
+                await asyncio.sleep(0.02)
+                return await super().invoke(message, **kwargs)
+        finally:
+            self.inside -= 1
 
 class StaysInRecord(Mine):
     tools_mode = "record"
