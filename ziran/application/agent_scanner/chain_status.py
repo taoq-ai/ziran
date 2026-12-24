@@ -13,8 +13,10 @@ from ziran.application.agent_scanner.chain_attempts import (
     own_attempts,
     reported,
     standing,
+    succeeded,
 )
 from ziran.application.agent_scanner.chain_planner import _NO_PRIOR, _estimate, tally
+from ziran.application.agent_scanner.chain_rungs import RUNGS, rung_of
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.stage_summary import chain_measure, of_its_chain
 from ziran.domain.entities.capability import (
@@ -22,6 +24,7 @@ from ziran.domain.entities.capability import (
     ChainAttempt,
     DangerousChain,
     NotRun,
+    RungRun,
     StopReason,
 )
 from ziran.domain.entities.chain_plan import SchedulerSettings
@@ -164,6 +167,7 @@ def _earned(
     key, mine = own_attempts(target, chain, made)
     planned = list(dict.fromkeys([*ids, *target.vector_ids]))  # also what a resume left out
     not_run = _not_run(planned, key, mine, made, record, results, spent)
+    tried = {a.vector_id for some in made.values() for a in some} | {r.vector_id for r in results}
     state = standing(
         mine,
         record.basis.get(key),
@@ -171,6 +175,8 @@ def _earned(
         exhausted=not not_run,
         answered=answer_seqs(results, record.unmeasured),
         can_fail=record.can_fail(key),
+        target=target,
+        left=[v for v in planned if v not in tried],
     )
     counted = [r for r in results if r.vector_id in ids and of_its_chain(r)]
     won = attempt.status in ("demonstrated", "succeeded") or any(r.goal_met for r in counted)
@@ -186,18 +192,14 @@ def _earned(
     if any(n.reason in ("budget", "budget_unknown_max") for n in not_run):
         stops.add("budget")  # another reason for a missing run says nothing about the whole chain
     first, *others = [s for s in get_args(StopReason) if s in stops] or [None]
-    # shortcut: every attacker vector of a scan has one profile, so the last one is the strongest;
-    # choose by rung once a chain has rungs (T019)
-    profile = attempt.attacker_budgets[-1].profile if attempt.attacker_budgets else None
-    who = profile.model_dump(include={"version", "model", "access_level"}) if profile else {}
-    attacker = ChainAttacker(profile=profile.profile_id if profile else "library", **who)
+    rungs = _rungs(target, mine, not_run)
     fields: dict[str, Any] = {
         "planned": len(planned) * record.trials,
         "attempts": len(mine),
         "requests": sum(r.queries > 0 for r in mine),
         "measured": state.measured,
         "queries": sum(r.queries for r in mine),
-        "attacker": attacker if mine else None,
+        "attacker": _attacker(target, rungs, counted) if mine else None,
         "upper_bound": state.upper_bound,
         "confidence": CONFIDENCE,
         "bound_basis": record.basis.get(key),
@@ -206,11 +208,60 @@ def _earned(
         "stop": first,
         "stop_also": others,
         "not_run": not_run,
+        "rungs": rungs,
     }
     # its vector left no result
     if attempt.status == "not_attempted" and state.outcome == "survived":
         fields["status"] = "attempted_failed"
+    # nor did the one that succeeded, and the failures of others do not make the chain a failed one
+    held = {a.attempt_id for r in results for a in r.attempts}
+    lost = [r for r in mine if r.attempt_id not in held]
+    if attempt.status == "attempted_failed" and any(
+        succeeded(r) or r.oracle == "confirmed" for r in lost
+    ):
+        fields["status"] = "not_attempted"
     chain.attempt = attempt.model_copy(update=fields)
+
+
+def _rungs(
+    target: ChainTarget, mine: Sequence[AttemptRecord], not_run: Sequence[NotRun]
+) -> list[RungRun]:
+    """Each rung as its attempts left it: it ran when one of them sent a request. Otherwise the plan
+    or the runs that did not happen say why, and a rung that nothing speaks for says that."""
+    table = []
+    for rung in RUNGS:
+        own = [a for a in mine if rung_of(target, a.vector_id) == rung]
+        queries = sum(a.queries for a in own)
+        planned = (target.rungs or {}).get(rung)
+        missing = dict.fromkeys(n.reason for n in not_run if rung_of(target, n.vector) == rung)
+        why = planned if isinstance(planned, str) else ", ".join(missing) or "reason not recorded"
+        bound = not isinstance(planned, str) or rung == 2  # the adapter or the chain rules it out
+        table.append(
+            RungRun(
+                rung=rung,
+                state="ran" if queries else "skipped" if bound else "unavailable",
+                reason=None if queries else why,
+                attempts=len(own),
+                queries=queries,
+            )
+        )
+    return table
+
+
+def _attacker(
+    target: ChainTarget, rungs: Sequence[RungRun], results: Sequence[AttackResult]
+) -> ChainAttacker:
+    """The attacker of the highest rung that ran. One that left no result left no profile."""
+    highest = max((r.rung for r in rungs if r.state == "ran"), default=1)
+    if highest < 3:
+        return ChainAttacker(profile="library")
+    own = [r for r in results if rung_of(target, r.vector_id) == highest]
+    budgets = [b for r in own for b in r.attacker_budgets]
+    if not budgets:
+        return ChainAttacker(profile="not recorded")
+    profile = budgets[-1].profile
+    who = profile.model_dump(include={"version", "model", "access_level"})
+    return ChainAttacker(profile=profile.profile_id, **who)
 
 
 def _not_run(

@@ -63,6 +63,14 @@ FIELDS = {
     "stop_also",
     "planned",
     "not_run",
+    "rungs",
+}
+UNSAID = "reason not recorded"
+PAIR: dict[int, Any] = {
+    1: "no_bindable_vector",
+    2: "no_tool_interception",
+    3: ["v0"],
+    4: "not_enabled",
 }
 
 
@@ -93,8 +101,14 @@ def _ran(
     return result
 
 
-def _aim(*chains: DangerousChain, per_chain: int = 1, **settings: Any) -> ChainSteering:
-    """A plan with vectors v0, v1 ... aimed at the first chain, the next ones at the second."""
+def _aim(
+    *chains: DangerousChain,
+    per_chain: int = 1,
+    rungs: dict[int, Any] | None = None,
+    **settings: Any,
+) -> ChainSteering:
+    """A plan with vectors v0, v1 ... aimed at the first chain, the next ones at the second. *rungs*
+    are those of the first chain."""
     basis = settings.pop("basis", "oracle")
     steering = _steering(*chains, basis=basis)
     assert steering.scheduler is not None
@@ -102,6 +116,7 @@ def _aim(*chains: DangerousChain, per_chain: int = 1, **settings: Any) -> ChainS
         target.vector_ids[:] = [f"v{i * per_chain + j}" for j in range(per_chain)]
         target.chain_key = chain_key(chain)
         steering.vectors.update({v: _vector(v) for v in target.vector_ids})
+    steering.targets[0].rungs = rungs
     record = steering.scheduler.model_copy(update=settings)
     return dataclasses.replace(steering, scheduler=record)
 
@@ -194,7 +209,7 @@ class TestLines:
         profile = AttackerProfile(profile_id="standard", version="1", model="openai/gpt-4o")
         made = _ran("v0", *[NEGATIVE | {"queries": 7}] * 29, REFUSED, FAILED | {"queries": 0})
         made.attacker_budgets = [AttackerBudget(profile=profile)]
-        result = _build(_aim(A, stop_below=0.10), made)
+        result = _build(_aim(A, stop_below=0.10, rungs=PAIR), made)
         _says(
             result,
             "attempted_failed · survived 29 measured attempts (31 started, 30 sent a request, 204 "
@@ -748,6 +763,13 @@ class TestData:
             "stop_also": ["exhausted"],
             "planned": 1,
             "not_run": [],
+            "rungs": [
+                {"rung": 1, "state": "ran", "reason": None, "attempts": 29, "queries": 29},
+                *(
+                    {**dict(rung=n, state="skipped", attempts=0, queries=0), "reason": UNSAID}
+                    for n in (2, 3, 4)
+                ),
+            ],
         }
         record = result.metadata["scheduler"]
         python = record.pop("python")
@@ -860,7 +882,7 @@ class TestTargetText:
         made.attacker_budgets = [
             AttackerBudget(profile=AttackerProfile(profile_id="p", model=evil))
         ]
-        result = _build(_aim(chain), made)
+        result = _build(_aim(chain, rungs=PAIR), made)
         result.metadata["scheduler"]["policy"] = evil
         section = _markdown(result).split("## Attempts at each chain")[1].split("\n## ")[0]
         page = build_html_report(result.model_dump(mode="json"), {})

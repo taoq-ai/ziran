@@ -231,6 +231,29 @@ class NotRun(BaseModel):
     )
 
 
+class RungRun(BaseModel):
+    """What the attempts at a chain did on one rung of the escalation (spec 185)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rung: int = Field(ge=1, le=4, description="1 library templates, 2 a tool result, 3 PAIR, 4 TAP")
+    state: Literal["ran", "skipped", "unavailable"] = Field(
+        description="ran: an attempt sent a request; skipped: none did; unavailable: the plan had "
+        "no attacker or no vector for it"
+    )
+    reason: str | None = Field(default=None, description="Why it did not run")
+    attempts: int = Field(default=0, ge=0)
+    queries: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _counted(self) -> Self:
+        if (self.state == "ran") != (self.queries > 0) or (self.state == "ran") == bool(
+            self.reason
+        ):
+            raise ValueError("a rung ran when it sent queries, and has a reason when it did not")
+        return self
+
+
 _TOGETHER = ("planned", "attempts", "requests", "measured", "queries", "confidence", "outcome")
 _WITHOUT_SCHEDULER = {"status", "attacker_budgets", "vectors_tried", "estimate"}
 
@@ -275,6 +298,8 @@ class ChainAttempt(BaseModel):
         default_factory=list, description="Planned runs that sent no request or were cut short"
     )
 
+    rungs: list[RungRun] = Field(default_factory=list, description="What each rung did, in order")
+
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         """Fields that contradict each other are refused. The records themselves are not counted again."""
@@ -286,6 +311,10 @@ class ChainAttempt(BaseModel):
             raise ValueError("upper_bound needs measured failures, no success and no bound_reason")
         if self.not_run and "exhausted" in (self.stop, *self.stop_also):
             raise ValueError("stop cannot be exhausted beside the planned runs in not_run")
+        listed = [r.rung for r in self.rungs] == ([] if self.outcome is None else [1, 2, 3, 4])
+        made = sum(r.attempts for r in self.rungs), sum(r.queries for r in self.rungs)
+        if not listed or made != (self.attempts or 0, self.queries or 0):
+            raise ValueError("rungs must list each rung once and add up to attempts and queries")
         return self
 
     @model_serializer(mode="wrap")

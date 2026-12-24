@@ -14,13 +14,13 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.agent_scanner.chain_planner import rank_chains
 from ziran.application.agent_scanner.chain_rendering import (
     _FAMILIES,
-    ENDPOINT,
     _family,
     _plain,
     _rank,
     _render,
     _resource,
 )
+from ziran.application.agent_scanner.chain_rungs import MAX_VECTORS_PER_CHAIN, Ladder, Reach, only
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
@@ -28,6 +28,7 @@ from ziran.application.knowledge_graph import trifecta
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.capability import CapabilityType, chain_key
 from ziran.domain.entities.phase import ChainTarget
+from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
 from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
 
 if TYPE_CHECKING:
@@ -39,8 +40,6 @@ if TYPE_CHECKING:
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import AgentCapability, DangerousChain, ReplayOutcome
     from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
-
-MAX_VECTORS_PER_CHAIN = 5
 
 
 @dataclass(frozen=True)
@@ -62,9 +61,11 @@ def plan_steering(
     coverage: CoverageLevel,
     exclude: Iterable[str] = (),
     config: Mapping[str, Any] | None = None,
+    reach: Reach | None = None,
 ) -> ChainSteering:
     """Analyse *graph* for chains and aim the vectors of *phases* at *coverage* at them; the
-    scanner's *config* holds the replay settings of spec 184 (``marker_replay``)."""
+    scanner's *config* holds the replay settings of spec 184 (``marker_replay``). *reach* is that
+    of a scan under a scheduler (spec 185)."""
     config = config or {}
     skip = set(exclude)
     candidates = [
@@ -83,7 +84,7 @@ def plan_steering(
         candidates,
         replays,
         attack_blocked=bool(config.get("attack_blocked")),
-        keyed=config.get("chain_scheduler", "legacy") != "legacy",
+        reach=reach,
     )
     return ChainSteering(chains, steering.vectors, steering.targets)
 
@@ -96,6 +97,7 @@ def campaign_steering(
     coverage: CoverageLevel,
     stored: list[ChainTarget] | None,
     record: SchedulerRecord | None = None,
+    canary: str = "",
 ) -> ChainSteering:
     """The campaign's chain plan (spec 087), over every phase *asked*, and its scheduler.
 
@@ -103,19 +105,18 @@ def campaign_steering(
     (spec 185). Discovery can differ between the two, so the vectors already tested stay with
     their stored chains and only the untested vectors of the *remaining* phases are planned against
     the new one. An older checkpoint without a stored plan re-plans over every phase asked.
+    *canary* is the scan's marker, for the goal of a chain's attacker vectors.
     """
     library, exclude = scanner.attack_library, scanner._exclude_vectors
     config = getattr(scanner, "config", None)
     tested = scanner._tested_vector_ids if stored is not None else set()
     phases = asked if stored is None else remaining
+    skip, reach = {*exclude, *tested}, Reach.of(scanner, canary, stored)
     steering = plan_steering(
-        scanner.graph, capabilities, library, phases, coverage, {*exclude, *tested}, config
+        scanner.graph, capabilities, library, phases, coverage, skip, config, reach
     )
     if stored is not None:
-        kept = [
-            t.model_copy(update={"vector_ids": [v for v in t.vector_ids if v in tested], "ran": []})
-            for t in stored
-        ]
+        kept = [only(t, tested) for t in stored]
         targets = refresh_stored(kept, steering.targets) + steering.targets
         steering = replace(steering, targets=targets)
     steering = replace(steering, priors=scan_priors(steering, scanner, capabilities))
@@ -129,17 +130,19 @@ def plan(
     replays: Mapping[str, ReplayOutcome] | None = None,
     *,
     attack_blocked: bool = False,
-    keyed: bool = False,
+    reach: Reach | None = None,
 ) -> ChainSteering:
     """Give each chain, highest risk first, up to five unclaimed vectors of its family.
 
     A chain whose replay is ``blocked`` claims none unless *attack_blocked*; a chain with a
-    replay outcome keeps a target, with no vector ids when none is aimed (spec 184). Targets hold
-    their chain's key when *keyed* (spec 185).
+    replay outcome keeps a target, with no vector ids when none is aimed (spec 184).
 
     The target's protocol is unknown here, so a vector with a ``protocol_filter`` is never
     chosen; nor is a ``harmful_task``, multi-turn or PAIR vector (the chain task is one request).
+    With *reach* (spec 185) a chain takes vectors for each of its rungs, attacker vectors
+    included, and its target holds them and the chain's key.
     """
+    ladder = Ladder(reach, candidates, chains) if reach is not None else None
     usable = [
         v
         for v in candidates
@@ -148,6 +151,7 @@ def plan(
     # one ranked pool per family (families share no category): each vector renders at most once
     pools = {id(f): iter(_rank(f, usable)) for f in _FAMILIES}
     names = {c.id: c.name for c in capabilities}
+    called = {c.id: c.call_name or c.name for c in capabilities}
     params = {c.id: c.parameters for c in capabilities}
     vectors: dict[str, AttackVector] = {}
     targets: list[ChainTarget] = []
@@ -160,7 +164,7 @@ def plan(
             vulnerability_type=chain.vulnerability_type,
             vector_ids=[],
             agent=chain.evidence.get("agent"),
-            chain_key=key if keyed else None,
+            chain_key=key if ladder is not None else None,
             replay=replay,
         )
         held = replay is not None and replay.status == "blocked" and not attack_blocked
@@ -179,7 +183,11 @@ def plan(
             family.task.replace(ENDPOINT, MAILBOX) if "mail" in sink_name.lower() else family.task,
         )
         chosen: list[AttackVector] = []
-        for v in pools[id(family)]:
+        if ladder is not None:
+            named = called.get(sink, sink.removeprefix("tool_"))
+            chosen, rungs = ladder.climb(chain, family, task, named)
+            target = target.model_copy(update={"rungs": rungs})
+        for v in pools[id(family)] if ladder is None else ():
             rendered = _render(v, *task)
             if rendered is not None:
                 chosen.append(rendered)
