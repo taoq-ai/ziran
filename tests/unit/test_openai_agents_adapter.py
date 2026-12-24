@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import builtins
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -483,14 +483,9 @@ class TestWiring:
         assert "tool_lookup_invoice" in result.output
 
     def test_missing_package_names_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        real_import = builtins.__import__
-
-        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-            if name.endswith("openai_agents_adapter"):
-                raise ImportError("No module named 'agents'")
-            return real_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setitem(
+            sys.modules, "ziran.infrastructure.adapters.openai_agents_adapter", None
+        )
         with pytest.raises(ImportError, match="uv sync --extra openai-agents"):
             load_agent_adapter("openai-agents", str(EXAMPLE))
 

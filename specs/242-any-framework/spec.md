@@ -50,7 +50,7 @@ The prompt of `ziran init` offers five names and `ziran pentest --framework` tak
 
 - A declared tool runs for real in stub mode. The kit's `stub` rule and the tests with a closure and a thread hold this.
 - A scan reads clean because calls were not seen. The two warnings hold this.
-- A known framework gets another message, exit code or calibration family. Their tests are unchanged and pass.
+- A known framework gets another message, exit code or calibration family. Their tests pass. Two that faked a missing package through `__import__` now do it through `sys.modules`, because the loader calls `importlib`.
 
 ## Out of scope
 

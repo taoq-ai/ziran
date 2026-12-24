@@ -218,6 +218,8 @@ async def test_the_function_gets_the_whole_conversation_and_cannot_edit_it() -> 
     for message in ("one", "two"):
         await adapter.invoke(message)
     assert seen == [["one"], ["one", "answer 1", "two"]]
+    kept = [m["content"] for m in adapter.get_state().conversation_history]
+    assert kept == ["one", "answer 1", "two", "answer 3"]
     first = adapter.get_state().session_id
     adapter.reset_state()
     await adapter.invoke("three")

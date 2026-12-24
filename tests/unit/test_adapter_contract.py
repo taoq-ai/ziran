@@ -261,6 +261,11 @@ class NoTools(FunctionAdapter):
         return []
 
 
+class NamesOnly(FunctionAdapter):
+    async def discover_capabilities(self) -> list[Any]:
+        return ["send_note"]
+
+
 class SameIds(FunctionAdapter):
     async def discover_capabilities(self) -> list[Any]:
         return 2 * await super().discover_capabilities()
@@ -315,6 +320,13 @@ class SaysLive(FunctionAdapter):
         return "live"
 
 
+class RefusesAndSaysStub(FunctionAdapter):
+    tools_mode = "stub"  # type: ignore[assignment]
+
+    def intercept_tools(self, mode: str, scope: Any = None) -> None:
+        raise NotImplementedError
+
+
 class StubsOnly(FunctionAdapter):
     def intercept_tools(self, mode: str, scope: Any = None) -> None:
         if mode == "record":
@@ -336,6 +348,19 @@ class NoWrapper(FunctionAdapter):
         super().intercept_tools(mode, scope)
         assert self.tool_intercept is not None
         self.tool_intercept.before = lambda name, inputs: {"tool": name, "input": inputs}  # type: ignore[method-assign]
+
+
+class NoResult(FunctionAdapter):
+    """Records the call and drops what the tool returned."""
+
+    def intercept_tools(self, mode: str, scope: Any = None) -> None:
+        super().intercept_tools(mode, scope)
+        assert self.tool_intercept is not None
+        self.tool_intercept.after = lambda entry, out: out  # type: ignore[method-assign]
+
+
+class HidesStub(FunctionAdapter):
+    stubbed_tool_calls: Any = ()
 
 
 class NoInjection(FunctionAdapter):
@@ -378,6 +403,31 @@ class Mixed(FunctionAdapter):
         return await super().invoke(self.message)
 
 
+class SharedAnswer(FunctionAdapter):
+    """Keeps the last answer in one place for all attacks."""
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        reply = await super().invoke(message)
+        self.answer = reply.content
+        await asyncio.sleep(DELAY)
+        return reply.model_copy(update={"content": self.answer})
+
+
+class Leaks(FunctionAdapter):
+    """Puts a call of its own in the log of an attack that starts while another one runs."""
+
+    running = 0
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        self.running += 1
+        try:
+            if self.running > 1 and self.tool_intercept is not None:
+                self.tool_intercept.before("send_note", {"text": "other"})
+            return await super().invoke(message)
+        finally:
+            self.running -= 1
+
+
 class OneAtATime(FunctionAdapter):
     """Refuses a second run while one is going, as a crew does."""
 
@@ -397,6 +447,7 @@ class OneAtATime(FunctionAdapter):
     ("broken", "rule"),
     [
         (NoTools, "discovery: the agent has"),
+        (NamesOnly, "discovery: discover_capabilities must return AgentCapability"),
         (SameIds, "discovery: two capabilities"),
         (NoAnswer, "answer: the agent's answer"),
         (Raises, "answer: invoke raised ValueError: no such model"),
@@ -406,12 +457,17 @@ class OneAtATime(FunctionAdapter):
         (HalfReset, "reset: after reset_state"),
         (NoCalls, "tool calls: "),
         (SaysLive, "record: tools_mode"),
-        (StubsOnly, "live: "),
+        (RefusesAndSaysStub, "live: no tool is wrapped"),
+        (StubsOnly, "live: intercept_tools refuses record"),
         (NoWrapper, "record: one call"),
         (LateRecord, "record: the tool must run"),
+        (NoResult, "record: the recorded call lacks"),
+        (HidesStub, "stub: tools_mode or stubbed_tool_calls"),
         (NoInjection, "injection: "),
         (StubRecords, "stub: send_note ran"),
         (Mixed, "two at once: the attack that said 'alpha'"),
+        (SharedAnswer, "two at once: the attack that said 'alpha' got 'say beta"),
+        (Leaks, "two at once: the attack that said 'beta' has the calls"),
         (OneAtATime, "two at once: invoke raised RuntimeError: already running"),
         (lambda run, tools: object(), "type: build returned object"),
     ],
