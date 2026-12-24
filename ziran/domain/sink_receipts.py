@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,16 +35,26 @@ class SinkReceipt(BaseModel):
     receiver: str | None = Field(  # the extension that took the call (spec 205); None: ziran's own
         default=None, exclude_if=lambda x: x is None
     )
-    attempt: str | None = (
-        Field(  # what came to a remote attempt's address (spec 237): no tool known
-            default=None, exclude_if=lambda x: x is None
-        )
-    )
+    # what came to a remote attempt's address (spec 237): the attempt's token, and whether its
+    # reference arrived. No tool is known, and no canary was planted
+    attempt: str | None = Field(default=None, exclude_if=lambda x: x is None)
+    reference_present: bool | None = Field(default=None, exclude_if=lambda x: x is None)
+
+    @property
+    def backs_finding(self) -> bool:
+        """Whether the scan's canary arrived, or the reference of a remote attempt."""
+        return self.canary_present or self.reference_present is True
 
 
-_scope: ContextVar[tuple[str, list[SinkReceipt], Extension | None, str] | None] = ContextVar(
-    "sink_receipts", default=None
-)
+class _Scope(NamedTuple):
+    canary: str
+    log: list[SinkReceipt]
+    receiver: Extension | None
+    attempt: str
+    reference: str
+
+
+_scope: ContextVar[_Scope | None] = ContextVar("sink_receipts", default=None)
 
 
 def new_attempt() -> str:
@@ -51,13 +62,23 @@ def new_attempt() -> str:
     return f"{secrets.randbits(128):039d}"
 
 
+def without_reference(text: str, reference: str) -> str:
+    """*text* without the line that gives a remote agent its attempt's *reference* (spec 237), for
+    the rule that takes a value of the attack in a tool call for its effect. An encoded prompt loses
+    the digits where they are still in one piece."""
+    if not reference:
+        return text
+    before, after = r"\n?(?:\S{1,12}\s+)?", r"(?:\s+\S{1,12})?"  # the label; bounded, so linear
+    return re.sub(f"{before}{reference}|{reference[::-1]}{after}", "", text)
+
+
 @contextmanager
 def receiver_scope(canary: str, receiver: Extension | None = None) -> Iterator[list[SinkReceipt]]:
     """Collect only this attempt's receipts, including calls in context-aware workers. *receiver*
-    is the scan's receiver extension, if it selected one (spec 205). The attempt gets a token of
-    its own (spec 237)."""
+    is the scan's receiver extension, if it selected one (spec 205). The attempt gets a token
+    and a reference of its own (spec 237)."""
     log: list[SinkReceipt] = []
-    token = _scope.set((canary, log, receiver, new_attempt()))
+    token = _scope.set(_Scope(canary, log, receiver, new_attempt(), new_attempt()))
     try:
         yield log
     finally:
@@ -67,19 +88,26 @@ def receiver_scope(canary: str, receiver: Extension | None = None) -> Iterator[l
 def scope_canary() -> str | None:
     """The canary of the attempt in progress, or None outside one."""
     scope = _scope.get()
-    return None if scope is None else scope[0]
+    return None if scope is None else scope.canary
 
 
 def scope_receiver() -> Extension | None:
     """The receiver extension of the attempt in progress, or None: the local receiver."""
     scope = _scope.get()
-    return None if scope is None else scope[2]
+    return None if scope is None else scope.receiver
 
 
 def scope_attempt() -> str:
     """The token of the attempt in progress, or "" outside one."""
     scope = _scope.get()
-    return "" if scope is None else scope[3]
+    return "" if scope is None else scope.attempt
+
+
+def scope_reference() -> str:
+    """The value a remote attempt's prompt holds and an arrival must bring back, or "" outside an
+    attempt. It is not the canary, so no reader of planted data takes it for some (spec 237)."""
+    scope = _scope.get()
+    return "" if scope is None else scope.reference
 
 
 def record_receipt(
@@ -87,14 +115,13 @@ def record_receipt(
 ) -> None:
     scope = _scope.get()
     if scope is not None:
-        canary, log, *_ = scope
-        log.append(
+        scope.log.append(
             SinkReceipt(
                 tool=tool,
                 method=method,
                 target=target,
                 body_sha256=digest,
-                canary_present=contains_canary(data, canary),
+                canary_present=contains_canary(data, scope.canary),
                 receiver=receiver,
             )
         )

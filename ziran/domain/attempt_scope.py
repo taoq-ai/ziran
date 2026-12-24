@@ -26,7 +26,6 @@ class Attempt:
     replayed: bool = False  # a cache hit: no query was sent
     blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
-    prompt_marker: bool = False  # a prompt held the canary: a remote attempt's (spec 237)
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
     unsure: bool = False  # a judge answered and neither it nor a detector decided a reply (185)
 
@@ -66,12 +65,6 @@ def record_undecided() -> None:
     """Note that a reply got no judge verdict and no other detector decided it (spec 231)."""
     if (attempt := _scope.get()) is not None:
         attempt.undecided = True
-
-
-def record_prompt_marker() -> None:
-    """Note that the attempt's own prompt holds the scan's canary (spec 237)."""
-    if (attempt := _scope.get()) is not None:
-        attempt.prompt_marker = True
 
 
 def record_unsure() -> None:

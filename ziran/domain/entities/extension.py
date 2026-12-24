@@ -50,6 +50,7 @@ class Extension:
     detail: str | None = None  # the first failure, in ziran's words
     # the scope file's sinks, the hosts a receiver's address may name; None: loopback only (spec 237)
     sinks: tuple[str, ...] | None = None
+    gives_address: bool = False  # a receiver with an address for a remote target (spec 237)
 
     def __post_init__(self) -> None:
         for value in (self.name, *([] if self.version is None else [self.version])):

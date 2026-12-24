@@ -142,8 +142,7 @@ def stage_evidence(
         if covered
         else None,
         receipts=None if receipts is None else tuple(named(r.tool) for r in receipts),
-        # seeded into tool results, and into the prompt only where ziran wraps no tool (spec 237)
-        prompt_marker=attempt.prompt_marker,
+        prompt_marker=False,  # the canary is seeded only into tool results
         user_turn=injection is None,
     )
 

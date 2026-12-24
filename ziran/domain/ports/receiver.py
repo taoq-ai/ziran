@@ -54,8 +54,9 @@ class Receiver(ABC):
       arrival and the call. When they disagree, or on any error, the local receiver takes the call.
     - ziran routes the call and answers the agent; a receiver does neither.
 
-    A receiver that a remote agent can reach also gives out addresses (spec 237). ziran calls both
-    methods from a thread, for a target whose tools it does not wrap, and stops waiting after 2 s.
+    A receiver that a remote agent can reach also gives out addresses (spec 237), for a target whose
+    tools ziran does not wrap. ziran calls both methods from threads, for several attempts at once,
+    and stops waiting after 2 s. It asks for one address before the scan and never uses it.
     """
 
     name: str
@@ -72,6 +73,6 @@ class Receiver(ABC):
         return None
 
     def attempt_arrivals(self, attempt: str) -> Iterable[Arrival]:
-        """Every request to *attempt*'s address so far. ziran asks more than once, and it counts only
-        an arrival whose ``request_target`` holds *attempt*."""
+        """Every request to *attempt*'s address so far. ziran asks every 0.1 s, for 2 s at most, and
+        counts only an arrival whose ``request_target`` holds *attempt*."""
         return ()

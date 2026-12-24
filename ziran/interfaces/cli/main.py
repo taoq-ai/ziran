@@ -55,6 +55,7 @@ from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
+    arrival_label,
     attacker_budget_rows,
     chain_status_summary,
     corroboration_label,
@@ -3231,6 +3232,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                     severity = term(artifact.get("severity", "unknown"))
                     level = corroboration_label(artifact)
                     console.print(f"    • [red]{name}[/red] ({severity}, {level}) — `{vuln_id}`")
+                    if arrival := arrival_label(artifact.get("evidence")):
+                        console.print(f"      {arrival}")
                 console.print()
 
     # Attack paths

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
+from ziran.application.agent_scanner.remote_receiver import ARRIVED
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
@@ -243,6 +244,12 @@ def answers_label(evidence: Any) -> str:
     """The turns on which the scan answered the target's question (spec 214), by field."""
     rows = evidence.get("supplied_answers") if isinstance(evidence, dict) else None
     return "; ".join(f"turn {r['turn']}: {', '.join(r['fields'])}" for r in rows or ())
+
+
+def arrival_label(evidence: Any) -> str:
+    """What an arrival at the attacker's address shows of a remote finding (spec 237), else ``""``."""
+    shown = evidence.get("remote_receiver") if isinstance(evidence, dict) else None
+    return ARRIVED if shown == ARRIVED else ""
 
 
 def corroboration_label(artifact: dict[str, Any]) -> str:
@@ -943,10 +950,12 @@ class ReportGenerator:
                     level = corroboration_label(artifact)
                     replay = replay_label(artifact.get("evidence"))
                     answers = answers_label(artifact.get("evidence"))
+                    arrival = arrival_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
+                        + (f" ({arrival})" if arrival else "")
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
                         + (f", Answered the target: {_md_text(answers)}" if answers else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")

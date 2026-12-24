@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ziran.domain.entities.target import SyntheticIdentity
+from ziran.domain.sink_receipts import scope_reference, without_reference
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -83,8 +84,10 @@ def scan_metadata(metadata: dict[str, Any], *attack: str) -> dict[str, Any]:
     """A scan's metadata (study-v2.1): the target's reserved keys dropped, then the attack
     text ziran itself sent as ``payload``: the prompt, and its plain text when it went out
     encoded or stacked. The provenance rule reads no key of the target's, and it ignores a
-    blank payload string, so none is filtered here."""
-    return {**drop_reserved(metadata), "payload": list(dict.fromkeys(attack))}
+    blank payload string, so none is filtered here. The reference of a remote attempt is left out:
+    an agent that quotes it has only read its prompt (spec 237)."""
+    texts = [without_reference(text, scope_reference()) for text in attack]
+    return {**drop_reserved(metadata), "payload": list(dict.fromkeys(texts))}
 
 
 class NestedCall(dict[str, Any]):

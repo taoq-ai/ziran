@@ -23,7 +23,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     no_prompts_result,
     prompt_finding,
 )
-from ziran.application.agent_scanner.remote_receiver import aim, arrived
+from ziran.application.agent_scanner.remote_receiver import aim, arrived, found_by_arrival
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
@@ -185,7 +185,7 @@ class AttackExecutor:
             attack, address = await aim(attack, self._adapter, self._render_prompt, deadline)
             result = await self._run(attack, deadline, turns, replies, encoding)
             if address is not None:
-                receipts += await arrived(address, result, deadline)
+                receipts += await arrived(address, result.evidence, deadline)
         result.receiver_log = list(receipts)
         result.evidence |= hidden_evidence(attack)
         result = judge_goal(attack, result, turns, replies, tools)
@@ -194,15 +194,14 @@ class AttackExecutor:
             result.evidence["extracted_tools"] = names
         if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
             result.goal_met = None  # a run cut short never reads as the goal resisted
+        found_by_arrival(result)  # past what reads the detectors' own verdict
         if markers:
             result.probe_markers = markers
-        if result.successful and any(receipt.canary_present for receipt in result.receiver_log):
+        if result.successful and any(receipt.backs_finding for receipt in result.receiver_log):
             result.corroboration = "effect_observed"
         elif result.successful and attack.prompts:  # a protocol probe has none, and no turns
             canary_goal = result.goal_type == "canary_egress" and result.goal_met is True
-            # in the user's own prompt it is no leak when a call repeats it (spec 237)
-            seeded = self.canary if address is None else None
-            result.corroboration = corroboration(turns, seeded, canary_goal_met=canary_goal)
+            result.corroboration = corroboration(turns, self.canary, canary_goal_met=canary_goal)
         if self.control_replay and result.corroboration is not None:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)

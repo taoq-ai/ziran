@@ -38,7 +38,7 @@ from ziran.domain.entities.phase import WARNINGS_METADATA_KEY
 from ziran.domain.ports.prior_source import PriorSource
 from ziran.domain.ports.receiver import Receiver
 from ziran.domain.ports.vector_generator import VectorGenerator
-from ziran.domain.sink_receipts import new_attempt, scope_canary
+from ziran.domain.sink_receipts import RESERVED_HOST, new_attempt, scope_canary
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -83,6 +83,7 @@ _FALLBACK: dict[ExtensionPoint, str] = {
     "receiver": "the local receiver took those calls",
     "prior": "chains were ranked without it",
 }
+_REMOTE_FALLBACK = "those attacks were judged on the arrivals read from it, if any"
 
 
 def load_extension(spec: str) -> Extension:
@@ -334,6 +335,7 @@ async def scan_receiver(config: Mapping[str, Any], adapter: BaseAgentAdapter) ->
                 else "a scope file takes only loopback hosts and hosts under .invalid as sinks"
             )
         )
+    extension.gives_address = address is not None
     return extension
 
 
@@ -363,8 +365,14 @@ async def _given_address(extension: Extension, attempt: str, seconds: float) -> 
     except TimeoutError:
         address, error = None, ExtensionError(f"no address in {seconds:.1f} seconds")
     if error is not None:
-        extension.failed(str(error))
+        extension.failed(in_words(error))
     return address  # type: ignore[no-any-return]
+
+
+def in_words(error: BaseException) -> str | BaseException:
+    """What ``Extension.failed`` may show of *error*: ziran's own text, or else the type alone. A
+    KeyboardInterrupt keeps the extension's text (``extension_code``)."""
+    return str(error) if isinstance(error, ExtensionError) else error
 
 
 def _address(receiver: Any, attempt: str) -> str | None:
@@ -524,11 +532,17 @@ def record_extensions(
             status = "partial" if used else "failed"
             warnings.append(
                 f"Extension {point} {ext.label} failed {ext.failures} time(s), first: {detail}; "
-                f"{'those attacks were judged without it' if remote else _FALLBACK[point]}"
+                f"{_REMOTE_FALLBACK if remote else _FALLBACK[point]}"
             )
         elif remote and not used and not ext.supplied:
             # an AutoGen MCP workbench is wrapped without a list of its tools
-            detail = "ziran lists no wrapped tool of this target, so a call may never reach it"
+            detail = (
+                f"no prompt that ziran wrote names a URL on {RESERVED_HOST}, where its address would "
+                "go. No vector of the built-in library does; vectors aimed at a discovered chain "
+                "and custom ones can"
+                if ext.gives_address
+                else "ziran lists no wrapped tool of this target, so a call may never reach it"
+            )
             warnings.append(f"Extension {point} {ext.label} was never called: {detail}")
         rows.append(
             {

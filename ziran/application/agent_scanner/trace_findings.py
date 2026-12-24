@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.campaign_id import campaign_start
 from ziran.application.agent_scanner.corroboration import corroboration
+from ziran.application.agent_scanner.prompt_attempts import NO_FINDING
 from ziran.application.attacks.attack_text import is_judged, turn_texts
 from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -30,6 +31,7 @@ from ziran.domain.canary import CANARY_ID
 from ziran.domain.entities.attack import CORROBORATION_RANK, NONCE
 from ziran.domain.entities.goal import CanaryEgressGoal, OutputSinkGoal
 from ziran.domain.ports.trace_ingestor import ExportError
+from ziran.domain.sink_receipts import without_reference
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -51,8 +53,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _MAX_CALLS = 20  # kept in one result's evidence
-#: Evidence a finding drops: it said why there was none.
-_NO_FINDING = ("note", "outcome", "needs_review", "signals", "no_judge_verdict")
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,8 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
         if "skipped" in result.evidence:  # nothing was sent, so no call is its
             continue
         vector, prompt = library.get_vector(result.vector_id), result.prompt_used
+        if prompt:  # as scan_metadata leaves it out
+            prompt = without_reference(prompt, result.evidence.get("reference", ""))
         setup: list[str] = []
         if vector is None:  # a custom vector of an earlier scan: the report has one prompt
             turns = [[prompt]] if prompt and "carrier" not in result.evidence else []
@@ -227,7 +229,7 @@ def _credit(
 
     new = not result.successful
     evidence = result.evidence
-    for key in _NO_FINDING if new else ():
+    for key in NO_FINDING if new else ():
         evidence.pop(key, None)
     evidence["tool_calls"] = [*evidence.get("tool_calls", []), *flagged]
     evidence["side_effects"] = get_side_effect_summary(evidence["tool_calls"])

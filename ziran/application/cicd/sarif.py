@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from ziran import __version__
+from ziran.application.agent_scanner.remote_receiver import ARRIVED
 from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.github_actions import atlas_ids
@@ -827,6 +828,8 @@ def _build_result(
     if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
         sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
+    if isinstance(evidence, dict) and evidence.get("remote_receiver") == ARRIVED:  # spec 237
+        sarif_result["message"]["text"] += f" | {ARRIVED}"
     if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None
