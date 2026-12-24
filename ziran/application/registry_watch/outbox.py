@@ -227,7 +227,7 @@ class Outbox:
             )
 
     def _drop(self, server: str, dropped: list[OwedAlert], reason: str) -> None:
-        if dropped:
+        if dropped and not self._dry_run:
             titles = [printable(o.alert.title[:100]) for o in dropped[:3]]
             more = ["..."] if len(dropped) > len(titles) else []
             self.problems.append(

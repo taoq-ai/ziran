@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 from click.testing import CliRunner
+from pydantic import ValidationError
 
 from tests.integration.test_alert_sink_spoof import _shown, world
 from ziran.application.registry_watch import outbox, watcher_service
 from ziran.application.registry_watch.outbox import MAX_AGE
-from ziran.domain.entities.alerting import DeliveryResult
+from ziran.domain.entities.alerting import DeliveryResult, OwedAlert
 from ziran.infrastructure.alert_sinks.slack_sink import SlackWebhookSink
 from ziran.infrastructure.snapshot_stores import json_file_store
 from ziran.interfaces.cli.main import cli
@@ -94,8 +95,8 @@ class _Watch:
     def owed(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in self.owed_file().read_text("utf-8").splitlines()]
 
-    def write_owed(self, entries: list[dict[str, Any]]) -> None:
-        self.owed_file().write_text("".join(json.dumps(e) + "\n" for e in entries), "utf-8")
+    def write_owed(self, entries: list[dict[str, Any]], server: str = "s") -> None:
+        self.owed_file(server).write_text("".join(json.dumps(e) + "\n" for e in entries), "utf-8")
 
     def make_old(self) -> None:
         old = (datetime.now(tz=UTC) - MAX_AGE - timedelta(days=1)).isoformat()
@@ -186,6 +187,16 @@ def test_a_removed_sink_gives_its_alert_to_no_sink_of_its_run(watch: _Watch) -> 
     assert (len(watch.world.messages), len(watch.other)) == (1, 1)
 
 
+def test_a_change_of_sinks_that_is_taken_back_resends_nothing(watch: _Watch) -> None:
+    watch.alerts = [watch.slack(), watch.slack("/other")]
+    watch.fail(down="/other")
+    watch.alerts, watch.down = [watch.slack("/new")], {"/new"}
+    assert watch.run().exit_code == 2
+    watch.alerts, watch.down = [watch.slack(), watch.slack("/other")], set()
+    assert watch.run().exit_code == 0
+    assert (len(watch.world.messages), len(watch.other)) == (1, 1)
+
+
 def test_two_new_sinks_that_share_an_alert_do_not_get_it_twice(watch: _Watch) -> None:
     watch.fail()
     watch.alerts = [watch.slack("/other"), watch.slack("/new")]
@@ -270,6 +281,47 @@ def test_an_owed_alert_goes_before_a_later_flood(
     taken = _takes(monkeypatch, 1)
     watch.run()
     assert taken == ["tool_added on tool 'notes' (t)"]
+
+
+@pytest.mark.parametrize(
+    ("s", "t", "order"),
+    [
+        # Each: sink, day, severity and title. What t owes the first sink is no turn at the second.
+        (
+            [(1, 1, "medium", "s1"), (1, 1, "medium", "s2")],
+            [*((0, 1, "critical", f"x{i}") for i in range(3)), (1, 1, "medium", "t1")],
+            ["s1", "x0", "t1", "s2", "x1", "x2"],
+        ),
+        # What s owes from an earlier day is no turn on the next.
+        (
+            [*((0, 1, "critical", f"x{i}") for i in range(3)), (0, 2, "medium", "s1")],
+            [(0, 2, "medium", "t1"), (0, 2, "medium", "t2")],
+            ["x0", "x1", "x2", "s1", "t1", "t2"],
+        ),
+    ],
+    ids=["sinks", "days"],
+)
+def test_turns_count_for_each_sink_and_day(
+    watch: _Watch, monkeypatch: pytest.MonkeyPatch, s: list[Any], t: list[Any], order: list[str]
+) -> None:
+    watch.servers, watch.alerts = ["s", "t"], [watch.slack(), watch.slack("/other")]
+    watch.fail()
+    entry = watch.owed()[0]
+    sinks = [entry["sink"], *entry["others"]]
+    for server, owed in (("s", s), ("t", t)):
+        entries = [
+            {
+                **entry,
+                "sink": sinks[sink],
+                "since": f"2026-01-0{day}T00:00:00Z",
+                "alert": {**entry["alert"], "severity": severity, "title": title},
+            }
+            for sink, day, severity, title in owed
+        ]
+        watch.write_owed(entries, server)
+    taken = _takes(monkeypatch, 99)
+    assert watch.run().exit_code == 0
+    assert taken == order
 
 
 def test_an_alert_waits_for_its_kind_of_sink_and_its_server(watch: _Watch) -> None:
@@ -422,13 +474,25 @@ def test_a_dry_run_shows_what_is_owed_and_changes_nothing(watch: _Watch) -> None
     assert watch.run("--dry-run-alerts").output.count("would send") == 2
     assert watch.owed_file().read_bytes() == before
     assert watch.world.messages == []
+    watch.alerts = [watch.github()]  # a real run would keep it, and drop it when it is old
+    assert "kept" not in watch.run("--dry-run-alerts").output
     watch.make_old()
-    watch.alerts = [watch.github()]  # a real run would drop it now
     assert "Dropped" not in watch.run("--dry-run-alerts").output
     watch.owed_file().unlink()
     watch.world.tools["s"] = [GOOD, NEW]
     watch.run("--dry-run-alerts")
     assert not watch.owed_file().exists()
+
+
+def test_a_dry_run_drops_nothing_of_a_full_file(watch: _Watch, few: int) -> None:
+    watch.fail()
+    entry = watch.owed()[0]
+    alerts = [{**entry["alert"], "title": str(i)} for i in range(few + 4)]
+    watch.write_owed([{**entry, "alert": alert} for alert in alerts])
+    result = watch.run("--dry-run-alerts")
+    assert result.exit_code == 0
+    assert "Dropped" not in result.output
+    assert len(watch.owed()) == few + 4
 
 
 # ── A run that stops ──────────────────────────────────────────────────
@@ -525,12 +589,13 @@ def _altered(watch: _Watch, entry_fields: dict[str, Any] | None = None, **fields
         lambda w: _altered(w, remediation="y"),
         lambda w: _altered(w, {"since": "2026-01-01T00:00:00"}),
         lambda w: _altered(w, {"sink": "** @octocat **"}),
+        lambda w: _altered(w).replace('"others": [], ', ""),
         lambda w: f"[{_altered(w)}]",
         lambda w: "0\n" * 3_000_000,
     ],
     ids=[
         *("empty", "cut", "deep", "object", "surrogate", "fingerprint", "severity", "label"),
-        *("link", "kind", "remediation", "zone", "sink", "array", "many"),
+        *("link", "kind", "remediation", "zone", "sink", "others", "array", "many"),
     ],
 )
 def test_a_damaged_file_is_named_and_stops_nothing(watch: _Watch, damage: Any) -> None:
@@ -592,6 +657,16 @@ def test_a_long_line_and_many_bad_ones_are_not_checked_in_full(
     assert watch.world.messages == []
 
 
+@pytest.mark.parametrize("field", ["others", "links"])
+def test_the_check_of_a_long_list_ends_at_its_first_error(watch: _Watch, field: str) -> None:
+    watch.fail()
+    entry = watch.owed()[0]
+    (entry if field == "others" else entry["alert"])[field] = [0, 0, 0]
+    with pytest.raises(ValidationError) as error:
+        OwedAlert.model_validate(entry)
+    assert error.value.error_count() == 1
+
+
 @pytest.mark.parametrize("since", ["0001-01-01T00:00:00+23:59", "9999-12-31T23:59:59-23:59"])
 def test_an_extreme_date_is_sent_or_dropped(watch: _Watch, since: str) -> None:
     watch.fail()
@@ -600,11 +675,12 @@ def test_an_extreme_date_is_sent_or_dropped(watch: _Watch, since: str) -> None:
     assert not watch.owed_file().exists()
 
 
+@pytest.mark.parametrize("character", ["\x01", "\u65e5"], ids=["escaped", "three bytes"])
 def test_a_file_is_never_too_large_to_be_read(
-    watch: _Watch, monkeypatch: pytest.MonkeyPatch
+    watch: _Watch, monkeypatch: pytest.MonkeyPatch, character: str
 ) -> None:
     monkeypatch.setattr(json_file_store, "_OWED_LIMIT", 10_000)
-    watch.fail({**NEW, "description": "\x01" * 9000})
+    watch.fail({**NEW, "description": character * 9000})
     assert 0 < watch.owed_file().stat().st_size <= 10_000
     assert watch.run().exit_code == 0
     assert len(watch.world.messages) == 1

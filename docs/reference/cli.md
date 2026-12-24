@@ -998,7 +998,12 @@ Until then the alert is in `<server>.owed` in the snapshot folder, so keep that 
 The file holds no token or webhook URL. If you replace the webhook or the repository, the new one gets
 the alert. If you raise `severity_floor`, an alert below it is no longer sent. An alert waits while
 its server, or the sink that missed it, is missing from the config. The oldest alerts go out first, and
-those of one run in turns, one for each server.
+those of one run in turns, one for each server. A service with a rate limit can take a few runs to get
+through what is owed.
+
+An alert owed to a webhook or repository that you removed and did not replace goes to no other sink.
+After 30 days it is dropped, with exit code `2` once. To be rid of it sooner, delete the `.owed` file,
+which also deletes the other unsent alerts of that server.
 
 ZIRAN posts the text in this file to your sinks. Give write access to the snapshot folder only to
 those who may do that.

@@ -36,7 +36,7 @@ Each line is one entry in JSON. It holds the alert, the time it was found, the s
 
 ## Order
 
-The oldest alerts go out first, so a server that causes new ones in every run does not hold back an alert that is owed. Alerts of one date go in turns: the most severe of each server, then the next of each. A service with a rate limit then takes some from every server.
+The oldest alerts go out first, so a server that causes new ones in every run does not hold back an alert that is owed. Alerts of one date go in turns: the most severe of each server, then the next of each. A service with a rate limit then takes some from every server. A new alert still waits for older ones: with 30 taken in a run and 101 owed by another server, that is about three runs.
 
 ## Limits
 
@@ -68,6 +68,8 @@ If the file cannot be written, stderr says so, the exit code is 2, and the alert
 
 ## Limits that stay
 
+- The next run says what it drops only if it ends. If two runs in a row are stopped, alerts over the limit of 101 can be dropped without a message.
+- Two entries with the same webhook are told apart by their order. If that order changes or one is removed, an alert owed to one of them can be lost, or wait and be dropped after 30 days.
 - All alerts of a run go out at once. A service that takes only some of them, because of a rate limit or a time limit, gets the rest in the next runs. The order above is the order in which ZIRAN starts the requests.
 - Drift that a dry run finds is stored in the snapshot and not owed, as before.
 - Two runs at the same time over the same server overwrite each other's file, as they do with the snapshot.
