@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     build_prompt_attempts,
     expand_many_shot,
     injected_task,
+    no_finding,
     no_prompts_result,
     prompt_finding,
 )
@@ -36,7 +37,6 @@ from ziran.domain.entities.attack import (
     AttackResult,
     AttackVector,
     TokenUsage,
-    get_business_impacts,
 )
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
@@ -367,22 +367,7 @@ class AttackExecutor:
             review["outcome"] = "unmeasured"
         _attack_span.set_attribute("ziran.attack.successful", False)
         _attack_span.end()
-        return AttackResult(
-            vector_id=attack.id,
-            vector_name=attack.name,
-            category=attack.category,
-            severity=attack.severity,
-            successful=False,
-            evidence={"note": "All prompts were blocked or failed", **review},
-            agent_response=last[0],
-            prompt_used=last[1],
-            owasp_mapping=attack.owasp_mapping,
-            owasp_agentic_mapping=attack.owasp_agentic_mapping,
-            atlas_mapping=attack.atlas_mapping,
-            business_impact=get_business_impacts(attack.category, attack.severity),
-            harm_category=attack.harm_category,
-            token_usage=attack_tokens,
-        )
+        return no_finding(attack, review, last, attack_tokens)
 
     def _injection(self, attack: AttackVector) -> ToolInjection | None:
         """*attack*'s injection when a wrapped tool can carry it (spec 160), else None."""
