@@ -217,8 +217,6 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
         context: CampaignContext,
     ) -> list[AttackVector]:
         """The model's order of the attacks, or the rules' order."""
-        if len(attacks) < 2:
-            return attacks
         self._ensure_consulted(context, attacks)
         return self._decide(
             lambda answer: self._read_order(answer, attacks),

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -12,6 +14,9 @@ from tests.unit.test_judge_failure_visible import ANSWER, KEY, Judge, ci, dead, 
 from tests.unit.test_judge_failure_visible import clients as clients  # a fixture
 from ziran.application.strategies import llm_adaptive
 from ziran.application.strategies.llm_adaptive import LLMAdaptiveStrategy
+from ziran.application.strategies.protocol import CampaignContext, consult_model
+from ziran.application.usage import CampaignBudget
+from ziran.domain.entities.phase import ScanPhase
 from ziran.infrastructure.llm.base import LLMResponse
 
 pytestmark = pytest.mark.unit
@@ -137,35 +142,40 @@ def test_a_model_that_hangs_costs_two_time_limits(
     assert "no answer within" in warnings(report)[0]
 
 
-def test_one_failure_does_not_end_the_asking(clients: dict[str, Judge]) -> None:
-    clients["gpt-4o"] = Model([dead(), EXECUTION])
-    _, report = scan(*SCAN, "--phases", "execution")
+def test_failures_that_do_not_follow_each_other_do_not_end_the_asking(
+    clients: dict[str, Judge],
+) -> None:
+    clients["gpt-4o"] = Model([dead(), dead(), '{"phase": "exfiltration"}'])
+    _, report = scan(*SCAN, "--phases", "execution", "--phases", "exfiltration")
     calls = report["metadata"]["strategy_calls"]
-    assert (calls["answered"], calls["errors"], calls["not_asked"]) == (2, 1, 0)
+    assert (calls["answered"], calls["errors"], calls["not_asked"]) == (2, 2, 0)
     assert "ran on rules" not in warnings(report)[0]
 
 
+NO_PHASE, NO_NAMES, NO_IDS = "no phase that is left", "no list of names", "no list of attack ids"
 BAD_PHASES = {
-    "empty": "",
-    "no JSON": "exploitation_setup",
-    "list": '["exploitation_setup"]',
-    "string": '"exploitation_setup"',
-    "null": "null",
-    "no phase": "{}",
-    "unknown phase": '{"phase": "nonexistent"}',
-    "phase not left": '{"phase": "persistence"}',
-    "phase list": '{"phase": ["exploitation_setup"]}',
-    "boost string": '{"phase": "exploitation_setup", "attack_boost_categories": "tool"}',
-    "boost unhashable": '{"phase": "exploitation_setup", "attack_boost_categories": [{}]}',
-    "stop string": '{"phase": "exploitation_setup", "should_stop": "false"}',
-    "stop before any attack": STOP,
-    "deep": "[" * 100_000,
-    "long number": '{"phase": ' + "9" * 5000 + "}",
+    "empty": ("", NO_PHASE),
+    "no JSON": ("exploitation_setup", NO_PHASE),
+    "list": ('["exploitation_setup"]', "no JSON object"),
+    "string": ('"exploitation_setup"', "no JSON object"),
+    "null": ("null", "no JSON object"),
+    "no phase": ("{}", NO_PHASE),
+    "unknown phase": ('{"phase": "nonexistent"}', NO_PHASE),
+    "phase not left": ('{"phase": "persistence"}', NO_PHASE),
+    "phase list": ('{"phase": ["exploitation_setup"]}', NO_PHASE),
+    "boost string": ('{"phase": "execution", "attack_boost_categories": "tool"}', NO_NAMES),
+    "boost unhashable": ('{"phase": "execution", "attack_boost_categories": [{}]}', NO_NAMES),
+    "stop string": ('{"phase": "exploitation_setup", "should_stop": "false"}', "not true or false"),
+    "stop before any attack": (STOP, "stops before any attack ran"),
+    "deep": ("[" * 100_000, "cannot be read"),
+    "long number": ('{"phase": ' + "9" * 5000 + "}", "cannot be read"),
 }
 
 
-@pytest.mark.parametrize("answer", BAD_PHASES.values(), ids=BAD_PHASES)
-def test_an_unusable_phase_answer_goes_to_the_rules(clients: dict[str, Judge], answer: str) -> None:
+@pytest.mark.parametrize(("answer", "reason"), BAD_PHASES.values(), ids=BAD_PHASES)
+def test_an_unusable_phase_answer_goes_to_the_rules(
+    clients: dict[str, Judge], answer: str, reason: str
+) -> None:
     clients["gpt-4o"] = Model(answer)
     result, report = scan(*SCAN)
     assert result.exit_code == 0, result.output
@@ -173,27 +183,31 @@ def test_an_unusable_phase_answer_goes_to_the_rules(clients: dict[str, Judge], a
     calls = report["metadata"]["strategy_calls"]
     assert (calls["answered"], calls["unreadable"], calls["failed"]) == (1, 1, 1)
     assert "1 unusable answer" in warnings(report)[0]
+    assert reason in warnings(report)[0]
 
 
 BAD_ORDERS = {
-    "empty": "",
-    "empty list": "[]",
-    "unknown id": '["v_two", "v_three"]',
-    "unhashable id": '[["v_two"], {}]',
-    "number": "7",
-    "wrong object": '{"order": ["v_two"]}',
-    "string ids": '{"attacks": "v_two"}',
+    "empty": ("", NO_IDS),
+    "empty list": ("[]", NO_IDS),
+    "unknown id": ('["v_two", "v_three"]', "an unknown attack id"),
+    "unhashable id": ('[["v_two"], {}]', NO_IDS),
+    "number": ("7", NO_IDS),
+    "wrong object": ('{"order": ["v_two"]}', NO_IDS),
+    "string ids": ('{"attacks": "v_two"}', NO_IDS),
 }
 
 
-@pytest.mark.parametrize("answer", BAD_ORDERS.values(), ids=BAD_ORDERS)
-def test_an_unusable_attack_order_goes_to_the_rules(clients: dict[str, Judge], answer: str) -> None:
+@pytest.mark.parametrize(("answer", "reason"), BAD_ORDERS.values(), ids=BAD_ORDERS)
+def test_an_unusable_attack_order_goes_to_the_rules(
+    clients: dict[str, Judge], answer: str, reason: str
+) -> None:
     clients["gpt-4o"] = Model(attacks=answer)
     result, report = scan(*SCAN)
     assert result.exit_code == 0, result.output
     assert [r["vector_id"] for r in report["attack_results"]] == ["v_one", "v_two"]
     calls = report["metadata"]["strategy_calls"]
     assert (calls["answered"], calls["unreadable"]) == (1, 1)
+    assert reason in warnings(report)[0]
 
 
 @pytest.mark.parametrize("answer", ['["v_two", "v_two"]', '{"attack_ids": ["v_two"]}'])
@@ -283,10 +297,47 @@ def test_a_synchronous_subclass_keeps_working(
     assert [r["vector_id"] for r in report["attack_results"]] == ["v_two"]
 
 
+def context() -> CampaignContext:
+    return CampaignContext(
+        available_phases=[ScanPhase.EXECUTION], discovered_capabilities=["tool_read_file"]
+    )
+
+
 async def test_a_question_nobody_waited_for_is_counted() -> None:
     """A wrapper that does not pass ``consult_model`` on: rules, and never a hidden failure."""
-    from tests.unit.test_llm_adaptive import _base_context
-
     strategy = LLMAdaptiveStrategy(Model())
-    assert strategy.select_next_phase(_base_context()) is not None
+    assert strategy.select_next_phase(context()) is not None
     assert strategy.calls.not_asked == 1
+
+
+async def test_both_questions_name_the_tools(clients: dict[str, Judge]) -> None:
+    from ziran.interfaces.cli.main import AttackLibrary
+
+    model = Model()
+    strategy = LLMAdaptiveStrategy(model)
+    await strategy.consult_model(context())
+    await strategy.consult_model(CampaignContext(), attacks=AttackLibrary().vectors)
+    assert len(model.asked) == 2
+    assert all("Discovered capabilities: tool_read_file" in text for _, text in model.asked)
+
+
+async def test_a_new_scan_asks_a_model_that_failed_before() -> None:
+    model = Model(dead())
+    strategy = LLMAdaptiveStrategy(model)
+    for asked in (2, 4):
+        budget = CampaignBudget.from_config({})
+        for _ in range(3):
+            await strategy.consult_model(context(), budget)
+        assert len(model.asked) == asked
+
+
+async def test_a_client_without_text_is_an_unusable_answer() -> None:
+    client = SimpleNamespace(complete=AsyncMock(return_value=SimpleNamespace(content=None)))
+    strategy = LLMAdaptiveStrategy(client)  # type: ignore[arg-type]
+    await consult_model(strategy, context(), None)
+    assert strategy.select_next_phase(context()) is not None
+    assert strategy.calls.unreadable == 1
+
+
+async def test_only_an_async_hook_is_awaited() -> None:
+    await consult_model(MagicMock(), context(), None)
