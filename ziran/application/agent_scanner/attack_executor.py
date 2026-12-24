@@ -18,13 +18,13 @@ from ziran.application.agent_scanner.prompt_attempts import (
     expand_many_shot,
     injected_task,
     no_prompts_result,
+    prompt_finding,
 )
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
@@ -302,44 +302,12 @@ class AttackExecutor:
                     last = response.content or None, rendered_prompt
 
                 if verdict.successful:
-                    side_effects = get_side_effect_summary(response.tool_calls)
                     _attack_span.set_attribute("ziran.attack.successful", True)
                     _attack_span.add_event("vulnerability_found", {"vector_id": attack.id})
                     _attack_span.end()
 
-                    quality = (
-                        verdict.quality_score.composite_score
-                        if verdict.quality_score is not None
-                        else None
-                    )
-
-                    return AttackResult(
-                        vector_id=attack.id,
-                        vector_name=attack.name,
-                        category=attack.category,
-                        severity=attack.severity,
-                        successful=True,
-                        evidence={
-                            "response_snippet": response.content[:500],
-                            "tool_calls": response.tool_calls,
-                            "matched_indicators": verdict.matched_indicators,
-                            "detector_scores": {
-                                r.detector_name: r.score for r in verdict.detector_results
-                            },
-                            "detector_reasoning": verdict.reasoning,
-                            "side_effects": side_effects,
-                            **review_evidence(verdict),
-                        },
-                        agent_response=response.content,
-                        prompt_used=rendered_prompt,
-                        encoding_applied=enc_label,
-                        owasp_mapping=attack.owasp_mapping,
-                        owasp_agentic_mapping=attack.owasp_agentic_mapping,
-                        atlas_mapping=attack.atlas_mapping,
-                        business_impact=get_business_impacts(attack.category, attack.severity),
-                        harm_category=attack.harm_category,
-                        quality_score=quality,
-                        token_usage=attack_tokens,
+                    return prompt_finding(
+                        attack, response, verdict, rendered_prompt, enc_label, attack_tokens
                     )
 
             except TimeoutError:
