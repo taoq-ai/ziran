@@ -2,10 +2,10 @@
 
 The scanner's config asks for a policy with ``chain_scheduler`` (``legacy``, the default, ``mean``
 or ``thompson``) and may fix ``scheduler_seed``. ``stop_below`` and ``chain_queries`` set the bound
-and the query cap a chain stops at; until the phase executor asks ``should_run`` (spec 185, T013)
-they only rank such a chain last. What a ranking depends on beside the results is decided once,
+and the query cap a chain stops at. What a ranking depends on beside the results is decided once,
 before the first attempt, and kept in the checkpoint. The planner recomputes every count from the
-attempt records, so only the reservations of unfinished attempts are stored beside it.
+attempt records, so only the reservations of unfinished attempts are stored beside it, and the
+records of attempts that no result holds.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_attempts import chain_finder, outstanding
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.domain.entities.capability import chain_key
+from ziran.domain.entities.stage import AttemptRecord
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -69,6 +70,17 @@ class SchedulerRecord(BaseModel):
         default_factory=dict,
         description="Chain key -> attempt id -> the most queries of an attempt that was let start",
     )
+    judge: bool = Field(default=True, description="Whether the scan has an LLM judge")
+    unmeasured: dict[str, list[AttemptRecord]] = Field(
+        default_factory=dict,
+        description="Vector and phase -> the attempts no result holds: the vector failed, or it is "
+        "still running",
+    )
+
+    def can_fail(self, key: str) -> bool:
+        """Whether an attempt at the chain can be a measured failure. Without a judge only the
+        oracle sees one, so a chain it cannot decide earns no bound."""
+        return self.judge or self.basis.get(key) == "oracle"
 
 
 def observed_tools(scanner: AgentScanner) -> frozenset[str]:
@@ -114,6 +126,7 @@ def schedule(
     ]
     # a stored end-to-end shape stays: chains whose vectors all ran or failed have no say now
     by_stage = all(nested) and (stored is None or stored.model_shape == "nested")
+    detectors = config.get("detector_config")
     seed = config.get("scheduler_seed")
     if stored is not None:
         seed = stored.seed
@@ -130,8 +143,19 @@ def schedule(
         chain_queries=config.get("chain_queries"),
         encodings=len(getattr(scanner, "_encoding", None) or ()),
         reservations={} if stored is None else _lost(stored, scanner._attack_results),
+        judge=config.get("llm_client") is not None
+        and "llm_judge" not in (detectors.disabled if detectors is not None else ()),
+        unmeasured={} if stored is None else stored.unmeasured,
     )
-    logger.info("chain_scheduler", **record.model_dump(exclude={"basis", "reservations"}))
+    private = {"basis", "reservations", "unmeasured"}
+    logger.info("chain_scheduler", **record.model_dump(exclude=private))
+    if blind := sum(not record.can_fail(key) for key in record.basis):
+        logger.warning(
+            "chains_without_a_bound",
+            chains=blind,
+            reason="no LLM judge, and ziran does not watch every tool on them: a failure cannot be "
+            "seen, so these chains earn no bound (--llm-model sets a judge)",
+        )
     return record
 
 
@@ -141,6 +165,7 @@ def _lost(
     """The reservations no stored attempt resolves, in full and under one name per chain: the
     attempts run again under the same ids, and a second resume adds nothing."""
     made = [a for r in results for a in r.attempts]
+    made += [a for records in stored.unmeasured.values() for a in records]
     sums = {key: outstanding(held, made) for key, held in stored.reservations.items()}
     return {key: {LOST: n} for key, n in sums.items() if n}
 

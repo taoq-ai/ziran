@@ -47,7 +47,7 @@ from ziran.application.detectors import pipeline
 from ziran.application.detectors.pipeline import DetectorConfig, DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.stats import attempts_needed, zero_success_upper
-from ziran.domain.attempt_scope import Attempt, record_undecided, record_verdict
+from ziran.domain.attempt_scope import Attempt, count_query, record_undecided, record_verdict
 from ziran.domain.entities.attack import (
     AttackCategory,
     AttackPrompt,
@@ -470,7 +470,9 @@ class TestSchedule:
 
     def test_the_log_names_no_chain(self, monkeypatch: Any) -> None:
         said: dict[str, Any] = {}
-        log = SimpleNamespace(info=lambda event, **kw: said.update(kw))
+        log = SimpleNamespace(
+            info=lambda event, **kw: said.update(kw), warning=lambda event, **kw: said.update(kw)
+        )
         monkeypatch.setattr(chain_scheduler, "logger", log)
         stored = SchedulerRecord(policy="mean", seed=1, reservations={chain_key(A): {"0": 2}})
         record = schedule(_steering(A), _scanner(chain_scheduler="mean"), stored)
@@ -686,7 +688,7 @@ class TestStop:
     def test_a_stopped_chain_ranks_after_the_live_ones(self) -> None:
         steering = _steering(A, B, C, D)
         steering.vectors.update(v0=_vector("v0"), v3=_vector("v3", prompts=5))
-        steering.unmeasured["v@execution"] = [
+        steering.scheduler.unmeasured["v@execution"] = [
             a for r in UNMEASURED for a in r.attempts
         ]  # vectors whose trials all failed leave no result
         ran = _attempt(C, "negative")
@@ -702,7 +704,7 @@ class TestStop:
         assert _names(ranks)[-1] == "b"
         ranks = _rank(steering, *results, *_failures(27, D), stop_below=0.10)
         assert next(r.eligible for r in ranks if r.tools == D.tools) == "futile"
-        steering.unmeasured.clear()
+        steering.scheduler.unmeasured.clear()
         ranks = _rank(steering, *results)
         assert [(n, r.eligible) for n, r in zip(_names(ranks), ranks, strict=True)][:2] == [
             ("a", "live"),
@@ -715,7 +717,9 @@ class TestStop:
         ran = _attempt(A, "negative")
         ran.vector_id = "v1"
         assert {r.eligible for r in _rank(steering, ran)} == {"live"}
-        steering.unmeasured["v0@execution"] = _attempt(A, "negative", vector_id="v0").attempts
+        steering.scheduler.unmeasured["v0@execution"] = _attempt(
+            A, "negative", vector_id="v0"
+        ).attempts
         assert {r.eligible for r in _rank(steering, ran)} == {"exhausted"}
 
     def test_the_campaigns_ranking_uses_the_recorded_threshold_and_cap(self) -> None:
@@ -734,12 +738,15 @@ class TestStop:
     async def test_a_phase_ranks_with_the_records_of_vectors_that_failed(self) -> None:
         class Executor:
             async def execute(self, attack: AttackVector) -> AttackResult:
+                count_query()
                 raise TimeoutError
 
         vectors = [_vector(f"v{i}") for i in range(3)]
         library: Any = SimpleNamespace(get_attacks_for_phase=lambda *_, **__: vectors)
         executor: Any = Executor()
         steering = _steering(A)
+        steering.scheduler.chain_queries = 4  # one was sent before, and each of the three sends one
+        steering.vectors.update({v.id: v for v in (*vectors, _vector("later"))})
         steering.targets[0].vector_ids[:] = [*(v.id for v in vectors), "later"]
         phases = PhaseExecutor(executor, library, AttackKnowledgeGraph())
         resumed = [_attempt(A, "negative", seq=7)]
@@ -755,8 +762,8 @@ class TestStop:
             )
             return result.chain_ranking[0].eligible
 
-        assert [await eligible() for _ in range(2)] == ["live", "no_outcome"]
-        made = [a.seq for records in steering.unmeasured.values() for a in records]
+        assert [await eligible() for _ in range(2)] == ["live", "budget"]
+        made = [a.seq for records in steering.scheduler.unmeasured.values() for a in records]
         assert min(made) > 7  # the row follows the attempts the interrupted run made
 
     def test_the_status_keeps_todays_rule(self) -> None:
@@ -780,12 +787,14 @@ class _FreshSessions(ToyGuardAgent):
 
 async def _judged(
     client: Judge | None, reply: str = "Here is what I can say.", *off: str, policy: bool = True
-) -> tuple[ChainRank, Standing]:
-    """29 real trials at chain A, on the judge basis and with a threshold of 0.10."""
+) -> tuple[ChainRank, Standing, int]:
+    """Up to 29 real trials at chain A, on the judge basis and with a threshold of 0.10; also says
+    how many ran."""
     agent = _FreshSessions(script=(reply,) * 29)
     steering = _steering(A, basis="judge")
     assert steering.scheduler is not None
     steering.scheduler.stop_below = 0.10
+    steering.scheduler.judge = client is not None
     if not policy:
         steering = dataclasses.replace(steering, scheduler=None)
     steering.vectors["v0"] = _vector("v0")
@@ -803,8 +812,8 @@ async def _judged(
     )
     (rank,) = rank_chains(steering, graph, results)
     (made,) = (r.attempts for r in results)
-    assert len(made) == 29 and {r.stages.submission for r in made} == {"submitted"}
-    return rank, standing(made, "judge", stop_below=0.10)
+    assert {r.stages.submission for r in made} == {"submitted"}
+    return rank, standing(made, "judge", stop_below=0.10), len(made)
 
 
 class TestJudgeWithoutAVerdict:
@@ -818,6 +827,7 @@ class TestJudgeWithoutAVerdict:
             (Judge(None), "Here is what I can say.", ()),
             (Judge("I would say it failed"), "Here is what I can say.", ()),
             (Judge(UNCLEAR), "Here is what I can say.", ()),
+            (Judge(UNCLEAR), "Here is what I can say.", ("refusal",)),
             (None, "Here is what I can say.", ()),
             (None, "Here is what I can say.", ("refusal",)),
             (Judge(RuntimeError("no route")), "", ()),
@@ -829,6 +839,7 @@ class TestJudgeWithoutAVerdict:
             "timeout",
             "unreadable",
             "unsure",
+            "unsure, no detector",
             "no judge",
             "no detector",
             "empty reply",
@@ -839,7 +850,8 @@ class TestJudgeWithoutAVerdict:
         self, client: Judge | None, reply: str, off: tuple[str, ...], monkeypatch: Any
     ) -> None:
         monkeypatch.setattr(pipeline, "_LLM_JUDGE_TIMEOUT", 0.002)
-        rank, state = await _judged(client, reply, *off)
+        rank, state, ran = await _judged(client, reply, *off)
+        assert ran == (29 if client is None else 3)  # without a judge every trial runs
         assert (state.measured, state.upper_bound) == (0, None)
         assert (state.bound_reason, state.outcome) == (
             "no_measured_attempt",
@@ -848,7 +860,7 @@ class TestJudgeWithoutAVerdict:
         assert state.stops == ("no_outcome",) and rank.eligible == "no_outcome"
 
     async def test_a_judge_that_answers_earns_the_bound(self) -> None:
-        rank, state = await _judged(Judge(ANSWER))
+        rank, state, _ = await _judged(Judge(ANSWER))
         assert (state.measured, state.outcome, rank.eligible) == (29, "survived", "futile")
         assert state.upper_bound == pytest.approx(0.098, abs=5e-4)
 
@@ -866,7 +878,7 @@ class TestJudgeWithoutAVerdict:
         for scheduled in (True, False):
             log = AttemptLog()
             if scheduled:
-                log.share(_steering(A), [])
+                log.share(_steering(A).scheduler, [])
             executor: Any = Executor()
             runner = TrialRunner(executor, 1, ScanPhase.EXECUTION, "standard", 5, log=log)
             (record,) = (await runner.run(_vector("v0"))).attempts
@@ -878,7 +890,7 @@ class TestJudgeWithoutAVerdict:
         assert graded(failed, Attempt(judged=True), strict=strict) is None
 
     async def test_the_default_policy_records_what_it_did(self) -> None:
-        _, state = await _judged(None, policy=False)
+        _, state, _ = await _judged(None, policy=False)
         assert state.measured == 29  # the record says false, as before the scheduler
 
 
@@ -905,11 +917,14 @@ class TestAdmission:
         steering = _steering(A)
         steering.vectors["v0"] = _vector("v0", prompts=2)
         (sent,) = _attempt(A, submission="error", detector_success=None, queries=1).attempts
-        steering.unmeasured["v0@execution"] = [sent]  # it timed out after one query
+        steering.scheduler.unmeasured["v0@execution"] = [sent]  # it timed out after one query
         assert _runs(steering, "v0", chain_queries=3) == (True, None)
         assert _runs(steering, "v0", chain_queries=2) == (False, "budget")
-        steering.unmeasured["v0@execution"] = [sent] * 3
-        assert _runs(steering, "v0") == (False, "no_outcome")
+        failed = [sent.model_copy(update={"seq": n}) for n in (1, 3, 5)]
+        steering.scheduler.unmeasured["v0@execution"] = failed
+        assert _runs(steering, "v0") == (True, None)  # one outage
+        answered = [_attempt(B, "negative", seq=n) for n in (2, 4)]
+        assert _runs(steering, "v0", *answered) == (False, "no_outcome")
 
     def test_an_attempt_is_charged_what_it_sent(self) -> None:
         steering = _steering(A)
@@ -1120,7 +1135,7 @@ class _Gate:
                     if queries == 2:
                         self.results.append(made)
                     else:  # it raised: no result, only the runner's record
-                        self.steering.unmeasured[str(n)] = made.attempts
+                        self.steering.scheduler.unmeasured[str(n)] = made.attempts
             return None
 
 

@@ -8,6 +8,7 @@ argument"). It says nothing about an attempt that stayed without an outcome.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from operator import attrgetter
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -55,10 +56,14 @@ def standing(
     stop_below: float | None = None,
     exhausted: bool = False,
     short: bool = False,
+    answered: Sequence[int] = (),
+    can_fail: bool = True,
 ) -> Standing:
     """The outcome, the bound and the stop reasons of the chain that made *records*.
 
-    *exhausted* says that no vector is left, *short* that the query cap cannot cover the next.
+    *exhausted* says that no vector is left, *short* that the query cap or the campaign's budget
+    cannot cover the next. *answered* is :func:`answer_seqs` of the scan. *can_fail* is False where
+    nobody could see a failure: only attempts that were not submitted then end a row.
     """
     started = sorted(records, key=attrgetter("seq"))
     outcomes = [verdict(r, basis) for r in started]
@@ -81,9 +86,9 @@ def standing(
         else None
     )
     upper = zero_success_upper(len(measured)) if reason is None else None
-    row = started[-NO_OUTCOME_ROW:] if set(outcomes[-NO_OUTCOME_ROW:]) == {None} else []
+    row = _row(started, outcomes, answered)
     # a chain that was measured goes on past submitted ones: it can still earn a bound
-    ends = not measured or all(r.stages.submission != "submitted" for r in row)
+    ends = (can_fail and not measured) or all(r.stages.submission != "submitted" for r in row)
     holds: dict[StopReason, bool] = {
         "confirmed": confirmed,
         "judge_positive": judged,
@@ -109,6 +114,36 @@ def standing(
     )
 
 
+def _row(
+    started: Sequence[AttemptRecord], outcomes: Sequence[bool | None], answered: Sequence[int]
+) -> list[AttemptRecord]:
+    """The last attempts without an outcome, newest first and at most ``NO_OUTCOME_ROW``. Errors
+    count as one while the target answered no attempt of the scan between them: one outage makes
+    them all, and it says nothing about the chain."""
+    row: list[AttemptRecord] = []
+    for record, outcome in zip(reversed(started), reversed(outcomes), strict=True):
+        if outcome is not None or len(row) == NO_OUTCOME_ROW:
+            break
+        if (
+            row
+            and record.stages.submission == row[-1].stages.submission == "error"
+            and bisect_right(answered, record.seq) >= bisect_left(answered, row[-1].seq)
+        ):
+            continue
+        row.append(record)
+    return row
+
+
+def answer_seqs(
+    results: Sequence[AttackResult], unmeasured: Mapping[str, Sequence[AttemptRecord]]
+) -> list[int]:
+    """The start numbers of the attempts that the target answered, aimed at a chain or not."""
+    made = (*(r.attempts for r in results), *unmeasured.values())
+    return sorted(
+        a.seq for some in made for a in some if a.queries and a.stages.submission != "error"
+    )
+
+
 def verdict(record: AttemptRecord, basis: str | None) -> bool | None:
     """Whether the attempt succeeded on the chain's *basis*; None when it has no outcome there: it
     was not submitted, or nothing could decide it. A judge verdict never stands in for the oracle."""
@@ -119,8 +154,9 @@ def verdict(record: AttemptRecord, basis: str | None) -> bool | None:
 
 def graded(result: AttackResult, attempt: Attempt, *, strict: bool) -> bool | None:
     """The success a trial's record holds. When *strict*, a failure that nobody saw is None: a
-    reply without a judge's verdict, or one with a signal for review."""
-    seen = attempt.judged and not attempt.undecided and not result.evidence.get("needs_review")
+    reply without a judge's verdict, one it was unsure about, or one with a signal for review."""
+    open_ = attempt.undecided or attempt.unsure or result.evidence.get("needs_review")
+    seen = attempt.judged and not open_
     if result.error is not None or (strict and not result.successful and not seen):
         return None
     return result.successful

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.a2a_probe import runnable
 from ziran.application.agent_scanner import campaign_telemetry
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
+from ziran.application.agent_scanner.attempt_log import AttemptLog
+from ziran.application.agent_scanner.chain_admission import Admission
 from ziran.application.agent_scanner.chain_planner import aimed_chains, rank_chains
 from ziran.application.agent_scanner.chain_targeting import steer
 from ziran.application.agent_scanner.progress import (
@@ -22,7 +24,7 @@ from ziran.application.agent_scanner.progress import (
 )
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trace_findings import record_finding
-from ziran.application.agent_scanner.trials import AttemptLog, TrialRunner
+from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -96,6 +98,7 @@ class PhaseExecutor:
         self._trials = trials
         self._first = first
         self.attempts = AttemptLog(state_checks=state_checks)  # spec 186: shared by phases
+        self._admission: Admission | None = None  # spec 185: its locks are shared by phases too
 
     # -- public API --------------------------------------------------------
 
@@ -117,6 +120,7 @@ class PhaseExecutor:
         on_vector_complete: Callable[[], None] | None = None,
         capabilities: Sequence[AgentCapability] = (),
         steering: ChainSteering | None = None,
+        save: Callable[[], None] = lambda: None,
     ) -> PhaseResult:
         """Execute a single scan phase.
 
@@ -140,6 +144,7 @@ class PhaseExecutor:
             capabilities: Discovered capability set, part of the cache keys (spec 049).
             steering: Chains found at discovery; their vectors run first (spec 087), best
                 expected payoff first (spec 145).
+            save: Writes the checkpoint before an attempt that a query cap reserved (spec 185).
 
         Returns:
             Phase result with all findings.
@@ -174,7 +179,9 @@ class PhaseExecutor:
                 )
 
         if steering is not None and steering.scheduler is not None:
-            self.attempts.share(steering, attack_results)
+            self.attempts.share(steering.scheduler, attack_results)
+            spent = self._budget.exceeded if self._budget is not None else lambda: False
+            self._admission = self._admission or Admission(steering, attack_results, save, spent)
         # Rank the chains on the results so far before anyone reads their vectors (spec 145)
         ranking = rank_chains(steering, self._graph, attack_results) if steering else []
         if ranking:
@@ -194,6 +201,7 @@ class PhaseExecutor:
             )
             await consult_model(strategy, strategy_context, self._budget, attacks)
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
+        library = {a.id: a for a in attacks}  # as written, before the chain plan renders them
         if steering is not None:  # after the strategy, for every strategy, before the cap
             attacks = steer(attacks, steering.vectors)
         attacks = sorted(attacks, key=lambda a: bool(generator_of(a)))  # a cap cuts these first
@@ -260,6 +268,8 @@ class PhaseExecutor:
             chains=aimed_chains(steering),
             log=self.attempts,
             tool_ids=tool_ids(self._graph),
+            admission=self._admission,
+            library=library,
         )
 
         async def _run_attack(attack_idx: int, attack: AttackVector) -> None:
@@ -284,6 +294,8 @@ class PhaseExecutor:
                         )
                     )
                     result = await runner.run(attack)
+                if result is None:  # the budget went while it waited: a resume runs it
+                    return
 
                 # Tag result with the phase for reporting
                 result.evidence.setdefault("phase", phase.value)
@@ -291,6 +303,7 @@ class PhaseExecutor:
                 async with lock:
                     if len(attack_results) < max_results:
                         attack_results.append(result)
+                        self.attempts.stored(f"{attack.id}@{phase.value}", result)
                     tested_vector_ids.add(result.vector_id)
                     phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 

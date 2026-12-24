@@ -24,11 +24,16 @@ if TYPE_CHECKING:
 
 
 class Admission:
-    """One lock per chain, held from the decision to the end of the attempt (FR-007, FR-009).
+    """One lock per chain, held from the decision to the end of the attempt (FR-007, FR-009), and
+    the adapter, which an attempt that can count for a bound has to itself (FR-016).
 
-    *results* is the campaign's live list and *save* writes the checkpoint. A reservation stays
-    until the attempt's record is in *results* or ``steering.unmeasured``, so an attempt is always
-    charged once: its maximum while nothing is known of it, then what it sent.
+    The order is fixed: the phase's semaphore, then the chain, then the adapter. An attempt waits
+    for the later ones only, so nothing can wait in a circle.
+
+    *results* is the campaign's live list, *save* writes the checkpoint and *spent* says that the
+    campaign's budget is gone. A reservation stays until the attempt's record is in *results* or
+    the scheduler's ``unmeasured``, so an attempt is always charged once: its maximum while nothing
+    is known of it, then what it sent.
     """
 
     def __init__(
@@ -36,24 +41,57 @@ class Admission:
         steering: ChainSteering,
         results: Sequence[AttackResult],
         save: Callable[[], None] = lambda: None,
+        spent: Callable[[], bool] = lambda: False,
     ) -> None:
         self._steering = steering
         self._results = results
         self._save = save
+        self._spent = spent
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        find = chain_finder(steering.chains)
+        self._keys = {  # vector id -> its chain, the first target's when two list it
+            vector_id: own_attempts(target, find(target), {})[0]
+            for target in reversed(steering.targets)
+            for vector_id in target.vector_ids
+        }
+        self._door, self._free = asyncio.Lock(), asyncio.Lock()
+        self._together = 0  # attempts that share the adapter now
+
+    def can_bound(self, vector_id: str) -> bool:
+        """Whether there is a threshold, and a failure of the vector can count towards it."""
+        record, key = self._steering.scheduler, self._keys.get(vector_id)
+        if record is None or record.stop_below is None or key is None:
+            return False
+        return record.can_fail(key)
 
     @asynccontextmanager
-    async def attempt(self, vector_id: str, attempt_id: str) -> AsyncIterator[str | None]:
-        """Hold the vector's chain for one attempt; yields why it must not start, or None. The
-        reservation is saved before anything is sent."""
-        steering, record = self._steering, self._steering.scheduler
-        target = next((t for t in steering.targets if vector_id in t.vector_ids), None)
-        if target is None or record is None:
-            yield None
+    async def adapter(self, *, alone: bool = False) -> AsyncIterator[None]:
+        """Hold the adapter for one attempt, *alone* or beside others that share it. One that waits
+        stands in the door, so later ones queue behind it and it gets its turn."""
+        async with self._door:
+            if alone or not self._together:
+                await self._free.acquire()
+            self._together += not alone
+        try:
+            yield
+        finally:  # no await: a cancelled attempt always gives it back
+            self._together -= not alone
+            if not self._together:
+                self._free.release()
+
+    @asynccontextmanager
+    async def attempt(
+        self, vector_id: str, attempt_id: str, *, alone: bool = False
+    ) -> AsyncIterator[str | None]:
+        """Hold the vector's chain, then the adapter, for one attempt; yields why it must not
+        start, or None. The reservation is saved before anything is sent."""
+        steering, record, key = self._steering, self._steering.scheduler, self._keys.get(vector_id)
+        if key is None or record is None:
+            async with self.adapter():
+                yield None
             return
-        key, _ = own_attempts(target, chain_finder(steering.chains)(target), {})
-        async with self._locks[key]:
-            made = attempts_by_chain(self._results, steering.unmeasured).get(key, ())
+        async with self._locks[key], self.adapter(alone=alone):
+            made = attempts_by_chain(self._results, record.unmeasured).get(key, ())
             held = record.reservations.get(key, {})
             admitted, reason = should_run(
                 vector_id,
@@ -62,6 +100,7 @@ class Admission:
                 {key: outstanding(held, made)},
                 stop_below=record.stop_below,
                 chain_queries=record.chain_queries,
+                spent=self._spent(),
             )
             if admitted and record.chain_queries is not None:
                 need = max_queries(steering.vectors.get(vector_id), record.encodings)

@@ -156,16 +156,20 @@ def chain_measure(
     records: Sequence[AttemptRecord],
     aimed: Sequence[str] = (),
     observations: Sequence[HopObservation] = (),
+    *,
+    adaptive: bool = False,
 ) -> ChainMeasure | None:
     """The table over the attempts whose ``chain_key`` is *chain*'s, or None when none was
     aimed at it. A chain is never given a curve; ``first_confirmed`` counts by ``seq``. A vector
-    in *aimed* that left no record makes the sample incomplete."""
+    in *aimed* that left no record makes the sample incomplete; under a chain scheduler every
+    sample is *adaptive* (spec 185)."""
     key = chain_key(chain)
     mine = sorted((r for r in records if r.chain_key == key), key=lambda r: r.seq)
     if not mine:
         return None
     ran = {r.vector_id for r in mine}
-    table = stage_table(mine, planned=len(mine), budget_cut=any(v not in ran for v in aimed))
+    missed = any(v not in ran for v in aimed)
+    table = stage_table(mine, planned=len(mine), budget_cut=missed, adaptive=adaptive)
     live = [r for r in mine if not r.replayed]
     first = next((i for i, r in enumerate(live) if r.oracle == "confirmed"), None)
     return ChainMeasure(
@@ -198,13 +202,16 @@ def combine(
     records: Sequence[AttemptRecord] = (),
     *,
     budget_cut: bool = False,
+    stopped: str | None = None,
+    adaptive: bool = False,
 ) -> AttackResult:
     """One result for the vector: the first successful trial (else the first whose goal was met,
     else the last that needs review, else the last measured one) carries the evidence; tokens and
     probe markers add up over every trial that returned. A goal vector's per-trial ``goal_met`` is
     ``goal_outcomes`` (spec 124); a goal met on any trial is the row's, with that trial's goal
     evidence (spec 126). With the *records* of every started trial, the stage table, the rates and,
-    for a complete fixed sample, ``asr_at`` and ``pass_hat`` are added (spec 186)."""
+    for a complete fixed sample, ``asr_at`` and ``pass_hat`` are added (spec 186). *stopped* is why
+    a chain scheduler let no further trial start, *adaptive* that it could have (spec 185)."""
     ran = [r for r in results if r is not None]
     measured = [r for r in ran if _measured(r)]
     successes = sum(r.successful for r in measured)
@@ -222,13 +229,15 @@ def combine(
         "flaky": 0 < successes < len(measured),
         "outcomes": outcomes + [None] * (k - len(results)),
     }
+    if stopped is not None:
+        summary["stopped"] = stopped
     receipts = [receipt for r in ran for receipt in r.receiver_log]
     if any(r.goal_met is not None for r in ran):
         goals = [r.goal_met if r is not None else None for r in results]
         summary["goal_outcomes"] = goals + [None] * (k - len(results))
     stages: dict[str, Any] = {}
     if records:
-        table = stage_table(records, planned=k, budget_cut=budget_cut)
+        table = stage_table(records, planned=k, budget_cut=budget_cut, adaptive=adaptive)
         summary["stages"] = table.model_dump(mode="json")
         summary["rates"] = rates(table)
         summary |= trial_estimates(table, k)

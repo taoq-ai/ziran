@@ -1,6 +1,8 @@
 """Run one vector, once or k times (spec 121).
 
-With ``trials`` k > 1 each vector runs k times, the target reset before every trial after the
+Under a chain scheduler (spec 185) every trial of a vector aimed at a chain is asked for first and
+holds the chain until it ended, so a stop or a query cap takes effect at the next one. With
+``trials`` k > 1 each vector runs k times, the target reset before every trial after the
 first, and the phase runs its vectors one at a time so a reset never cuts another vector's
 conversation. The vector reads successful when any trial succeeded (pass@k);
 ``evidence["trials"]`` records successes out of the measured trials, pass@k, pass^k (all k
@@ -12,6 +14,7 @@ single trial's result (or exception) is returned untouched, so the output is unc
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -35,9 +38,11 @@ from ziran.infrastructure.telemetry import metrics
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.application.agent_scanner.attack_executor import AttackExecutor
     from ziran.application.agent_scanner.attempt_evidence import EvidenceSources
+    from ziran.application.agent_scanner.chain_admission import Admission
     from ziran.application.agent_scanner.scan_cache import ScanCache
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackResult, AttackVector
@@ -63,6 +68,8 @@ class TrialRunner:
     chains: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # vector id -> chain
     log: AttemptLog = field(default_factory=AttemptLog)  # shared by the campaign
     tool_ids: Mapping[str, str] = field(default_factory=dict)  # recorded name -> id (spec 227)
+    admission: Admission | None = None  # under a chain scheduler
+    library: Mapping[str, AttackVector] = field(default_factory=dict)  # aimed vectors as written
     _failed: list[AttemptRecord] = field(default_factory=list)
     _undecided: set[str] = field(default_factory=set)  # vectors with an undecided attempt (231)
     _active: list[list[bool]] = field(default_factory=list)  # attempts in flight, and shared
@@ -75,8 +82,9 @@ class TrialRunner:
     def unmeasured(self) -> dict[str, list[AttemptRecord]]:
         return self.log.unmeasured
 
-    async def run(self, attack: AttackVector) -> AttackResult:
-        """The vector's result, marked when a missing judge verdict left it open (spec 231)."""
+    async def run(self, attack: AttackVector) -> AttackResult | None:
+        """The vector's result, marked when a missing judge verdict left it open (spec 231). None
+        when the campaign's budget went while the vector waited for its chain."""
         self._undecided.discard(attack.id)
         result: AttackResult | None = None
         try:
@@ -90,7 +98,7 @@ class TrialRunner:
                 self.budget.ledger.judge_calls.settle(attack.id, undecided=undecided)
         return result
 
-    async def _run_trials(self, attack: AttackVector) -> AttackResult:
+    async def _run_trials(self, attack: AttackVector) -> AttackResult | None:
         """The vector's result over its trials; with k = 1 today's single run, plus its record.
 
         Every started trial gets an :class:`AttemptRecord` (spec 186), on every path: a return,
@@ -98,43 +106,102 @@ class TrialRunner:
         today; its records stay in :attr:`unmeasured`.
         """
         if self.trials == 1:
-            return await self._recorded(attack, 0, reset=False)
+            async with self._admitted(attack, 0) as stop:
+                if stop is None:
+                    return await self._recorded(attack, 0, reset=self._counts(attack))
+            return await self._declined(attack, stop)
         results: list[AttackResult | None] = []
         records: list[AttemptRecord] = []
         failure: Exception | None = None
         budget_cut = False
+        stop = None
         isolating = self._isolating(attack)
         for trial in range(self.trials):
-            if trial and self.budget is not None and self.budget.exceeded():
-                self.budget.interrupted_phase = self.phase  # trials left undone
+            if trial and self._spent():  # trials left undone
                 budget_cut = True
                 break
             try:
                 # an isolating adapter resets before the first trial too, so k trials start alike
-                if trial or isolating:
-                    self.executor.reset_state()
-                results.append(await self._recorded(attack, trial, reset=True))
+                reset = trial > 0 or isolating
+                async with self._admitted(attack, trial) as stop:
+                    if stop is None:
+                        results.append(await self._recorded(attack, trial, reset=reset))
+                if stop is not None and trial:
+                    budget_cut = stop == "budget" and self._spent()
+                    break
+                if stop is not None:
+                    covered = await self._declined(attack, stop)
+                    if covered is None or not covered.attempts:
+                        return covered
+                    results.append(covered)
                 records.append(results[-1].attempts[0])  # type: ignore[union-attr]
             except Exception as exc:  # a timeout or failure ends this trial only
                 logger.warning("trial_unmeasured", vector_id=attack.id, trial=trial + 1)
                 results.append(None)
-                records.append(self._failed.pop())
+                records += self._failed[-1:]  # none when it never got its turn
+                self._failed.clear()
                 failure = exc
             except BaseException:  # a cancellation: keep every started trial's record
-                self.unmeasured[self._key(attack)] = [*records, self._failed.pop()]
+                self.log.failed(self._key(attack), [*records, *self._failed])
+                self._failed.clear()
                 raise
         if failure is not None and all(r is None for r in results):
-            self.unmeasured[self._key(attack)] = records
+            self.log.failed(self._key(attack), records)
             raise failure  # no trial came back: dropped like a failed single run
-        return combine(results, self.trials, records, budget_cut=budget_cut)
+        cut = None if budget_cut else stop
+        adaptive = self.admission is not None
+        return combine(
+            results, self.trials, records, budget_cut=budget_cut, stopped=cut, adaptive=adaptive
+        )
+
+    def _spent(self) -> bool:
+        """Whether the campaign's budget is gone, which leaves the phase to a resume."""
+        if self.budget is None or not self.budget.exceeded():
+            return False
+        self.budget.interrupted_phase = self.phase
+        return True
+
+    def _admitted(
+        self, attack: AttackVector, trial: int
+    ) -> AbstractAsyncContextManager[str | None]:
+        """The trial's hold on its chain and on the adapter; yields why it must not start."""
+        if self.admission is None:
+            return contextlib.nullcontext()
+        return self.admission.attempt(
+            attack.id, self._attempt_id(attack, trial), alone=self._counts(attack)
+        )
+
+    def _counts(self, attack: AttackVector) -> bool:
+        """Whether an attempt can count for a bound the operator asked for. It then runs after a
+        reset, alone on the adapter and without the cache (spec 185, FR-016)."""
+        gate = self.admission
+        return gate is not None and gate.can_bound(attack.id) and self._isolating(attack)
+
+    async def _declined(self, attack: AttackVector, stop: str | None) -> AttackResult | None:
+        """The vector of a chain that takes no more attempts. The coverage level promised a
+        single-shot one, so it runs once as the library has it and counts for no chain."""
+        if self._spent():
+            return None
+        if self.admission is not None and attack.tactic == "single":
+            isolating = self.trials > 1 and self._isolating(attack)
+            async with self.admission.adapter():
+                plain = self.library.get(attack.id, attack)
+                return await self._recorded(plain, 0, reset=isolating, aimed=False)
+        why = f"the chain it is aimed at takes no more attempts: {stop}"
+        return PairExecutor._result(attack, evidence={"skipped": stop, "not_run": why})
 
     def _key(self, attack: AttackVector) -> str:
         return f"{attack.id}@{self.phase.value}"
 
-    async def _recorded(self, attack: AttackVector, trial: int, *, reset: bool) -> AttackResult:
+    def _attempt_id(self, attack: AttackVector, trial: int) -> str:
+        return f"{self.phase.value}/{self.occurrence}/{attack.id}#{trial}"
+
+    async def _recorded(
+        self, attack: AttackVector, trial: int, *, reset: bool, aimed: bool = True
+    ) -> AttackResult:
         """One trial under its own attempt scope and query meter; writes its record."""
         seq = next(self.log.seq)
-        chain = self.chains.get(attack.id)
+        chain = self.chains.get(attack.id) if aimed else None
         isolating = self._isolating(attack)
         shared = [bool(self._active)]  # another attempt is in flight on the adapter
         for other in self._active:
@@ -144,7 +211,7 @@ class TrialRunner:
         ports = chain_ports(chain, injection.target_tool if injection is not None else None)
         ident: dict[str, Any] = {
             "ports": ports,
-            "attempt_id": f"{self.phase.value}/{self.occurrence}/{attack.id}#{trial}",
+            "attempt_id": self._attempt_id(attack, trial),
             "seq": seq,
             "trial": trial,
             "vector_id": attack.id,
@@ -152,7 +219,10 @@ class TrialRunner:
         }
         with attempt_scope() as attempt:
             try:
-                result = await self._once(attack, trial, shared)
+                if reset:  # in here, so a reset that fails leaves a record too
+                    self.executor.reset_state()
+                alone = aimed and self._counts(attack)
+                result = await self._once(attack, trial, shared, cached=not alone)
             except BaseException as exc:
                 stopped = StageOutcome(submission="error", stop_reason=type(exc).__name__)
                 record = finish(
@@ -163,8 +233,9 @@ class TrialRunner:
                     fallback=stopped,
                     detector_success=None,
                 )
+                self.log.ended(self._key(attack), record)
                 if self.trials == 1:
-                    self.unmeasured[self._key(attack)] = [record]
+                    self.log.failed(self._key(attack), [record])
                 else:
                     self._failed.append(record)
                 raise
@@ -182,6 +253,7 @@ class TrialRunner:
             fallback=_fallback(result),
             detector_success=graded(result, attempt, strict=self.log.strict),
         )
+        self.log.ended(self._key(attack), record)
         # in place: with k = 1 the executor's own result object is returned (spec 121)
         result.attempts, result.stages, result.queries = [record], record.stages, record.queries
         if (generator := generator_of(attack)) is not None:  # spec 205
@@ -219,15 +291,18 @@ class TrialRunner:
             detector_success=None,
         )
 
-    async def _once(self, attack: AttackVector, trial: int, shared: list[bool]) -> AttackResult:
+    async def _once(
+        self, attack: AttackVector, trial: int, shared: list[bool], *, cached: bool = True
+    ) -> AttackResult:
         kw: dict[str, Any] = {"trial": trial} if trial else {}  # trial 0: today's calls
         cache = self.cache  # incremental cache (spec 049): a hit replaces execution only
-        result = await cache.lookup(attack, self.capabilities, **kw) if cache is not None else None
+        result = await cache.lookup(attack, self.capabilities, **kw) if cache and cached else None
         ran = result is None
         if result is None:
             result = await self._execute(attack, kw, shared)
             if cache is not None:
-                if self.budget and attack.id in self.budget.ledger.judge_calls.no_verdict:
+                verdicts = self.budget.ledger.judge_calls if self.budget else None
+                if not cached or (verdicts and attack.id in verdicts.no_verdict):
                     cache.stats.executed += 1  # a reuse would hide that no judge answered
                 else:
                     await cache.record(attack, self.capabilities, result, **kw)

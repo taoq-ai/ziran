@@ -20,6 +20,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.chain_attempts import (
+    answer_seqs,
     attempts_by_chain,
     chain_finder,
     countable,
@@ -207,7 +208,9 @@ def _standings(
     """For each target its chain's key, attempts and standing. A resume can aim two targets at one
     chain, so its vectors left to run are those of both."""
     assert steering.scheduler is not None
-    record, records = steering.scheduler, attempts_by_chain(results, steering.unmeasured)
+    record = steering.scheduler
+    records = attempts_by_chain(results, record.unmeasured)
+    heard = answer_seqs(results, record.unmeasured)
     ran = {r.vector_id for r in results} | {a.vector_id for made in records.values() for a in made}
     own = [own_attempts(t, find(t), records) for t in steering.targets]
     left: dict[str, list[str]] = {}
@@ -226,6 +229,7 @@ def _standings(
             stop_below=stop_below,
             exhausted=not left[key],
             short=short,
+            answered=heard,
         )
         states.append((key, mine, state))
     return states
@@ -254,22 +258,31 @@ def should_run(
     *,
     stop_below: float | None,
     chain_queries: int | None,
+    spent: bool = False,
 ) -> tuple[bool, str | None]:
     """Whether an attempt at *vector_id* may start now, else the reason it may not (spec 185).
 
     Only the chain the vector is aimed at is read: its attempts in *results* and in
-    ``steering.unmeasured``, and the queries *reserved* for its unfinished ones, by chain key. The
-    caller holds the chain's lock and the reservations. A vector aimed at no chain is library
-    coverage: it always runs, and nothing here charges it to a chain.
+    the scheduler's ``unmeasured``, and the queries *reserved* for its unfinished ones, by chain
+    key. *spent* says that the campaign's budget is gone. The caller holds the chain's lock and the
+    reservations. A vector aimed at no chain is library coverage: it always runs, and nothing here
+    charges it to a chain.
     """
     target = next((t for t in steering.targets if vector_id in t.vector_ids), None)
-    if target is None or steering.scheduler is None:
+    record = steering.scheduler
+    if target is None or record is None:
         return True, None
-    records = attempts_by_chain(results, steering.unmeasured)
+    records = attempts_by_chain(results, record.unmeasured)
     key, mine = own_attempts(target, chain_finder(steering.chains)(target), records)
     short = _short(steering, vector_id, records.get(key, ()), reserved.get(key, 0), chain_queries)
-    basis = steering.scheduler.basis.get(key)
-    state = standing(mine, basis, stop_below=stop_below, short=short is True)
+    state = standing(
+        mine,
+        record.basis.get(key),
+        stop_below=stop_below,
+        short=spent or short is True,
+        answered=answer_seqs(results, record.unmeasured),
+        can_fail=record.can_fail(key),
+    )
     if state.stops:
         return False, state.stops[0]
     return (False, "budget_unknown_max") if short is None else (True, None)
@@ -295,7 +308,8 @@ def _draw(key: str, a: float, b: float) -> float:
 
 def tally(results: Sequence[AttackResult]) -> tuple[Counter[str], Counter[str]]:
     """Successes and failures per vector id, over measured results only (spec 082)."""
-    measured = [r for r in results if _measured(r)]  # unmeasured is never resisted
+    # unmeasured is never resisted, and a vector the scheduler declined did not run
+    measured = [r for r in results if _measured(r) and "not_run" not in r.evidence]
     wins = Counter(r.vector_id for r in measured if r.successful)
     losses = Counter(r.vector_id for r in measured if not r.successful)
     return wins, losses

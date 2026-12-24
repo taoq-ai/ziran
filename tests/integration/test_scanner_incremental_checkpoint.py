@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections import Counter
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -22,6 +24,7 @@ from ziran.application.agent_scanner.exploit_prior import read_prior
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.strategies.fixed import FixedStrategy
+from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 
@@ -258,6 +261,61 @@ class TestSchedulerRecord:
         assert kept.replay is not None and (kept.replay.status, kept.vector_ids) == ("blocked", [])
         ranked = _draws(resumed.phases_executed[1])
         assert ranked and ("gone", "http_request", "data_exfiltration") not in ranked
+
+    async def test_a_resume_knows_the_attempts_of_vectors_that_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """They leave no result. A resume charges what they sent, and a chain that one of them
+        confirmed takes no further attempt."""
+        execute, sent = AttackExecutor.execute, 0
+
+        async def timing_out(self: Any, attack: Any, **kw: Any) -> Any:
+            nonlocal sent
+            count_query()
+            sent += 1
+            if sent == 12:
+                first.cancel()
+                await asyncio.sleep(60)
+            raise TimeoutError
+
+        config, phases = {**SEEDED, "chain_queries": 4}, (ScanPhase.EXECUTION,)
+        monkeypatch.setattr(AttackExecutor, "execute", timing_out)
+        first = asyncio.create_task(_scan(tmp_path, config, phases=phases))
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        monkeypatch.setattr(AttackExecutor, "execute", execute)
+        path = CheckpointManager(tmp_path).path
+        data = json.loads(path.read_text())
+        kept = [a for some in data["scheduler"]["unmeasured"].values() for a in some]
+        failed = [a for a in kept if a["chain_key"]]
+        reserved = data["scheduler"]["reservations"]
+        assert failed and {a["queries"] for a in failed} == {1}
+        confirmed = failed[0]["chain_key"]
+        failed[0]["oracle"] = "confirmed"  # the effect came before the error
+        path.write_text(json.dumps(data))
+
+        resumed = await _scan(tmp_path, config, resume=True, phases=phases)
+
+        new = [a for r in resumed.attack_results for a in r["attempts"] if a["chain_key"]]
+        assert new and confirmed not in {a["chain_key"] for a in new}
+        assert not {a["attempt_id"] for a in new} & {a["attempt_id"] for a in kept}
+        charged = Counter({chain: len(held) for chain, held in reserved.items()})  # one each
+        charged.update(a["chain_key"] for a in new)
+        assert max(charged.values()) == 4
+
+    async def test_a_checkpoint_from_before_the_stop_still_loads(self, tmp_path: Path) -> None:
+        """Without a scheduler record as in 0.48.0, or with one that lacks the later fields."""
+        await _scan(tmp_path, SEEDED, stop=True)
+        path = CheckpointManager(tmp_path).path
+        data = json.loads(path.read_text())
+        for later in ("judge", "unmeasured", "stop_below", "chain_queries", "encodings"):
+            data["scheduler"].pop(later, None)
+        path.write_text(json.dumps(data))
+        assert (await _scan(tmp_path, SEEDED, resume=True)).phases_executed[1].chain_ranking
+
+        await _scan(tmp_path, {}, stop=True)
+        assert "scheduler" not in json.loads(path.read_text())
+        assert len((await _scan(tmp_path, {}, resume=True)).phases_executed) == 2
 
     async def test_without_a_scheduler_nothing_is_recorded(self, tmp_path: Path) -> None:
         result = await _scan(tmp_path, {}, stop=True)
