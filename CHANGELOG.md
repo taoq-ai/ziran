@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Any Python agent
+
+- `ziran scan --framework function` scans an agent of a framework ziran has no adapter for: its file
+  wraps a function and a list of tools in `FunctionAdapter`. The tools are recorded, stubbed and
+  injected like those of a known framework.
+- `ziran scan` and `ziran discover` take `--framework MODULE:NAME`, an adapter class of your own.
+  ziran never searches installed packages for one.
+- `ziran.testing.check_adapter` checks an adapter against the rules a scan relies on.
+- All three are provisional. See [Any other framework](docs/guides/adapters.md#any-other-framework).
+
 ### Examples start
 
 - Examples 14, 19 (`interactive.py`, `pentest_vulnerable_agent.py`), 20 and 22 failed with an

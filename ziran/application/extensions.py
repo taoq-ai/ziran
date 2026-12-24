@@ -88,11 +88,23 @@ def load_extension(spec: str) -> Extension:
     module, _, attribute = path.partition(":")
     if point not in get_args(ExtensionPoint) or not module or not attribute:
         raise ExtensionError(f"{spec!r} is not {'|'.join(get_args(ExtensionPoint))}=MODULE:NAME")
-    implementation = _theirs(spec, lambda: getattr(importlib.import_module(module), attribute)())
+    implementation = extension_call(spec, named_object(spec, path))
     return _checked(point, implementation)  # type: ignore[arg-type]
 
 
-def _theirs(what: str, call: Callable[[], Any]) -> Any:
+def named_object(what: str, path: str) -> Any:
+    """The object ``MODULE:NAME`` in *path* names; an error names *what* the user wrote.
+
+    Raises:
+        ExtensionError: *path* has another form, or the object cannot be imported.
+    """
+    module, _, attribute = path.partition(":")
+    if not module or not attribute:
+        raise ExtensionError(f"{what!r} is not MODULE:NAME")
+    return extension_call(what, lambda: getattr(importlib.import_module(module), attribute))
+
+
+def extension_call(what: str, call: Callable[[], Any]) -> Any:
     """*call*'s value; an error names *what* raised it."""
     try:
         with extension_code():
@@ -123,7 +135,7 @@ def _checked(point: ExtensionPoint, implementation: Any) -> Extension:
         name = getattr(implementation, "name", None) or type(implementation).__name__
         return name, getattr(implementation, "version", None)
 
-    name, version = _theirs(f"{point} extension", label)
+    name, version = extension_call(f"{point} extension", label)
     try:
         return Extension(point, name, version, implementation)
     except ValueError as exc:
@@ -139,7 +151,7 @@ def _settings(attacker: Any) -> LLMConfig:
             return None
         return {"model": config.model, "temperature": config.temperature}
 
-    given = _theirs("attacker extension", read)
+    given = extension_call("attacker extension", read)
     if given is None:
         raise ExtensionError("attacker extension must call BaseLLMClient.__init__ with a config")
     settings = _plain(LLMConfig, given)

@@ -75,20 +75,9 @@ adapter = HttpAgentAdapter(config)
 
 ### Custom Adapter
 
-```python
-from ziran.domain.interfaces.adapter import AgentAdapter, AgentResponse
-
-class MyAdapter(AgentAdapter):
-    async def send_message(self, message: str) -> AgentResponse:
-        result = await my_agent.process(message)
-        return AgentResponse(content=result)
-
-    async def get_tools(self) -> list[ToolInfo]:
-        return [...]
-
-    async def reset_session(self) -> None:
-        self.agent.clear_memory()
-```
+`FunctionAdapter` wraps a function and its tools, `BaseAgentAdapter` is the class to implement, and
+`ziran.testing.check_adapter` checks an adapter. See
+[Any other framework](../guides/adapters.md#any-other-framework).
 
 ## Knowledge Graph
 

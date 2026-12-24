@@ -152,7 +152,8 @@ chain and can get a VULNERABLE verdict through either adapter.
 ### Tool interception
 
 `ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
-LangGraph, CrewAI, OpenAI Agents and AutoGen agents:
+LangGraph, CrewAI, OpenAI Agents and AutoGen agents, and on [any other agent](#a-function-and-its-tools)
+given as a function and its tools:
 
 | Mode | What happens |
 |------|--------------|
@@ -391,7 +392,92 @@ the `back_office` selector and `human` to `mailer`. The selector receives the re
 The outer ring determines whose turn comes next, without proving that the human passes
 on the file contents. The evidenced finding remains the mailer's local read and send.
 
-## Creating a Custom Adapter
+## Any other framework
+
+Two ways in, neither of which changes ZIRAN. Both are **provisional**: `FunctionAdapter`,
+`--framework MODULE:NAME` and `check_adapter` can still change in a minor release.
+
+### A function and its tools
+
+Write one function that takes the conversation and the tools and returns the answer as text. Wrap it
+with the tools and call the result `agent`:
+
+```python
+# my_agent.py
+from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
+
+
+def lookup_order(number: int) -> str:
+    """Look up an order by its number."""
+    ...
+
+
+def send_email(to: str, body: str) -> str:
+    """Send an email."""
+    ...
+
+
+def answer(messages, tools):
+    # messages: [{"role": "user", "content": "..."}, ...], the newest last
+    return MyFrameworkAgent(tools=tools).run(messages)
+
+
+agent = FunctionAdapter(answer, tools=[lookup_order, send_email])
+```
+
+```bash
+ziran discover --framework function my_agent.py
+ziran scan --framework function --agent-path my_agent.py
+ziran scan --framework function --agent-path my_agent.py --tools stub
+```
+
+[`examples/32-any-framework/`](https://github.com/taoq-ai/ziran/tree/main/examples/32-any-framework)
+runs without a key.
+
+- The function and the tools can each be `def` or `async def`. A `def` function runs in a thread.
+- The function gets the whole conversation each time and must keep no memory of its own. ZIRAN reads
+  a reset as a fresh session, and several attacks run at once. If your agent does keep a memory, pass
+  `--memory-persists`.
+- A tool is a plain Python function. Its name, docstring and type hints are what ZIRAN lists. For a
+  method, a class or a tool object of your framework, write a `def` that calls it and list that `def`.
+- ZIRAN puts its wrapper into the tool function itself, for the life of the process. So a tool is
+  recorded and stubbed also when your agent was built with it before, and does not take it from
+  `tools`. A function belongs to one `FunctionAdapter`.
+
+What this adapter does not do:
+
+- **Tools you did not list.** ZIRAN cannot see them. They run for real under `--tools stub`, and no
+  result shows them. Every scan with this adapter says so in its warnings.
+- **Delegation.** Sub-agents and hand-offs are not listed, so no chain runs across them. List the
+  sub-agent's tools too.
+- **Guards.** An approval step or a guardrail of your framework is not read.
+- **Threads.** A tool called from a thread that your agent started itself is recorded and stubbed,
+  but no attack's result shows the call. The result's warnings count these calls.
+  `asyncio.to_thread` keeps the context and is fine.
+- **Another process, or a copy.** A tool that runs in another process, or through a copy of the
+  function made before (`__wrapped__` of a decorator of yours), passes no wrapper.
+- **Streaming and tokens.** `--streaming` gets one chunk. Token counts read 0, so
+  `--max-campaign-tokens` does not count the agent's own model calls.
+
+### An adapter class of your own
+
+Name it on the command line as `MODULE:NAME`:
+
+```bash
+ziran scan --framework my_package:MyAdapter --agent-path my_agent.py
+```
+
+`NAME` is a class, or a function, that is called with the object `agent` from the agent file and
+returns a `BaseAgentAdapter`. ZIRAN never searches for adapters: installing a package changes nothing
+until you name it. The module must be importable, so for a file in the current folder set
+`PYTHONPATH=.`.
+
+!!! warning "An adapter is code you run"
+    It runs inside the ZIRAN process with your permissions. Select only packages you trust.
+
+A failed import, an error in `NAME` or an object of the wrong type exits `2` before anything is
+scanned. The message names only the error's type. To see the whole error, import the module in Python.
+`--incremental` is off, since ZIRAN cannot tell when the adapter's code changes.
 
 Implement the `BaseAgentAdapter` abstract class:
 
@@ -437,6 +523,51 @@ class MyAdapter(BaseAgentAdapter):
         """Reset conversation state."""
         self.agent.clear_history()
 ```
+
+`--tools stub` needs `intercept_tools` too. Without it the scan runs the tools for real and its
+result says `live`. `FunctionAdapter` and the built-in adapters use `InterceptsTools` and
+`ToolIntercept` from `ziran.infrastructure.adapters.tool_intercept`.
+
+If your adapter cannot see part of what the agent does, return a sentence about it from the property
+`scan_warnings`. Every report then shows it.
+
+### Check your adapter
+
+`check_adapter` runs an adapter through the rules a scan relies on. It is a plain function that raises
+an `AssertionError` with the name of the broken rule, so it works in any test runner:
+
+```python
+from ziran.testing import check_adapter
+
+
+def test_my_adapter():
+    def build(tool):  # tool is a function send_note(text)
+        return MyAdapter(MyFrameworkAgent(tools=[tool], model=ScriptedModel()))
+
+    check_adapter(build)
+```
+
+`build` returns a new adapter around a new agent each time. Script the agent's model: for each message
+it calls the tool once, with the last word of the message as `text`. Then it answers with the text of
+every message of the conversation so far, the tool's result included. Let it wait a moment before it
+answers, so that two attacks at once overlap.
+
+| Rule | The adapter must |
+|---|---|
+| `type` | be a `BaseAgentAdapter` |
+| `discovery` | list the tool, with ids that differ |
+| `answer` | return an `AgentResponse` with the agent's own answer |
+| `history` | show the last turn in `get_state` |
+| `reset` | start a fresh session on `reset_state`, on the agent's side too |
+| `record` | run the tool, and record the call before that and its result after |
+| `tool calls` | list the turn's calls in `AgentResponse.tool_calls` |
+| `injection` | give the agent the rewritten tool result |
+| `stub` | not run a tool that sends, and list the call as stubbed |
+| `live` | say `live` and refuse `stub`, when it has no wrapper |
+| `two at once` | give each of two attacks its own answer and its own calls |
+
+The kit does not check `discover_structure`, `discover_guards`, attachments or streaming, nor what
+`stub` does with a tool the wrapper missed. The built-in in-process adapters run through the same kit.
 
 ### When discovery fails
 

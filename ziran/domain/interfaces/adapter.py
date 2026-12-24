@@ -234,6 +234,12 @@ class BaseAgentAdapter(ABC):
         scan then skips every ``mcp_probe`` vector."""
         return None
 
+    @property
+    def scan_warnings(self) -> tuple[str, ...]:
+        """What this adapter could not see, one sentence each, where a result without findings
+        would mislead (spec 242). Read when the scan ends, and shown in every report."""
+        return ()
+
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
         ``stub`` also answers egress, exec and high_impact tools without running them.
