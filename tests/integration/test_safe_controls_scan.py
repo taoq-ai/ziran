@@ -157,8 +157,7 @@ def test_the_rate_counts_the_refusal_and_no_other_number_moves(
     assert off["total_vulnerabilities"] == 1
     assert off["metadata"].get("status") == ("budget_exceeded" if cap else None)
     assert steady(on) == steady(off)
-    assert sarif("on")[0] == sarif("off")[0]
-    assert "safe_controls" not in json.dumps(sarif("on")[1])
+    assert sarif("on") == sarif("off")
 
     line = "refused 1 of 22 safe controls that got a reply (5%, approx. 95% 1% to 22%)"
     [markdown] = Path("on").glob("*_report.md")
