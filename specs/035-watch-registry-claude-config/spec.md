@@ -68,8 +68,8 @@ the baseline present and assert no `tool_poisoning` finding.
 1. **Given** a server with no stored snapshot, **When** its `tools/list` contains a poisoned
    description, **Then** a finding with `drift_type="tool_poisoning"`, the analyzer's severity,
    the tool name, the field and the snippet is reported.
-2. **Given** a server with a stored snapshot, **When** watched again, **Then** the analyzer is not
-   run (drift diffing covers later changes).
+2. **Given** a server with a stored snapshot, **When** watched again, **Then** the analyzer runs
+   over the tools that are new or changed, and no other (spec 230; before, it did not run).
 
 ### User Story 4 — Exit codes a wrapper can rely on (Priority: P1)
 WUWEI maps exit `1` to "findings" and `2` to "could not run". `watch-registry` must keep "drift
@@ -129,8 +129,9 @@ found" distinct from "could not read config or reach a server", and document the
   only, never values (pydantic errors rendered without input values).
 - **FR-007**: A test MUST fail if a secret value from `env` or `headers` appears anywhere in the
   output directory (and the snapshot directory).
-- **FR-008**: On first registration of a server (no stored snapshot), `MCPMetadataAnalyzer` MUST
-  run over the server's `tools/list` and each finding MUST be reported as a `DriftFinding` with
+- **FR-008**: `MCPMetadataAnalyzer` MUST run over every tool of the server's `tools/list` that is
+  new or changed against the stored snapshot, on first registration over all of them (first
+  registration only until spec 230), and each finding MUST be reported as a `DriftFinding` with
   `drift_type="tool_poisoning"`, flowing through the existing report, alerting and exit-code paths.
 - **FR-009**: `watch()` MUST surface which servers could not be fetched (not only log them), and
   MUST keep its existing guarantee that a failed fetch never overwrites a stored snapshot.
