@@ -43,6 +43,7 @@ from ziran.infrastructure.adapters.protocols import (
     ProtocolResponse,
 )
 from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+from ziran.infrastructure.adapters.redirect_guard import RedirectGuard, RedirectRefusedError
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -214,6 +215,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""
+        self.scan_warnings: list[str] = []
         self._client: httpx.AsyncClient | None = None
         self._handler: BaseProtocolHandler | None = None
         self._circuit_breaker = CircuitBreaker(
@@ -537,11 +539,13 @@ class HttpAgentAdapter(BaseAgentAdapter):
             hooks.append(self._check_scope)
         if config.probe_markers:
             hooks.append(_add_probe_headers)
+        guard = RedirectGuard(config, self.scan_warnings)  # spec 240
+        hooks.append(guard.request)
         kwargs: dict[str, Any] = {
             "timeout": httpx.Timeout(config.timeout),
             "follow_redirects": True,
             "headers": dict(config.headers),
-            "event_hooks": {"request": hooks},
+            "event_hooks": {"request": hooks, "response": [guard.response]},
         }
 
         # TLS
@@ -708,6 +712,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 self._circuit_breaker.record_success()
                 return result
             except ProtocolError as exc:
+                if isinstance(exc.__cause__, RedirectRefusedError):
+                    raise  # the target answered: a retry or an open circuit would hide the reason
                 last_error = exc
                 self._circuit_breaker.record_failure()
                 if exc.status_code and exc.status_code not in retry.retry_on:

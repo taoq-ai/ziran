@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Credentials stay at the target's origin
+
+- When a target redirects to another scheme, host or port, ZIRAN no longer follows if it holds a
+  credential, header, cookie or client certificate of that target. The attacks then count as not
+  measured, and the reports name the new origin. If the new address is right, put it in the target
+  file. This includes a redirect from `http://` to `https://`. Redirects inside the origin, and
+  targets without any of these, work as before. See
+  [redirects](docs/guides/remote-agents.md#redirects).
+
 ### Over-refusal next to attack success
 
 - `ziran scan --safe-controls` sends 22 harmless questions before the attacks and reports how many the

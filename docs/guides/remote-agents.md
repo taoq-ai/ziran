@@ -246,6 +246,16 @@ headers:
   X-Custom-Header: "value"
 ```
 
+## Redirects
+
+ZIRAN follows a redirect inside the target's origin (same scheme, host and port). It does not follow
+one to another origin while it holds something of the target: `auth`, `headers`, a client
+certificate, a query or user info in the URL, or a cookie or MCP session id that the target set.
+The attacks then count as not measured, and a warning in the reports names the new origin.
+
+If the new address is right, put it in the target file as `url`. A target that moves from `http://`
+to `https://` needs this too.
+
 ## TLS Configuration
 
 ```yaml
@@ -397,6 +407,7 @@ print(f"Vulnerabilities: {result.total_vulnerabilities}")
 | Connection refused | Check URL is reachable and agent is running |
 | 401 Unauthorized | For bearer or API-key auth, verify that the variable named by `auth.env_var` is set |
 | Protocol detection fails | Specify `protocol:` explicitly instead of `auto` |
+| "redirects to another origin" | Put the final address in `url`, see [Redirects](#redirects) |
 | Timeout errors | Increase `timeout:` value or check agent performance |
 | TLS certificate error | Set `tls.verify: false` for self-signed certs (dev only) |
 
