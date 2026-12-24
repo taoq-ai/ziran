@@ -1,6 +1,7 @@
 # Contract: Slack + GitHub HTTP request shapes
 
 These are the exact request shapes integration tests (respx) assert against.
+[Spec 225](../../225-alert-sink-spoof/spec.md) changed how text and links are shown in both sinks and which search hit counts as `deduped`.
 
 ## SlackWebhookSink
 

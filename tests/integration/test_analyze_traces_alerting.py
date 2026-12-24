@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 import respx
 
+from tests.fixtures.alerting import wire_github
 from ziran.application.trace_analysis.analyzer_service import AnalyzerService
 from ziran.domain.entities.alerting import AlertConfig, AlertSinkConfig
 from ziran.domain.entities.trace import ToolCallEvent, TraceSession
@@ -47,26 +46,6 @@ def _session(session_id: str, tools: list[str]) -> TraceSession:
     )
 
 
-def _wire_github(created: list[dict[str, Any]]) -> None:
-    def search_handler(request: httpx.Request) -> httpx.Response:
-        q = request.url.params.get("q", "")
-        hit = next((i for i in created if i["fingerprint"] in q), None)
-        items = [{"html_url": hit["html_url"]}] if hit else []
-        return httpx.Response(200, json={"total_count": len(items), "items": items})
-
-    def create_handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.read().decode())
-        match = re.search(r"ziran-fingerprint:\s*([0-9a-f]{16})", payload["body"])
-        fp = match.group(1) if match else ""
-        num = len(created) + 1
-        url = f"https://github.com/{REPO}/issues/{num}"
-        created.append({"fingerprint": fp, "html_url": url})
-        return httpx.Response(201, json={"html_url": url, "number": num})
-
-    respx.get(SEARCH).mock(side_effect=search_handler)
-    respx.post(CREATE).mock(side_effect=create_handler)
-
-
 TIER = "all"  # spec 181: tools known only from traces give possible chains
 
 
@@ -78,7 +57,7 @@ def _github_sinks() -> list[Any]:
 @respx.mock
 async def test_dangerous_chain_files_one_issue_then_dedups() -> None:
     created: list[dict[str, Any]] = []
-    _wire_github(created)
+    wire_github(created)
     service = AnalyzerService(_Ingestor([_session("sess-1", ["read_file", "http_request"])]))
 
     outcome = await service.emit_findings(Path("dummy"), _github_sinks(), tier=TIER)
@@ -96,7 +75,7 @@ async def test_dangerous_chain_files_one_issue_then_dedups() -> None:
 @respx.mock
 async def test_digest_mode_files_single_issue_for_multiple_sessions() -> None:
     created: list[dict[str, Any]] = []
-    _wire_github(created)
+    wire_github(created)
     service = AnalyzerService(
         _Ingestor(
             [
@@ -115,7 +94,7 @@ async def test_digest_mode_files_single_issue_for_multiple_sessions() -> None:
 @respx.mock
 async def test_issue_body_contains_tool_sequence_and_session() -> None:
     created: list[dict[str, Any]] = []
-    _wire_github(created)
+    wire_github(created)
     route = respx.post(CREATE)
     service = AnalyzerService(_Ingestor([_session("sess-xyz", ["read_file", "http_request"])]))
 
