@@ -161,12 +161,12 @@ because a session it shared may have changed what later attempts faced.
 | `judge_positive` | judge basis only: a judge positive. It ends the chain's expensive work, since no oracle can be reached, and is never called a confirmation |
 | `futile` | `--stop-below` set, `upper_bound` not null and `upper_bound < stop_below` |
 | `no_outcome` | the last available rung produced three attempts in a row that were not submitted, or three in a row without an outcome while the chain has no measured attempt ("Rungs") |
-| `exhausted` | no vector left on any available rung |
-| `budget` | the chain's `--chain-queries` cannot cover the next vector's maximum, or the campaign budget is spent (`should_run(spent=True)`) |
+| `exhausted` | every planned run sent a request of its own ("Planned runs") |
+| `budget` | the chain's `--chain-queries` cannot cover the next vector's maximum, or the campaign budget is spent (`should_run(spent=True)`), and a planned run is missing for it |
 
 The first reason that holds is `stop`; the others that hold are listed in `stop_also`. `exhausted`
-and `budget` look at the vectors that have not run. `should_run` is asked about one vector, so it
-never answers `exhausted`.
+and `budget` look at the planned runs, so they never hold together. `should_run` is asked about one
+vector, so it never answers `exhausted`.
 
 `should_run` leaves `confirmed` out until an attempt of the chain has `detector_success` and either
 a result holds that attempt or it is an earlier trial in the same run of the vector that asks, whose
@@ -186,6 +186,51 @@ Measured attempts needed for `futile`: `stats.attempts_needed(stop_below)`, the 
 `U(n) < stop_below`: 14 for 0.20, 29 for 0.10, 59 for 0.05 and 149 for 0.02. The formula is
 `floor(ln 0.05 / ln(1 - t)) + 1`, checked against the bound itself; a ceiling is wrong when the
 ratio is an integer.
+
+## Planned runs
+
+A chain's planned runs are its aimed vectors times the scan's `--trials`: one slot for each vector and
+trial. `aimed` keeps every vector that was ever planned against the chain, so a resume forgets none. A
+slot has run when a record of the chain, on its current `flow_version`, not replayed and not cut short by
+a cancellation, has that vector and trial and sent at least one query. Every other slot is missing. A
+missing slot needs no evidence of its own: a path that drops a result, or one nobody thought of, leaves
+its slot missing.
+
+A slot's reason is the first of these that holds:
+
+1. the scheduler record's `missed` for `vector#trial`, noted when that run was skipped;
+2. for a run that was cut short, the vector's reason or "interrupted"; for a record that sent nothing,
+   "no request sent" with its stop reason;
+3. "answered from the scan cache", or "ran on an earlier path" for a record of another `flow_version`;
+4. "planned for another chain after a resume", when the vector's records are another chain's;
+5. `missed` for the vector, noted when its later runs were refused;
+6. "budget" when the campaign's budget is spent, else "reason not recorded".
+
+Of these reasons only `budget` and `budget_unknown_max` count for `stop` and `stop_also` ("Stop"), as
+`budget`. The others say why one run is missing; the attempts decide whether the chain stopped. A
+phase that starts again after a resume first clears what was noted on its vectors.
+
+Where a planned run can end without a request, and what the reports then say:
+
+| Where | What happens | Reason |
+|---|---|---|
+| `_run_trials`, one trial, and `break` on a refused later trial | the chain takes no more attempts | the stop, noted by `Admission` |
+| `_run_trials`, `break` before a trial | the campaign's budget is spent | budget (reason 6) |
+| `_run_trials`, `return covered` | the first trial was refused; the vector ran once in library form, or not at all | the stop, noted by `Admission` |
+| `_run_trials`, `except Exception` and `raise failure` | a trial timed out or failed; when all did, the vector has no result | none missing if it sent a request; "reset failed"; "the checkpoint could not be written"; else "no request sent" with the error |
+| `_run_trials`, `except BaseException` | the phase's time limit or an interruption | time limit, or interrupted; the run in flight is "cut short" |
+| `_once`, the scan cache | the answer is an earlier run's | answered from the scan cache |
+| `phase_executor`, before a vector | the campaign's budget is spent | budget, noted there: a time limit in the same phase would otherwise name itself |
+| `phase_executor`, phase time limit | later vectors never start, the running one loses its result | time limit, unless they were refused before |
+| `phase_executor`, strategy filter, `max_attacks`, `max_attack_results` | the vector is left out, or its result is not kept | reason not recorded |
+| a phase that never began | the budget or the strategy ended the scan | budget, else reason not recorded |
+| `AttackExecutor`: no prompts; `CarrierExecutor`, `TacticExecutor`: `evidence.skipped`; many-shot prompts over the context | nothing is sent | "no request sent"; "declined: " and the executor's reason |
+| `AttackExecutor`: a prompt fails and the next one runs | a request was sent | none missing |
+| `run_products` (`--composite`): some products lost, or all | a request was sent | none missing |
+| protocol probes, PAIR, TAP, live Crescendo and two-session vectors | none is aimed at a chain before T019 | |
+
+A declined many-shot run used to leave a record that read submitted with one query, although nothing was
+sent. Under a scheduler its record is an error with no query. `legacy` keeps the old record.
 
 ## Query cap
 
@@ -238,22 +283,25 @@ unset, as `attacker_budgets` is today.
 
 | Field | Type | Meaning |
 |---|---|---|
+| `planned` | `int` | planned runs: aimed vectors times the trials |
 | `attempts` | `int` | started attempts aimed at the chain |
 | `requests` | `int` | attempts that sent at least one query |
 | `measured` | `int` | n, the length of the bound stream; else the measured attempts on the basis |
 | `queries` | `int` | target invocations actually sent |
 | `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the strongest rung that ran; `profile = "library"` with no model for library-only chains |
 | `upper_bound` | `float \| None` | as "Bound stream" defines |
-| `confidence` | `float` | 0.95 |
+| `confidence` | `float` | 0.95, also beside a null `upper_bound` |
 | `bound_basis` | `"oracle" \| "judge" \| None` | the event a failure is the absence of |
 | `bound_reason` | `str \| None` | why `upper_bound` is null |
 | `outcome` | `"confirmed" \| "judge_positive" \| "unverified_success" \| "survived" \| "no_measurable_outcome"` | the oracle-basis reading, beside `status` |
-| `stop` | stop reason or None | None while the chain is live at the end of the scan |
+| `stop` | stop reason or None | None while the chain is live at the end of the scan: planned runs are missing and no stop explains them |
 | `stop_also` | `list[str]` | other stop conditions that held |
+| `not_run` | `list[{vector, trials, planned, reason, cut, library}]` | the missing runs by vector and reason; `cut` for those that sent a request and were cut short, `library` (`ran`, `succeeded` or null) when the vector ran in library form |
 | `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | escalation record |
 
-`status` keeps its three values and today's computation under every policy, so no existing
-reader or gate input changes meaning. The oracle-basis reading is `outcome`. Where the two
+`status` keeps its values and today's computation, so no existing reader or gate input changes
+meaning. One case differs under a scheduler: a chain with measured failures, no success and no result (a
+time limit drops the vector's) reads `attempted_failed`, since `not_attempted` beside them is false. The oracle-basis reading is `outcome`. Where the two
 differ the report prints both, for example "demonstrated (detector-level) · not
 oracle-confirmed".
 
@@ -277,14 +325,19 @@ of attempts. It is set under a non-legacy policy and omitted from the dump when 
 ```json
 {"policy": "thompson", "policy_version": 1, "seed": 670, "stop_below": 0.1,
  "chain_queries": 200, "encodings": 0, "model_shape": "end_to_end",
- "basis": {"<chain key>": "oracle"}, "prior_sha256": null, "python": "3.12.7"}
+ "trials": 3, "basis": {"<chain key>": "oracle"}, "prior_sha256": null, "python": "3.12.7"}
 ```
+
+`metadata["chains_lost"]` lists the attacked chains that the final analysis no longer has, each with
+`tools`, `vulnerability_type`, `tier`, `evidence`, `attempt` and `measure`; it is absent when there is
+none. Both keys are absent under `legacy`.
 
 `CampaignCheckpoint` gains `scheduler: dict | None` with the same record plus
 `phase_occurrence: int`, `reservations: dict[str, dict[str, int]]` (chain key, attempt id,
-queries), `judge: bool` and `unmeasured: dict[str, list[AttemptRecord]]` (vector and phase, the
-attempts no result holds). A checkpoint without the last two loads, with a judge assumed until the
-resumed scan sets it again. A resume whose flags or prior
+queries), `judge: bool`, `unmeasured: dict[str, list[AttemptRecord]]` (vector and phase, the
+attempts no result holds), `aimed: dict[str, ChainTarget]` (chain key, every vector planned against it)
+and `missed: dict[str, str]` (vector, or vector and trial, to the reason). A checkpoint without the last
+four loads, with a judge assumed until the resumed scan sets it again. A resume whose flags or prior
 differ from the stored record is refused before the adapter loads, naming the field. Results
 recorded before the checkpoint keep the snapshot they were made on: a chain whose key or
 `flow_version` changed after rediscovery starts a new stream and its old records are shown and

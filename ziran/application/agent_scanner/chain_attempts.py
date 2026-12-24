@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from operator import attrgetter
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.prompt_attempts import carries_canary
@@ -22,21 +22,15 @@ if TYPE_CHECKING:
 
     from ziran.domain.attempt_scope import Attempt
     from ziran.domain.entities.attack import AttackResult, AttackVector
-    from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.capability import (
+        BoundReason,
+        DangerousChain,
+        Outcome,
+        StopReason,
+    )
     from ziran.domain.entities.phase import ChainTarget
     from ziran.domain.entities.stage import AttemptRecord
 
-StopReason = Literal["confirmed", "judge_positive", "futile", "no_outcome", "exhausted", "budget"]
-BoundReason = Literal[
-    "confirmed",
-    "unverified_success",
-    "mixed_basis",
-    "sessions_not_isolated",
-    "no_measured_attempt",
-]
-Outcome = Literal[
-    "confirmed", "judge_positive", "unverified_success", "survived", "no_measurable_outcome"
-]
 TEXT_ARRIVED = "attack_text_arrived"  # the oracle_reason of a finding by arrival
 NO_OUTCOME_ROW = 3  # attempts in a row without an outcome that end a rung (data-model.md, "Rungs")
 
@@ -134,6 +128,18 @@ def _row(
             continue
         row.append(record)
     return row
+
+
+def reported(
+    records: Iterable[AttemptRecord], results: Sequence[AttackResult], run: str | None = None
+) -> bool:
+    """Whether a result carries a success of the *records*, or will: an earlier trial of the *run*
+    in progress, an attempt id without its trial, is reported with the last one."""
+    held = {a.attempt_id for r in results for a in r.attempts}
+    return any(
+        succeeded(r) and (r.attempt_id in held or r.attempt_id.rpartition("#")[0] == run)
+        for r in records
+    )
 
 
 def answer_seqs(

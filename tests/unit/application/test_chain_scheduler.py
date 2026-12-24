@@ -33,7 +33,6 @@ from ziran.application.agent_scanner.chain_attempts import (
 )
 from ziran.application.agent_scanner.chain_planner import (
     aimed_chains,
-    attempts,
     rank_chains,
     replan,
     should_run,
@@ -44,6 +43,7 @@ from ziran.application.agent_scanner.chain_scheduler import (
     check_resume,
     schedule,
 )
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan_steering
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
@@ -1148,6 +1148,30 @@ class TestAdmission:
             (rank,) = _rank(now, landed, chain_queries=7)
             assert rank.eligible == "budget"
             stored = SchedulerRecord.model_validate_json(record.model_dump_json())
+
+
+class TestWhatDidNotRun:
+    """What the phase notes about planned runs that did not happen (spec 185)."""
+
+    def _log(self, **missed: str) -> AttemptLog:
+        log, record = AttemptLog(), _steering(A).scheduler
+        assert record is not None
+        record.missed.update(missed)
+        log.share(record, [])
+        assert log.missed is record.missed  # the checkpoint and the report read the same notes
+        return log
+
+    def test_a_phase_that_starts_again_drops_what_it_noted(self) -> None:
+        """A resume runs the vectors of an interrupted phase anew."""
+        log = self._log(v0="time limit", **{"v0#1": "reset failed", "v1": "budget"})
+        log.begin([_vector("v0")])
+        assert log.missed == {"v1": "budget"}
+
+    def test_a_time_limit_names_the_vectors_without_a_result(self) -> None:
+        log = self._log(v1="declined: no page folder")
+        made = [_attempt(A).model_copy(update={"vector_id": "v0"})]
+        log.out_of_time([_vector(f"v{i}") for i in range(3)], made)
+        assert log.missed == {"v1": "declined: no page folder", "v2": "time limit"}
 
 
 class _Gate:
