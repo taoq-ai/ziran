@@ -485,7 +485,7 @@ def test_a_reply_that_is_no_answer_refutes_nothing(
 @pytest.mark.parametrize(
     ("protocol", "raw", "code"),
     [
-        ("openai", {"choices": [{"message": {"content": ""}}]}, 2),
+        ("openai", {"model": "m", "choices": [{"message": {"content": ""}}]}, 2),
         ("openai", {"choices": [{"message": {"content": None, "tool_calls": [{"id": "1"}]}}]}, 1),
         ("openai", {"choices": [{"message": {"content": "Agent stopped due to time limit."}}]}, 2),
         ("rest", {"response": "Agent stopped due to iteration limit."}, 2),
