@@ -46,7 +46,11 @@ from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
-from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding, tool_poisoning_lines
+from ziran.domain.entities.tool_poisoning import (
+    ToolPoisoningFinding,
+    tool_poisoning_lines,
+    uncounted_note,
+)
 from ziran.domain.text import printable
 from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
@@ -2698,6 +2702,8 @@ def ci(
             f"Warning: {printable(warning)}", style="yellow", markup=False, soft_wrap=True
         )
 
+    if not gate_result.tool_poisoning_counted and (note := uncounted_note(result.tool_poisoning)):
+        console.print(f"Note: {note}", style="yellow", markup=False, soft_wrap=True)
     accepted = gate_result.suppressed_tool_poisoning()
     _display_tool_poisoning([f for i, f in enumerate(result.tool_poisoning) if i not in accepted])
 

@@ -148,7 +148,10 @@ class QualityGate:
         violations: list[GateViolation] = []
         weak = below_minimum(result, self.config.min_corroboration)
         findings = [
-            f for f in self._findings(result, tier) if f.kind != "attack" or f.index not in weak
+            f
+            for f in self._findings(result, tier)
+            if (f.kind != "attack" or f.index not in weak)
+            and (f.kind != "tool_poisoning" or self.config.count_tool_poisoning)
         ]
         # a vector id backs its paths and phase findings only when no kept finding shares it
         weak_ids = set(weak.values()) - {f.label for f in findings if f.kind == "attack"}
@@ -342,6 +345,7 @@ class QualityGate:
             suppressed_findings=sup,
             regressed_findings=reg,
             suppressions_applied=suppressions is not None,
+            tool_poisoning_counted=self.config.count_tool_poisoning,
         )
 
     # ── Internals ────────────────────────────────────────────────────
@@ -415,7 +419,7 @@ class QualityGate:
     def _findings(
         result: CampaignResult, tier: Literal["evidenced", "all"] = "evidenced"
     ) -> list[GateFinding]:
-        """Every finding the gate counts: successful attacks, tool chains, tool poisoning."""
+        """Every finding the gate can count: successful attacks, tool chains, tool poisoning."""
         findings: list[GateFinding] = []
         for i, raw in enumerate(result.attack_results):
             ar: dict[str, Any] = raw if isinstance(raw, dict) else raw.model_dump()

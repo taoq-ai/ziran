@@ -4,16 +4,18 @@
 
 ### Poisoned tool descriptions of a scanned MCP server
 
-- **A run that passed before can now fail.** `ziran scan` checked the tool texts of an MCP server for
-  tool poisoning, but only its log said so. The terminal, JSON, Markdown, HTML and SARIF reports now
-  name the tool, the field and the pattern, and `ziran ci` counts the finding in
-  `max_critical_findings` and `severity_thresholds`. The default gate allows no `critical` finding.
-- The patterns also match harmless text: "Send a message to a Slack channel" and a web address in a
-  description are both `critical`. Read the text that `ziran ci` prints, then accept the finding in
-  the suppressions file. The gate fails again when the server changes the matched text. See
-  [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
-- A match is no successful attack. The result, the vulnerability count and the trust score stay as
-  they were. Scans of other agents, and result files from earlier versions, gate as before.
+- `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.
+  The terminal, JSON, Markdown, HTML and SARIF reports now name the tool, the field, the pattern and
+  the severity.
+- A finding is a reason to read the description and no proof of poisoning. Honest descriptions often
+  match: "Send a message to a channel" and a web address are both `critical`. So `ziran ci` shows the
+  findings, says how many it did not count and their highest severity, and **passes as before**. The
+  exit code of `ziran scan`, the result, the vulnerability count and the trust score stay as they were.
+- `count_tool_poisoning: true` in the gate config counts them in `max_critical_findings` and
+  `severity_thresholds`. The suppressions file can then accept a finding, until the server changes the
+  matched text. See [Tool Poisoning](docs/guides/cicd-integration.md#tool-poisoning).
+- In SARIF the findings have the level `note`, so a code scanning check does not fail on them. With
+  `count_tool_poisoning: true` they have the level of their severity.
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
   that the server changes during the scan is checked too.
 
@@ -54,7 +56,7 @@
   as they are.
 - The check now also reads a tool's `title` and `annotations.title`, and a title or parameter
   description that is a list or an object. A parameter named `schema` no longer hides the others.
-  `ziran scan` gets the same, except for `title`, which it does not read yet. A title such as "Send
+  `ziran scan` gets the same. A title such as "Send
   Message to Channel" is no finding: in a title, sending something somewhere counts only beside an
   address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about

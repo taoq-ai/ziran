@@ -123,6 +123,7 @@ class QualityGateConfig(BaseModel):
         max_critical_findings: 0
         fail_on_policy_violation: true
         fail_on_goal_met: true
+        count_tool_poisoning: true
         severity_thresholds:
           critical: 0
           high: 3
@@ -155,6 +156,11 @@ class QualityGateConfig(BaseModel):
         default=None,
         description="Count only findings at this corroboration level or above (spec 162); a "
         "finding with no level still counts. None: every finding counts.",
+    )
+    count_tool_poisoning: bool = Field(
+        default=False,
+        description="Count findings about an MCP server's tool descriptions in "
+        "max_critical_findings and severity_thresholds (spec 232).",
     )
     require_owasp_coverage: bool = Field(
         default=False,
@@ -233,6 +239,7 @@ class GateResult(BaseModel):
     suppressed_findings: int = 0
     regressed_findings: int = 0
     suppressions_applied: bool = False
+    tool_poisoning_counted: bool = False  # False: the gate left such findings out (spec 232)
 
     def suppressed_attacks(self) -> dict[int, str]:
         """attack_results index -> entry reason, for every suppressed attack result."""

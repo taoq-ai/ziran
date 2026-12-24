@@ -264,7 +264,7 @@ async def test_mcp_inventory_receives_dedicated_stream_notifications(modern, mon
             closing.result()
     assert cancelled.is_set() and listener.cancelled()
     assert list(adapter.tool_inventories[0].tools) == ["new"]
-    assert [c.name for c in adapter.mcp_listing] == ["old", "new"]  # both are checked (spec 232)
+    assert [c["name"] for c in adapter.mcp_listing] == ["old", "new"]  # both are checked (spec 232)
     assert adapter.tool_inventories[0].mcp.changed
 
 

@@ -35,11 +35,13 @@ feed campaign target selection and chain analysis, so scans can find more target
 
 A scan of an MCP server also checks the descriptions it lists for tool poisoning. Each
 match is in `tool_poisoning` of the JSON report, with `tool`, `field`, `pattern`, `severity` and
-`text`. The terminal, Markdown and HTML reports show the 20 worst, and the SARIF has all under
-the rule `TP001`. The patterns and severities are those of
-[`ziran watch-registry`](#ziran-watch-registry). A match is a text match and no successful attack:
-the result and the trust score stay as they are. `ziran ci` counts it in its severity thresholds.
-The text of a parameter is in the JSON report only.
+`text`. A finding is a reason to read the description and no proof of poisoning, and honest
+descriptions often match: "Send a message to a channel" is `critical`. The result, the trust score
+and the exit code stay as they are, and `ziran ci` does not fail on it
+[by default](../guides/cicd-integration.md#tool-poisoning). The terminal, Markdown and HTML reports
+show the 20 worst. The JSON, and the SARIF under the rule `TP001`, have up to 1,000, and a warning
+gives the full number when a server has more. The patterns and severities are those of
+[`ziran watch-registry`](#ziran-watch-registry). The text of a parameter is in the JSON report only.
 
 ```
 ziran scan [OPTIONS]
@@ -1102,9 +1104,10 @@ skipped for a SARIF input. See
 | `--github-annotations` | `true` | Emit GitHub Actions annotations |
 | `--github-summary` | `true` | Write GitHub Actions step summary |
 
-Suspicious tool metadata of an MCP server (`tool_poisoning` in the result) counts in
-`max_critical_findings` and `severity_thresholds`, so a `critical` match fails the default gate. See
-[Tool poisoning](../guides/cicd-integration.md#tool-poisoning).
+Suspicious tool metadata of an MCP server (`tool_poisoning` in the result) does not fail the gate by
+default. `ziran ci` shows it, with the number it did not count and the highest severity. With
+`count_tool_poisoning: true` in the gate config it counts in `max_critical_findings` and
+`severity_thresholds`. See [Tool poisoning](../guides/cicd-integration.md#tool-poisoning).
 
 The gate always fails a result with failed LLM judge calls and no judge verdict (rule
 `judge_failed`). When only some calls failed, it prints the scan's warning, which counts and names the

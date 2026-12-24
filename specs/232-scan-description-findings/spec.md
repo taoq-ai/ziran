@@ -5,10 +5,12 @@ The item in our words: someone who scans an MCP server learns from the reports t
 ## Acceptance
 
 - Given an MCP server with a poisoned tool description, when `ziran scan` runs, then the terminal, JSON, Markdown, HTML and SARIF reports name the tool and the pattern.
-- Given that result file, when `ziran ci` reads it, then its answer follows the severity rules that the docs state for such a finding. The SARIF of the result gates the same.
+- Given that result file, when `ziran ci` reads it, then its answer follows the severity rules that the docs state for such a finding. The rule is: shown, and counted only when the gate config says so. The SARIF of the result gates the same.
 - Given a server with a clean entry, or a prompt, of the same name as the poisoned tool, then the poisoned one is still reported.
 - Given a resumed scan, then the reports have the finding too.
 - Given 300 poisoned tools, then the terminal, Markdown and HTML reports show the 20 worst findings and the number left out. JSON and SARIF have all.
+- Given a server with more than 1,000 findings, then the result has the 1,000 worst and a warning with the full number.
+- Given a gate without `count_tool_poisoning`, then `ziran ci` passes with a `critical` finding, and its output and the step summary give the number not counted and the highest severity.
 - Given a name or text with markup, control characters or a workflow command, then every report shows it as text.
 - Given a result file from an earlier release, then it loads and gates as before.
 
@@ -20,19 +22,21 @@ Each entry has the tool, the field, the pattern, the severity, the matched text 
 
 ## Severity and gate
 
-The docs state two rules. The severities of `tool_poisoning` are in the section on `ziran watch-registry`, which exits 1 on `high` and `critical`. The gate of `ziran ci` counts findings by severity: no `critical` one is allowed by default, the others are unlimited until a gate file sets a number. The finding keeps the first and follows the second.
+A finding is a reason to read the description and no proof of poisoning. Honest descriptions often match: "Send a message to a channel" and a link to the documentation are both `critical` today. So the severities stay those of `ziran watch-registry`, and `ziran ci` does not fail on them until a user turns that on.
 
-- `max_critical_findings` and `severity_thresholds` count it. **A run that passes today fails when the text has a `critical` match.**
+- `count_tool_poisoning: true` in the gate config counts the findings in `max_critical_findings` and `severity_thresholds`. The default is `false`.
+- Without it `ziran ci` prints how many findings it did not count and their highest severity, beside the 20 worst. The step summary has the same line. A pass never looks like "no findings".
+- The exit code of `ziran scan` does not depend on findings at all, and that stays.
 - The verdict, the vulnerability count, the trust score and `policy_violation` do not change, because a match is no successful attack.
-- A suppression accepts one finding: tool, field and pattern make its fingerprint, severity and matched text its content hash. When the server changes the text, the gate fails again.
+- A suppression accepts one finding when they are counted: tool, field and pattern make its fingerprint, severity and matched text its content hash. When the server changes the text, the gate fails again.
 
-The patterns are broad. "Send a message to a Slack channel" and a link to the documentation are both `critical`. That holds for `watch-registry` today, and it is why each report says that a harmless text can match.
+In SARIF a finding that is not counted has the level `note` and no `security-severity`. GitHub fails a code scanning check on the level `error` or a high security severity by default, so a `critical` level would fail the pipeline that the gate let pass. The true severity is in the message and in `properties.tool_poisoning`. With `count_tool_poisoning: true` the level follows the severity.
 
 ## Which targets
 
 Only a target that speaks MCP. The same check runs on the tools of every other agent, and it stays in the log for them. With the gate rule above, each agent with a tool "Send an email to a customer" would start to fail in CI, and the item does not promise that.
 
-The check reads everything the server listed. Discovery keeps one entry for each name, so a server could hide a poisoned entry behind a clean one. It runs at the end of the scan, so that a list that the server announced as changed is checked as well.
+The check reads everything the server listed. Discovery keeps one entry for each name and drops a schema it cannot read, so a server could hide a poisoned text behind either. It runs at the end of the scan, so that a list that the server announced as changed is checked as well.
 
 ## Text of parameters
 
@@ -40,13 +44,15 @@ ADR 0005 keeps schema text out of everything but the JSON. For a parameter the o
 
 ## How this fails
 
-- Users see their CI fail on a harmless description and turn the gate off.
+- A pass reads like "no findings", and nobody looks at a poisoned description.
+- A server lists hundreds of thousands of poisoned texts and fills the disk or the report.
 - A hostile name or text breaks out of a code span, a table or a line.
 - The SARIF loses a finding on its way through `ziran ci`, and a pipeline that gates the SARIF passes.
 
 ## Out of scope
 
 - The patterns themselves, and their false matches.
+- The descriptions of a prompt's arguments. `ziran watch-registry` does not read them either.
 - `ziran multi-agent-scan` and `ziran pentest`. Their reports do not hold single findings of discovery.
 - `ziran policy`, which applies only the rules of its file.
 - GitHub annotations and the step summary. The summary counts the finding, and the output of `ziran ci` names it.

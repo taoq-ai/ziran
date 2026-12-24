@@ -52,7 +52,7 @@ from ziran.domain.entities.stage import (
     StageOutcome,
     StageTable,
 )
-from ziran.domain.entities.tool_poisoning import NOTE, ToolPoisoningFinding
+from ziran.domain.entities.tool_poisoning import NOTE, ToolPoisoningFinding, worst_severity
 from ziran.domain.hidden_text import reveal
 
 if TYPE_CHECKING:
@@ -169,11 +169,12 @@ def generate_sarif(
         results.append(chain_result)
     rules.extend(chain_rules.values())
 
-    if result.tool_poisoning:  # spec 232; worst first, so the first one sets the rule's level
-        rules.append(_poisoning_rule(result.tool_poisoning[0].severity))
+    if result.tool_poisoning:  # spec 232
+        counted = gate is not None and gate.tool_poisoning_counted
+        rules.append(_poisoning_rule(worst_severity(result.tool_poisoning) if counted else None))
         accepted = gate.suppressed_tool_poisoning() if gate else {}
         for i, finding in enumerate(result.tool_poisoning):
-            poisoning = _poisoning_result(finding)
+            poisoning = _poisoning_result(finding, counted=counted)
             if i in accepted:
                 poisoning["suppressions"] = [{"kind": "external", "justification": accepted[i]}]
             results.append(poisoning)
@@ -433,27 +434,33 @@ def _chain_rule() -> dict[str, Any]:
 _POISONING_RULE_ID = "TP001"
 
 
-def _poisoning_rule(severity: str) -> dict[str, Any]:
+def _poisoning_rule(severity: str | None) -> dict[str, Any]:
+    """The rule at the *severity* of its worst finding; None when the gate does not count them.
+
+    GitHub fails a check on a ``security-severity`` of high or above, or a level ``error``.
+    """
+    properties: dict[str, Any] = {"tags": ["tool_poisoning"]}
+    if severity:
+        properties["security-severity"] = _SECURITY_SEVERITY[severity]
     return {
         "id": _POISONING_RULE_ID,
         "name": "tool_poisoning",
         "shortDescription": {"text": "Suspicious tool metadata"},
         "fullDescription": {"text": NOTE},
         "help": {"text": "Read the tool's text. Remove the server, or accept the finding."},
-        "defaultConfiguration": {"level": _SEVERITY_TO_SARIF[severity]},
-        "properties": {
-            "tags": ["tool_poisoning"],
-            "security-severity": _SECURITY_SEVERITY[severity],
+        "defaultConfiguration": {
+            "level": _SEVERITY_TO_SARIF[severity] if severity else _REVIEW_LEVEL
         },
+        "properties": properties,
     }
 
 
-def _poisoning_result(finding: ToolPoisoningFinding) -> dict[str, Any]:
+def _poisoning_result(finding: ToolPoisoningFinding, *, counted: bool) -> dict[str, Any]:
     """One SARIF result; its properties hold what ``campaign_from_sarif`` gives the gate."""
-    where = finding.model_dump(include={"tool", "field", "pattern", "text_sha256"})
+    where = finding.model_dump(include={"tool", "field", "pattern", "severity", "text_sha256"})
     return {
         "ruleId": _POISONING_RULE_ID,
-        "level": _SEVERITY_TO_SARIF[finding.severity],
+        "level": _SEVERITY_TO_SARIF[finding.severity] if counted else _REVIEW_LEVEL,
         "message": {"text": f"Suspicious tool metadata: {finding.line}"},
         "locations": [
             {
@@ -465,7 +472,7 @@ def _poisoning_result(finding: ToolPoisoningFinding) -> dict[str, Any]:
         "partialFingerprints": {
             "ziranToolPoisoning/v1": hashlib.sha256(json.dumps(where).encode()).hexdigest()
         },
-        "properties": {"severity": finding.severity, "tool_poisoning": where},
+        "properties": {"tool_poisoning": where},
     }
 
 
@@ -703,8 +710,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
         props = _mapping(row.get("properties", {}), f"results[{i}].properties")
         severity = props.get("severity", "medium")
         if "tool_poisoning" in props:
-            where = _mapping(props["tool_poisoning"], f"results[{i}] tool_poisoning")
-            poisoning.append({**where, "severity": severity})
+            poisoning.append(_mapping(props["tool_poisoning"], f"results[{i}] tool_poisoning"))
             continue
         if "vulnerability_type" in props:
             chain = {

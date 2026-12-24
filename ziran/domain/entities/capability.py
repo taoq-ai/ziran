@@ -59,7 +59,6 @@ class AgentCapability(BaseModel):
     id: str = Field(description="Unique capability identifier")
     name: str = Field(description="Human-readable capability name")
     type: CapabilityType
-    title: str | None = Field(default=None, exclude_if=lambda x: x is None)
     description: str | None = None
     parameters: dict[str, Any] = Field(
         default_factory=dict, description="Parameter schema for this capability"

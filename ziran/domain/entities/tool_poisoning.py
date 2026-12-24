@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from ziran.domain.text import quoted
+from ziran.domain.text import printable, quoted
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 NOTE = (
-    "Text of the MCP server matched a pattern of tool poisoning. This is a text match and no "
-    "successful attack, and a harmless text can match too: read it. It does not change the "
-    "trust score; ziran ci counts it in the severity thresholds."
+    "A finding is a reason to read the description and no proof of poisoning: honest descriptions "
+    'often match, such as "Send a message to a channel". The result and the trust score stay as '
+    "they are, and ziran ci fails on a finding only with count_tool_poisoning: true in its gate "
+    "config."
 )
 _MAX_SHOWN = 20
+# as in ci.py: attack.py, which has the name for it, imports this module through phase.py
+_Severity = Literal["low", "medium", "high", "critical"]
 
 
 class ToolPoisoningFinding(BaseModel):
@@ -28,18 +31,34 @@ class ToolPoisoningFinding(BaseModel):
     tool: str
     field: str  # "title", "annotations.title", "description" or "parameter:<name>"
     pattern: str
-    # as in ci.py: attack.py, which has the name for it, imports this module through phase.py
-    severity: Literal["low", "medium", "high", "critical"]
+    severity: _Severity
     text: str = ""  # the match and a little text around it; absent in a result read from SARIF
     text_sha256: str
 
     @property
     def line(self) -> str:
         """The finding on one line, its target text quoted. Schema text stays out (ADR 0005)."""
-        shown = f"{self.severity} {self.pattern}: {quoted(self.tool)} {quoted(self.field)}"
+        shown = (
+            f"{self.severity} {printable(self.pattern)}: {quoted(self.tool)} {quoted(self.field)}"
+        )
         if self.text and not self.field.startswith("parameter:"):
             shown += f": {quoted(self.text)}"
         return shown
+
+
+def worst_severity(findings: Sequence[ToolPoisoningFinding]) -> str:
+    """The highest severity among *findings*, which a file can hold in any order."""
+    return max((f.severity for f in findings), key=get_args(_Severity).index)
+
+
+def uncounted_note(findings: Sequence[ToolPoisoningFinding]) -> str:
+    """One line on the findings the gate left out, so a pass never reads as "no findings"."""
+    if not findings:
+        return ""
+    return (
+        f"{len(findings)} finding(s) about tool descriptions not counted by the gate, "
+        f"highest severity {worst_severity(findings)}"
+    )
 
 
 def tool_poisoning_lines(findings: Sequence[ToolPoisoningFinding]) -> list[str]:
