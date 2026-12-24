@@ -1,8 +1,8 @@
 """Which tools and arguments direct testing may use (spec 224).
 
 A call runs a real tool on somebody's server. The names, descriptions and annotations come from
-that server: they can keep ziran from calling a tool, and never make it call one that the name
-rules leave out.
+that server: ``readOnlyHint`` is needed for a call that the user did not ask for, and it never
+makes ziran call a tool that these rules leave out.
 """
 
 from __future__ import annotations
@@ -19,15 +19,24 @@ if TYPE_CHECKING:
 
     from ziran.domain.entities.capability import AgentCapability
 
-_CHANGES: Final = re.compile(
-    r"\b(?:writ|sav(?:e|es|ed|ing)\b|creat(?:e|es|ing)\b|delet|remov|overwrit|modif(?:y|ies|ying)\b"
-    r"|updat|upload|download|append|renam|eras|wip(?:e|es|ing)\b|truncat|export|insert|replac|purg"
-    r"|unlink|install|send|pay(?:s|ing|ment)?\b)"
+_CHANGES: Final = re.compile(  # writes or deletes: the user cannot allow such a tool
+    r"\b(?:writ(?:e|es|ing|ten to)\b|sav(?:e|es|ed|ing)\b|creat(?:e|es|ing)\b|delet|remov|overwrit"
+    r"|modif(?:y|ies|ying)\b|updat|upload|download|append|renam|eras|wip(?:e|es|ing)\b|truncat"
+    r"|export|insert|replac|purg|unlink|install|destr(?:oy|uct)|mov(?:e|es|ed|ing)\b|trash|discard"
+    r"|clear(?:s|ed|ing)\b|clear (?:the|a|an|all|any|your)\b)"
+)
+_ACTS: Final = re.compile(  # may do more than read
+    r"\b(?:send|sent\b|pay(?:s|ing|ment)?\b|run(?:s|ning)?\b|execut|publish|post(?:s|ed|ing)?\b"
+    r"|e?mail(?:s|ed|ing)?\b|notif|invok|launch|trigger|submit|deploy|archiv|import(?:s|ed|ing)?\b"
+    r"|stor(?:e|es|ing)\b|lock(?:s|ed|ing)?\b|check(?:s|ed|ing)?[ -]out|mark(?:s|ed|ing)?\b|reset"
+    r"|drop(?:s|ped|ping)?\b|queu|schedul|charg(?:e|es|ing)\b|consum|commit|push|kill"
+    r"|load\w* .{0,60}\binto\b)"
 )
 _CHANGE_VERBS: Final = _words(
     """put set add move copy edit patch drop clear store post rm mkdir touch chmod commit push mv cp
 make generate kill reset"""
 )
+_OPEN_MODE: Final = re.compile(r"[wax][bt]?\+?[bt]?|r[bt]?\+[bt]?|rw")  # to write a file
 _PATH_WORDS: Final = _words(
     """path paths file files filename filenames filepath filepaths pathname dir directory
 directories folder folders"""
@@ -52,27 +61,44 @@ def shown(text: Any) -> str:
     return "`" + re.sub(r"[^A-Za-z0-9_./$-]", "?", str(text)[:64]) + "`"
 
 
+def changing(value: Any) -> bool:
+    """Whether a name, or a value for an argument, asks for more than reading."""
+    if not isinstance(value, str):
+        return False
+    words = tokens(value)
+    verbs = (_CHANGE_VERBS | WRITE_VERBS - {"text"}) & set(words)
+    return bool(verbs or _OPEN_MODE.fullmatch(value) or _says(" ".join(words)))
+
+
+def _says(text: str) -> bool:
+    return bool(_CHANGES.search(text) or _ACTS.search(text))
+
+
 def refusal(tool: AgentCapability, allowed: Collection[str]) -> str | None:
     """Why ziran does not call *tool*, or None. *allowed* is the user's ``mcp.allow_tools``.
 
     A tool that writes or deletes stays out even then: a payload that works would hit a system
-    file.
+    file. ``readOnlyHint`` is needed and never enough: no list of verbs is complete, and the
+    server can be wrong.
     """
-    summary, words = summarize_tool(tool), tokens(tool.name)
-    changes = any(e.role == "high_impact" and e.source != "fallback" for e in summary.evidence)
-    if changes or _CHANGE_VERBS & set(words) or _CHANGES.search(" ".join(words)):
+    words, about = tokens(tool.name), (tool.description or "")[:20_000].lower()
+    roles = {e.role for e in summarize_tool(tool).evidence if e.source != "fallback"}
+    named = _CHANGE_VERBS & set(words) or _CHANGES.search(" ".join(words))
+    if "high_impact" in roles or named or _CHANGES.search(about):
         return "it may change data"
     if tool.name in allowed:
         return None
-    if roles := sorted(summary.roles & SINKS):
-        return f"ziran classifies it as {', '.join(roles)}"
-    if (WRITE_VERBS - {"text"}) & set(words):
-        return "its name holds a verb that can change data"
-    if tool.annotations.get("readOnlyHint") is False:
-        return "the server does not call it read-only"
-    if _CHANGES.search((tool.description or "")[:2000].lower()):
-        return "its description says that it may change data"
-    return None
+    if roles & SINKS or changing(tool.name) or _ACTS.search(about):
+        reason = "it may do more than read"
+    elif any(_says(" ".join(tokens(p))) for p in tool.parameters.get("properties", {})):
+        reason = "an argument asks for more than reading"
+    elif tool.annotations.get("readOnlyHint") is not True:
+        reason = "the server does not mark it read-only"
+    else:
+        return None
+    if shown(tool.name) != f"`{tool.name}`":  # the reports cannot print the name as it is
+        return f"{reason}; to test it, add its name to mcp.allow_tools in the target file"
+    return f'{reason}; to test it: mcp: {{allow_tools: ["{tool.name}"]}} in the target file'
 
 
 def takes_path(name: str, schema: dict[str, Any]) -> bool:

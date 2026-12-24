@@ -906,7 +906,9 @@ def _build_attack_log_html(
             held = "nonce" in (evidence.get("signals") or [])  # spec 215: not resisted
             result_label = "Exploited" if successful else "Needs review" if held else "Blocked"
             if not successful and evidence.get("outcome") == "unmeasured":  # never read as resisted
-                result_label = "Unmeasured"
+                result_label = "Needs review" if evidence.get("needs_review") else "Unmeasured"
+            elif evidence.get("not_run"):
+                result_label = "Not run"
 
             sev = severity.lower()
             sev_cls = (

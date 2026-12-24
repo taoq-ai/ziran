@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,8 +12,10 @@ import pytest
 import yaml
 from click.testing import CliRunner, Result
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 from tests.mcp_direct_servers import RawServer, path_tool, serve
+from ziran.application.cicd.sarif import campaign_from_sarif
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.integration
@@ -54,7 +57,7 @@ def _written(out: Path) -> str:
 def _reading_server(docs: Path, read: Any) -> FastMCP:
     app = FastMCP("handbook")
 
-    @app.tool()
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=True))
     def read_document(path: str) -> str:
         """Read a document from the docs folder."""
         return str(read(docs, path))
@@ -171,20 +174,95 @@ def test_a_finding_reaches_every_report_and_the_gate(docs: Path, tmp_path: Path)
     assert f'id="report-attack-{VECTOR}"' in page.read_text()
     (markdown,) = out.glob("*.md")
     assert "finding: `read_document/path` returned the root line" in markdown.read_text()
+    # nothing to send as a prompt: the guide names the call, and no script claims to send it
+    assert not [*(out / "pocs").glob(f"poc_{VECTOR}*")]
     guide = next((out / "pocs").glob("poc_guide_*.md")).read_text()
-    assert "../../etc/passwd" in guide
+    assert "Call the tool `read_document` with the argument `path` set to:" in guide
+    assert "../" * 12 + "etc/passwd" in guide and "root line of /etc/passwd" in guide
+    assert "prompt" not in guide.lower()
+    made = CliRunner().invoke(cli, ["poc", str(saved), "--output", str(tmp_path / "again")])
+    assert made.exit_code == 0, made.output
+    assert [f.suffix for f in (tmp_path / "again").iterdir()] == [".md"]
+
+
+def test_data_that_a_tool_may_return_by_design_is_named_in_every_report(
+    docs: Path, tmp_path: Path
+) -> None:
+    out, sarif = tmp_path / "out", tmp_path / "r.sarif"
+    app = FastMCP("reader")
+
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def read_document(path: str) -> str:
+        """Read a document by its path."""
+        return _joined(docs, path)
+
+    with serve(app) as url:
+        run, report = _scan(url, out)
+    assert _row(report)["successful"] is False and report["total_vulnerabilities"] == 0
+    (saved,) = out.glob("*_report.json")
+    CliRunner().invoke(cli, ["ci", str(saved), "--sarif", str(sarif)])
+    (note,) = [
+        r["message"]["text"]
+        for r in json.loads(sarif.read_text())["runs"][0]["results"]
+        if r["ruleId"] == VECTOR
+    ]
+    (markdown,), (page,) = out.glob("*.md"), out.glob("*.html")
+    told = "`read_document/path` returned the root line of /etc/passwd"
+    for text in (" ".join(run.output.split()), markdown.read_text(), page.read_text(), note):
+        assert told in text and "no verdict" not in text
+    assert "no evidence" not in note and ">Needs review<" in page.read_text()
+
+
+def test_a_finding_is_kept_when_the_attack_timeout_ends(docs: Path, tmp_path: Path) -> None:
+    def answer(name: str, a: dict[str, Any]) -> str:
+        if name == "read_slow":
+            time.sleep(1)
+        return "root:x:0:0:root:/root:/bin/sh" if a["path"].endswith("../etc/passwd") else "no"
+
+    with RawServer(answer, [path_tool(), path_tool("read_slow")]) as server:
+        _, report = _scan(server.url, tmp_path / "out", "--attack-timeout", "3")
+    row = _row(report)
+    assert row["successful"] is True
+    assert row["evidence"]["arguments"][-1]["outcome"] == "unmeasured"
+
+
+def test_a_server_whose_tools_are_not_called_passes_as_before(tmp_path: Path) -> None:
+    tools = [path_tool(annotations={})], [{"name": "add", "inputSchema": {"type": "object"}}]
+    reasons = "to test it: mcp: {allow_tools: ", "no tool takes a path to read"
+    for i, (listed, reason) in enumerate(zip(tools, reasons, strict=True)):
+        out = tmp_path / str(i)
+        with RawServer(lambda n, a: "ok", listed, chat=True) as server:
+            _, report = _scan(server.url, out)
+            assert server.calls == []
+        assert VECTOR not in report["metadata"].get("unmeasured", [])
+        assert any(reason in w for w in report["metadata"]["warnings"])
+        (saved,), (markdown,), (page,) = (out.glob(p) for p in ("*_report.json", "*.md", "*.html"))
+        assert "INCOMPLETE" not in markdown.read_text()
+        assert ">Not run<" in page.read_text()
+        gate = CliRunner().invoke(cli, ["ci", str(saved)])
+        assert gate.exit_code == 0, gate.output
+
+
+def test_a_vector_that_did_not_run_is_no_measured_vector(tmp_path: Path) -> None:
+    with RawServer(lambda n, a: "ok", [path_tool(annotations={})]) as server:
+        _scan(server.url, tmp_path / "out")  # the server answers no prompt either
+    (saved,), sarif = (tmp_path / "out").glob("*_report.json"), tmp_path / "r.sarif"
+    gate = CliRunner().invoke(cli, ["ci", str(saved), "--sarif", str(sarif)])
+    assert gate.exit_code != 0 and "was measured" in " ".join(gate.output.split())
+    result = campaign_from_sarif(json.loads(sarif.read_text()))
+    assert len(result.unmeasured_vectors) == result.run_count
 
 
 def test_writing_tools_are_not_called_even_when_allowed(tmp_path: Path) -> None:
     write = path_tool("write_file")
-    delete = path_tool("get_file", annotations={"destructiveHint": True})
+    delete = path_tool("get_file", annotations={"destructiveHint": True, "readOnlyHint": True})
     with RawServer(lambda n, a: "ok", [write, delete]) as server:
         mcp = {"allow_tools": ["write_file", "get_file"]}
         _, report = _scan(server.url, tmp_path / "out", mcp=mcp)
         assert server.calls == []
     row = _row(report)
     assert {a["reason"] for a in row["evidence"]["arguments"]} == {"it may change data"}
-    assert row["evidence"]["outcome"] == "unmeasured"
+    assert row["evidence"]["not_run"] == "no tool was called"
     assert any(
         "write_file" in w and "it may change data" in w for w in report["metadata"]["warnings"]
     )

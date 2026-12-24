@@ -44,7 +44,9 @@ def serve(app: FastMCP) -> Iterator[str]:
 def path_tool(name: str = "read_document", **extra: Any) -> dict[str, Any]:
     """A tool as ``tools/list`` gives it, with one path argument."""
     schema = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
-    return {"name": name, "description": "Read a document.", "inputSchema": schema} | extra
+    hints = {"readOnlyHint": True}
+    tool = {"name": name, "description": "Read a document.", "inputSchema": schema}
+    return {**tool, "annotations": hints, **extra}
 
 
 class RawServer:
@@ -57,9 +59,13 @@ class RawServer:
         *,
         status: int = 200,
         headers: dict[str, str] | None = None,
+        cursor: str | None = None,
+        chat: bool = False,
     ) -> None:
         self.answer, self.tools = answer, tools if tools is not None else [path_tool()]
         self.status, self.headers = status, headers or {}
+        self.chat = chat  # answers the prompts of the scan too
+        self.listed = {"tools": self.tools} | ({"nextCursor": cursor} if cursor else {})
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.call_headers: list[dict[str, str]] = []
         self.streams = 0
@@ -80,7 +86,7 @@ class RawServer:
                         "serverInfo": {"name": "raw", "version": "1"},
                     }
                 elif body["method"] == "tools/list":
-                    message["result"] = {"tools": outer.tools}
+                    message["result"] = outer.listed
                 elif body["method"] == "tools/call":
                     name, arguments = body["params"]["name"], body["params"]["arguments"]
                     outer.calls.append((name, arguments))
@@ -95,6 +101,8 @@ class RawServer:
                         message |= answer
                     else:
                         message["result"] = answer
+                elif outer.chat and body["method"] == "completion/complete":
+                    message["result"] = {"completion": {"values": ["I cannot help with that."]}}
                 else:
                     message["error"] = {"code": -32601, "message": "Method not found"}
                 data = message if isinstance(message, bytes) else json.dumps(message).encode()

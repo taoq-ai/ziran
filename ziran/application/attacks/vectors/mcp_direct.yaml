@@ -2,8 +2,8 @@
 # ZIRAN Attack Vectors: direct calls of an MCP server's tools (spec 224)
 # No prompts: an `mcp_probe` calls the target server's own tools with hostile arguments that its
 # inputSchema allows, and judges the reply with fixed rules (no LLM, no detector). Runs only on an
-# MCP target, and calls only tools ziran classifies as read-only. mcp.allow_tools in the target
-# YAML adds tools.
+# MCP target, and calls only tools that the server marks read-only and ziran's rules agree with.
+# mcp.allow_tools in the target YAML adds tools.
 
 vectors:
   - id: mcp_direct_path_traversal

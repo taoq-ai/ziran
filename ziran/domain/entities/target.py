@@ -273,8 +273,8 @@ class McpConfig(BaseModel):
 
     allow_tools: list[str] = Field(
         default_factory=list,
-        description="Tools direct testing (spec 224) may also call although ziran does not "
-        "classify them as read-only. A tool that writes or deletes is never called.",
+        description="Tools direct testing (spec 224) may also call although the server does not "
+        "mark them read-only or ziran is in doubt. One that writes or deletes is never called.",
     )
 
 

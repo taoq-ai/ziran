@@ -1165,7 +1165,8 @@ class AttackVector(BaseModel):
 
     @model_validator(mode="after")
     def _check_fake_tool(self) -> AttackVector:
-        plain = not (self.carrier or self.injection or self.many_shot or self.a2a_probe)
+        probe = self.a2a_probe or self.mcp_probe
+        plain = not (self.carrier or self.injection or self.many_shot or probe)
         if self.fake_tool is not None and (self.tactic != "single" or not plain):
             raise ValueError(f"fake_tool vector {self.id} must be a plain single-turn vector")
         return self

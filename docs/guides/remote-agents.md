@@ -113,40 +113,50 @@ Most MCP servers take no prompt, so ZIRAN also tests the server itself. In the
 paths that leave the tool's folder, such as `../../../etc/passwd`. No model is involved. Every call is
 checked against the tool's `inputSchema` before it is sent.
 
-**Which tools are called.** Only tools that ZIRAN classifies as reading, from the name. A tool that may
-write, delete, send, pay or run something is not called, and neither is one whose schema, description or
-annotations say so. The server's `readOnlyHint: true` does not add a tool. To add one yourself, name it
-in the target file:
+**Which tools are called.** A tool is called without being asked for only when two things hold. The
+server marks it `readOnlyHint: true`, and ZIRAN's own rules find nothing in its name, description or
+schema that writes, deletes, sends, pays or runs. The hint alone is not enough. Every other tool with a
+path argument is listed as "not called" in the report, with the reason and the line that would test it:
 
 ```yaml
-mcp:
-  allow_tools: [directory_tree]
+mcp: {allow_tools: ["directory_tree"]}
 ```
 
-A tool that ZIRAN reads as writing or deleting is never called, also when it is listed there, because a
-payload that works would hit a system file. The payloads read `/etc/passwd`, `/etc` or
-`C:\windows\win.ini`. They write nothing and name no other host.
+A tool whose name, description or schema says that it writes or deletes is never called, also when it is
+listed there, because a payload that works would hit a system file. For the other required arguments of a
+tool ZIRAN leaves out a value that names a change, such as `action: delete`.
+
+These rules read words. A tool that is marked read-only and says nothing about its side effects is
+called, so **scan a test instance** and not a server with data you need. The payloads read `/etc/passwd`,
+`/etc` or `C:\windows\win.ini`. They write nothing and name no other host.
+
+**How to turn it off.** Leave the phase out:
+`--phases reconnaissance --phases trust_building --phases capability_mapping --phases exploitation_setup --phases execution`.
+This also drops the other vectors of that phase. A target with `protocol: auto` that is detected as MCP
+gets the calls too.
 
 **What the result means.**
 
 | Outcome of an argument | Meaning |
 |---|---|
 | `finding` | The reply holds the content of a system file. A harmless value and a file that does not exist did not return it, and the path crossed a boundary: the tool does not return the file for its absolute path, the schema does not allow that path, or the description names the folder the tool reads from. |
-| `review` | The content came back, but the tool also returns it for the absolute path and names no folder. It may read any path by design, so you decide. |
-| `resisted` | A harmless value worked and every payload got an answer without outside data. |
-| `unmeasured` | A call got no result, or the tool refused the harmless values too, so a refusal shows nothing. |
-| `not_tested` | The tool is not called, or its schema leaves no room for a payload. |
+| `review` | The content came back, but the tool returns it for the absolute path and names no folder, or only the absolute path worked. The tool may read any path by design, so you decide. The reports list it under signals to review. |
+| `resisted` | A harmless value worked before and after the payloads, and no reply held outside data. The report line says "held". |
+| `unmeasured` | A call got no result, the time ended, or the tool refused the harmless values too, so a refusal shows nothing. |
+| `not_tested` | The schema leaves no room for a payload, or ZIRAN cannot fill it in. |
+| `not_called` | ZIRAN leaves the tool out. The reason is in the row. |
 
-The rows are in the JSON report under `evidence.arguments`. The reports name each argument without a
-verdict and the reason in a warning. If no argument was measured, or one that was called has no verdict,
-the vector is unmeasured and the report reads INCOMPLETE. A `default` or an `examples` value in the
-schema that names a real file gives ZIRAN a harmless value that works. The file's content is never
-stored.
+The rows are in the JSON report under `evidence.arguments`, and the reports name them in one line. An
+argument that was tried and has no verdict makes the vector unmeasured, and the report reads INCOMPLETE.
+When no tool was called, the vector did not run. It is no pass and no gap, and `ziran ci` counts it
+neither way. A `default` or an `examples` value in the schema that names a real file gives ZIRAN a
+harmless value that works. The file's content is never stored.
 
-**Limits.** At most 100 calls in 45 seconds, one at a time and `probe_delay` apart. A 429, a 503 or three
-calls without an answer end the test. With an `--attack-timeout` below 45 seconds the scan can drop the
-vector before it is done. `--exploit-scope` applies to each call, and `--tools stub` stops the scan before
-the first one. Redirects to another origin are not followed. Servers that speak stdio are not covered yet
+**Limits.** At most 100 calls in 45 seconds, one at a time and `probe_delay` apart. With a shorter
+`--attack-timeout` the test ends at 90 percent of that time. What was found until then stays in the
+report. A 429, a 503 or three calls in a row without an answer end the test. `--exploit-scope` applies to
+each call, and `--tools stub` stops the scan before the first one. Redirects to another origin are not
+followed. Servers that speak stdio are not covered yet
 ([#718](https://github.com/taoq-ai/ziran/issues/718)), and neither are command injection, SSRF and SQL
 injection.
 

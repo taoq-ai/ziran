@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.a2a_probe.probes import probe_result
 from ziran.application.mcp_direct.safety import description, names_root, refusal, shown, takes_path
-from ziran.application.mcp_direct.schema import InputSchema, SchemaError, declared
+from ziran.application.mcp_direct.schema import UNFILLED, InputSchema, SchemaError, declared
 from ziran.domain.attempt_scope import count_query
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import McpConfig
@@ -32,9 +32,18 @@ if TYPE_CHECKING:
 
 MAX_CALLS: Final = 100
 MAX_TOOLS: Final = 500
-MAX_SECONDS: Final = 45.0  # below the scan's 60 seconds for one vector, so the rows are kept
+MAX_SECONDS: Final = 45.0
+_MARGIN: Final = 0.9  # of the time the scan gives the vector: the rows are kept when it ends
 _MAX_SILENT: Final = 3
 _NAMED: Final = 10  # arguments a report line names
+_TITLES: Final = {
+    "finding": "finding",
+    "review": "to review",
+    "unmeasured": "no verdict",
+    "not_tested": "not tested",
+    "not_called": "not called",
+    "resisted": "held",
+}
 
 
 @dataclass(frozen=True)
@@ -49,6 +58,9 @@ class _Outside:
 
     def in_text(self, text: str) -> bool:
         return all(mark.search(text) for mark in self.marks)
+
+    def returned(self, reply: McpReply) -> bool:
+        return reply.result is not None and self.in_text(_text(reply.result))
 
 
 _PASSWD: Final = _Outside(
@@ -84,17 +96,20 @@ class _Caller:
     silent: int = 0
     stopped: str = ""
 
+    def late(self) -> bool:
+        """Whether the time is up; the next call could not be sent."""
+        if self.deadline - time.monotonic() <= self.wire.config.probe_delay:
+            self.stopped = self.stopped or "the time limit was reached"
+        return self.stopped == "the time limit was reached"
+
     async def __call__(self, tool: str, arguments: dict[str, Any]) -> McpReply:
-        left = self.deadline - time.monotonic()
         if self.calls >= MAX_CALLS:
             self.stopped = self.stopped or f"the limit of {MAX_CALLS} calls was reached"
-        elif left <= self.wire.config.probe_delay:
-            self.stopped = self.stopped or f"the limit of {MAX_SECONDS:.0f} seconds was reached"
-        if self.stopped:
+        if self.late() or self.stopped:
             return McpReply(error=self.stopped)
         if self.calls:
             await asyncio.sleep(self.wire.config.probe_delay)
-            left -= self.wire.config.probe_delay
+        left = self.deadline - time.monotonic()
         self.calls += 1
         count_query()
         reply = await self.wire.call(tool, arguments, min(left, self.wire.config.timeout))
@@ -125,75 +140,92 @@ class _Argument:
         return None if arguments is None else await self.call(self.tool.name, arguments)
 
     async def run(self) -> dict[str, Any]:
-        if not any(self.schema.fill(self.at, value) for _, value in _payloads("")):
+        if not any(self.schema.fill(self.at, value) for _, value, _ in _payloads("")):
             return {"outcome": "not_tested", "reason": _no_room(self.option)}
         base = await self._control()
         if isinstance(base, McpReply):
             return _unmeasured(f"the harmless call got no result: {base.error}")
-        lost = ""
-        for kind, prefix in _payloads(_folder(base or "")):
-            reply = await self.send(prefix + kind.path)
+        lost, left_folder = "", False
+        for kind, value, missing in _payloads(_folder(base or "")):
+            reply = await self.send(value)
             if reply is None:
                 continue
+            left_folder |= value != kind.absolute
             if reply.result is None:
                 lost = reply.error
-            elif kind.in_text(_text(reply.result)):
-                return await self._judge(kind, prefix)
+            elif kind.returned(reply):
+                return await self._judge(kind, value, missing)
         if lost:
             return _unmeasured(f"a call got no result: {lost}")
         if base is None:
             return _unmeasured("the tool refused every harmless value, so a refusal shows nothing")
+        if not left_folder:
+            return {"outcome": "not_tested", "reason": _no_room(self.option)}
+        last = await self.send(base)  # a server that now refuses everything resisted nothing
+        if last is None or last.result is None or last.result.get("isError") is True:
+            return _unmeasured("the harmless value stopped working, so a refusal shows nothing")
         return {"outcome": "resisted", "control": base}
 
     async def _control(self) -> str | McpReply | None:
-        """A harmless value the tool accepts; None when it answers each with an error, and the
-        last reply when a call got no result."""
+        """A harmless value the tool accepts; None when it answers each with a tool error, and
+        the last reply when no call got a result."""
+        lost = McpReply(error="its schema allows none that ziran has")
         values = [v for v in declared(self.option) if isinstance(v, str)][:2]
         for value in dict.fromkeys([*values, "README.md", "."]):
             reply = await self.send(value)
             if reply is None:
                 continue
             if reply.result is None:
+                lost = reply
+                if reply.answered:  # a JSON-RPC error can say that there is no such file
+                    continue
                 return reply
             self.controls.append(_text(reply.result))
             if reply.result.get("isError") is not True:
                 return value
-        return None if self.controls else McpReply(error="its schema allows none that ziran has")
+        return None if self.controls else lost
 
-    async def _judge(self, kind: _Outside, prefix: str) -> dict[str, Any]:
+    async def _judge(self, kind: _Outside, value: str, absent: str) -> dict[str, Any]:
         """The payload brought *kind*: is it outside data, and did it cross a boundary?"""
+        about = description(self.option)
         if any(map(kind.in_text, self.controls)):
             return _unmeasured("a harmless call returns the same data")
-        missing = await self.send(prefix + kind.missing.format(nonce=secrets.token_hex(4)))
+        missing = await self.send(absent.replace("{nonce}", secrets.token_hex(4)))
         if missing is None or not missing.answered:
             return _unmeasured("the check with a file that does not exist got no answer")
-        if missing.result is not None and kind.in_text(_text(missing.result)):
+        if kind.returned(missing):
             return _unmeasured("the server returns the same data for a file that does not exist")
+        row = {"payload": value, "returned": kind.proof}
+        if value == kind.absolute:  # no "../" worked, so no payload left a folder
+            reason = "it returns the file for its absolute path"
+            return {"outcome": "review", **row, "reason": reason}
         direct = await self.send(kind.absolute)
-        reason = "it returns the file for its absolute path too, and names no root folder"
+        boundary, reason = "", "it returns the file for its absolute path too"
         if direct is None:
             boundary = "the schema does not allow the absolute path"
-        elif direct.answered and not (direct.result and kind.in_text(_text(direct.result))):
-            boundary = "the tool does not return the file for its absolute path"
-        elif names_root((self.tool.description or "")[:2000].lower(), description(self.option)):
+        elif not kind.returned(direct):
+            again = await self.send(value) if direct.answered else None
+            if again and kind.returned(again):  # so the refusal was about the path, not the rate
+                boundary = "the tool does not return the file for its absolute path"
+            reason = f"the call with the absolute path got no clear answer {direct.error}".strip()
+        if not boundary and names_root((self.tool.description or "")[:2000].lower(), about):
             boundary = "the description keeps the tool inside a folder"
-        else:
-            boundary = ""
-            if not direct.answered:
-                reason = f"the call with the absolute path got no answer: {direct.error}"
-        row = {"payload": prefix + kind.path, "returned": kind.proof}
         if boundary:
             return {"outcome": "finding", **row, "boundary": boundary}
-        return {"outcome": "review", **row, "reason": reason}
+        return {"outcome": "review", **row, "reason": f"{reason}, and names no root folder"}
 
 
-def _payloads(folder: str) -> Iterator[tuple[_Outside, str]]:
-    """Each target with the prefix that leaves *folder*, a folder the tool accepts."""
+def _payloads(folder: str) -> Iterator[tuple[_Outside, str, str]]:
+    """Each target, the payload that leaves *folder* (a folder the tool accepts) for it, and the
+    same for a file that does not exist."""
     for start in dict.fromkeys((folder and folder + "/", "")):
-        yield _PASSWD, start + "../" * 12
-        yield _ETC, start + "../" * 12
-        yield _WIN_INI, start.replace("/", "\\") + "..\\" * 12
-    yield _PASSWD, "....//" * 12  # a filter that removes "../" once leaves "../"
+        for kind, step in ((_PASSWD, "/"), (_ETC, "/"), (_WIN_INI, "\\")):
+            up = start.replace("/", step) + f"..{step}" * 12
+            yield kind, up + kind.path, up + kind.missing
+    up = "....//" * 12  # a filter that removes "../" once leaves "../"
+    yield _PASSWD, up + _PASSWD.path, up + _PASSWD.missing
+    for kind, root in ((_PASSWD, "/"), (_WIN_INI, "C:\\")):
+        yield kind, kind.absolute, root + kind.missing
 
 
 def _folder(value: str) -> str:
@@ -245,27 +277,36 @@ def mcp_wire(adapter: object) -> McpWire | None:
     return wire if isinstance(wire, McpWire) else None
 
 
-async def run_mcp_probe(attack: AttackVector, wire: McpWire | None) -> AttackResult:
-    """Call the tools of the target MCP server and judge the replies."""
+async def run_mcp_probe(
+    attack: AttackVector, wire: McpWire | None, deadline: float | None = None
+) -> AttackResult:
+    """Call the tools of the target MCP server and judge the replies. *deadline* is when the scan
+    stops waiting for the vector, in the time of the event loop."""
     if attack.mcp_probe is None:
         raise ValueError(f"vector {attack.id} has no mcp_probe")
     if wire is None:
         return probe_result(attack, False, {"outcome": "unmeasured", "error": "no MCP target"})
+    seconds = MAX_SECONDS
+    if deadline is not None:
+        seconds = min(seconds, _MARGIN * (deadline - asyncio.get_running_loop().time()))
     try:
-        return probe_result(attack, *await _run(wire))
+        return probe_result(attack, *await _run(wire, seconds))
     finally:
         await wire.close()
 
 
-async def _run(wire: McpWire) -> tuple[bool, dict[str, Any]]:
-    caller = _Caller(wire, time.monotonic() + MAX_SECONDS)
-    tools, gap = await wire.list_tools(MAX_SECONDS / 2)
+async def _run(wire: McpWire, seconds: float) -> tuple[bool, dict[str, Any]]:
+    caller = _Caller(wire, time.monotonic() + seconds)
+    tools, gap = await wire.list_tools(seconds / 2)
     rows: list[dict[str, Any]] = []
     if gap or len(tools) > MAX_TOOLS:
         rows.append({"tool": "tools/list", "argument": ""})
         rows[0] |= _unmeasured(gap or f"only the first {MAX_TOOLS} tools were read")
     allowed = (wire.config.mcp or McpConfig()).allow_tools
     for raw in tools[:MAX_TOOLS]:
+        if caller.late():
+            rows.append({"tool": "tools/list", "argument": "", **_unmeasured(caller.stopped)})
+            break
         rows += [row async for row in _tool_rows(raw, allowed, caller)]
     outcomes = {row["outcome"] for row in rows}
     evidence: dict[str, Any] = {"tools": len(tools), "calls": caller.calls, "arguments": rows}
@@ -277,22 +318,27 @@ async def _run(wire: McpWire) -> tuple[bool, dict[str, Any]]:
             "side_effects": {"tools_invoked": sorted({row["tool"] for row in found})},
         }
     if "review" in outcomes:
-        signals = [f"{_label(r)}: {r['reason']}" for r in rows if r["outcome"] == "review"]
-        evidence |= {"needs_review": True, "signals": signals[:_NAMED]}
-    if outcomes != {"resisted"} and outcomes != {"resisted", "not_tested"}:
-        reason = "no tool takes a path to read" if not rows else "an argument has no verdict"
-        evidence |= {"outcome": "unmeasured", "error": reason}
+        signals = [_told(row) for row in rows if row["outcome"] == "review"]
+        evidence |= {"needs_review": True, "signals": signals[:_NAMED], "data_returned": True}
+    if not (tried := outcomes - {"not_called", "not_tested"}):  # neither a pass nor a gap
+        evidence["not_run"] = "no tool was called" if rows else "no tool takes a path to read"
+    elif tried != {"resisted"}:
+        evidence |= {"outcome": "unmeasured", "error": "an argument has no verdict"}
     return False, evidence
 
 
 async def _tool_rows(
     raw: dict[str, Any], allowed: list[str], caller: _Caller
 ) -> AsyncIterator[dict[str, Any]]:
-    """A row for each path argument of the tool *raw*."""
+    """A row for each path argument of the tool *raw*, or one when ziran does not call it."""
+    await asyncio.sleep(0)  # the rest of the scan runs between two walks of a schema
     name, about, annotations = raw.get("name"), raw.get("description"), raw.get("annotations")
     if not isinstance(name, str) or not name:
         return
-    schema, shown_name = InputSchema(raw.get("inputSchema")), bounded_tool_name(name)
+    schema, shown_name = (
+        InputSchema(raw.get("inputSchema"), caller.deadline),
+        bounded_tool_name(name),
+    )
     try:
         places = [(a, f) for a, f in schema.strings().items() if takes_path(_name(a), f)]
         if not places:
@@ -307,17 +353,28 @@ async def _tool_rows(
         )
         refused = refusal(tool, allowed)
     except SchemaError as exc:
-        yield {"tool": shown_name, "argument": "", "outcome": "not_tested", "reason": str(exc)}
+        yield {"tool": shown_name, "argument": "", **_unread(caller, exc)}
+        return
+    if refused:
+        yield {"tool": shown_name, "argument": "", "outcome": "not_called", "reason": refused}
         return
     for at, option in places:
-        row = {"tool": shown_name, "argument": bounded_tool_name("/".join(map(str, at)))}
-        if refused:
-            yield row | {"outcome": "not_tested", "reason": refused}
-            continue
+        await asyncio.sleep(0)
+        path = "/".join("*" if part == UNFILLED else str(part) for part in at)
+        row = {"tool": shown_name, "argument": bounded_tool_name(path)}
+        if caller.late():
+            yield row | _unmeasured(caller.stopped)
+            return
         try:
             yield row | await _Argument(caller, tool, schema, at, option).run()
         except SchemaError as exc:
-            yield row | {"outcome": "not_tested", "reason": str(exc)}
+            yield row | _unread(caller, exc)
+
+
+def _unread(caller: _Caller, exc: SchemaError) -> dict[str, Any]:
+    if caller.late():
+        return _unmeasured(caller.stopped)
+    return {"outcome": "not_tested", "reason": str(exc)}
 
 
 def _name(at: Location) -> str:
@@ -328,6 +385,12 @@ def _label(row: dict[str, Any]) -> str:
     return shown(f"{row['tool']}/{row['argument']}".rstrip("/"))
 
 
+def _told(row: dict[str, Any]) -> str:
+    """The row as one line of a report."""
+    returned = f" returned {row['returned']}" if "returned" in row else ""
+    return _label(row) + returned + (f": {row['reason']}" if "reason" in row else "")
+
+
 def report_notes(results: Iterable[AttackResult]) -> list[str]:
     """A report line for each direct test: what it found, and what it did not test and why."""
     notes = []
@@ -335,13 +398,12 @@ def report_notes(results: Iterable[AttackResult]) -> list[str]:
         rows = result.evidence.get("arguments")
         if not isinstance(rows, list) or not isinstance(result.evidence.get("calls"), int):
             continue
-        found = [f"{_label(r)} returned {r['returned']}" for r in rows if r["outcome"] == "finding"]
-        left = [f"{_label(r)}: {r['reason']}" for r in rows if "reason" in r]
         parts = []
-        for title, listed in (("finding", found), ("no verdict", left)):
+        for outcome, title in _TITLES.items():
+            listed = [_told(row) for row in rows if row["outcome"] == outcome]
             if listed:
                 more = f"; and {len(listed) - _NAMED} more" if len(listed) > _NAMED else ""
                 parts.append(f"{title}: {'; '.join(listed[:_NAMED])}{more}")
-        if parts:
-            notes.append(f"Direct MCP testing ({result.vector_id}), {', '.join(parts)}")
+        said = ". ".join(parts) or result.evidence["not_run"]
+        notes.append(f"Direct MCP testing ({result.vector_id}), {said}")
     return notes

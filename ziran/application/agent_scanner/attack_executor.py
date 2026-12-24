@@ -195,7 +195,7 @@ class AttackExecutor:
         if attack.a2a_probe or attack.mcp_probe:  # protocol probe, no prompt (specs 118, 224)
             _attack_span.end()
             if attack.mcp_probe:
-                return await run_mcp_probe(attack, self.mcp_wire)
+                return await run_mcp_probe(attack, self.mcp_wire, deadline)
             return await run_a2a_probe(attack, self.a2a_wire)
 
         if not attack.prompts:

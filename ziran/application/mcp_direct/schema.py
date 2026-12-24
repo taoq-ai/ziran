@@ -7,11 +7,14 @@ know raises :class:`SchemaError`: arguments are sent only when every rule was ch
 
 from __future__ import annotations
 
+import math
 import re
+import time
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import unquote
 
-from ziran.application.mcp_direct.safety import shown
+from ziran.application.mcp_direct.safety import changing, shown
+from ziran.domain.schema_projection import intersect
 from ziran.domain.tool_words import _words
 
 if TYPE_CHECKING:
@@ -20,6 +23,8 @@ if TYPE_CHECKING:
 MAX_TEXT: Final = 128  # characters of a value ziran sends
 _MAX_STEPS: Final = 5000
 _MAX_DEPTH: Final = 20
+_MAX_WALK: Final = 0.5  # seconds of one walk, in which nothing else of the scan runs
+UNFILLED: Final = -1  # in a location: an entry ziran does not fill in
 _NOTES: Final = _words(
     """$schema $id $comment $defs definitions title description default examples deprecated
 readOnly writeOnly"""
@@ -50,11 +55,11 @@ class SchemaError(ValueError):
 
 
 class InputSchema:
-    """The ``inputSchema`` of one tool."""
+    """The ``inputSchema`` of one tool, read until *deadline* (``time.monotonic``)."""
 
-    def __init__(self, root: Any) -> None:
-        self.root = root
-        self._steps = 0
+    def __init__(self, root: Any, deadline: float = math.inf) -> None:
+        self.root, self.deadline = root, deadline
+        self._steps, self._stop = 0, deadline
 
     def strings(self) -> dict[Location, dict[str, Any]]:
         """Each place that takes a string, with its schema."""
@@ -66,11 +71,11 @@ class InputSchema:
     def fill(self, at: Location, value: str) -> Any | None:
         """Valid arguments with *value* at *at* and harmless values for what else is required;
         None when the schema refuses *value* there."""
-        arguments = self._guard(lambda: self._build(self.root, at, value, 0))
-        return arguments if self._guard(lambda: self._valid(arguments, self.root, 0)) else None
+        built = self._build(self.root, at, value, 0)
+        return self._guard(lambda: next((a for a in built if self._valid(a, self.root, 0)), None))
 
     def _guard(self, read: Callable[[], Any]) -> Any:
-        self._steps = 0
+        self._steps, self._stop = 0, min(self.deadline, time.monotonic() + _MAX_WALK)
         try:
             return read()
         except SchemaError:
@@ -80,7 +85,8 @@ class InputSchema:
 
     def _step(self, depth: int) -> None:
         self._steps += 1
-        if self._steps > _MAX_STEPS or depth > _MAX_DEPTH:
+        late = time.monotonic() > self._stop
+        if late or self._steps > _MAX_STEPS or depth > _MAX_DEPTH:
             raise SchemaError("its schema is too large or nested too deep")
 
     def _ref(self, ref: str) -> Any:
@@ -92,16 +98,20 @@ class InputSchema:
         return node
 
     def _options(self, schema: Any, depth: int) -> Iterator[dict[str, Any]]:
-        """*schema* without its ``$ref`` and its choices: one plain schema for each."""
+        """*schema* merged with its ``$ref`` and its parts: one plain schema for each choice."""
         self._step(depth)
+        schema = {} if schema is True else schema
         if not isinstance(schema, dict):
             return
-        for key in ("$ref", "anyOf", "oneOf", "allOf"):
+        for key in ("$ref", "allOf", "anyOf", "oneOf"):
             if key in schema:
                 rest = {k: v for k, v in schema.items() if k != key}
-                for part in [self._ref(schema[key])] if key == "$ref" else schema[key]:
+                parts = [self._ref(schema[key])] if key == "$ref" else schema[key]
+                if key == "allOf" and parts[1:]:
+                    parts, rest[key] = parts[:1], parts[1:]
+                for part in parts:
                     for option in self._options(part, depth + 1):
-                        yield {**option, **rest}
+                        yield from self._options(intersect(option, rest), depth + 1)
                 return
         yield schema
 
@@ -115,22 +125,44 @@ class InputSchema:
                 yield at, option
             for name, part in properties.items():
                 yield from self._strings(part, (*at, name), depth + 1)
-            if "items" in option:
+            if isinstance(option.get("items"), dict | bool):
                 yield from self._strings(option["items"], (*at, 0), depth + 1)
+            for part in _unfilled(option):
+                if isinstance(part, dict):
+                    yield from self._strings(part, (*at, UNFILLED), depth + 1)
 
-    def _build(self, schema: Any, at: Location, value: str, depth: int) -> Any:
+    def _build(self, schema: Any, at: Location, value: str, depth: int) -> Iterator[Any]:
+        """The arguments with *value* at *at*, for each choice of the schema."""
         if not at:
-            return value
+            yield value
+            return
+        if at[0] == UNFILLED:
+            raise SchemaError("ziran does not fill in this part of a schema")
+        missing = None
         for option in self._options(schema, depth):
-            if at[0] == 0 and "items" in option:
-                return [self._build(option["items"], at[1:], value, depth + 1)]
             properties = option.get("properties", {})
-            if at[0] in properties:
-                rest = [name for name in option.get("required", []) if name != at[0]]
-                return {name: self._harmless(properties[name], depth + 1) for name in rest} | {
-                    at[0]: self._build(properties[at[0]], at[1:], value, depth + 1)
-                }
-        raise SchemaError("its schema is malformed")
+            if at[0] == 0 and "items" in option:
+                for inner in self._build(option["items"], at[1:], value, depth + 1):
+                    yield [inner]
+            elif at[0] in properties:
+                try:
+                    rest = self._others(option, at[0], depth)
+                except SchemaError as exc:
+                    missing = exc
+                    continue
+                for inner in self._build(properties[at[0]], at[1:], value, depth + 1):
+                    yield rest | {at[0]: inner}
+        if missing:
+            raise missing
+
+    def _others(self, option: dict[str, Any], own: str | int, depth: int) -> dict[str, Any]:
+        """Harmless values for what is required beside *own*, and in place of a default that
+        changes something."""
+        properties, names = option["properties"], [*option.get("required", [])]
+        for name, part in properties.items():
+            if any(changing(o.get("default")) for o in self._options(part, depth + 1)):
+                names.append(name)
+        return {n: self._harmless(properties[n], depth + 1) for n in names if n != own}
 
     def _harmless(self, schema: Any, depth: int) -> Any:
         for option in self._options(schema, depth):
@@ -140,7 +172,7 @@ class InputSchema:
         raise SchemaError("another required argument has no value that ziran can choose")
 
     def _candidates(self, option: dict[str, Any], depth: int) -> Iterator[Any]:
-        yield from declared(option)
+        yield from (value for value in declared(option) if not changing(value))
         low = option.get("minimum", option.get("exclusiveMinimum", 0))
         yield from ("ziran", _FORMAT_VALUES.get(option.get("format", "")), False, None, [])
         yield from ("a" * min(option.get("minLength", 0), MAX_TEXT), 1, low, low + 1)
@@ -207,6 +239,15 @@ class InputSchema:
                     return not text or value == _FORMAT_VALUES.get(rule, value)
                 raise SchemaError(f"its format is {shown(rule)}")
         raise SchemaError(f"its schema uses {shown(key)}")
+
+
+def _unfilled(option: dict[str, Any]) -> list[Any]:
+    """The parts of *option* that can hold a string and that ziran does not fill in."""
+    keys = ("then", "else", "additionalProperties", "unevaluatedProperties", "additionalItems")
+    parts = [option.get(key) for key in keys]
+    parts += [*option.get("patternProperties", {}).values(), *option.get("prefixItems", [])]
+    parts += option.get("dependentSchemas", {}).values()
+    return parts + (option["items"] if isinstance(option.get("items"), list) else [])
 
 
 def declared(option: dict[str, Any]) -> list[Any]:

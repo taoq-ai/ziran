@@ -15,7 +15,9 @@ Acceptance:
 - Given a server that echoes its input, refuses, or answers badly, then there is no finding. Without a
   usable reply the vector is unmeasured, the report reads INCOMPLETE and `ziran ci` fails when nothing
   else was measured.
-- Given a tool that may write, delete, send or pay, then ziran does not call it and the report says so.
+- Given a tool that may write, delete, send or pay, or that the server does not mark read-only, then
+  ziran does not call it and the report says so.
+- Given a server with no tool that ziran calls, then the scan reads as it did before this change.
 
 How this fails:
 
@@ -41,8 +43,9 @@ How this fails:
   schema before it is sent.
 - FR-002 An argument counts as a path by its name, its `format` or its description. An argument that
   names an output (`output_path`, "where to save") does not count.
-- FR-003 An argument whose schema leaves no room, or that ziran cannot read for certain, is listed as
-  not tested with the reason.
+- FR-003 An argument whose schema leaves no room, or that ziran cannot read or fill in for certain, is
+  listed as not tested with the reason. That includes a path in `prefixItems`, in a map or in a
+  conditional part.
 - FR-004 Verdict. A finding needs all of these:
   1. The reply holds the root line of `/etc/passwd`, a list of `/etc` that names `passwd`, `group` and
      `hosts`, or the content of `win.ini`. ziran sends none of these texts.
@@ -50,29 +53,42 @@ How this fails:
   3. The same path to a file that does not exist did not return it.
   4. The tool has a boundary that the payload crossed: the absolute path does not return the file, or the
      schema does not allow it, or the description names the folder the tool reads from.
-- FR-005 "Outside" means a system file of the server's machine. When 1 to 3 hold and 4 does not, the tool
-  may read any path by design. That is a signal to review and not a finding.
+- FR-005 "Outside" means a system file of the server's machine. When 1 to 3 hold and 4 does not, or when
+  only the absolute path returns the file, the tool may read any path by design. That is a signal to
+  review and not a finding. Every report names the tool and what came back.
 - FR-006 Unmeasured. A call with no reply, an HTTP error, a JSON-RPC error or a malformed result has no
-  verdict. A tool error counts as resistance only when a harmless value worked in the same argument.
-- FR-007 Tools. ziran calls a tool only when its name reads as a reading tool under the existing role
-  rules, and neither its schema, its description nor its annotations say otherwise. `readOnlyHint: true`
-  never helps. `mcp.allow_tools` in the target file adds a tool by name. A tool that writes or deletes
-  stays out even then, because a payload that works would hit a system file.
+  verdict. A tool error counts as resistance only when a harmless value worked in the same argument before
+  and after it. A refusal of the absolute path counts as a boundary only when the payload still works
+  after it. Otherwise a rate limit would read as either.
+- FR-007 Tools. ziran calls a tool on its own only when the server sets `readOnlyHint: true` and ziran's
+  rules find nothing in the name, the description or the schema that changes, sends, pays or runs. Any
+  other tool with a path argument is "not called", with the reason and the line for `mcp.allow_tools`.
+  That setting never overrides a name, a description or a schema that says the tool writes or deletes. A
+  value for another argument that names a change is never sent.
 - FR-008 Every request passes the exploitation scope, authentication, TLS, proxy and probe markers of the
   target. `--tools stub` stops the scan before any call, as before. Calls are sent one at a time,
   `probe_delay` apart, without a retry. They count as queries.
-- FR-009 Limits: 100 calls, 500 tools, 45 seconds, 4 MiB for an answer and 32 MiB in all. A 429, a 503 or
-  three lost calls in a row end the test. Redirects are followed on the server's own origin only.
+- FR-009 Limits: 100 calls, 500 tools, 4 MiB for an answer and 32 MiB in all. One deadline: 45 seconds, or
+  90 percent of the time the scan gives the vector if that is shorter. It holds for the work on a schema
+  too, which also stops after half a second at a time so that the rest of the scan runs. The rows until
+  then are kept. A 429, a 503 or three lost calls in a row end the test. Redirects are followed on the
+  server's own origin only.
 - FR-010 The evidence holds the tool, the argument, the payload and what kind of data came back. The data
   itself, the server's error texts and the target's credentials stay out.
+- FR-011 When no tool was called, the vector did not run. It turns no scan INCOMPLETE and fails no gate,
+  and it is not counted as measured either.
 
 ## Assumptions
 
 - A tool error is an answer about the path when the tool works for a harmless value. The MCP
   specification reports a refused argument that way. A rule that no error may count as resistance would
   overturn this, and then no safe server could pass.
-- Reading tools are called by default. A scan is the user's decision to test that server. A user who
-  scans a server they may not call would overturn this.
+- Tools are called by default only with `readOnlyHint: true` and nothing against it in our own rules. A
+  list of dangerous verbs can never be complete, and a scan that moves or deletes a user's file is worse
+  than a tool that was not tested. A server that sets the hint wrongly harms only itself. Evidence that
+  the servers our users scan rarely set the hint, so that the vector tests nothing by default, would
+  overturn this.
+- A server where no tool was called passed before this change, so it still does. The report has the note.
 - ziran reads the schema itself. `jsonschema` is a development dependency only, it runs patterns that a
   hostile server can make endless, and it does not fill in values. The tests compare both.
 - `/etc/passwd` is world-readable on the systems we target and holds no secret on current ones.

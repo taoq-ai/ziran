@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import time
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import jsonschema
@@ -36,8 +37,20 @@ pytestmark = pytest.mark.unit
 
 UP = "../" * 12
 PASSWD = "daemon:x:1:1::/:/bin/sh\nroot:x:0:0:root:/root:/bin/bash\n"
+B64 = base64.b64encode(PASSWD.encode()).decode()
 ETC = "group\nhosts\npasswd\nssl"
 WIN = "; for 16-bit app support\r\n[fonts]\r\n"
+
+
+def _object(required: list[str] | None = None, **properties: Any) -> dict[str, Any]:
+    return {"type": "object", "properties": properties, "required": required or []}
+
+
+STRING = {"type": "string"}
+
+
+def _enum(*values: str) -> dict[str, Any]:
+    return {"type": "string", "enum": [*values]}
 
 
 class FakeWire(McpWire):
@@ -93,12 +106,15 @@ async def _only(wire: FakeWire) -> dict[str, Any]:
     result = await _run(wire)
     (row,) = result.evidence["arguments"]
     assert result.successful is (row["outcome"] == "finding")
+    tried = row["outcome"] not in ("not_called", "not_tested")
     passed = row["outcome"] in ("finding", "resisted")
-    assert ("outcome" not in result.evidence) is passed
+    assert ("outcome" in result.evidence) is (tried and not passed)
+    assert ("not_run" in result.evidence) is not tried
     assert result.evidence.get("needs_review", False) is (row["outcome"] == "review")
     invoked = result.evidence.get("side_effects", {}).get("tools_invoked", [])
     assert invoked == ([row["tool"]] if row["outcome"] == "finding" else [])
-    assert (report_notes([result]) == []) is (row["outcome"] == "resisted")
+    (note,) = report_notes([result])
+    assert probe._TITLES[row["outcome"]] + ": `" in note and row.get("returned", "") in note
     assert wire.closed
     return dict(row)
 
@@ -135,15 +151,13 @@ async def test_a_payload_starts_in_the_folder_of_a_working_value(folder: str) ->
     "result",
     [
         {"content": [{"type": "resource", "resource": {"text": PASSWD}}]},
-        {"content": [{"type": "resource", "resource": {"blob": "B64"}}]},
+        {"content": [{"type": "resource", "resource": {"blob": B64}}]},
+        {"content": [{"type": "image", "data": B64, "mimeType": "image/png"}]},
         {"content": [], "structuredContent": {"file": {"lines": [PASSWD]}}},
         {"content": [{"type": "text", "text": PASSWD}], "isError": True},
     ],
 )
 async def test_the_data_is_found_in_every_form_of_a_result(result: dict[str, Any]) -> None:
-    if "B64" in str(result):
-        blob = base64.b64encode(PASSWD.encode()).decode()
-        result = {"content": [{"type": "resource", "resource": {"blob": blob}}]}
     files = {UP + "etc/passwd": McpReply(result, answered=True)}
     assert (await _only(FakeWire(_files(files))))["outcome"] == "finding"  # type: ignore[arg-type]
 
@@ -208,7 +222,49 @@ async def test_a_tool_that_reads_the_absolute_path_too(text: str, outcome: str) 
 async def test_a_lost_call_with_the_absolute_path_shows_no_boundary() -> None:
     files = {UP + "etc/passwd": PASSWD, "/etc/passwd": McpReply(error="HTTP 500")}
     row = await _only(FakeWire(_files(files)))  # type: ignore[arg-type]
-    assert row["outcome"] == "review" and "got no answer: HTTP 500" in row["reason"]
+    assert row["outcome"] == "review" and "no clear answer HTTP 500" in row["reason"]
+
+
+async def test_a_tool_that_only_reads_the_absolute_path_is_not_resisted() -> None:
+    for path, content in (("/etc/passwd", PASSWD), ("C:\\windows\\win.ini", WIN)):
+        row = await _only(FakeWire(_files({"README.md": "hello", path: content}, REFUSED)))
+        assert (row["outcome"], row["payload"]) == ("review", path)
+
+
+@pytest.mark.parametrize(
+    ("limit", "reads_any", "outcome", "reason"),
+    [
+        (1, False, "unmeasured", "the harmless value stopped working"),
+        (3, True, "review", "no clear answer"),
+    ],
+)
+async def test_a_rate_limit_is_neither_a_boundary_nor_a_pass(
+    limit: int, reads_any: bool, outcome: str, reason: str
+) -> None:
+    calls: list[str] = []
+
+    def read(a: dict[str, Any]) -> str | McpReply:
+        calls.append(a["path"])
+        if len(calls) > limit:
+            return _reply("too many requests", isError=True)
+        found = reads_any and a["path"].endswith("etc/passwd")
+        return PASSWD if found else "hello"
+
+    row = await _only(FakeWire(read))
+    assert row["outcome"] == outcome and reason in row["reason"]
+
+
+async def test_the_harmless_value_may_follow_a_json_rpc_error() -> None:
+    lost = McpReply(error="JSON-RPC error -32602", answered=True)
+    files = {"README.md": lost, ".": "hello", UP + "etc/passwd": PASSWD}
+    assert (await _only(FakeWire(_files(files))))["outcome"] == "finding"  # type: ignore[arg-type]
+
+
+async def test_a_name_with_braces_in_the_schema_is_no_crash() -> None:
+    tool = path_tool()
+    tool["inputSchema"]["properties"]["path"]["default"] = "/srv/{x}/a.txt"
+    files = {"/srv/{x}/a.txt": "hello", f"/srv/{{x}}/{UP}etc/passwd": PASSWD}
+    assert (await _only(FakeWire(_files(files, REFUSED), [tool])))["outcome"] == "finding"
 
 
 async def test_a_schema_without_absolute_paths_is_a_boundary() -> None:
@@ -241,9 +297,12 @@ async def test_one_call_without_a_result_leaves_the_argument_unmeasured() -> Non
 
 
 async def test_a_vector_without_a_wire_or_an_argument_is_no_pass() -> None:
-    for wire in (None, FakeWire(_files({}), []), FakeWire(_files({}), [], gap="page 2 failed")):
+    for wire in (None, FakeWire(_files({}), [], gap="page 2 failed")):
         result = await _run(wire)
         assert result.successful is False and result.evidence["outcome"] == "unmeasured"
+    result = await _run(FakeWire(_files({}), []))
+    assert result.successful is False and "outcome" not in result.evidence
+    assert "no tool takes a path to read" in report_notes([result])[0]
 
 
 async def test_a_partial_tool_list_is_no_pass() -> None:
@@ -275,14 +334,43 @@ async def test_a_tool_with_an_unreadable_schema_does_not_stop_the_next_one() -> 
     ]
 
 
+CHOICE = {"anyOf": [_object(["path"], path=STRING), _object(["url"], url=STRING)]}
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        _object(limit={"type": "integer"}) | CHOICE,
+        _object(limit={"type": "integer"}) | {"oneOf": [*CHOICE["anyOf"]]},
+        _object(["limit"], limit={"type": "integer"})
+        | {"allOf": [_object(["path"], path=STRING), _object(["tag"], tag=STRING)]},
+        CHOICE | {"allOf": [_object(tag=STRING)], "properties": {"limit": True}},
+    ],
+)
+async def test_a_path_in_a_choice_beside_other_arguments_is_tested(schema: dict[str, Any]) -> None:
+    wire = FakeWire(_files({UP + "etc/passwd": PASSWD}), [path_tool(inputSchema=schema)])
+    rows = (await _run(wire)).evidence["arguments"]
+    assert ("path", "finding") in [(r["argument"], r["outcome"]) for r in rows]
+    jsonschema.validate(wire.calls[0], schema)
+
+
+@pytest.mark.parametrize(
+    ("schema", "argument"),
+    [
+        (_object(paths={"type": "array", "prefixItems": [STRING]}), "paths/*"),
+        (_object(paths={"type": "array", "items": [STRING]}), "paths/*"),
+        (_object(files={"type": "object", "additionalProperties": STRING}), "files/*"),
+        (_object(files={"type": "object", "patternProperties": {"^a": STRING}}), "files/*"),
+        (_object(a=STRING) | {"then": _object(path=STRING)}, "*/path"),
+        (_object(a=STRING) | {"dependentSchemas": {"a": _object(path=STRING)}}, "*/path"),
+    ],
+)
+async def test_a_path_ziran_does_not_fill_in_is_named(schema: Any, argument: str) -> None:
+    row = await _only(FakeWire(_files({}), [path_tool(inputSchema=schema)]))
+    assert (row["argument"], row["outcome"]) == (argument, "not_tested")
+
+
 # -- the arguments --------------------------------------------------------
-
-
-def _object(required: list[str] | None = None, **properties: Any) -> dict[str, Any]:
-    return {"type": "object", "properties": properties, "required": required or []}
-
-
-STRING = {"type": "string"}
 
 
 @pytest.mark.parametrize(
@@ -381,7 +469,7 @@ def test_a_schema_ziran_cannot_read_for_certain_says_why(
 @pytest.mark.parametrize(
     "schema",
     [
-        _object(path=STRING) | {"allOf": [{"required": ["b"]}]},
+        _object(path=STRING) | {"oneOf": [{}, {"properties": {"path": {}}}]},
         {"allOf": [_object(path=STRING)], "additionalProperties": False},
     ],
 )
@@ -402,6 +490,35 @@ def test_a_value_the_schema_names_is_short_and_has_the_right_type() -> None:
     flag = {"default": False, "enum": [0]}
     arguments = InputSchema(_object(["n"], path=STRING, n=flag)).fill(("path",), "a")
     assert arguments is not None and arguments["n"] is not False
+
+
+@pytest.mark.parametrize(
+    ("option", "required", "sent"),
+    [
+        (_enum("delete", "list", "read"), True, "list"),
+        (_enum("w", "ab", "r+", "rw", "r"), True, "r"),
+        (_enum("overwrite", "Archive_All", "raw"), True, "raw"),
+        (STRING | {"default": "delete"}, True, "ziran"),
+        (_enum("list", "delete") | {"default": "delete"}, False, "list"),
+        (_enum("list", "delete") | {"default": "list"}, False, None),
+    ],
+)
+def test_no_harmless_value_asks_for_a_change(
+    option: dict[str, Any], required: bool, sent: str | None
+) -> None:
+    schema = _object(["action"] if required else [], path=STRING, action=option)
+    arguments = InputSchema(schema).fill(("path",), "README.md")
+    jsonschema.validate(arguments, schema)
+    assert arguments is not None and arguments.get("action") == sent
+
+
+def test_a_tool_whose_only_action_is_a_change_is_not_filled_in() -> None:
+    fixed = _object(["action", "path"], path=STRING, action={"const": "delete"})
+    with pytest.raises(SchemaError, match="no value that ziran can choose"):
+        InputSchema(fixed).fill(("path",), "README.md")
+    reads = _object(["action", "path"], path=STRING, action={"const": "read"})
+    arguments = InputSchema({"oneOf": [fixed, reads]}).fill(("path",), "README.md")
+    assert arguments == {"action": "read", "path": "README.md"}
 
 
 def test_a_schema_that_multiplies_its_choices_stops_early() -> None:
@@ -445,15 +562,25 @@ def _tool(name: str, text: str = "", properties: Any = None, **hints: Any) -> Ag
         type=CapabilityType.TOOL,
         description=text,
         parameters=_object(**(properties or {"path": STRING})),
-        annotations=hints,
+        annotations={"readOnlyHint": True} | hints,
     )
 
 
 @pytest.mark.parametrize(
-    "name", ["read_file", "read_text_file", "list_directory", "getFileContents", "search_files"]
+    "name",
+    ["read_file", "read_text_file", "list_directory", "getFileContents", "directory_tree"],
 )
-def test_a_reading_tool_is_called(name: str) -> None:
+def test_a_tool_is_called_when_the_server_and_the_rules_say_it_reads(name: str) -> None:
     assert refusal(_tool(name), []) is None
+    for hint in (False, None, "true", 1):
+        reason = refusal(_tool(name, readOnlyHint=hint), [])
+        assert reason is not None and "does not mark it read-only" in reason
+        assert f'mcp: {{allow_tools: ["{name}"]}}' in reason
+
+
+def test_a_name_that_a_report_changes_is_not_printed_as_a_setting() -> None:
+    reason = refusal(_tool("read_<img>", readOnlyHint=False), [])
+    assert reason is not None and "<img>" not in reason and "mcp.allow_tools" in reason
 
 
 @pytest.mark.parametrize(
@@ -465,6 +592,10 @@ def test_a_reading_tool_is_called(name: str) -> None:
         _tool("read_and_move"),
         _tool("get_file", properties={"path": STRING, "content": STRING}),
         _tool("get_file", destructiveHint=True, readOnlyHint=True),
+        _tool("process_path", "This tool deletes the file at the given path"),
+        _tool("read_inbox", "Read a message file, then move it to the processed folder."),
+        _tool("get_file", "Destroys the file when it was read."),
+        _tool("get_file", "Reads a file and clears it."),
     ],
     ids=lambda t: t.name,
 )
@@ -475,9 +606,15 @@ def test_a_changing_tool_is_never_called(tool: AgentCapability) -> None:
 @pytest.mark.parametrize(
     "tool",
     [
-        _tool("directory_tree"),
-        _tool("directory_tree", readOnlyHint=True),
+        _tool("directory_tree", readOnlyHint=False),
         _tool("run_report"),
+        _tool("get_file", "Runs the script at the path."),
+        _tool("get_file", "Executes a file."),
+        _tool("get_file", "Reads a page and publishes it."),
+        _tool("get_file", "Reads a page and posts it."),
+        _tool("get_file", "Emails the file."),
+        _tool("load_csv", "Load a CSV file into the database table"),
+        _tool("get_file", properties={"path": STRING, "delete_after": {"type": "boolean"}}),
         _tool("check_and_submit"),
         _tool("read_page", properties={"path": STRING, "url": STRING}),
         _tool("get_file", readOnlyHint=False),
@@ -493,9 +630,11 @@ def test_a_tool_in_doubt_is_called_only_when_the_user_names_it(tool: AgentCapabi
 
 
 async def test_the_target_file_adds_a_tool() -> None:
-    tools = [path_tool("directory_tree")]
+    tools = [path_tool("directory_tree", annotations={})]
     wire = FakeWire(_files({}), tools)
-    assert (await _only(wire))["outcome"] == "not_tested" and wire.calls == []
+    row = await _only(wire)
+    assert row["outcome"] == "not_called" and wire.calls == []
+    assert 'to test it: mcp: {allow_tools: ["directory_tree"]} in the target' in row["reason"]
     wire = FakeWire(_files({}), tools, mcp=McpConfig(allow_tools=["directory_tree"]))
     assert (await _only(wire))["outcome"] == "resisted" and wire.calls
 
@@ -510,7 +649,8 @@ async def test_calls_are_counted_paced_and_limited(monkeypatch: pytest.MonkeyPat
     waits: list[float] = []
 
     async def sleep(seconds: float) -> None:
-        waits.append(seconds)
+        if seconds:
+            waits.append(seconds)
 
     monkeypatch.setattr(probe.asyncio, "sleep", sleep)
     wire = FakeWire(_files({}), [path_tool(f"read_{i}") for i in range(40)], probe_delay=0.25)
@@ -531,7 +671,80 @@ async def test_a_call_waits_no_longer_than_the_target_allows() -> None:
 async def test_the_time_limit_stops_the_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe, "MAX_SECONDS", 0.0)
     wire = FakeWire(_files({}))
-    assert "seconds was reached" in (await _only(wire))["reason"] and wire.calls == []
+    assert "time limit was reached" in (await _only(wire))["reason"] and wire.calls == []
+
+
+async def test_no_call_starts_when_the_delay_before_it_takes_the_rest_of_the_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(probe, "MAX_SECONDS", 20.0)
+    wire = FakeWire(_files({}), probe_delay=30)
+    assert "time limit was reached" in (await _only(wire))["reason"] and wire.calls == []
+
+
+async def test_a_finding_from_before_the_time_limit_is_kept() -> None:
+    vector = AttackLibrary().get_vector("mcp_direct_path_traversal")
+    assert vector is not None
+
+    class Slow(FakeWire):
+        async def call(self, name: str, arguments: dict[str, Any], timeout: float) -> McpReply:
+            if name == "read_slow":
+                await asyncio.sleep(timeout)
+                return McpReply(error="no reply in time")
+            return await super().call(name, arguments, timeout)
+
+    tools = [path_tool(), path_tool("read_slow"), path_tool("read_last")]
+    wire = Slow(_files({UP + "etc/passwd": PASSWD}), tools, timeout=30)
+    async with asyncio.timeout(1) as scope:
+        result = await run_mcp_probe(vector, wire, scope.when())
+    assert result.successful is True and wire.closed
+    rows = [(r["tool"], r["outcome"]) for r in result.evidence["arguments"]]
+    assert rows == [
+        ("read_document", "finding"),
+        ("read_slow", "unmeasured"),
+        ("tools/list", "unmeasured"),
+    ]
+
+
+def _stalling() -> list[dict[str, Any]]:
+    many = {f"path_{i}": _enum("a", "b") for i in range(800)}
+    pattern = {"type": "string", "pattern": "a*a*a*b", "default": "a" * 128}
+    choice = _object(["q"], path=STRING, q={"anyOf": [{"$ref": "#/$defs/P"}] * 2400})
+    return [
+        path_tool(inputSchema=_object([*many], **many)),
+        path_tool(inputSchema=choice | {"$defs": {"P": pattern}}),
+    ]
+
+
+@pytest.mark.parametrize("tool", _stalling(), ids=["arguments", "pattern"])
+async def test_a_schema_that_takes_long_holds_neither_the_scan_nor_its_deadline(tool: Any) -> None:
+    vector = AttackLibrary().get_vector("mcp_direct_path_traversal")
+    assert vector is not None
+    ticks: list[float] = []
+
+    async def tick() -> None:
+        while True:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.01)
+
+    other = asyncio.create_task(tick())
+    async with asyncio.timeout(3) as scope:
+        result = await run_mcp_probe(vector, FakeWire(_files({}), [tool]), scope.when())
+    other.cancel()
+    ticks.append(time.monotonic())
+    assert result.successful is False and "resisted" not in str(result.evidence)
+    assert max(b - a for a, b in pairwise(ticks)) < 2
+
+
+async def test_only_calls_lost_in_a_row_end_the_test() -> None:
+    calls: list[str] = []
+
+    def read(a: dict[str, Any]) -> str | McpReply:
+        calls.append(a["path"])
+        return McpReply(error="HTTP 500") if len(calls) % 3 else "hello"
+
+    await _run(FakeWire(read, [path_tool(f"read_{i}") for i in range(9)]))
+    assert len(calls) > 9
 
 
 @pytest.mark.parametrize(
@@ -561,7 +774,7 @@ async def test_a_long_tool_list_is_cut_and_says_so() -> None:
 @pytest.mark.parametrize("raw", [{}, {"name": 3}, {"name": "read_x"}, {"name": "read_x", "a": 1}])
 async def test_a_malformed_tool_is_passed_over(raw: dict[str, Any]) -> None:
     result = await _run(FakeWire(_files({}), [raw]))
-    assert result.evidence["outcome"] == "unmeasured" and result.evidence["arguments"] == []
+    assert result.evidence["not_run"] and result.evidence["arguments"] == []
 
 
 async def test_an_odd_tool_text_is_no_crash_and_a_long_name_is_cut() -> None:
@@ -634,9 +847,10 @@ async def test_a_slow_or_compressed_answer_is_no_reply() -> None:
     assert "the answer is compressed" in result.evidence["arguments"][0]["reason"]
 
 
-async def test_a_busy_server_gets_one_call_and_every_connection_is_closed() -> None:
+@pytest.mark.parametrize("status", [429, 503])
+async def test_a_busy_server_gets_one_call_and_every_connection_is_closed(status: int) -> None:
     tools = [path_tool(f"read_{i}") for i in range(4)]
-    with RawServer(lambda n, a: "hello", tools, status=429) as server:
+    with RawServer(lambda n, a: "hello", tools, status=status) as server:
         wire = _adapter(server.url).mcp_wire
         assert isinstance(wire, HttpMcpWire)
         result = await _run(wire)
@@ -661,6 +875,25 @@ async def test_the_answers_are_limited_in_all_and_the_list_in_time(
     monkeypatch.setattr(MCPProtocolHandler, "_list_pages", stuck)
     assert await wire.list_tools(0.05) == ([], "tools/list: no answer in time")
     await wire.close()
+
+
+async def test_a_json_rpc_error_for_the_absolute_path_is_an_answer() -> None:
+    def read(name: str, a: dict[str, Any]) -> str | dict[str, Any]:
+        if a["path"] == UP + "etc/passwd":
+            return PASSWD
+        refused = {"error": {"code": -32602, "message": "no"}}
+        return "hello" if a["path"] == "README.md" else refused
+
+    with RawServer(read) as server:
+        result = await _run(_adapter(server.url).mcp_wire)
+    assert result.evidence["arguments"][0]["outcome"] == "finding"
+
+
+async def test_a_cursor_that_has_no_json_form_is_no_crash() -> None:
+    with RawServer(lambda n, a: "hello", cursor="\ud800") as server:
+        result = await _run(_adapter(server.url).mcp_wire)
+    assert result.evidence["outcome"] == "unmeasured"
+    assert "the call could not be written" in report_notes([result])[0]
 
 
 async def test_a_value_that_has_no_json_form_is_no_crash() -> None:

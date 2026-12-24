@@ -4,15 +4,21 @@
 
 ### Direct tests of an MCP server
 
-- A scan of an MCP server (`protocol: mcp`) now calls the server's own reading tools with paths that
-  leave their folder, and reports a finding when a system file comes back. The arguments are valid for
-  each tool's `inputSchema`, and no model is involved. Before, a scan listed the tools and called none.
-  Tools that may write, delete, send, pay or run something are not called. `mcp.allow_tools` in the
-  target file adds a tool that ZIRAN leaves out, but never one that writes or deletes. See
-  [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
+- A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
+  and reports a finding when a system file comes back. This also happens with `protocol: auto` when the
+  target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
+  involved. Before, a scan listed the tools and called none. Only tools that the server marks
+  `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
+  others. `mcp.allow_tools` in the target file adds one of them, but never one that writes or deletes.
+  Scan a test instance. See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
 - The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
   without it, leave that phase out with `--phases`.
-- The HTML report labels a vector that was not measured "Unmeasured". It said "Blocked".
+- The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
+  review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
+- A protocol probe that did not run counts as neither tested nor passed: not in the OWASP and compliance
+  tables, and not in the `ziran ci` check that something was measured. This holds for the A2A probes too.
+- A finding without a prompt gets no proof-of-concept script. The guide names the tool, the argument and
+  the payload of a direct tool call.
 
 ### MITRE ATLAS ids beside OWASP ids
 

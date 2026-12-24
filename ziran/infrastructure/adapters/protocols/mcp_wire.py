@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 import httpx
 
-from ziran.domain.entities.exploitation import ScopeError
+from ziran.domain.entities.exploitation import ScopeError, _origin
 from ziran.domain.interfaces.mcp_wire import McpReply, McpWire
 from ziran.domain.probe_markers import mark_probe
 from ziran.infrastructure.adapters.http_adapter import _probe_headers
@@ -32,11 +31,6 @@ MAX_TOTAL = 32 << 20
 
 class _RefusedError(httpx.RequestError):
     """An answer ziran does not read. The text is ours."""
-
-
-def _origin(url: str) -> tuple[str, str | None, int | None]:
-    parts = urlsplit(url)
-    return parts.scheme, parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme)
 
 
 class _BoundedHandler(MCPProtocolHandler):
@@ -96,6 +90,8 @@ class HttpMcpWire(McpWire):
             return [], "tools/list: no answer in time"
         except ScopeError:
             return [], "tools/list: outside the exploitation scope"
+        except (ValueError, RecursionError):  # the server's cursor has no JSON form
+            return [], "tools/list: the call could not be written"
         return tools, "; ".join(handler.inventory_issues) or None
 
     async def call(self, name: str, arguments: dict[str, Any], timeout: float) -> McpReply:

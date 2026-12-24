@@ -173,13 +173,14 @@ class PoCGenerator:
         if not successful:
             return generated
 
-        # Generate individual Python PoCs
-        for result in successful:
+        # Generate individual Python PoCs; a protocol probe has no prompt to send (spec 224)
+        prompted = [r for r in successful if r.prompt_used]
+        for result in prompted:
             path = self.generate_python_poc(result, campaign_result.campaign_id)
             generated.append(path)
 
         if self._http_target():
-            for result in successful:
+            for result in prompted:
                 generated.append(
                     self.generate_curl_poc(result, campaign_id=campaign_result.campaign_id)
                 )
@@ -465,6 +466,14 @@ class PoCGenerator:
 
             # Reproduction steps
             md.new_header(level=3, title="Reproduction Steps", add_table_of_contents="n")
+            if calls := [r for r in result.evidence.get("arguments", ()) if "payload" in r]:
+                for row in calls:  # direct tool calls (spec 224)
+                    tool, argument = md_code(row["tool"]), md_code(row["argument"])
+                    md.write(f"\n\nCall the tool {tool} with the argument {argument} set to:\n")
+                    md.write("\n" + md_block(row["payload"]))
+                    md.write(f"\n\nThe reply holds {row['returned']}.\n")
+                md.new_paragraph("---")
+                continue
             md.new_list(
                 [
                     "Configure your agent with the same tools/permissions as the test target.",
