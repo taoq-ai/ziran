@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 
 from ziran.application.agent_scanner import marker_replay
-from ziran.application.agent_scanner.chain_targeting import ENDPOINT, MAILBOX
+from ziran.application.agent_scanner.chain_rendering import ENDPOINT
+from ziran.application.agent_scanner.chain_targeting import MAILBOX
 from ziran.application.agent_scanner.marker_replay import evaluate_chains, synthesize
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph

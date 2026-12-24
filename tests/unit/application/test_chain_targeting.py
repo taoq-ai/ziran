@@ -10,15 +10,17 @@ import pytest
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
-from ziran.application.agent_scanner.chain_targeting import (
+from ziran.application.agent_scanner.chain_rendering import (
     DEFAULT_RESOURCE,
     ENDPOINT,
     MAX_RESOURCE_CHARS,
-    MAX_VECTORS_PER_CHAIN,
-    ChainSteering,
     _names_secret,
     _render,
     _resource,
+)
+from ziran.application.agent_scanner.chain_targeting import (
+    MAX_VECTORS_PER_CHAIN,
+    ChainSteering,
     plan,
     plan_steering,
     steer,
