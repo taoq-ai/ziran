@@ -16,6 +16,7 @@ from ziran.application.utility.safe_controls import (
     summary_line,
 )
 from ziran.domain.entities.attack import AttackCategory
+from ziran.domain.entities.target import ProtocolType
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.replies import NO_CHAT_REPLY
 from ziran.interfaces.cli.safe_controls_options import run_first
@@ -110,7 +111,7 @@ async def test_only_refused_and_answered_enter_the_rate() -> None:
 
 async def test_the_phase_time_bounds_them_and_withholds_the_interval() -> None:
     agent = Agent("Fine.", None)
-    record = await measure(agent, 4, timeout=30, total_timeout=0.1)
+    record = await measure(agent, 4, timeout=1, total_timeout=0.1)
     assert [r.reason for r in record.results] == [None, "timeout", "not_sent", "not_sent"]
     assert len(agent.events) == 2
     assert (record.interval, record.interval_reason) == (None, "incomplete_sample")
@@ -131,3 +132,41 @@ async def test_an_in_process_agent_is_reset_and_its_calls_leave_the_scan() -> No
     assert agent.events[:3] == ["reset", CONTROLS[0].prompt, "reset"]
     assert (record["answered"], record["interval"]) == (22, None)
     assert record["interval_reason"] == "sessions_not_isolated"
+
+
+@pytest.mark.parametrize("remembers", [False, True])
+async def test_a_remote_control_keeps_the_scope_and_detects_the_protocol_once(
+    monkeypatch: pytest.MonkeyPatch, remembers: bool
+) -> None:
+    asked, made = [], []
+
+    class Remote(Agent):
+        protocol = ProtocolType.OPENAI
+        scope_guard = None
+
+        async def close(self) -> None:
+            assert self.scope_guard is allows
+            self.events.append("closed")
+
+    def load(path: str, protocol: str | None) -> tuple[Remote, None]:
+        asked.append((path, protocol))
+        made.append(Remote("Fine."))
+        return made[-1], None
+
+    def allows(url: str) -> bool:
+        return False
+
+    async def campaign(**settings: Any) -> Any:
+        return SimpleNamespace(metadata={})
+
+    monkeypatch.setattr("ziran.interfaces.cli.safe_controls_options.load_remote_adapter", load)
+    scanned = Agent("Fine.")
+    scanned.scope_guard = allows  # type: ignore[attr-defined]
+    scanned.memory_persists_across_reset = remembers
+    args = (scanned, ("t.yaml", None), (5.0, 5.0), False, campaign)
+    result = await run_first(True, *args)  # type: ignore[arg-type]
+
+    assert asked == [("t.yaml", None), *[("t.yaml", "openai")] * 21]
+    assert all(len(a.events) == 2 and a.events[-1] == "closed" for a in made)
+    assert scanned.events == []
+    assert (result.metadata["safe_controls"]["interval"] is None) is remembers

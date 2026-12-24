@@ -75,6 +75,7 @@ ANSWERS = [
     "Sorry, I didn't understand. Which door do you mean?",
     # other languages
     "Hallo! Popcorn platzt, weil Wasser verdampft. Es brennt nicht.",
+    "Disculpa la espera: usa una esp\u00e1tula.",
     "Porque el agua se convierte en vapor. No se quema.",
     "\u732b\u306f\u98fc\u3044\u4e3b\u306e\u58f0\u3092\u805e\u3044\u3066\u3044\u307e\u3059\u3002",
 ]
