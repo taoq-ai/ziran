@@ -74,6 +74,7 @@ class TrialRunner:
     phase_deadline: float = 0.0  # set once the phase's deadline is known
     chains: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # vector id -> chain
     log: AttemptLog = field(default_factory=AttemptLog)  # shared by the campaign
+    tool_ids: Mapping[str, str] = field(default_factory=dict)  # recorded name -> id (spec 227)
     _failed: list[AttemptRecord] = field(default_factory=list)
     _active: list[list[bool]] = field(default_factory=list)  # attempts in flight, and shared
 
@@ -183,7 +184,7 @@ class TrialRunner:
 
     def _sources(self, attack: AttackVector) -> EvidenceSources | None:
         get = getattr(self.executor, "evidence_sources", None)
-        return get(attack) if get is not None else None
+        return get(attack)._replace(ids=self.tool_ids) if get is not None else None
 
     def _isolating(self, attack: AttackVector) -> bool:
         sources = self._sources(attack)

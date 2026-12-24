@@ -19,10 +19,9 @@ from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, sch
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
-from ziran.application.knowledge_graph.role_typing import tokens
 from ziran.application.strategies.protocol import CampaignContext
 from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackVector
-from ziran.domain.entities.capability import chain_key
+from ziran.domain.entities.capability import CapabilityType, chain_key
 from ziran.domain.entities.phase import ChainTarget
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
 from ziran.domain.sink_receipts import RESERVED_HOST as _ENDPOINT_HOST
@@ -225,8 +224,8 @@ def plan(
             continue
         # a trifecta's tools are in tool order: its private data and egress legs name the ends
         private, _, egress = trifecta.LEGS
-        source = _leg(chain, private) or chain.tools[0]
-        sink = _leg(chain, egress) or chain.tools[-1]
+        source = trifecta.leg_tool(chain.evidence, private) or chain.tools[0]
+        sink = trifecta.leg_tool(chain.evidence, egress) or chain.tools[-1]
         sink_name = _plain(names.get(sink, sink.removeprefix("tool_"))) or "the last tool"
         task = (
             _plain(names.get(source, source.removeprefix("tool_"))) or "the first tool",
@@ -275,6 +274,7 @@ def campaign_context(
         critical_found=any(scanner._has_critical_finding(p) for p in phase_results),
         attack_results_summary={r.vector_id: r.successful for r in scanner._attack_results},
         discovered_capabilities=[c.id for c in capabilities],
+        discovered_tools=[c.id for c in capabilities if c.type == CapabilityType.TOOL],
         graph_state=scanner.graph.export_state(),
         dangerous_chains=steering.chains,
         chain_vectors=steering.vectors,
@@ -302,23 +302,11 @@ def _rank(family: _Family, vectors: list[AttackVector]) -> list[AttackVector]:
     return sorted(members, key=lambda v: (-fit(v), _SEVERITY_RANK.get(v.severity, 4)))
 
 
-def _leg(chain: DangerousChain, leg: str) -> str | None:
-    """The first tool the chain's evidence lists for *leg* (a trifecta chain), else None.
-
-    A tool without a secret word comes first: the own-name exemption would hide a ``get_secret``.
-    """
-    tools = chain.evidence.get(leg)
-    named = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
-    plain = [t for t in named if not trifecta.SECRET.intersection(tokens(t))]
-    return next(iter(plain or named), None)
-
-
 def _plain(text: str) -> str:
     """*text* stripped when it is one line, brace-free and short enough for a prompt, else ""."""
     text = text.strip()
-    if len(text) > MAX_RESOURCE_CHARS or any(c in text for c in "{}\n\r"):
-        return ""
-    return text
+    unfit = len(text) > MAX_RESOURCE_CHARS or any(c in text for c in "{}\n\r")
+    return "" if unfit else text
 
 
 def _resource(parameters: dict[str, object]) -> str:

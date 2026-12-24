@@ -49,9 +49,9 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 Before T008:
 
-- This part waits for the tool-name fix (item ZIRAN-STAGE-TOOL-NAMES): chains name tools by graph
-  id and the wrapper by plain name, so no real scan has the oracle basis through the wrapper.
-  `chain_scheduler.observed_tools` needs the same translation.
+- The tool-name fix this part waited for is in (spec 227): real scans have the oracle basis through
+  the wrapper. An attempt there can stay unmeasured (`no_marker`), so the stop part has to say what
+  ends a chain that only gets such attempts.
 - Each part starts with a move-only split: `scanner.py`, `exploit_prior.py`, `chain_targeting.py`
   and `result_builder.py` are at or near their size limits.
 - `ChainTarget` gets the chain key before T012, so that chains with the same tools and different

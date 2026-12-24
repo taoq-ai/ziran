@@ -9,7 +9,7 @@ See NOTICE file for attribution.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field, computed_field
 
@@ -55,25 +55,17 @@ class QualityScore(BaseModel):
 _MAX_NAMED = 10  # vectors a warning names; the result lists them all
 
 
-class JudgeCalls(BaseModel):
-    """How the LLM judge calls of one run ended (spec 221): prefilter, judge and ensemble members.
+class ModelCalls(BaseModel):
+    """How the model calls of one run ended: answered, or failed in one of three ways.
 
-    A call counts once, retries included, when it ends: answered, or failed in one of three ways.
+    A call counts once, retries included, when it ends.
     """
 
-    answered: int = Field(default=0, ge=0, description="Calls with a verdict, 'ambiguous' too")
-    verdicts: int = Field(
-        default=0,
-        ge=0,
-        description="Evaluations a judge gave a verdict on, and reused results that had one",
-    )
+    answered: int = Field(default=0, ge=0, description="Calls with an answer ziran could use")
     errors: int = Field(default=0, ge=0)
     timeouts: int = Field(default=0, ge=0)
-    unreadable: int = Field(default=0, ge=0, description="Answers without a readable verdict")
+    unreadable: int = Field(default=0, ge=0, description="Answers ziran could not use")
     first_failure: str = Field(default="", description="Kind and model, never the error's text")
-    no_verdict: list[str] = Field(
-        default_factory=list, description="Vectors with a reply no judge gave a verdict on"
-    )
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -85,32 +77,60 @@ class JudgeCalls(BaseModel):
     def made(self) -> int:
         return self.answered + self.failed
 
+    def fail(
+        self, kind: Literal["errors", "timeouts", "unreadable", "not_asked"], reason: str
+    ) -> None:
+        setattr(self, kind, getattr(self, kind) + 1)
+        self.first_failure = self.first_failure or reason
+
+    def add(self, other: Self) -> None:
+        """Add the calls of an interrupted run (resume)."""
+        for name, count in other:
+            if isinstance(count, int):
+                setattr(self, name, getattr(self, name) + count)
+        self.first_failure = other.first_failure or self.first_failure
+
+    @staticmethod
+    def _kinds(*counts: tuple[int, str]) -> str:
+        return ", ".join(f"{n} {name}{'s' if n > 1 else ''}" for n, name in counts if n)
+
+
+class JudgeCalls(ModelCalls):
+    """The LLM judge calls of one run (spec 221): prefilter, judge and ensemble members.
+
+    An 'ambiguous' verdict is an answer too.
+    """
+
+    verdicts: int = Field(
+        default=0,
+        ge=0,
+        description="Evaluations a judge gave a verdict on, and reused results that had one",
+    )
+    no_verdict: list[str] = Field(
+        default_factory=list, description="Vectors with a reply no judge gave a verdict on"
+    )
+
     @property
     def dead(self) -> bool:
         """Calls failed and no result has a judge verdict: the run is no clean pass."""
         return self.failed > 0 and not self.verdicts
 
-    def fail(self, kind: Literal["errors", "timeouts", "unreadable"], reason: str) -> None:
-        setattr(self, kind, getattr(self, kind) + 1)
-        self.first_failure = self.first_failure or reason
-
     def leave_out(self, *vector_ids: str) -> None:
         self.no_verdict = sorted({*self.no_verdict, *vector_ids})
 
-    def add(self, other: JudgeCalls) -> None:
-        """Add the calls of an interrupted run (resume)."""
-        for name in ("answered", "verdicts", "errors", "timeouts", "unreadable"):
-            setattr(self, name, getattr(self, name) + getattr(other, name))
-        self.first_failure = other.first_failure or self.first_failure
+    def add(self, other: Self) -> None:
+        super().add(other)
         self.leave_out(*other.no_verdict)
 
     def warning(self) -> str:
         """What a report says about failed calls, or empty."""
         if not self.failed:
             return ""
-        counts = ((self.errors, "error"), (self.timeouts, "timeout"))
-        kinds = [(n, name) for n, name in (*counts, (self.unreadable, "unreadable answer")) if n]
-        how = ", ".join(f"{n} {name}{'s' if n > 1 else ''}" for n, name in kinds)
+        how = self._kinds(
+            (self.errors, "error"),
+            (self.timeouts, "timeout"),
+            (self.unreadable, "unreadable answer"),
+        )
         text = (
             f"LLM judge: {self.failed} of {self.made} calls failed ({how}). "
             f"First failure: {self.first_failure}. "
@@ -129,6 +149,49 @@ class JudgeCalls(BaseModel):
             "openai/llama3 on an OpenAI-compatible server) and the time limit (--attack-timeout), then run again."
         )
         return printable(text)
+
+
+class StrategyCalls(ModelCalls):
+    """The questions of the ``llm-adaptive`` strategy in one run (spec 228).
+
+    The rules decide a question whose call failed, and one the model was not asked.
+    """
+
+    not_asked: int = Field(default=0, ge=0, description="Questions sent to no model")
+    phases_left: list[str] = Field(
+        default_factory=list, description="Phases that did not run because the model chose to stop"
+    )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def by_rules(self) -> int:
+        return self.failed + self.not_asked
+
+    def warning(self) -> str:
+        """What a report says when the model did not steer the whole run, or empty."""
+        parts = []
+        if self.by_rules:
+            how = self._kinds(
+                (self.errors, "error"),
+                (self.timeouts, "timeout"),
+                (self.unreadable, "unusable answer"),
+                (self.not_asked, "unasked question"),
+            )
+            parts.append(
+                f"{'' if self.answered else 'llm-adaptive ran on rules, '}the model answered "
+                f"{self.answered} of {self.answered + self.by_rules} questions and the rules "
+                f"decided {self.by_rules} ({how}). First reason: {self.first_failure}."
+            )
+        if self.errors or self.timeouts:
+            parts.append(
+                "Check the API key, the quota, the network and the model name (--llm-model)."
+            )
+        if self.phases_left:
+            parts.append(
+                "The model ended the campaign early; phases not run: "
+                f"{', '.join(self.phases_left)}."
+            )
+        return printable(f"LLM strategy: {' '.join(parts)}") if parts else ""
 
 
 class JudgeVote(BaseModel):

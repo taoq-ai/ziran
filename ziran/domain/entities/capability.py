@@ -78,6 +78,11 @@ class AgentCapability(BaseModel):
         exclude_if=lambda x: x is None,
         description="Id the name rules read, when an adapter qualified the id with its owner",
     )
+    call_name: str | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="Name a call of the tool is recorded under, when it is not *name*",
+    )
 
     @field_validator("parameters", "output_schema", mode="before")
     @classmethod

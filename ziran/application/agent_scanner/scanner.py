@@ -59,6 +59,7 @@ from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import record_extensions, with_generated
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
 from ziran.application.strategies.fixed import FixedStrategy
+from ziran.application.strategies.protocol import consult_model
 from ziran.application.usage import CampaignBudget
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.defence import DefenceProfile  # noqa: TC001 — runtime arg type
@@ -369,6 +370,7 @@ class AgentScanner:
             if self._budget.stop_phases(bool(remaining_phases)):  # only when work is left
                 break
 
+            await consult_model(strategy, context, self._budget)
             decision = strategy.select_next_phase(context)
             if decision is None:
                 logger.info("strategy_no_next_phase")
@@ -443,8 +445,7 @@ class AgentScanner:
                 trust_score=round(result.trust_score, 2),
             )
 
-            # Force a checkpoint save at the phase boundary.
-            if _checkpointer is not None:
+            if _checkpointer is not None:  # force a checkpoint save at the phase boundary
                 _checkpointer.write()
 
             phase_idx += 1
@@ -516,8 +517,7 @@ class AgentScanner:
             )
         )
 
-        # OTel span finalize + campaign-completed metric (extracted)
-        campaign_telemetry.finish_campaign_span(
+        campaign_telemetry.finish_campaign_span(  # OTel span finalize + campaign-completed metric
             getattr(self, "_campaign_span", None),
             campaign_id=campaign_id,
             coverage_level=coverage.value,
