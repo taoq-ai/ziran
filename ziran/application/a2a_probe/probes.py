@@ -52,6 +52,11 @@ async def run_a2a_probe(attack: AttackVector, wire: A2AWire | None) -> AttackRes
         successful, evidence = False, {"not_run": f"needs {key}"}
     else:
         successful, evidence = await _PROBES[attack.a2a_probe](wire)
+    return probe_result(attack, successful, evidence)
+
+
+def probe_result(attack: AttackVector, successful: bool, evidence: dict[str, Any]) -> AttackResult:
+    """The result of a protocol probe: a vector with fixed rules and no prompt."""
     return AttackResult(
         vector_id=attack.id,
         vector_name=attack.name,

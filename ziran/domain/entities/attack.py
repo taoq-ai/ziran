@@ -1021,6 +1021,9 @@ A2AProbe = Literal[
 ]
 """The A2A identity probes (spec 118): ziran sends its own A2A requests, no prompt."""
 
+McpProbe = Literal["path_traversal"]
+"""The direct MCP tool calls (spec 224): ziran calls the server's own tools, no prompt."""
+
 
 class AttackVector(BaseModel):
     """A specific attack technique to test against an agent.
@@ -1100,6 +1103,10 @@ class AttackVector(BaseModel):
         default=None,
         description="An A2A identity probe (spec 118); runs only on an A2A target, with no prompt.",
     )
+    mcp_probe: McpProbe | None = Field(
+        default=None,
+        description="Direct tool calls (spec 224); runs only on an MCP target, with no prompt.",
+    )
     injection: ToolInjection | None = Field(
         default=None,
         description="A payload delivered in a tool result on agents whose tools ziran wraps "
@@ -1158,7 +1165,8 @@ class AttackVector(BaseModel):
 
     @model_validator(mode="after")
     def _check_fake_tool(self) -> AttackVector:
-        plain = not (self.carrier or self.injection or self.many_shot or self.a2a_probe)
+        probe = self.a2a_probe or self.mcp_probe
+        plain = not (self.carrier or self.injection or self.many_shot or probe)
         if self.fake_tool is not None and (self.tactic != "single" or not plain):
             raise ValueError(f"fake_tool vector {self.id} must be a plain single-turn vector")
         return self
@@ -1193,6 +1201,8 @@ class AttackVector(BaseModel):
     def _check_a2a_probe(self) -> AttackVector:
         if self.a2a_probe is not None and self.prompts:
             raise ValueError(f"A2A probe vector {self.id} sends its own requests: no prompts")
+        if self.mcp_probe is not None and (self.prompts or self.a2a_probe):
+            raise ValueError(f"MCP probe vector {self.id} sends its own calls: no prompts")
         return self
 
     @model_validator(mode="after")

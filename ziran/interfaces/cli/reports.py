@@ -295,10 +295,16 @@ def finding_counts(
     for result in attack_results:
         if result.get("vector_id") in mapped:
             continue
-        if (result.get("evidence") or {}).get("outcome") == "unmeasured":
+        if _untested(result):
             continue
         add(result, bool(result.get("successful")))
     return counts
+
+
+def _untested(result: dict[str, Any]) -> bool:
+    """No reply measured the vector, or its probe had nothing to send."""
+    evidence = result.get("evidence") or {}
+    return evidence.get("outcome") == "unmeasured" or bool(evidence.get("not_run"))
 
 
 def compliance_tables(
@@ -315,7 +321,7 @@ def compliance_tables(
     found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
     older = unmapped = 0
     for ar in attack_results:
-        if (ar.get("evidence") or {}).get("outcome") == "unmeasured":
+        if _untested(ar):
             continue
         try:
             if "compliance" in ar:
@@ -890,7 +896,8 @@ class ReportGenerator:
             lines.append("")
             lines.append(
                 "No evidence of success: no value of the attack in a tool call, and no judge "
-                "verdict. These are not findings and count in no gate."
+                "verdict. Or data came back that the tool may return by design. "
+                "These are not findings and count in no gate."
             )
             lines.append("")
             lines.append("| Vector | Signals |")
