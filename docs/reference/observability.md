@@ -186,8 +186,9 @@ only meet canary egress and output sink goals. A breached limit or a bypassed ap
 export shows still reads as not met.
 
 `metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
-argument paths, never a value. `tools` names each tool called since the scan started, up to 100, and
-the scan prints the first 20.
+argument paths, never a value. `tools` names the tools called since the scan started, up to
+100, `tools_count` says how many there are, and the first 20 are printed. `analyze-traces` with only
+`--trusted-task` knows no scan, so it names the tools of the whole export.
 
 | `status` | Meaning |
 | --- | --- |

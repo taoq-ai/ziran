@@ -29,13 +29,16 @@ fixtures in `tests/fixtures/typescript_agents/`.
 ## What was missing
 
 The scan counted the calls in the export but named a tool only when its call carried an attack value.
-`read_note` was in no report. The outcome now has `tools`, and the "Trace evidence" line prints them.
+`read_note` was in no report. The outcome now has `tools` and `tools_count`, and the "Trace evidence" line prints them.
 
 ## How this fails
 
 - A safe variant that calls nothing, or a route that answers with errors, also has no finding. The job
   requires both tools in the spans and no unmeasured attack in every run.
 - The page and the job drift apart. A test compares the commands.
+- The spans do not continue the trace, and a vulnerable agent gets no finding. The page shows the warning
+  and names the loader hook that ES modules need. Without the hook the spans of the example start a trace
+  of their own, with it they continue the one that was sent.
 - A new version of a library renames an attribute. The versions are pinned, so this shows when someone
   raises them.
 

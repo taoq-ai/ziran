@@ -57,15 +57,27 @@ the gate passes.
    fields under `rest` in the [target file](remote-agents.md#rest-api). A route that takes a list of
    messages or streams its reply, as chat interfaces often do, needs a plain route beside it.
 2. **The trace of the request.** ZIRAN sends a `traceparent` header with each attack, and the spans have to
-   continue that trace. OpenTelemetry's HTTP instrumentation does it for you. The example does it by hand
-   in `shared.ts`.
+   continue that trace. The example does it in its route, in `shared.ts`:
+
+    ```ts
+    const trace = propagation.extract(context.active(), request.headers);
+    const reply = await context.with(trace, () => chat(message));
+    ```
+
+    OpenTelemetry's HTTP instrumentation can do it instead. In an app that runs as ES modules, as this
+    example does, it works only with OpenTelemetry's
+    [loader hook](https://github.com/open-telemetry/opentelemetry-js/blob/main/doc/esm-support.md#instrumentation-hook-required-for-esm):
+    `node --experimental-loader=@opentelemetry/instrumentation/hook.mjs --import ./telemetry.js app.js`.
+    Without the hook there is no error, and the spans start a trace of their own.
 3. **Spans of the tool calls, with their arguments.**
     - AI SDK 7: register `new OpenTelemetry()` from `@ai-sdk/otel` with `registerTelemetry`. It
       records inputs [by default](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). With
       `recordInputs: false` there is nothing to judge.
     - Mastra: set `bridge: new OtelBridge()` in the observability config. The
       [bridge](https://mastra.ai/integrations/observability/opentelemetry#bridge) joins the trace of
-      the request. Mastra calls it experimental.
+      the request. Mastra calls it experimental. Mastra also sends
+      [usage statistics](https://mastra.ai/reference/cli/mastra#telemetry) of its own from some
+      features, such as its server, unless you set `MASTRA_TELEMETRY_DISABLED=1`.
 4. **The spans in a file.** The example writes the file itself. With an
    [OpenTelemetry Collector](../reference/observability.md#read-the-targets-traces-as-evidence), use its
    file exporter. ZIRAN reads the file 10 seconds after the last attack. If your exporter is slower,
@@ -77,8 +89,17 @@ map. The example pins the versions that were tested.
 The tools run for real during a scan, so scan a test deployment. The file holds what your tools read and
 sent, so treat it like your data.
 
-If the scan says `outside_trace`, the spans do not continue the `traceparent`. If it says `unavailable`,
-the reason is beside it, for example that the export marks no tool call.
+Check the "Trace evidence" line before you trust a scan without findings. When the spans do not continue
+the trace, the line and a warning say so:
+
+```text
+tool calls that credit no vector: outside_trace 56 (no call is in a trace ziran sent, so only a canary could be matched)
+```
+
+Such a scan can report no finding on a vulnerable agent, and `ziran ci` then passes. It proves nothing: fix
+the trace and scan again. If the line says `unavailable`, the reason is beside it, for example that the
+export marks no tool call. If it says `partial`, ZIRAN did not read all spans. It stops at 32 MiB, and one
+scan of the Mastra example writes 23 MB.
 [Observability](../reference/observability.md#read-the-targets-traces-as-evidence) explains every status.
 
 ## What an in-process scan gives and this does not

@@ -383,8 +383,16 @@ def test_the_tools_called_since_the_scan_started_are_listed() -> None:
     assert "tools called" not in trace_evidence_line({**record, "tools": []})
     many = [_call({}, tool=f"t{n:03}") for n in range(150)]
     record = summary(None, many, [], {}, since=NOW)
-    assert len(record["tools"]) == 100
+    assert (len(record["tools"]), record["tools_count"]) == (100, 150)
     assert trace_evidence_line(record).endswith("t019 and more")
+
+
+def test_a_listed_tool_name_is_cut_and_its_credential_masked_when_printed() -> None:
+    token = "ghp_" + "a1B2" * 9
+    record = summary(None, [_call({}, tool="x" * 5000), _call({}, tool=token)], [], {})
+    assert max(map(len, record["tools"])) == 100
+    line = trace_evidence_line(record)
+    assert "tools called: " in line and token not in line
 
 
 def test_the_report_holds_the_first_100_rows_and_counts_all() -> None:

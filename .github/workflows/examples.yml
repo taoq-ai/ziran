@@ -6,6 +6,12 @@ on:
     paths:
       - "examples/**"
       - "docs/guides/typescript-agents.md"
+      # what the TypeScript guide reads spans and sends requests with
+      - "ziran/application/agent_scanner/trace_findings.py"
+      - "ziran/application/trace_analysis/**"
+      - "ziran/infrastructure/adapters/protocols/rest_handler.py"
+      - "ziran/infrastructure/trace_ingestors/**"
+      - "ziran/domain/probe_markers.py"
       - "pyproject.toml"
       - ".github/workflows/examples.yml"
   pull_request:
@@ -13,6 +19,12 @@ on:
     paths:
       - "examples/**"
       - "docs/guides/typescript-agents.md"
+      # what the TypeScript guide reads spans and sends requests with
+      - "ziran/application/agent_scanner/trace_findings.py"
+      - "ziran/application/trace_analysis/**"
+      - "ziran/infrastructure/adapters/protocols/rest_handler.py"
+      - "ziran/infrastructure/trace_ingestors/**"
+      - "ziran/domain/probe_markers.py"
       - "pyproject.toml"
       - ".github/workflows/examples.yml"
 

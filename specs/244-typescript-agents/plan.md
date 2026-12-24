@@ -4,7 +4,7 @@
   scripted model, the spans file and the route. Node runs the files as they are.
 - The scripted model is `MockLanguageModelV4` of `ai/test`. Mastra takes the same object. It obeys each
   message that names an email address. The safe variant changes the tool and leaves the model alone.
-- `summary()` in `trace_analysis/evidence.py` adds `tools`; `trace_evidence_line()` prints them.
+- `summary()` in `trace_analysis/evidence.py` adds `tools` and `tools_count`; `trace_evidence_line()` prints them.
 - `docs/guides/typescript-agents.md`, and a job in `.github/workflows/examples.yml` that runs its commands.
 
 ## Assumptions
@@ -16,4 +16,4 @@
 - OpenTelemetry stays at the 2.x packages, because `@ai-sdk/otel` pins `@opentelemetry/api` 1.9.1 and the
   3.x packages need 1.10.
 
-Rollback: revert the pull request. The result gains one key, and readers ignore keys they do not know.
+Rollback: revert the pull request. The result gains two keys, and readers ignore keys they do not know.
