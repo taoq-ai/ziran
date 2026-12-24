@@ -383,6 +383,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         Returns:
             Deduplicated list of discovered capabilities.
         """
+        self.mcp_listing = ()
         await self._ensure_initialized()
         if self._handler is None:
             raise RuntimeError("Handler not initialized — call initialize() first")
@@ -394,6 +395,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
         source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
         try:
             raw_caps = await self._handler.discover()
+            if self.protocol == ProtocolType.MCP:
+                self.mcp_listing = tuple(raw_caps)
             for raw in raw_caps:
                 cap = self._raw_to_capability(raw)
                 capabilities[cap.id] = cap
@@ -444,6 +447,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         if not isinstance(handler, MCPProtocolHandler) or not handler.inventory_dirty:
             return
         raw_caps = await handler.discover()
+        self.mcp_listing += tuple(raw_caps)  # before the conversion, which can refuse an entry
         records = {
             cap.name: ToolRecord.from_capability(cap, "mcp_tools_list")
             for raw in raw_caps

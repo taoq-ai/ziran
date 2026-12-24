@@ -23,6 +23,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.remote_receiver import arrival_label
+from ziran.domain.entities.tool_poisoning import uncounted_note
 from ziran.domain.text import md_text
 
 if TYPE_CHECKING:
@@ -116,6 +117,7 @@ def write_step_summary(
         The Markdown summary string.
     """
     counts = gate.finding_counts
+    uncounted = "" if gate.tool_poisoning_counted else uncounted_note(result.tool_poisoning)
     status_emoji = "\u2705" if gate.passed else "\u274c"
     status_text = "PASSED" if gate.passed else "FAILED"
 
@@ -134,6 +136,7 @@ def write_step_summary(
             else []
         ),
         *([f"> **Note:** {review_note(result)}"] if review_note(result) else []),
+        *([f"> **Note:** {uncounted}"] if uncounted else []),
         *(f"> **Warning:** {w}" for w in result.warnings),
         "",
         "### Finding Summary",

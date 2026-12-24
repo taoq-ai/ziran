@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
 #: (spec 063). The caller sets them; an adapter never forwards a target's copy (spec 065).
-PROVENANCE_METADATA_KEYS = ("trusted_task", "tool_results", "payload", "attempt_token")
+PROVENANCE_METADATA_KEYS = ("trusted_task", "tool_results", "payload")
 #: Keys only the hybrid's trace judge reads, to render a trace as the spike did (spec 067).
 JUDGE_METADATA_KEYS = ("user_messages", "final_answer")
 
@@ -75,8 +75,8 @@ class AgentResponse(BaseModel):
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:
     """The metadata without :data:`PROVENANCE_METADATA_KEYS` or :data:`JUDGE_METADATA_KEYS`, as a
-    target returned it (specs 067, 068)."""
-    reserved = PROVENANCE_METADATA_KEYS + JUDGE_METADATA_KEYS
+    target returned it (specs 067, 068), and without the token of a remote attempt (spec 237)."""
+    reserved = (*PROVENANCE_METADATA_KEYS, *JUDGE_METADATA_KEYS, "attempt_token")
     return {k: v for k, v in metadata.items() if k not in reserved}
 
 
@@ -286,6 +286,10 @@ class BaseAgentAdapter(ABC):
 
     # Concrete adapters publish their latest discovery inventory here.
     tool_inventories: tuple[ToolInventory, ...] = ()
+    # Every entry an MCP target listed, before the conversion to capabilities. That one drops a
+    # second entry of one name, the title of a tool and a schema it cannot read. Empty for other
+    # targets.
+    mcp_listing: tuple[dict[str, Any], ...] = ()
 
     async def refresh_tool_inventory(self) -> None:  # noqa: B027
         """Refresh inventory if the adapter observed changes during the scan."""
