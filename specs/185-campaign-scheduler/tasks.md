@@ -7,7 +7,7 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 ZIRAN-CAMPAIGN-SCHEDULER builds this in parts, one pull request each, and an open task names its part:
 1 is T001 to T007, 2a is T008 to T010 and T012, 2b wires them into a scan, 2c is the reports, and
-3 is T016 to T025.
+3 is T016 to T026.
 
 ## Phase 1: default off (US1)
 
@@ -107,11 +107,7 @@ done with T012; the split holds for each later part):
   and the scan says when it starts that such chains earn no bound. Only attempts that were not
   submitted, the end of the vectors, the trials and the cap end it.
 
-## Out of this PR: parts 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
-
-### Rest of phase 3: reports (2c)
-
-- [ ] T014 (part 2c) [US4] Report tests for console, Markdown, HTML, JSON and SARIF
+- [x] T014 [US4] Report tests for console, Markdown, HTML, JSON and SARIF
   (`tests/unit/test_chain_sarif.py`): each line of `contracts/scheduler-cli.md`; tier, observed
   hops and attempt outcome as three facts and no single level; the mixed-rung wording; the
   judge basis; the per-chain note with no count of expected wrong statements; no bound line
@@ -120,12 +116,20 @@ done with T012; the split holds for each later part):
   outcome and the number of its attempts by cause. With `--trials`, the trials that a stop declined
   are not printed as unmeasured, since they never ran: today Markdown and HTML say "Reproduced: 1 of 1
   (2 unmeasured)".
-- [ ] T015 (part 2c) [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
+- [x] T015 [US4] Extend `sarif.py`, `reports.py` and `html_report.py`; write
   `metadata["scheduler"]`. Add the `ChainAttempt` fields of `data-model.md`, except `rungs`, omitted
   from the dump when unset, and the `policy` and `stop_below` arguments of `attempts` that fill
   them. Print why a chain stopped also with one trial for each vector: only `evidence.library_form`
   and `evidence.skipped` name the reason then. Two chains of different owners are told apart by
   `ChainTarget.chain_key` there too.
+  `attempts` takes the steering, whose scheduler record holds the policy and the threshold with the
+  basis. `attempt_view.py` words the lines for every report and `attempt_report.py` lays them out for
+  the console, Markdown and HTML. The tests are in `tests/unit/test_attempt_reports.py`, SARIF
+  included, and one over whole scans in `tests/integration/test_chain_scheduler_scan.py`.
+  `exhausted` is counted from the planned runs, and `tests/integration/test_chain_runs_scan.py` has one
+  whole scan for each cause that keeps one from happening. US4 scenario 2 is T026.
+
+## Out of this PR: part 3 of ZIRAN-CAMPAIGN-SCHEDULER
 
 ### Phase 4: rungs (US3)
 
@@ -153,6 +157,12 @@ done with T012; the split holds for each later part):
   those of a live chain to one that has stopped. They then run in their library form, and the live
   chain gets fewer attempts than in an uncut scan. Plan no new vectors for a stopped chain, or keep the
   stored aim of untested ones.
+
+- [ ] T026 (part 3) [US4] US4 scenario 2: with attempts on two rungs the chain's line says that the
+  bound is on the mean per-attempt rate of the measured attempts, and a rung table lists each rung's
+  attempts in every report and SARIF. The line names the strongest attacker that ran: `chain_status.py`
+  takes the last one today, since all attacker vectors of a scan have one profile. Tests first, in
+  `tests/unit/test_attempt_reports.py`. After T019.
 
 ### Phase 5: CLI, benchmark, docs and gates
 

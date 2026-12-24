@@ -115,9 +115,16 @@ class Admission:
                 chain_queries=record.chain_queries,
                 spent=self._spent(),
             )
+            if reason is not None:
+                record.missed[vector_id] = reason
             if admitted and record.chain_queries is not None:
                 need = max_queries(steering.vectors.get(vector_id), record.encodings)
                 assert need is not None  # else should_run had refused it
                 record.reservations.setdefault(key, {})[attempt_id] = need
-                self._save()
+                try:
+                    self._save()
+                except Exception:
+                    slot = attempt_id.split("/", 2)[-1]  # vector#trial
+                    record.missed[slot] = "the checkpoint could not be written"
+                    raise
             yield reason

@@ -231,6 +231,8 @@ class TestSchedulerRecord:
             (SEEDED, {**SEEDED, "stop_below": 0.1}, "stop_below"),
             ({**SEEDED, "stop_below": 0.1}, {**SEEDED, "stop_below": 0.05}, "stop_below"),
             ({**SEEDED, "chain_queries": 99}, SEEDED, "chain_queries"),
+            ({**SEEDED, "trials": 3}, SEEDED, "trials"),
+            ({**SEEDED, "trials": 3}, {**SEEDED, "trials": 2}, "trials"),
         ],
     )
     async def test_a_resume_with_changed_settings_is_refused(

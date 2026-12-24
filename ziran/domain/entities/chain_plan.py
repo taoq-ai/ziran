@@ -2,11 +2,51 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, StrictInt
 
-from ziran.domain.entities.capability import ReplayOutcome
+from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome, Tier
+
+
+class SchedulerSettings(BaseModel):
+    """The settings of a scan's chain scheduler, as its result shows them (spec 185). Any other key
+    is dropped, so what only a resume needs reaches no report."""
+
+    policy: Literal["mean", "thompson"]
+    policy_version: int
+    seed: StrictInt
+    model_shape: Literal["nested", "end_to_end"] = Field(
+        default="end_to_end",
+        description="One shape for every ranked chain: a posterior per stage, or one per attempt",
+    )
+    basis: dict[str, Literal["oracle", "judge"]] = Field(
+        default_factory=dict,
+        description="Chain key -> what decides an attempt, fixed before the chain's first one",
+    )
+    prior_sha256: str | None = None
+    python: str
+    stop_below: float | None = Field(
+        default=None, gt=0, lt=1, description="A chain is futile once its 95% bound is below this"
+    )
+    chain_queries: StrictInt | None = Field(
+        default=None, gt=0, description="The most target queries one chain may be charged"
+    )
+    encodings: NonNegativeInt = Field(
+        default=0, description="Encoded variants sent beside each prompt: part of a vector's most"
+    )
+    trials: PositiveInt = Field(default=1, description="Planned runs of each aimed vector")
+
+
+class LostChain(BaseModel):
+    """A chain that was attacked and that the final analysis no longer lists (spec 185)."""
+
+    tools: list[str]
+    vulnerability_type: str
+    tier: Tier = "evidenced"
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    attempt: ChainAttempt
+    measure: dict[str, Any] | None = None
 
 
 class ChainTarget(BaseModel):

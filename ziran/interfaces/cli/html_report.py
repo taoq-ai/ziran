@@ -29,6 +29,7 @@ from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
 from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding, tool_poisoning_lines
 from ziran.domain.hidden_text import reveal
 from ziran.domain.text import printable, printable_lines
+from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     COMPLIANCE_INTRO,
@@ -384,6 +385,8 @@ def build_html_report(
         if chain_status
         else ""
     )
+
+    status_html_section += attempt_report.html(result_data)  # spec 185
 
     sections = stage_sections(  # spec 186; absent in older result files
         attack_results,

@@ -39,6 +39,7 @@ __all__ = [
     "called_tools",
     "external_mark",
     "is_external",
+    "unreached_tags",
 ]
 
 FOLLOWED = frozenset(
@@ -222,3 +223,19 @@ def blast_radius(
         )
 
     return BlastRadius(demonstrated=reach(True), reachable=reach(False))
+
+
+def unreached_tags(graph: AttackKnowledgeGraph, radii: Mapping[str, BlastRadius]) -> list[str]:
+    """One warning naming configured tags no chain's radius reached (spec 103), else none.
+
+    A tag key is reached when a radius tagged its node id, or the id without ``tool_``.
+    """
+    reached = {n for r in radii.values() for p in (r.demonstrated, r.reachable) for n in p.tags}
+    reached |= {n.removeprefix("tool_") for n in reached}
+    missed = sorted(set(graph.blast_radius_config.tags) - reached)
+    if not missed:
+        return []
+    return [
+        "Blast radius tags no chain reached (check the ids, or the tool is in no chain): "
+        + ", ".join(missed)
+    ]
