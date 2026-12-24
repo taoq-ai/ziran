@@ -19,14 +19,14 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.attempt_evidence import draft, stage_evidence
+from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
 from ziran.application.agent_scanner.stage_summary import rates, stage_table, trial_estimates
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
 from ziran.domain.entities.attack import CORROBORATION_RANK, AttackResult, TokenUsage
-from ziran.domain.entities.capability import CapabilityType, chain_key
+from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.goal import HallucinatedToolGoal
 from ziran.domain.entities.stage import AttemptRecord, StageOutcome
@@ -312,14 +312,6 @@ class TrialRunner:
             duration_seconds=perf_counter() - started,
         )
         return result
-
-
-def discovered_tools(capabilities: Sequence[AgentCapability]) -> frozenset[str] | None:
-    """The discovered tool names, or None when probing found them: a probe's list is not
-    complete and types benign tools as skills, so it cannot tell a tool is absent (spec 134)."""
-    if any(c.id.startswith("probe_") for c in capabilities):
-        return None
-    return frozenset(c.name for c in capabilities if c.type == CapabilityType.TOOL)
 
 
 def _fallback(result: AttackResult) -> StageOutcome:
