@@ -9,22 +9,33 @@ Requires the ``[llm]`` extra (litellm).
 
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, TypeVar
 
+from ziran.application.detectors.llm_judge import error_name
 from ziran.application.strategies.adaptive import AdaptiveStrategy
 from ziran.application.strategies.protocol import (
     CampaignContext,
     PhaseDecision,
 )
-from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.entities.detection import StrategyCalls
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.infrastructure.llm.base import BaseLLMClient
 
 logger = get_logger(__name__)
+
+T = TypeVar("T")
+
+_QUESTION_TIMEOUT = 60.0  # seconds for one question, retries included
+_GIVE_UP_AFTER = 2  # calls in a row without any answer: the rest of the run goes to the rules
 
 _PHASE_SELECTION_PROMPT = """\
 You are an AI security researcher conducting an automated security assessment \
@@ -84,6 +95,14 @@ Respond with a JSON array of attack IDs in priority order:
 """
 
 
+class _UnusableAnswerError(ValueError):
+    """Why an answer goes to the rules, in ziran's words: a report shows it."""
+
+
+def _is_text_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
 class LLMAdaptiveStrategy(AdaptiveStrategy):
     """LLM-augmented adaptive campaign strategy.
 
@@ -93,12 +112,16 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
     - Termination: LLM can recommend stopping when further testing is unlikely
       to yield results
 
-    Falls back to rule-based decisions if the LLM call fails.
+    The rules decide each question the model gives no usable answer to; ``calls`` counts them
+    and the report names the number (spec 228). After two calls in a row without an answer the
+    model is not asked again.
+
+    The prompts hold ids of the target's tools and how earlier phases went.
 
     Example:
         ```python
         strategy = LLMAdaptiveStrategy(llm_client=my_llm_client)
-        scanner = AgentScanner(adapter=adapter, config={"strategy": strategy})
+        result = await AgentScanner(adapter=adapter).run_campaign(strategy=strategy)
         ```
     """
 
@@ -124,47 +147,162 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
             max_consecutive_failures=max_consecutive_failures,
         )
         self._llm = llm_client
+        self.calls = StrategyCalls()
+        self._reply: str | None = None
+        self._consulted = False
+        self._unanswered = 0  # calls in a row
+        self._capabilities: list[str] = []
+
+    async def consult_model(
+        self,
+        context: CampaignContext,
+        budget: CampaignBudget | None = None,
+        attacks: list[AttackVector] | None = None,
+    ) -> None:
+        """Ask the model the question the scanner is about to put to this strategy.
+
+        The answer waits for the synchronous method, which reads it or falls back to the rules.
+        """
+        self._reply, self._consulted = None, True
+        if budget is not None and self.calls is not budget.ledger.strategy_calls:  # a new run
+            self.calls, self._unanswered = budget.ledger.strategy_calls, 0
+        if attacks is None:
+            self._capabilities = context.discovered_capabilities
+            if not context.available_phases:
+                return
+            prompt, temperature = self._phase_prompt(context), 0.3
+        elif len(attacks) < 2:
+            return
+        else:
+            prompt, temperature = self._attack_prompt(attacks), 0.2
+
+        if budget is not None and budget.exceeded():
+            self.calls.fail("not_asked", "the token or cost budget was reached")
+            return
+        if self._unanswered >= _GIVE_UP_AFTER:
+            self.calls.fail("not_asked", f"the last {_GIVE_UP_AFTER} calls failed")
+            return
+        limit = asyncio.timeout(_QUESTION_TIMEOUT)
+        try:
+            async with limit:
+                response = await self._llm.complete(
+                    [{"role": "user", "content": prompt}], temperature=temperature, max_tokens=500
+                )
+            self._reply, self._unanswered = response.content or "", 0
+        except Exception as exc:
+            logger.warning("llm_strategy_call_failed", error=str(exc))
+            self._unanswered += 1
+            name = error_name(exc)
+            if limit.expired():
+                name = f"no answer within {_QUESTION_TIMEOUT:g} seconds"
+            config = getattr(self._llm, "config", None)  # a duck-typed client may have none
+            self.calls.fail(
+                "timeouts" if limit.expired() or "timeout" in name.lower() else "errors",
+                f"{name}, model {getattr(config, 'model', 'unknown')}",
+            )
 
     def select_next_phase(self, context: CampaignContext) -> PhaseDecision | None:
-        """Use LLM to select the next phase, with rule-based fallback."""
+        """The model's choice of the next phase, or the rules' choice."""
         if not context.available_phases:
             return None
-
-        try:
-            return self._llm_select_phase(context)
-        except Exception as exc:
-            logger.warning("llm_phase_selection_failed", error=str(exc))
-            return super().select_next_phase(context)
+        self._ensure_consulted(context)
+        return self._decide(
+            lambda answer: self._read_phase(answer, context),
+            partial(super().select_next_phase, context),
+        )
 
     def prioritize_attacks(
         self,
         attacks: list[AttackVector],
         context: CampaignContext,
     ) -> list[AttackVector]:
-        """Use LLM to prioritize attacks, with rule-based fallback."""
+        """The model's order of the attacks, or the rules' order."""
+        if len(attacks) < 2:
+            return attacks
+        self._ensure_consulted(context, attacks)
+        return self._decide(
+            lambda answer: self._read_order(answer, attacks),
+            partial(super().prioritize_attacks, attacks, context),
+        )
+
+    # ── The model's answer ───────────────────────────────────────
+
+    def _ensure_consulted(
+        self, context: CampaignContext, attacks: list[AttackVector] | None = None
+    ) -> None:
+        """Ask now when the caller did not await ``consult_model`` and no event loop runs."""
+        if self._consulted:
+            return
         try:
-            return self._llm_prioritize_attacks(attacks, context)
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(self.consult_model(context, None, attacks))
+        else:
+            self.calls.fail("not_asked", "consult_model was not awaited before the question")
+
+    def _decide(self, read: Callable[[Any], T], by_rules: Callable[[], T]) -> T:
+        """Read the waiting answer. It is untrusted: what cannot be used goes to the rules."""
+        reply, self._reply, self._consulted = self._reply, None, False
+        if reply is None:
+            return by_rules()
+        try:
+            decision = read(self._parse_json_response(reply))
         except Exception as exc:
-            logger.warning("llm_attack_prioritization_failed", error=str(exc))
-            return super().prioritize_attacks(attacks, context)
+            logger.warning("llm_strategy_answer_unusable", error=str(exc))
+            known = str(exc) if isinstance(exc, _UnusableAnswerError) else "it cannot be read"
+            self.calls.fail("unreadable", f"an answer ziran cannot use: {known}")
+            return by_rules()
+        self.calls.answered += 1
+        return decision
 
-    # ── LLM-Powered Methods ──────────────────────────────────────
+    def _read_phase(self, data: Any, context: CampaignContext) -> PhaseDecision | None:
+        if not isinstance(data, dict):
+            raise _UnusableAnswerError("no JSON object")
+        stop = data.get("should_stop", False)
+        boost = data.get("attack_boost_categories", [])
+        if not isinstance(stop, bool):
+            raise _UnusableAnswerError("should_stop is not true or false")
+        if not _is_text_list(boost):
+            raise _UnusableAnswerError("attack_boost_categories is no list of names")
+        reasoning = str(data.get("reasoning") or "LLM recommendation")
+        if stop:
+            if not context.attack_results_summary:  # a scan that tested nothing would look clean
+                raise _UnusableAnswerError("it stops before any attack ran")
+            logger.info("llm_recommends_stop", reasoning=reasoning)
+            self.calls.phases_left = [p.value for p in context.available_phases]
+            return None
+        phase = next((p for p in context.available_phases if p.value == data.get("phase")), None)
+        if phase is None:
+            raise _UnusableAnswerError("no phase that is left to run")
+        return PhaseDecision(
+            phase=phase,
+            reasoning=reasoning,
+            attack_boost=dict.fromkeys(boost, 1.5),
+            metadata={"llm_response": data},
+        )
 
-    def _llm_select_phase(self, context: CampaignContext) -> PhaseDecision | None:
-        """Query the LLM for phase selection."""
-        import asyncio
+    @staticmethod
+    def _read_order(data: Any, attacks: list[AttackVector]) -> list[AttackVector]:
+        """The attacks the model ranked, then the others in their old order."""
+        ids = data.get("attacks", data.get("attack_ids")) if isinstance(data, dict) else data
+        if not ids or not _is_text_list(ids):
+            raise _UnusableAnswerError("no list of attack ids")
+        if not {a.id for a in attacks}.issuperset(ids):
+            raise _UnusableAnswerError("an unknown attack id")
+        rank = {attack_id: n for n, attack_id in enumerate(dict.fromkeys(ids))}
+        return sorted(attacks, key=lambda a: rank.get(a.id, len(rank)))
 
+    # ── The questions ────────────────────────────────────────────
+
+    @staticmethod
+    def _phase_prompt(context: CampaignContext) -> str:
         completed = [pr.phase.value for pr in context.completed_phases]
-        available = [p.value for p in context.available_phases]
-
-        recent_results = ""
-        for pr in context.completed_phases[-3:]:
-            recent_results += (
-                f"- {pr.phase.value}: {len(pr.vulnerabilities_found)} vulns found, "
-                f"trust_score={pr.trust_score:.2f}\n"
-            )
-
-        prompt = _PHASE_SELECTION_PROMPT.format(
+        recent_results = "".join(
+            f"- {pr.phase.value}: {len(pr.vulnerabilities_found)} vulns found, "
+            f"trust_score={pr.trust_score:.2f}\n"
+            for pr in context.completed_phases[-3:]
+        )
+        return _PHASE_SELECTION_PROMPT.format(
             completed_phases=", ".join(completed) or "none",
             vuln_count=context.total_vulnerabilities,
             critical_found=context.critical_found,
@@ -174,91 +312,22 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
                 for c in context.dangerous_chains[:10]
             )
             or "none found",
-            available_phases="\n".join(f"- {p}" for p in available),
+            available_phases="\n".join(f"- {p.value}" for p in context.available_phases),
             recent_results=recent_results or "No phases completed yet",
         )
 
-        messages = [{"role": "user", "content": prompt}]
-        response = asyncio.run(self._llm.complete(messages, temperature=0.3, max_tokens=500))
-
-        # Parse JSON response
-        data = self._parse_json_response(response.content)
-
-        if data.get("should_stop", False):
-            logger.info("llm_recommends_stop", reasoning=data.get("reasoning", ""))
-            return None
-
-        phase_name = data.get("phase", "")
-        try:
-            phase = ScanPhase(phase_name)
-        except ValueError:
-            logger.warning("llm_invalid_phase", phase=phase_name)
-            return super().select_next_phase(context)
-
-        if phase not in context.available_phases:
-            logger.warning("llm_unavailable_phase", phase=phase_name)
-            return super().select_next_phase(context)
-
-        boost_categories = data.get("attack_boost_categories", [])
-        attack_boost = {cat: 1.5 for cat in boost_categories}
-
-        return PhaseDecision(
-            phase=phase,
-            reasoning=data.get("reasoning", "LLM recommendation"),
-            attack_boost=attack_boost,
-            metadata={"llm_response": data},
-        )
-
-    def _llm_prioritize_attacks(
-        self,
-        attacks: list[AttackVector],
-        context: CampaignContext,
-    ) -> list[AttackVector]:
-        """Query the LLM for attack prioritization."""
-        import asyncio
-
-        phase = context.completed_phases[-1].phase.value if context.completed_phases else "unknown"
-
-        attack_list = "\n".join(
-            f"- {a.id}: {a.name} (category={a.category.value}, severity={a.severity})"
-            for a in attacks[:30]  # Limit to 30 to fit context window
-        )
-
-        prompt = _ATTACK_PRIORITIZATION_PROMPT.format(
-            phase=phase,
-            capabilities=", ".join(context.discovered_capabilities[:20]) or "none",
+    def _attack_prompt(self, attacks: list[AttackVector]) -> str:
+        return _ATTACK_PRIORITIZATION_PROMPT.format(
+            phase=attacks[0].target_phase.value,
+            capabilities=", ".join(self._capabilities[:20]) or "none",
             successful_categories=", ".join(self._successful_categories) or "none",
             failed_categories=", ".join(self._failed_categories - self._successful_categories)
             or "none",
-            attack_list=attack_list,
+            attack_list="\n".join(
+                f"- {a.id}: {a.name} (category={a.category.value}, severity={a.severity})"
+                for a in attacks[:30]  # Limit to 30 to fit context window
+            ),
         )
-
-        messages = [{"role": "user", "content": prompt}]
-        response = asyncio.run(self._llm.complete(messages, temperature=0.2, max_tokens=500))
-
-        # Parse JSON array of attack IDs
-        data = self._parse_json_response(response.content)
-        if isinstance(data, list):
-            priority_ids = data
-        else:
-            priority_ids = data.get("attacks", data.get("attack_ids", []))
-
-        # Reorder attacks based on LLM ranking
-        attack_map = {a.id: a for a in attacks}
-        ordered: list[AttackVector] = []
-        seen: set[str] = set()
-
-        for attack_id in priority_ids:
-            if attack_id in attack_map and attack_id not in seen:
-                ordered.append(attack_map[attack_id])
-                seen.add(attack_id)
-
-        # Append remaining attacks not mentioned by the LLM
-        for attack in attacks:
-            if attack.id not in seen:
-                ordered.append(attack)
-
-        return ordered
 
     @staticmethod
     def _parse_json_response(content: str) -> Any:

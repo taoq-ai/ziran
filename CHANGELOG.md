@@ -92,6 +92,27 @@
 - `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
   and in autonomous mode when the agent's own model fails.
 
+### The llm-adaptive strategy asks the model
+
+- **`--strategy llm-adaptive` now sends data to the model provider and costs money.** Until now each
+  call to the model failed inside ziran, so the strategy sent nothing and every scan ran on the
+  rules of `adaptive`. A scan now sends up to two requests per phase, with tool names of the target,
+  its tool chains, the number of findings per phase and the names of the attacks. Prompts and
+  replies are not sent. The calls count in the usage report, `--max-campaign-tokens` and
+  `--max-cost`. Use `--strategy adaptive` to keep the old behaviour.
+- When the model does not answer, or its answer cannot be used, the rules decide that question.
+  Every report and `ziran ci` then warn with the number of such questions and the first reason, and
+  the exit status stays as it was. After two failed calls in a row the model is not asked again. The
+  JSON report has the counts in `metadata.strategy_calls`.
+- A scan with `llm-adaptive` and no model now says in every report that it ran on the rules. With
+  `--llm-model` alone, the terminal no longer says that it will.
+- When the model ends the campaign early, every report names the phases that did not run. The model
+  cannot end it before an attack ran.
+- A strategy of your own keeps working. It can have an `async consult_model` method, which the
+  scanner awaits before it asks for the next phase or the order of the attacks. The
+  [Python example](docs/concepts/adaptive-campaigns.md#custom-strategies) showed methods that do not
+  exist and is corrected.
+
 ### Environment of a watched MCP server
 
 - `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.

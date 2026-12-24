@@ -68,7 +68,7 @@ Your agent file should export an `agent_executor` (LangChain) or `crew` (CrewAI)
 ziran scan --framework langchain --agent-path my_agent.py --strategy adaptive
 
 # LLM-driven adaptive campaign
-ziran scan --target target.yaml --strategy llm-adaptive
+ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai
 ```
 
 #### With streaming

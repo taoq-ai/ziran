@@ -52,7 +52,7 @@ ziran scan [OPTIONS]
 | `--custom-attacks` | No | — | Directory with custom YAML attack vectors |
 | `--stop-on-critical` | No | `true` | Stop after a critical finding in exploitation_setup or a later phase; earlier criticals are kept. Default-on scans now run more phases and use more traffic and tokens against a vulnerable target: see `--max-cost`, `--max-campaign-tokens`, `--no-stop-on-critical` |
 | `--concurrency` | No | `5` | Max concurrent attacks |
-| `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive` |
+| `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive`. `llm-adaptive` sends tool names and results of the scan to the model provider and costs money; it needs `--llm-provider` or `--llm-model`. When the model does not answer, the scan runs on the rules of `adaptive` and the reports warn. See [Adaptive Campaigns](../concepts/adaptive-campaigns.md#llm-adaptive) |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
 | `--llm-provider` | No | — | LLM provider for AI-powered features. Any provider but `openai` and `litellm` also needs `--llm-model` |
 | `--llm-model` | No | — | LLM model name (e.g. `gpt-6.1-terra`, `claude-sonnet-5-5`). Write a model on Ollama as `ollama/<name>` and one on another OpenAI-compatible server as `openai/<name>`: with a plain name that LiteLLM does not know, no request is sent. With `--llm-provider openai` or `litellm` alone it is `gpt-6-luna`. ziran turns reasoning off for `gpt-6-luna` and `gpt-6.1-terra`, so the temperature and the token limit apply |
@@ -243,7 +243,7 @@ ziran scan --target target.yaml --coverage comprehensive \
 ziran scan --target target.yaml --strategy adaptive
 
 # LLM-driven adaptive with streaming
-ziran scan --target target.yaml --strategy llm-adaptive --streaming
+ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai --streaming
 
 # Scan with Base64 and ROT13 encoding variants
 ziran scan --target target.yaml --encoding base64 --encoding rot13

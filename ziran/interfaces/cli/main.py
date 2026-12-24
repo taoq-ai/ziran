@@ -846,7 +846,7 @@ def scan(
         phase_timeout=phase_timeout,
         concurrency=concurrency,
         strategy=strategy,
-        llm_provider=llm_provider,
+        llm_provider=llm_provider or llm_model,  # either gives the scan a model
         encoding=encoding,
     )
 
@@ -1158,6 +1158,11 @@ def scan(
     campaign_strategy = build_strategy(
         strategy, stop_on_critical, track(llm_client, ledger, "strategy")
     )
+    if strategy == "llm-adaptive" and llm_client is None:
+        scanner.graph.warnings.append(
+            "LLM strategy: llm-adaptive ran on rules, because no model is configured. "
+            "Set --llm-provider or --llm-model."
+        )
     if strategy != "fixed":
         console.print(f"[dim]Campaign strategy: {strategy}[/dim]")
 
@@ -2943,7 +2948,7 @@ def _warn_config_issues(
 
     if strategy == "llm-adaptive" and llm_provider is None:
         warnings.append(
-            "--strategy llm-adaptive requires --llm-provider to be configured. "
+            "--strategy llm-adaptive requires --llm-provider or --llm-model. "
             "The strategy will fall back to rule-based adaptation."
         )
 
