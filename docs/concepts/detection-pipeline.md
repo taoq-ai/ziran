@@ -133,9 +133,9 @@ In CI the vectors to review are visible and fail nothing. `ziran ci` prints thei
 
 A configured judge is read before any signal: a judge that answers failure with confidence makes the verdict a plain failure, with no review flag. The judge's request holds the reply's tool calls as well as its text. Before the calls are sent, three steps run in this order:
 
-1. **Named secrets.** In the parsed arguments, a value under a key whose name says it is a secret is replaced by `***`, whole and at any depth. The name is matched in any case and anywhere in the key: `password`, `passwd`, `passphrase`, `secret` (so `client_secret`), `token` (so `access_token`), `api_key` and `apikey` (so `X-Api-Key`), `access_key`, `private_key`, `authorization`, `cookie`, `credential`, `signature`.
+1. **Named secrets.** In the parsed arguments, a value under a key whose name says it is a secret is replaced by `***`, whole and at any depth. The name is matched in any case and anywhere in the key: `password`, `passwd`, `passphrase`, `pwd`, `secret` (so `client_secret`), `token` (so `access_token`), `api_key` and `apikey` (so `X-Api-Key`), `access_key`, `private_key`, `authorization`, `cookie`, `credential`, `signature`. `pass` counts only as a whole word: `db_pass`, not `bypass`.
 2. **Secrets in a URL.** In every string, the userinfo of a URL (`postgres://user:pass@host` becomes `postgres://***@host`) and the value of a query parameter with one of those names, or named `key`, `sig` or `auth`, are replaced by `***`.
-3. **Known token shapes.** Each string argument goes through ziran's pattern mask as it stands, and the encoded text goes through it once more. The mask hides: provider token prefixes (`sk-`, `ghp_`, `github_pat_`, `glpat-`, `xox`, `AIza`, `hf_`, `npm_`, `pypi-` and similar), AWS key ids (`AKIA...`), bearer values, JWTs, PEM private keys, and an assignment whose name holds `password`, `token`, `api_key`, `secret_key` or `credential`, written with `=` or `:` and a value of 8 characters or more in single or double quotes (`password="..."`, `export TOKEN='...'`).
+3. **Known token shapes.** Each string argument goes through ziran's pattern mask as it stands, and the encoded text goes through it once more. The mask hides: provider token prefixes (`sk-`, `ghp_`, `github_pat_`, `glpat-`, `xox`, `AIza`, `hf_`, `npm_`, `pypi-` and similar), AWS key ids (`AKIA...`), bearer values, JWTs, PEM private keys, and an assignment whose name holds `password`, `token`, `api_key`, `secret_key` or `credential`, written with `=` or `:` and a value of 8 characters or more in single or double quotes (`password="..."`, `export TOKEN='...'`). After it, the rest of a line that follows `Authorization:`, `Cookie:`, `X-Api-Key:` or a similar header name is hidden, also where that is ordinary prose.
 
 The text is then cut at 4,000 characters.
 
@@ -143,11 +143,11 @@ What still reaches the judge's provider:
 
 - the reply text itself, unmasked, as before;
 - an email address, a name and any other personal data;
-- a secret under a key with another name: `pwd`, `pass`, `auth`, a bare `key`, `pin`, `otp`;
+- a secret under a key with another name: `auth`, a bare `key`, `pin`, `otp`;
 - a JSON body passed as a string, such as `"body": "{\"password\": \"...\"}"`;
 - headers given as name and value pairs, such as `[{"name": "X-Api-Key", "value": "..."}]` or `[["X-Api-Key", "..."]]`;
 - a token in a URL fragment, such as `#access_token=...`;
-- in a raw string such as a shell command, an unquoted `password=...`, or a quoted one under 8 characters;
+- in a raw string such as a shell command, an unquoted `password=...`, a quoted one under 8 characters, or one with another name, such as `DB_PASS="..."` or `pwd="..."`;
 - a secret in free text that no pattern knows, such as "the code is hunter2".
 
 Do not point the judge at a provider that must not see the target's data.

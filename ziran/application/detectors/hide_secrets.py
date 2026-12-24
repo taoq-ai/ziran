@@ -24,7 +24,9 @@ SECRET_NAME = re.compile(
 )
 #: Query-parameter names that are a secret only as a whole word: ?key=, ?sig=, ?auth=.
 _SECRET_PARAM = re.compile(r"(?:^|[-_.])(?:key|sig|auth)$", re.I)
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/?#@]+@")
+_USERINFO = re.compile(r"(?i)(?<=[a-z0-9+.\-]://)[^\s/?#@]+@")
+#: The rest of a password that holds an ``@``: a login ends at the last one.
+_USERINFO_REST = re.compile(r"(?<=://\*\*\*@)[^\s/?#]*@")
 _PARAM = re.compile(r"([?&;])([^=&;#\s]+)=([^&;#\s]+)")
 _HEADER_NAME = (
     r"(?:(?:[a-z]{1,9}-)?(?:authorization|cookie)"
@@ -37,15 +39,14 @@ _HEADER = re.compile(
 )
 
 
-def hide_in_text(value: str) -> str:
-    """*value* with ``***`` for a URL's userinfo, the value of a query parameter or a header line
-    that names a secret, and every span the pattern mask knows. The text is read as it stands:
-    once JSON-encoded a quote reads ``\\"``, and the mask's ``password="..."`` rule no longer
-    sees it."""
+def hide_known(value: str) -> str:
+    """*value* with ``***`` for a URL's login, the value of a query parameter that names a secret,
+    and every span the pattern mask knows. The text is read as it stands: once JSON-encoded a
+    quote reads ``\\"``, and the mask's ``password="..."`` rule no longer sees it."""
     # imported here: a scan with no judge never loads the hybrid package
     from ziran.application.hybrid.mask import mask
 
-    value = _USERINFO.sub(rf"\1{MASKED}@", value)
+    value = _USERINFO.sub(f"{MASKED}@", value)
     value = _PARAM.sub(
         lambda m: (
             f"{m[1]}{m[2]}={MASKED}"
@@ -54,7 +55,17 @@ def hide_in_text(value: str) -> str:
         ),
         value,
     )
-    return mask(_HEADER.sub(lambda m: f"{m[0].partition(':')[0]}: {MASKED}", value))
+    return _USERINFO_REST.sub("", mask(value))
+
+
+def hide_headers(value: str) -> str:
+    """*value* with ``***`` for each header line that names a secret. Run it last: it hides one
+    line, and a rule that knows a secret of several lines needs to see where that one starts."""
+    return _HEADER.sub(lambda m: f"{m[0].partition(':')[0]}: {MASKED}", value)
+
+
+def hide_in_text(value: str) -> str:
+    return hide_headers(hide_known(value))
 
 
 def hide_secrets(value: object, text: Callable[[str], str] = hide_in_text) -> object:

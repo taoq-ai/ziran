@@ -48,7 +48,9 @@ How this fails:
 - FR-006: Secrets are masked before the cut, on the parsed arguments, by the walker the judge's
   request uses. It moves to `hide_secrets.py` and gains `pwd`, `pass` as a whole word, and header
   lines. The attacker's request adds `redact_secrets` (the reports' rules), JSON inside a string, and
-  a quoted name in text that is no JSON as a whole. The masks read 1,000 characters of a string. A
+  a quoted name in text that is no JSON as a whole, and `name=value` or `--name value`, bare or
+  quoted. The header rule runs last, because it hides one line and would eat the first line of a
+  key that the pattern mask knows as a whole. The masks read 1,000 characters of a string. A
   string that is longer shows its start, and a secret the bound cuts is still masked.
 - FR-007: A TAP node sees the calls of its own path, in both kinds of session. In live crescendo a
   refused turn is not on the path, so it leaves no section, and the calls an accepted turn makes

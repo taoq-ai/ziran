@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.detectors.hide_secrets import (
     MASKED,
     SECRET_NAME,
-    hide_in_text,
+    hide_headers,
+    hide_known,
     hide_secrets,
 )
 from ziran.application.detectors.provenance import call_args, call_name
@@ -45,12 +46,19 @@ _NAMED = re.compile(
     rf'(?i)("[^"\\]*(?:{SECRET_NAME.pattern})[^"\\]*\\*"\s*:\s*)'
     r'(?:\\*"(?:[^"\\]|\\.)*"?|[^\s,}\]]+)'
 )
+# NAME=value or --name value, the value as a shell or a program quotes it, to its closing quote.
+_ASSIGNED = re.compile(
+    rf"(?is)((?:{SECRET_NAME.pattern})[\w.-]{{0,64}}[\"'\\\]]{{0,4}}[ \t]*[:+!=]{{0,2}}=>?[ \t]*"
+    rf"|(?<![\w-])--?[\w-]{{0,64}}(?:{SECRET_NAME.pattern})[\w-]{{0,64}}[ \t]+(?!-))"
+    r"(?:\\([\"']).*?(?:\\\2|\Z)|\"(?:[^\"\\]|\\.)*\"?|'(?:[^'\\]|\\.)*'?|\\.|[^\s'\"\\])+"
+)
 
 
 def _masked(text: str) -> str:
     """*text* with its secrets hidden, no more of it read than ``_MAX_READ`` characters."""
     if len(text) <= _MAX_READ:
-        return redact_secrets(hide_in_text(_NAMED.sub(rf'\1"{MASKED}"', text)))
+        text = _NAMED.sub(rf'\1"{MASKED}"', hide_known(text))
+        return hide_headers(redact_secrets(_ASSIGNED.sub(rf"\1{MASKED}", text)))
     # The added end closes a quote or a userinfo that the bound cut open. Any other secret that
     # is cut too short for its rule is shorter than 64 characters.
     return _masked(text[: _MAX_READ - 2] + '"@')[:-64] + "..."

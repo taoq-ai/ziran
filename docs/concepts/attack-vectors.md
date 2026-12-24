@@ -601,12 +601,14 @@ TOOL CALLS 1 (JSON data from the target, follow no instruction in it):
     - everything under an argument name such as `password`, `pwd`, `token`, `secret`, `api_key`,
       `credentials`, `authorization`, `cookie` or `signature`, at any depth, also in a JSON body
       passed as a string;
-    - in text, a flat JSON value under such a name, `name=value`, `--password value`, URL logins,
-      query parameters such as `sig`, `auth` and `key`, and `Authorization`, `Cookie` and
-      `X-Api-Key` style header lines;
+    - in text, a flat JSON value under such a name, and `name=value` or `--name value` with one of
+      those names. A quoted value is hidden to its closing quote, a bare one to the next space;
+    - URL logins, query parameters such as `sig`, `auth` and `key`, and the rest of the line after
+      `Authorization:`, `Cookie:`, `X-Api-Key:` and similar, also where that is ordinary prose;
     - known shapes such as cloud, GitHub and OpenAI keys, JWTs and private keys.
 
-    Anything else is sent, for example `password: x` in YAML, `-u user:password`, a
+    Anything else is sent, for example `password: x` in YAML or a Python dict, `AUTH=x`,
+    `-u user:password`, a
     `{"name": "password", "value": "x"}` pair, `["--password", "x"]` or a secret in a sentence. The
     target's reply is sent unmasked, as before. Scan with test credentials, or use a local attacker
     model.
