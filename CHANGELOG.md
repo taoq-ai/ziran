@@ -6,7 +6,8 @@
 
 - `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
   prose, or an import on its own. The word "terminal" alone, or as `flight.terminal`, counts only
-  where tools are named. Every other name still counts. **Findings can go away after this update**, and
+  where tools are named, and a parameter, a `terminal: str` field or `Flight(terminal="B")` does not
+  count. Every other name still does. **Findings can go away after this update**, and
   a finding on an import moves to the line that uses it. The guide lists
   [what is not found](docs/guides/static-analysis.md#sa003-on-python).
 - It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can

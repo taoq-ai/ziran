@@ -49,7 +49,7 @@ def test_fixtures_report_the_marked_lines_only() -> None:
         "langgraph_agent.py": 4,
         "crewai_agent.py": 3,
         "openai_agents_agent.py": 3,
-        "airport_data.py": 2,
+        "airport_data.py": 1,
         "run_checks.py": 1,
     }
 

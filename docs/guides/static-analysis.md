@@ -72,20 +72,23 @@ Only these are left out:
 - comments, docstrings, type annotations, and an import that nothing uses,
 - prose, which is text with other words in it, unless a call such as `run`, `exec` or `spawn` gets it,
 - the word "terminal" on its own, and an attribute such as `flight.terminal`, outside a place that
-  names tools (`tools=["terminal"]`, `Tool(name="terminal")`).
+  names tools (`tools=["terminal"]`, `Tool(name="terminal")`),
+- `terminal` as a parameter, as a field with a plain type (`terminal: str`), or as an argument with a
+  text or a number (`Flight(terminal="B")`).
 
 | Case | What you see |
 |------|--------------|
 | Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py` or `conftest.py`, that imports pytest or unittest or defines tests | `low`, and the message says that it is test code. A file you name yourself, the scripts of a skill and a script that a plugin's hook starts keep the full severity. |
 | A function no agent seems to use | Full severity. ZIRAN cannot yet tell which functions an agent reaches. |
-| A variable or a field called `terminal` | Still reported, also when it holds the terminal of an airport. |
+| A variable called `terminal` that is used, as in `terminal.run(...)` or `return terminal` | Still reported, also when it holds the terminal of an airport. |
 | A file over 256 KiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
 
 What is not found:
 
 - names built at run time or hidden, such as `getattr(os, "system")`,
 - a tool whose name is a title (`Tool(name="Bash Runner")`), unless its body calls something dangerous,
-- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")`,
+- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")` or
+  `Toolkit(terminal="local")`,
 - a command in text that reaches the call through a function, a loop or an object
   (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text.
 

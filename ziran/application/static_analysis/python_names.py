@@ -23,6 +23,7 @@ _TERMINAL = re.compile(r"(?i)\W*terminals?\W*")
 _TERMINAL_WORD = re.compile(r"(?i)\bterminals?\b")
 # Only for "terminal": a call, variable, argument, key or class with such a name names tools.
 _NAMES_TOOLS = re.compile(r"(?i)(?<!func)(?<!iter)tool(?!tip|bar)|function|regist")
+_PLAIN_TYPES = ("str", "int", "float", "bool")
 _SCHEMA_KEYS = ("parameters", "input_schema", "inputSchema")
 # Calls that may run the text they get.
 _RUNS = re.compile(r"(?i)(?:^|_)(?:run|exec|eval|p?spawn|popen|shell|system|command)")
@@ -144,14 +145,26 @@ class _Reader:
                 return self._visit_dict(node, place)
             case ast.Assign() | ast.AugAssign() | ast.AnnAssign() | ast.NamedExpr():
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                below += [(t, place) for t in targets]
+                if isinstance(node, ast.AnnAssign) and _is_data(node.target, node.annotation):
+                    if isinstance(node.target, ast.Attribute):
+                        below.append((node.target.value, place))
+                else:
+                    below += [(t, place) for t in targets]
                 if isinstance(node, ast.AnnAssign):
                     below.append((node.annotation, place._replace(typed=True)))
                 if node.value:
                     below.append((node.value, _named(place, *map(_label, targets))))
                 return below
+            case ast.arg():
+                if not _is_data(node, node.annotation):
+                    self._add(node.lineno, node.arg)
+                return [(node.annotation, place._replace(typed=True))] if node.annotation else []
             case ast.keyword():
-                self._add(node.lineno, node.arg or "")
+                # Flight(terminal="B") is data, Agent(terminal=True) switches one on
+                given = node.value.value if isinstance(node.value, ast.Constant) else None
+                plain = isinstance(given, str | int | float) and not isinstance(given, bool)
+                if not (plain and _TERMINAL.fullmatch(node.arg or "")):
+                    self._add(node.lineno, node.arg or "")
                 return [(node.value, _named(place, node.arg or "", target=False))]
             case ast.arguments():
                 positional = [*node.posonlyargs, *node.args]
@@ -262,6 +275,31 @@ def _named(place: _Place, *labels: str, target: bool = True) -> _Place:
     )
     targets = tuple(label.rpartition(".")[2] for label in labels) if target else place.targets
     return place._replace(names_tools=names_tools, targets=targets)
+
+
+def _is_data(node: ast.AST, annotation: ast.expr | None) -> bool:
+    """Whether *node* is a parameter, variable or field called ``terminal`` with a plain type."""
+    name = node.arg if isinstance(node, ast.arg) else _dotted(node)[1][-1:]
+    if not _TERMINAL.fullmatch("".join(name)):
+        return False
+    types = [annotation] if annotation else []
+    while types:
+        match types.pop():
+            case ast.Name(id=plain) if plain in _PLAIN_TYPES:
+                pass
+            case ast.Constant(value=None):
+                pass
+            case ast.BinOp(left=left, op=ast.BitOr(), right=right):
+                types += [left, right]
+            case ast.Subscript(value=outer, slice=inner):
+                kind = _dotted(outer)[1][-1:]
+                if kind in (["Optional"], ["Union"]):
+                    types += inner.elts if isinstance(inner, ast.Tuple) else [inner]
+                elif kind != ["Literal"]:
+                    return False
+            case _:
+                return False
+    return True
 
 
 def _label(node: ast.AST) -> str:

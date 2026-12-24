@@ -20,4 +20,5 @@
 - [ ] Report the combinations with the existing chain analysis and the agent's name. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
 - [ ] Decide what a dangerous function that no agent reaches is reported as. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
 - [ ] Take comments and docstrings out of SA001, SA008, SA009 and SA010. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
+- [ ] Replace the SA009 pattern for `.format()`, which takes cubic time on a long line. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)
 - [ ] Add the combinations to the fixtures, the guide and the changelog. (part 2 of ZIRAN-AUDIT-PYTHON-NOISE)

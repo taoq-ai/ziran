@@ -27,12 +27,13 @@ The rule starts from everything the line search reports. It takes away only what
 | Type annotations | They run nothing. A call inside one, as in `Annotated[str, Depends(run_command)]`, still counts. |
 | Prose: text with spaces and other words | It is no tool name. It counts when it is handed to a call that may run it: one named `run`, `exec`, `spawn`, `shell`, `system` or `command`, directly or through a variable. |
 | The word "terminal" as text on its own, or as an attribute that is read, such as `flight.terminal` | It is ordinary English. It counts in a place that names tools. |
+| `terminal` as the name of plain data: a parameter, a variable or field annotated with `str`, `int`, `float`, `bool`, `None`, a `Literal` or a union of these, and a keyword argument with a text or a number | `def where(terminal="B")`, `terminal: str` and `Flight(terminal="B")` hold a place in an airport. The value itself still counts, so `Agent(terminal="bash")` is reported. |
 
 These keep a finding:
 
 - A text that is a tool name as a whole: `"run_command"`, `"Bash"`, `"Bash(git status:*)"`, or a list of them, `"Read, Bash"`. It counts as a dict key and in a comparison too.
-- Every identifier: a call, a function handed on, a definition, an argument, a parameter, a variable, an attribute, an exception class. So `subprocess.PIPE` and `except subprocess.CalledProcessError` are reported, as before.
-- A variable, field, parameter or argument called `terminal`, because it is an identifier. `terminal: str` in a data class is reported and `flight.terminal` is not.
+- Every identifier: a call, a function handed on, a definition, an argument, a parameter, a variable, an attribute, an exception class. So `subprocess.PIPE` and `except subprocess.CalledProcessError` are reported, as before. Only the name `terminal` has the exceptions above.
+- Every use of a variable called `terminal`: `terminal.run(...)`, `tools=[terminal]`, and also `return terminal`, because the tree does not tell what it holds. `terminal: Terminal`, a parameter with such a type, `Agent(terminal=True)` and `Agent(terminal=make_tool())` count too.
 
 A place names tools when the call, the variable, the argument, the key or the class around it has "tool", "function" or "regist" in its name, or when a dict is the schema of a tool. Only the word "terminal" depends on this list.
 
@@ -87,6 +88,7 @@ Each of these was reported by the line search. They are in the test table too, a
 | `ssh.run(Command("bash -c ls"))` | Text given to an object is taken as its data. Otherwise the instructions of every agent that is run would count. |
 | `ssh.put("bash -c ls")` | Nothing in the name `put` says that it runs text. |
 | `from kit import run_command` and no more | An import alone. |
+| `Toolkit(terminal="local")`, `def f(terminal=True)` | `terminal` with a text, or as a parameter, is taken as data. The use of the parameter in the function counts. |
 
 ## Limits that stay
 
