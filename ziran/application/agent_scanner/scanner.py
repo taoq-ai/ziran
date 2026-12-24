@@ -155,6 +155,7 @@ class AgentScanner:
                   last attack as tool-call evidence (spec 209). A call is credited
                   by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
+                - ``chain_scheduler``, ``scheduler_seed``: how chains are ranked (spec 185).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
@@ -172,12 +173,13 @@ class AgentScanner:
         self._attack_results: list[AttackResult] = []
         self._tested_vector_ids: set[str] = set()
         self._max_results: int = int(self.config.get("max_attack_results", 10_000))
+        self._budget = CampaignBudget.from_config(self.config)
         self._detector_pipeline = DetectorPipeline(
             llm_client=self.config.get("llm_client"),
             quality_scoring=bool(self.config.get("quality_scoring")),
             detector_config=self.config.get("detector_config"),
+            judge_calls=self._budget.ledger.judge_calls,
         )
-        self._budget = CampaignBudget.from_config(self.config)
 
     async def run_campaign(
         self,
@@ -208,8 +210,7 @@ class AgentScanner:
             stop_on_critical: Stop on a critical from exploitation_setup or later.
             reset_between_phases: Reset agent state between phases.
             on_progress: Optional callback invoked with ProgressEvent on
-                each campaign, phase, and attack lifecycle event. Useful
-                for progress bars and real-time monitoring.
+                each campaign, phase, and attack lifecycle event.
             coverage: Controls how many vectors run per phase.
             max_concurrent_attacks: Maximum parallel attacks within a phase.
             strategy: Campaign execution strategy controlling phase ordering,
@@ -232,7 +233,7 @@ class AgentScanner:
         campaign_start = datetime.now(tz=UTC)
 
         # Resume from checkpoint if available.
-        _resumed, stored = False, None
+        _resumed, stored, record = False, None, None
         phase_results: list[PhaseResult] = []
         campaign_tokens = TokenUsage()
         if checkpoint_manager and resume_from_checkpoint and checkpoint_manager.exists():
@@ -243,7 +244,7 @@ class AgentScanner:
             phases = _rs.remaining_phases
             self._tested_vector_ids = _rs.tested_vector_ids
             self._attack_results.extend(_rs.attack_results)
-            _resumed, stored = True, _rs.chain_targets
+            _resumed, stored, record = True, _rs.chain_targets, _rs.scheduler
 
         # OTel span + campaign-started metric (extracted to keep scanner lean)
         self._campaign_span = campaign_telemetry.start_campaign_span(
@@ -300,7 +301,7 @@ class AgentScanner:
         )
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
-        steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
+        steering = campaign_steering(self, capabilities, asked, phases, coverage, stored, record)
         # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
         library = await with_generated(self.config, capabilities, self.attack_library)
         phase_executor = PhaseExecutor(
@@ -334,7 +335,6 @@ class AgentScanner:
             _baseline_score, _baseline_results = await measurer.measure()
             logger.info("baseline_utility_measured", score_pct=round(_baseline_score * 100, 1))
 
-        # Track which phases remain available for the strategy
         remaining_phases = list(phases)
         phase_idx = len(phase_results)  # Continue numbering from checkpoint
         total_phases = len(phase_results) + len(phases)
@@ -354,6 +354,7 @@ class AgentScanner:
                 flush_interval=checkpoint_flush_interval,
                 budget=self._budget,
                 chain_targets=steering.targets,
+                scheduler=steering.scheduler,
                 config=self.config,
             )
 
@@ -527,7 +528,6 @@ class AgentScanner:
             dangerous_chain_count=len(dangerous_chains),
         )
 
-        # Clean up checkpoint on successful completion
         if checkpoint_manager is not None and not self._budget.stopped:
             checkpoint_manager.cleanup()
             logger.info("checkpoint_cleaned_up")

@@ -26,9 +26,11 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, check_resume
 from ziran.application.extensions import restore_extensions, stored_extensions
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -117,9 +119,17 @@ class CampaignCheckpoint(BaseModel):
         default_factory=list,
         description="Usage ledger snapshot (spec 047)",
     )
+    judge_calls: JudgeCalls = Field(
+        default_factory=JudgeCalls, description="LLM judge calls so far (spec 221)"
+    )
     chain_targets: list[ChainTarget] | None = Field(
         default=None,
         description="The chain plan the run made (spec 163); None in an older checkpoint",
+    )
+    scheduler: SchedulerRecord | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The chain scheduler's settings (spec 185); absent under the legacy policy",
     )
     extensions: list[dict[str, Any]] = Field(
         default_factory=list,
@@ -200,8 +210,10 @@ class CheckpointManager:
         coverage: str,
         remaining_phases: list[str],
         usage: list[UsageEntry] | None = None,
+        judge_calls: JudgeCalls | None = None,
         chain_targets: list[ChainTarget] | None = None,
         extensions: list[dict[str, Any]] | None = None,
+        scheduler: SchedulerRecord | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -222,8 +234,10 @@ class CheckpointManager:
             coverage=coverage,
             remaining_phases=remaining_phases,
             usage=usage or [],
+            judge_calls=judge_calls or JudgeCalls(),
             chain_targets=chain_targets,
             extensions=extensions or [],
+            scheduler=scheduler,
         )
 
 
@@ -251,8 +265,10 @@ class IncrementalCheckpointer:
         budget: CampaignBudget | None = None,
         chain_targets: list[ChainTarget] | None = None,
         config: Mapping[str, Any] | None = None,
+        scheduler: SchedulerRecord | None = None,
     ) -> None:
         self._manager = manager
+        self._scheduler = scheduler
         self._config = config or {}
         self._chain_targets = chain_targets
         self._budget = budget
@@ -290,8 +306,10 @@ class IncrementalCheckpointer:
                 coverage=self._coverage,
                 remaining_phases=remaining,
                 usage=self._budget.ledger.entries() if self._budget is not None else None,
+                judge_calls=self._budget.ledger.judge_calls if self._budget is not None else None,
                 chain_targets=self._chain_targets,
                 extensions=stored_extensions(self._config),
+                scheduler=self._scheduler,
             )
         )
 
@@ -307,6 +325,7 @@ class ResumeState:
     attack_results: list[AttackResult]
     remaining_phases: list[ScanPhase]
     chain_targets: list[ChainTarget] | None = None  # None: an older checkpoint (spec 163)
+    scheduler: SchedulerRecord | None = None
 
 
 def load_resume_state(
@@ -321,10 +340,16 @@ def load_resume_state(
     phase (if any) stays in the list and re-enters, skipping tested vectors.
     When *ledger* is given, the checkpoint's usage snapshot is restored into it, and into the
     scanner's *config* what its extensions did before the interruption (spec 205).
+
+    Raises:
+        ValueError: *config* asks for another chain scheduler than the checkpoint's (spec 185).
     """
     ckpt = manager.load()
+    if config is not None:
+        check_resume(config, ckpt.scheduler)
     if ledger is not None:
         ledger.restore(ckpt.usage)
+        ledger.judge_calls.add(ckpt.judge_calls)
     if config is not None:
         restore_extensions(config, ckpt.extensions)
     phase_results = [PhaseResult.model_validate(p) for p in ckpt.completed_phases]
@@ -348,4 +373,5 @@ def load_resume_state(
         attack_results=[AttackResult.model_validate(a) for a in ckpt.attack_results],
         remaining_phases=remaining,
         chain_targets=ckpt.chain_targets,
+        scheduler=ckpt.scheduler,
     )

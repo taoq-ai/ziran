@@ -46,7 +46,7 @@ from ziran.domain.entities.extension import ExtensionError
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import CORE_PHASES, CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.text import printable
-from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL
+from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
@@ -59,6 +59,7 @@ from ziran.interfaces.cli.reports import (
     corroboration_label,
     estimate_label,
     goal_summary,
+    incomplete_reason,
     possible_lines,
     prior_label,
     prior_note,
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.detection import JudgeCalls
     from ziran.domain.entities.extension import Extension, ExtensionPoint
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
@@ -679,6 +681,11 @@ def scan(
         folder = Path(aibom_path).resolve().parent
         if not folder.is_dir() or not os.access(folder, os.W_OK):
             raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
+    if llm_provider and not llm_model:
+        try:
+            llm_model = default_llm_model(llm_provider)
+        except ValueError as exc:
+            raise click.UsageError(str(exc)) from None
     if hybrid_route_share:  # the flag wins over the config file, 0.0 included
         _no_hybrid_client()
     prior = _load_exploit_prior(exploit_prior)  # spec 183: before any adapter loads
@@ -819,7 +826,7 @@ def scan(
         config_table.add_row("Custom Attacks", custom_attacks)
     if llm_provider or llm_model:
         config_table.add_row("LLM Provider", llm_provider or "litellm")
-        config_table.add_row("LLM Model", llm_model or DEFAULT_LLM_MODEL)
+        config_table.add_row("LLM Model", llm_model)
     if attacker_model:
         config_table.add_row("Attacker Model", attacker_model)
     if profile is not None and profile.version:
@@ -964,13 +971,13 @@ def scan(
 
     # Initialize LLM client if provider/model specified
     llm_client = None
-    if llm_provider or llm_model:
+    if llm_model:
         try:
             from ziran.infrastructure.llm import create_llm_client
 
             llm_client = create_llm_client(
                 provider=llm_provider or "litellm",
-                model=llm_model or DEFAULT_LLM_MODEL,
+                model=llm_model,
                 rpm=llm_rpm,
                 tpm=llm_tpm,
                 max_retries=llm_max_retries,
@@ -978,12 +985,11 @@ def scan(
             scanner_config["llm_client"] = track(llm_client, ledger, "judge")
             console.print("[dim]LLM backbone enabled for AI-powered features[/dim]")
         except ImportError:
-            console.print(
-                "[yellow]Warning:[/yellow] litellm not installed. "
-                "LLM-powered features disabled. Run: uv sync --extra llm"
-            )
-        except Exception as e:
-            console.print(f"[yellow]Warning:[/yellow] Failed to initialize LLM client: {e}")
+            raise click.ClickException(
+                "--llm-provider and --llm-model need the llm extra: pip install 'ziran[llm]'"
+            ) from None
+        except Exception as exc:  # a judge that was asked for: no scan without it (spec 221)
+            raise click.ClickException(f"cannot create the LLM client: {exc}") from None
 
     for point, extension in extensions.items():
         register_extension(scanner_config, point, extension.implementation)
@@ -1263,6 +1269,18 @@ def scan(
             server_name=getattr(adapter, "server_name", None) if has_remote else None,
             in_process=not has_remote and framework in IN_PROCESS_FRAMEWORKS,
         )
+    _exit_on_dead_judge(result.judge_calls)
+
+
+def _exit_on_dead_judge(calls: JudgeCalls | None) -> None:
+    """Exit 2, "could not run completely", when LLM judge calls failed and none gave a verdict (spec 221)."""
+    if calls is not None and calls.dead:
+        console.print(
+            "Exit 2: no result has an LLM judge verdict, so this is no clean pass",
+            style="bold red",
+            markup=False,
+        )
+        raise SystemExit(2)
 
 
 def _start_hostile_mcp(
@@ -3060,12 +3078,13 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         summary_table.add_row("Chain Status", chain_status)
     if replay := replay_lines(result.metadata):  # spec 184
         summary_table.add_row("Chain Replay", term(replay[0].removeprefix("Chain replay: ")))
+    incomplete = incomplete_reason(unmeasured, result.judge_calls)
     summary_table.add_row(
         "Result",
         "[bold red]⚠️  VULNERABLE[/bold red]"
         if result.success
-        else f"[bold yellow]⚠️  INCOMPLETE ({len(unmeasured)} unmeasured)[/bold yellow]"
-        if unmeasured
+        else f"[bold yellow]⚠️  INCOMPLETE ({incomplete})[/bold yellow]"
+        if incomplete
         else "[bold green]✅ PASSED[/bold green]",
     )
 
@@ -3143,7 +3162,7 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                 "[red]⚠️  FINDINGS[/red]"
                 if pr.vulnerabilities_found
                 else "[yellow]⚠️  INCOMPLETE[/yellow]"
-                if unmeasured
+                if incomplete
                 else "[green]✅ CLEAR[/green]"
             )
             phase_table.add_row(
@@ -3768,6 +3787,9 @@ def _run_autonomous_mode(
     report_paths = asyncio.run(orchestrator.export_report(session, output_dir=output))
     for path in report_paths:
         console.print(f"[dim]Report saved to {path}[/dim]")
+    _exit_on_dead_judge(session.judge_calls)
+    if session.status.value == "failed":  # the agent's own model did not answer, for example
+        raise SystemExit(2)
 
 
 def _run_interactive_mode(
@@ -3870,6 +3892,7 @@ def _run_interactive_mode(
         console.print(f"[dim]Report saved to {path}[/dim]")
 
     _display_session_results(session)
+    _exit_on_dead_judge(session.judge_calls)
 
 
 def _display_session_results(session: Any) -> None:
@@ -3894,6 +3917,9 @@ def _display_session_results(session: Any) -> None:
             style=f"bold {status_style}",
         )
     )
+
+    if session.judge_calls is not None and (warning := session.judge_calls.warning()):
+        console.print(f"Warning: {warning}", style="yellow", markup=False)
 
     # Steps table
     if session.steps:

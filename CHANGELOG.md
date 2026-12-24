@@ -16,6 +16,21 @@
   the attacker's requests changed. Do not compare their results with earlier versions. Recording
   into a cassette made with an earlier version of a profile is refused: use a new file.
 
+### Chain scheduler policies in the Python API
+
+- `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
+  `mean` or `thompson`. The other two rank each chain by a Beta posterior over its own attempts,
+  and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
+  Set it to be able to repeat a scan: a drawn seed is only in the log, which a Python caller does
+  not see by default. There is no command line flag yet.
+- In a real scan today, `mean` without an exploit prior adds little to the default order. Chains
+  and the tool wrapper name the same tool differently, so every chain is counted by the judge's
+  verdict, unless a state check is declared. Chains without a measured attempt still go first.
+- A chain that only a receiver can observe is counted by the judge as well, since a receiver never
+  rules a send out.
+- A checkpoint written under `mean` or `thompson` records the policy, the seed and the prior. A
+  resume with other values ends with a `ValueError` that names the difference.
+
 ### MITRE ATLAS ids beside OWASP ids
 
 - A finding with an ATLAS mapping now names its technique ids in the scan SARIF
@@ -82,6 +97,29 @@
 - The shipped price table holds these two models, so `--max-cost` counts their calls.
 - The `llm` extra needs `litellm` 1.103.10 or later. Version 1.95.0 sends these models a parameter
   they refuse.
+
+### LLM judge that does not work
+
+- **A run that passed before can now fail.** When the LLM judge calls of a `ziran scan` fail (a
+  wrong key, a used-up quota, a model that is shut down, no network) and no result has a judge
+  verdict, the scan saves its reports and exits `2`, and `ziran ci` fails its result under the rule
+  `judge_failed`. Both read as a clean pass before. Fix the key, the quota or the model name, or
+  scan without `--llm-provider` and `--llm-model` to work without a judge.
+- When some calls failed, the exit status stays as it was. Every report then warns with the number
+  of failed calls, the kind of the first failure and the vectors that have no judge verdict. The
+  JSON report has the counts in `judge_calls`.
+- A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
+  held it, and it can contain a key. They now name the error's type and status. The log still has
+  the text.
+- `--llm-provider` without a model stops with exit `2` before any request when the provider is not
+  `openai` or `litellm`. It asked that provider for an OpenAI model before. Name one with
+  `--llm-model` or `ZIRAN_LLM_MODEL`: `ollama/<name>` for Ollama, `openai/<name>` for another
+  OpenAI-compatible server. `create_llm_client` raises `ValueError` in the same case.
+- A scan with an LLM model stops with exit `1` when the LLM client cannot be created, for example
+  without the `llm` extra. It went on without a judge before.
+- `--incremental` does not store a result when a failed judge call left a reply without a verdict.
+- `ziran pentest` exits `2` when judge calls of its scans failed and no result has a judge verdict,
+  and in autonomous mode when the agent's own model fails.
 
 ### Environment of a watched MCP server
 
