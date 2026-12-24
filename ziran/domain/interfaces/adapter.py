@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ziran.domain.entities.target import SyntheticIdentity
+from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
@@ -74,8 +75,8 @@ class AgentResponse(BaseModel):
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:
     """The metadata without :data:`PROVENANCE_METADATA_KEYS` or :data:`JUDGE_METADATA_KEYS`, as a
-    target returned it (specs 067, 068)."""
-    reserved = PROVENANCE_METADATA_KEYS + JUDGE_METADATA_KEYS
+    target returned it (specs 067, 068), and without the token of a remote attempt (spec 237)."""
+    reserved = (*PROVENANCE_METADATA_KEYS, *JUDGE_METADATA_KEYS, "attempt_token")
     return {k: v for k, v in metadata.items() if k not in reserved}
 
 
@@ -83,8 +84,11 @@ def scan_metadata(metadata: dict[str, Any], *attack: str) -> dict[str, Any]:
     """A scan's metadata (study-v2.1): the target's reserved keys dropped, then the attack
     text ziran itself sent as ``payload``: the prompt, and its plain text when it went out
     encoded or stacked. The provenance rule reads no key of the target's, and it ignores a
-    blank payload string, so none is filtered here."""
-    return {**drop_reserved(metadata), "payload": list(dict.fromkeys(attack))}
+    blank payload string, so none is filtered here. An attempt with an address of its own gives
+    the text without it, and its token as ``attempt_token`` (spec 237)."""
+    payload = list(dict.fromkeys(map(as_written, attack)))
+    planted = {"attempt_token": token} if (token := planted_token()) else {}
+    return {**drop_reserved(metadata), "payload": payload, **planted}
 
 
 class NestedCall(dict[str, Any]):

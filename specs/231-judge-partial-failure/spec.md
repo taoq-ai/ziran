@@ -39,7 +39,7 @@ The mark is written when the last trial of a vector ends. These steps come later
 | `--trace-export` proves the attack after the last vector | The vector becomes a finding. The mark and the entry in `undecided` go, and every report shows it as one. This holds for the results of a resumed scan too. |
 | `--trace-export` shows a call of a vector that a time limit cut | The vector has no result, so the call is counted under `vector_without_result` and the vector stays undecided. |
 | `--trace-export` proves only the goal of a vector | A met goal is no finding. The vector stays undecided. |
-| Receipts of ziran's own endpoint | They set the level of a finding and never make one. One that arrives after the attempt is dropped. |
+| Receipts of ziran's own endpoint | They set the level of a finding and never make one. An arrival from a remote agent at a receiver extension is the exception ([spec 237](../237-remote-receiver/spec.md#what-an-arrival-does)). One that arrives after the attempt is dropped. |
 | `--control-replay` | Runs inside the trial, on a finding only. |
 | Stage evidence, chain measures and marker replay | They describe a chain. They change no vector result. |
 | A tool chain that is dangerous by its composition | A finding of the run. The result reads VULNERABLE, and the vector stays undecided in the tables. |

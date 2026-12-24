@@ -99,6 +99,11 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
             "Only the trace of the target showed the call that is the finding. "
             "A text reply cannot refute it."
         )
+    if evidence.get("found_by") == "remote_receiver":
+        limits.append(
+            "Only what arrived at the receiver of the scan showed the finding, and this script asks "
+            "no receiver. A text reply cannot refute it."
+        )
     trials = evidence.get("trials")
     outcomes = trials.get("outcomes") if isinstance(trials, dict) else None
     measured = [o for o in outcomes if o is not None] if isinstance(outcomes, list) else []

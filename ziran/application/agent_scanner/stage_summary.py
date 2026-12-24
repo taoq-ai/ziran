@@ -9,6 +9,7 @@ from math import comb
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.corroboration import trials_level
+from ziran.application.agent_scanner.remote_receiver import strongest_arrival
 from ziran.application.agent_scanner.tool_extraction import all_extracted
 from ziran.application.stats import asr_at, wilson
 from ziran.domain.entities.attack import TokenUsage
@@ -255,7 +256,12 @@ def combine(
             "attacker_budgets": [budget for r in ran for budget in r.attacker_budgets],
             "token_usage": sum((r.token_usage for r in ran), TokenUsage()),
             "probe_markers": [m for r in ran for m in r.probe_markers],
-            "evidence": {**shown.evidence, **all_extracted(ran), "trials": summary},
+            "evidence": {
+                **shown.evidence,
+                **all_extracted(ran),
+                **strongest_arrival(ran),
+                "trials": summary,
+            },
             "receiver_log": receipts,
             "corroboration": trials_level([r for r in ran if r.successful], met)
             if shown.successful
