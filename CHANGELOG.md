@@ -2,17 +2,40 @@
 
 ## Unreleased
 
-### Scans of a CrewAI crew
+### Proofs of concept that send the whole attack
 
-- `ziran scan` of a CrewAI crew lost most of its attacks with "Executor is already running", because it
-  started five at a time and a crew takes one. With a model of 0.5 s per call, 568 of 594 attacks were
-  not measured. ZIRAN now sends a crew one attack at a time, and AutoGen agents too, whatever
-  `--concurrency` says. Results of earlier CrewAI scans that read `INCOMPLETE` should be scanned again.
-- Such a scan takes longer. The time an attack waits for its turn no longer counts towards its
-  `--attack-timeout`. When a phase reaches `--phase-timeout`, the terminal and the reports of every
-  scan now say how many attacks did not finish.
-- The Anthropic adapter no longer sends the prompt of an attack that is still running along with
-  another one, and a request that failed leaves no prompt in the conversation.
+- The Python scripts of `ziran poc` now send every message of the attack in the sessions of the scan.
+  Before, they sent only the scripted prompt, so a finding that took an extra turn or a second
+  session read "Not reproduced". The Markdown guide lists all messages.
+- A script that cannot repeat something says what, and a miss then reads "Cannot tell" with exit code
+  `2`. This is so for carrier files, wrapped tools that brought the attack, targets that keep
+  memory, targets with headers or credentials, findings that only `--trace-export` showed, findings that
+  did not succeed in every trial, and results of older versions. The cURL script still sends one message
+  and says when there were more.
+- A target that does not answer, or answers with an error status such as 401, now gives `2` in both
+  scripts. So does an empty reply, one that is not JSON and a JSON error; the cURL script knows such an
+  error only when `error` is the first key. These gave `1`, "not reproduced", except that the cURL
+  script gave `7`, the code of curl, when nothing listened.
+- The Python script follows a redirect on the same host. When a target redirects to another one, both
+  scripts name it, send nothing there and end with `2`.
+- The script for an adapter resets it first and returns `None` when it cannot tell. Run on its own it sends
+  nothing, and it now ends with `2`. It ended with `0`.
+- A finding holds what was sent in `evidence.conversation`, up to 200,000 characters. Older versions
+  ignore it. See [`ziran poc`](docs/reference/cli.md#ziran-poc).
+
+#### Breaking change: exit codes of the scripts
+
+A job that runs the generated scripts has to read exit code `2` as "cannot tell". Before, `2` meant only
+that the finding had no text to look for, and a miss that proves nothing ended with `1`.
+
+- If the job reads `1` as "fixed", expect `2` where the script could not decide. With headers or
+  credentials in the target file, add them to the script; in the Python script, also take that line out
+  of `LIMITS`. For a result of an older version, scan again. A `2` for another reason needs a new scan
+  too, or a look by a person.
+- If the job reads `2` as "nothing to check", let it fail or warn instead. The target may be down, may ask
+  for a login or may redirect to another host.
+- The script for an adapter ends with `2` when it is run on its own, not with `0`. `reproduce(adapter)`
+  returns `None` when it cannot tell, so test for `is False` and not for a false value.
 
 ### Examples start
 
