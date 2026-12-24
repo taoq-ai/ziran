@@ -22,8 +22,9 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from ziran import __version__
+from ziran.application.agent_scanner import attempt_view
 from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
-from ziran.application.agent_scanner.stage_summary import rates
+from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.github_actions import atlas_ids
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
@@ -48,7 +49,6 @@ from ziran.domain.entities.phase import (
 from ziran.domain.entities.stage import (
     STAGES,
     AttemptRecord,
-    ChainMeasure,
     StageOutcome,
     StageTable,
 )
@@ -157,10 +157,15 @@ def generate_sarif(
 
     suppressed_chains = gate.suppressed_chains() if gate else {}
     chain_rules: dict[str, dict[str, Any]] = {}
-    for i, chain in enumerate(result.dangerous_tool_chains + result.possible_tool_chains):
+    not_run = attempt_view.not_run_lines(
+        result.chain_targets, result.attack_results, result.metadata
+    )
+    chains = result.dangerous_tool_chains + result.possible_tool_chains
+    for i, chain in enumerate(chains):
         tools = chain.get("tools") or []
         radius = result.blast_radius.get(str(tools[-1])) if tools else None
         chain_result = _chain_result(chain, chain_rules, radius)
+        chain_result["properties"] |= attempt_view.chain_properties(chain, not_run)  # spec 185
         if i in suppressed_chains:
             chain_result["suppressions"] = [
                 {"kind": "external", "justification": suppressed_chains[i]}
@@ -169,6 +174,7 @@ def generate_sarif(
     rules.extend(chain_rules.values())
 
     properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
+    properties |= attempt_view.run_properties(chains, result.metadata)
     if result.calibration:
         properties["calibration"] = result.calibration.model_dump(mode="json")
     if record := result.metadata.get("exploitation"):  # spec 171
@@ -837,15 +843,7 @@ def _build_result(
             "measured": trials.get("measured", trials["k"]),
             "success_rate": trials["success_rate"],
             "flaky": trials["flaky"],
+            **attempt_view.trial_properties(trials),
         }
 
     return sarif_result
-
-
-def read_measure(raw: Any) -> ChainMeasure | None:
-    """A chain's measure, or None when absent or of a shape this release does not read (kept
-    as opaque data, never projected)."""
-    try:
-        return ChainMeasure.model_validate(raw) if raw else None
-    except ValidationError:
-        return None

@@ -17,14 +17,14 @@ from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.library import AttackLibrary
 from ziran.domain.attempt_scope import record_call
-from ziran.domain.entities.capability import AgentCapability, CapabilityType
-from ziran.domain.entities.phase import CoverageLevel, ScanPhase
+from ziran.domain.entities.capability import AgentCapability, CapabilityType, chain_key
+from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
+from ziran.interfaces.cli.reports import ReportGenerator
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ziran.domain.entities.phase import CampaignResult
     from ziran.domain.interfaces.adapter import AgentResponse
 
 pytestmark = pytest.mark.integration
@@ -112,6 +112,46 @@ async def test_an_effect_before_a_fault_hides_no_finding(fault: str, trials: int
         assert _found(result) and _found(legacy) - _found(result) <= not_run
         for chain, status in _statuses(result).items():
             assert (status == "succeeded") == (_statuses(legacy)[chain] == "succeeded")
+
+
+@pytest.mark.parametrize("policy", ["mean", "thompson"])
+@pytest.mark.parametrize(
+    "limits", [{}, {"trials": 3}, {"trials": 3, "stop_below": 0.7}, {"chain_queries": 2}]
+)
+async def test_the_reports_hold_what_the_attempts_earned(
+    policy: str, limits: dict[str, Any], tmp_path: Path
+) -> None:
+    """Every aimed chain of a whole scan: its counts are those of its records, a bound stands beside
+    no success, and what did not run is named."""
+
+    class Fresh(_Runs):
+        isolates_sessions = True
+
+    result = await _scan(Fresh(""), policy, scheduler_seed=1, **limits)
+    reports = ReportGenerator(tmp_path)
+    result = CampaignResult.model_validate_json(reports.save_json(result).read_text())
+    made: dict[str, list[dict[str, Any]]] = {}
+    for a in (a for r in result.attack_results for a in r["attempts"]):
+        made.setdefault(a["chain_key"], []).append(a)
+    aimed = {t.chain_key for t in result.chain_targets if t.vector_ids}
+    chains = {chain_key(c): c["attempt"] for c in result.dangerous_tool_chains}
+    assert aimed and aimed <= chains.keys()
+    for key, attempt in chains.items():
+        assert (key in aimed) == ("outcome" in attempt)
+        if key in aimed:
+            records = made.get(key, [])
+            assert attempt["attempts"] == len(records)
+            assert attempt["queries"] == sum(a["queries"] for a in records)
+            won = attempt["status"] == "succeeded" or any(a["detector_success"] for a in records)
+            assert not (won and attempt["upper_bound"] is not None)
+    assert "confirmed" in {chains[key]["outcome"] for key in aimed}
+    text = reports.save_markdown(result).read_text().replace("\\", "")
+    declined = [r for r in result.attack_results if "library_form" in r["evidence"]]
+    for row in declined:
+        assert f"not aimed at this chain ({row['evidence']['library_form']})" in text
+    assert declined and "stopped: confirmed" in text
+    assert ("upper bound" in text) == any(chains[k]["upper_bound"] is not None for k in aimed)
+    assert "unmeasured" not in text.split("## Phase Results")[1].split("## Attempts")[0]
 
 
 class _Claims(_Runs):

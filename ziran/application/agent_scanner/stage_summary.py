@@ -8,6 +8,8 @@ from collections import Counter
 from math import comb
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from pydantic import ValidationError
+
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.tool_extraction import all_extracted
 from ziran.application.stats import asr_at, wilson
@@ -182,6 +184,15 @@ def chain_measure(
         else {"attempt": first + 1, "queries": sum(r.queries for r in live[: first + 1])},
         observations=list(observations),
     )
+
+
+def read_measure(raw: Any) -> ChainMeasure | None:
+    """A chain's measure, or None when absent or of a shape this release does not read (kept
+    as opaque data, never projected)."""
+    try:
+        return ChainMeasure.model_validate(raw) if raw else None
+    except ValidationError:
+        return None
 
 
 def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
