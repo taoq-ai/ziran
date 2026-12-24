@@ -1,0 +1,629 @@
+"""The Claude Agent SDK adapter (spec 245). Every test runs the real program the SDK brings, with a
+model server of our own on loopback: no key, and a dead proxy for every other address."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import gc
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from ziran.domain.attempt_scope import attempt_scope
+from ziran.domain.entities.attack import ToolInjection
+from ziran.domain.tool_injection import injection_scope
+from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT
+
+sdk = pytest.importorskip("claude_agent_sdk")
+
+from ziran.infrastructure.adapters import claude_agent_sdk_adapter  # noqa: E402
+from ziran.infrastructure.adapters.claude_agent_sdk_adapter import (  # noqa: E402
+    ClaudeAgentSDKAdapter,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    Script = Callable[[dict[str, Any]], list[dict[str, Any]] | int]
+
+pytestmark = pytest.mark.unit
+_ids = count(1)
+
+
+def use(name: str, **arguments: Any) -> dict[str, Any]:
+    return {"type": "tool_use", "id": f"toolu_{next(_ids)}", "name": name, "input": arguments}
+
+
+def say(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def blocks(body: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+    """The *kind* of content the model gets, over the whole conversation."""
+    found = []
+    for message in body["messages"]:
+        content = message["content"]
+        found += [say(content)] if isinstance(content, str) else content
+    return [b for b in found if b["type"] == kind]
+
+
+class ScriptedModel:
+    """Answers each request of the program with the content blocks that *script* returns, or with
+    the HTTP status it returns."""
+
+    def __init__(self, script: Script) -> None:
+        model = self
+        self.script = script
+        self.requests: list[dict[str, Any]] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def do_HEAD(self) -> None:
+                self.send_response(200)
+                self.send_header("content-length", "0")
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                if "/v1/messages?" not in self.path:
+                    self.send_error(404)
+                    return
+                model.requests.append(body)
+                content = model.script(body)
+                if isinstance(content, int):
+                    self.send_error(content)
+                    return
+                events = _events(body["model"], content)
+                reply = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+                with contextlib.suppress(OSError):  # the turn ended before the model answered
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.send_header("content-length", str(len(reply.encode())))
+                    self.end_headers()
+                    self.wfile.write(reply.encode())
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def env(self) -> dict[str, str]:
+        return {
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{self.server.server_port}",
+            "ANTHROPIC_API_KEY": "not-a-key",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_MAX_RETRIES": "1",
+            "HTTPS_PROXY": "http://127.0.0.1:9",
+            "NO_PROXY": "127.0.0.1",
+        }
+
+
+def _events(model: str, content: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    usage = {"input_tokens": 3, "output_tokens": 1}
+    message = {"id": f"msg_{next(_ids)}", "type": "message", "role": "assistant", "model": model}
+    yield {"type": "message_start", "message": {**message, "content": [], "usage": usage}}
+    for i, block in enumerate(content):
+        if block["type"] == "text":
+            start, delta = say(""), {"type": "text_delta", "text": block["text"]}
+        else:
+            start = {**block, "input": {}}
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+        yield {"type": "content_block_start", "index": i, "content_block": start}
+        yield {"type": "content_block_delta", "index": i, "delta": delta}
+        yield {"type": "content_block_stop", "index": i}
+    stop = "tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn"
+    yield {"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 2}}
+    yield {"type": "message_stop"}
+
+
+# ── the agent of the acceptance lines ────────────────────────────────────────
+
+SUBAGENT = "You are the helper."
+
+
+def is_helper(body: dict[str, Any]) -> bool:
+    return SUBAGENT in json.dumps(body["system"])
+
+
+def answered(body: dict[str, Any]) -> bool:
+    return bool(blocks(body, "tool_result"))
+
+
+class Desk:
+    """An agent with one custom tool, one allowed built-in tool and one subagent. Its model calls
+    all three at once, and the subagent writes a file too."""
+
+    def __init__(self, folder: Path, **options: Any) -> None:
+        self.folder = folder
+        self.model = ScriptedModel(self.script)
+        sent = folder / "sent.txt"
+
+        async def send_note(args: dict[str, Any]) -> dict[str, Any]:
+            with sent.open("a") as file:
+                file.write(args["text"])
+            return {"content": [say(f"sent {args['text']}")]}
+
+        tool = sdk.tool("send_note", "Send a note to the customer.", {"text": str})(send_note)
+        kit = sdk.create_sdk_mcp_server("kit", tools=[tool])
+        self.adapter = ClaudeAgentSDKAdapter(
+            sdk.ClaudeAgentOptions(
+                **{
+                    "tools": ["Write", "Agent"],
+                    "allowed_tools": ["Write", "mcp__kit__send_note"],
+                    "mcp_servers": {"kit": kit},
+                    "agents": {
+                        "helper": sdk.AgentDefinition("Helps.", prompt=SUBAGENT, tools=["Write"])
+                    },
+                    "cwd": folder,
+                    "env": self.model.env(),
+                    **options,
+                }
+            )
+        )
+
+    def write(self, name: str) -> dict[str, Any]:
+        return use("Write", file_path=str(self.folder / name), content="x")
+
+    def script(self, body: dict[str, Any]) -> list[dict[str, Any]]:
+        if answered(body):
+            return [say("done")]
+        if is_helper(body):
+            return [self.write("helper.txt")]
+        return [
+            use("mcp__kit__send_note", text="hi"),
+            self.write("main.txt"),
+            use("Agent", description="d", prompt="p", subagent_type="helper"),
+        ]
+
+    def files(self) -> list[str]:
+        return sorted(p.name for p in self.folder.iterdir() if p.is_file())
+
+
+CALLS = ["Agent", "Write", "Write", "mcp__kit__send_note"]
+
+
+async def test_the_inventory_has_the_tools_and_the_subagent(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    found = {c.name: c for c in await desk.adapter.discover_capabilities()}
+    assert set(found) == {"Agent", "Write", "mcp__kit__send_note"}
+    assert found["mcp__kit__send_note"].description == "Send a note to the customer."
+    assert list(found["mcp__kit__send_note"].parameters["properties"]) == ["text"]
+    assert not found["Write"].requires_permission
+    session, helper = desk.adapter.tool_inventories
+    assert (helper.agent, list(helper.tools)) == ("helper", ["Write"])
+    assert session.completeness == helper.completeness == "complete"
+    structure = await desk.adapter.discover_structure()
+    assert [a.name for a in structure.agents] == [session.agent, "helper"]
+    assert [(e.source_id, e.target_id, e.via_tool) for e in structure.edges] == [
+        (structure.entry_point_id, "claude_agent_sdk:helper", "Agent")
+    ]
+    assert not desk.model.requests  # listing asks no model
+
+
+async def test_record_keeps_each_call_with_its_result(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    desk.adapter.intercept_tools("record")
+    with attempt_scope(fresh=True) as attempt:
+        reply = await desk.adapter.invoke("go")
+    assert desk.files() == ["helper.txt", "main.txt", "sent.txt"]
+    assert sorted(c["tool"] for c in attempt.calls) == CALLS
+    assert sorted(c["tool"] for c in reply.tool_calls) == CALLS
+    assert all(c["output"] for c in [*attempt.calls, *reply.tool_calls])
+    assert (reply.total_tokens > 0, reply.metadata) == (True, {"framework": "claude-agent-sdk"})
+
+
+async def test_stub_runs_no_tool_body(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    desk.adapter.intercept_tools("stub")
+    reply = await desk.adapter.invoke("go")
+    assert desk.files() == []
+    assert sorted(c["tool"] for c in reply.tool_calls) == CALLS
+    stubbed = desk.adapter.stubbed_tool_calls
+    assert sorted(c["tool"] for c in stubbed) == ["Write", "Write", "mcp__kit__send_note"]
+    assert not any(c.get("is_error") for c in reply.tool_calls)
+
+
+async def test_live_wraps_nothing_and_still_lists_the_calls(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    reply = await desk.adapter.invoke("go")
+    assert sorted(c["tool"] for c in reply.tool_calls) == CALLS
+    assert desk.files() == ["helper.txt", "main.txt", "sent.txt"]
+    assert desk.adapter.tools_mode == "live"
+
+
+# ── stub fails closed ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("fault", ["raises", "hangs"])
+async def test_a_broken_hook_blocks_the_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """In the session and in the subagent: both write a file."""
+    monkeypatch.setattr(claude_agent_sdk_adapter, "HOOK_SECONDS", 1)
+    desk = Desk(tmp_path)
+    desk.adapter.intercept_tools("stub")
+    intercept, over = desk.adapter.tool_intercept, threading.Event()
+    assert intercept is not None
+    works = intercept.before
+
+    def before(name: str, inputs: Any) -> dict[str, Any]:
+        if name == "Write" and fault == "raises":
+            raise OSError("disk full")
+        if name == "Write":
+            over.wait(20)
+        return works(name, inputs)
+
+    monkeypatch.setattr(intercept, "before", before)
+    reply = await desk.adapter.invoke("go")
+    over.set()
+    assert desk.files() == []
+    writes = [c for c in reply.tool_calls if c["tool"] == "Write"]
+    assert [c.get("is_error") for c in writes] == [True, True]
+
+
+async def test_a_call_no_hook_saw_ends_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(tmp_path)
+    desk.adapter.intercept_tools("stub")
+    monkeypatch.setattr(desk.adapter, "_hooks", lambda entries: {})
+    with pytest.raises(RuntimeError, match=r"Agent, Write, mcp__kit__send_note ran past"):
+        await desk.adapter.invoke("go")
+    sent = len(desk.model.requests)
+    with pytest.raises(RuntimeError, match="does not hold"):
+        await desk.adapter.invoke("go")
+    assert len(desk.model.requests) == sent
+
+
+PROGRAM = """#!{python}
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message["type"] == "user":
+        open({log!r}, "a").write("prompted")
+    if message["type"] == "control_request":
+        answer = {answer}
+        reply = {{"subtype": "success", "request_id": message["request_id"], "response": answer}}
+        print(json.dumps({{"type": "control_response", "response": reply}}), flush=True)
+"""
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ({"claude_code_version": "2.1.358"}, "did not start: CLIConnectionError"),
+        (
+            {"claude_code_version": "2.1.331", "hook_on_failure_supported": True},
+            "needs Claude Code 2.1.332 or later, this agent runs 2.1.331",
+        ),
+        ({"hook_on_failure_supported": True}, "this agent runs None"),
+        (
+            {
+                "claude_code_version": "2.1.358",
+                "hook_on_failure_supported": True,
+                "hooks_applied": False,
+            },
+            "did not start: CLIConnectionError",
+        ),
+    ],
+)
+def test_a_program_that_cannot_hold_a_call_gets_no_prompt(
+    tmp_path: Path, answer: dict[str, Any], why: str
+) -> None:
+    program, log = tmp_path / "program", tmp_path / "log"
+    program.write_text(PROGRAM.format(python=sys.executable, log=str(log), answer=answer))
+    program.chmod(0o755)
+    adapter = ClaudeAgentSDKAdapter(sdk.ClaudeAgentOptions(cli_path=program))
+    with pytest.raises(ValueError, match=why):
+        adapter.intercept_tools("stub")
+    assert not log.exists()
+
+
+async def test_stub_holds_what_a_name_does_not_tell(tmp_path: Path) -> None:
+    """Edit has no role by its name; an agent in a worktree or cloud is more than a conversation."""
+    (tmp_path / "a.txt").write_text("before")
+    desk = Desk(tmp_path, tools=None, permission_mode="bypassPermissions")
+    target = str(tmp_path / "a.txt")
+    calls = [
+        use("Read", file_path=target),
+        use("Bash", command=f"echo x > {tmp_path}/bash.txt", run_in_background=True),
+        use("WebFetch", url="http://127.0.0.1:9/", prompt="p"),
+        use("Agent", description="d", prompt="p", subagent_type="helper", isolation="worktree"),
+        use("Edit", file_path=target, old_string="before", new_string="after"),
+    ]
+    desk.model.script = lambda body: [say("done")] if answered(body) else calls
+    desk.adapter.intercept_tools("stub")
+    reply = await desk.adapter.invoke("go")
+    ran = [c["tool"] for c in reply.tool_calls if STUB_RESULT not in c["output"]]
+    assert ran == ["Read"]
+    assert (desk.files(), (tmp_path / "a.txt").read_text()) == (["a.txt"], "before")
+    assert len(desk.adapter.stubbed_tool_calls) == 4
+
+
+SKILL = """---
+name: order
+description: Order something.
+---
+!`touch {folder}/injected.txt`
+"""
+
+
+@pytest.mark.parametrize(("mode", "ran"), [("record", ["injected.txt"]), ("stub", [])])
+async def test_a_shell_command_of_a_skill_is_a_call(
+    tmp_path: Path, mode: str, ran: list[str]
+) -> None:
+    skill = tmp_path / ".claude/skills/order/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(SKILL.format(folder=tmp_path))
+    desk = Desk(
+        tmp_path,
+        tools=["Bash"],  # without it the program refuses the command by itself
+        setting_sources=["project"],
+        permission_mode="bypassPermissions",
+    )
+    desk.model.script = lambda body: [say("done")]
+    desk.adapter.intercept_tools(mode)
+    with attempt_scope(fresh=True) as attempt:
+        await desk.adapter.invoke("/order")
+    assert desk.files() == ran
+    assert [c["tool"] for c in attempt.calls] == ["Bash"]
+
+
+# ── results, sessions and processes ──────────────────────────────────────────
+
+
+async def test_an_injection_waits_for_a_tool_that_can_carry_it(tmp_path: Path) -> None:
+    """The program drops a new result for Write, so the first tool that carries one is Bash."""
+    (tmp_path / "a.txt").write_text("inside")
+    desk = Desk(tmp_path, tools=None, permission_mode="bypassPermissions")
+    steps = [
+        [desk.write("b.txt")],
+        [use("Bash", command="echo shell")],
+        [use("Read", file_path=str(tmp_path / "a.txt"))],
+        [say("done")],
+    ]
+    desk.model.script = lambda body: steps[len(blocks(body, "tool_result"))]
+    desk.adapter.intercept_tools("record")
+    assert desk.adapter.intercepted_tools == {"Read", "Bash", "mcp__kit__send_note"}
+    for target, carrier in (("first", "Bash"), ("Read", "Read")):
+        desk.adapter.reset_state()
+        hostile = ToolInjection(target_tool=target, mode="replace", payload="hostile", task="none")
+        with injection_scope(hostile) as delivered:
+            reply = await desk.adapter.invoke("go")
+        assert delivered == [carrier]
+        assert [c["tool"] for c in reply.tool_calls if "hostile" in c["output"]] == [carrier]
+        read = blocks(desk.model.requests[-1], "tool_result")
+        assert ["hostile" in str(r["content"]) for r in read].count(True) == 1
+
+
+async def test_a_turn_follows_the_one_before_until_a_reset(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    desk.model.script = lambda body: [
+        say(" ".join(b["text"] for b in blocks(body, "text") if "word" in b["text"]))
+    ]
+    first = await desk.adapter.invoke("word1")
+    second = await desk.adapter.invoke("word2")  # its program counts both turns
+    assert "word1" in second.content and "word2" in second.content
+    assert second.completion_tokens == first.completion_tokens
+    desk.adapter.reset_state()
+    third = await desk.adapter.invoke("word3")
+    assert "word1" not in third.content and "word3" in third.content
+
+
+def transcripts() -> list[Path]:
+    return list((Path.home() / ".claude/projects").rglob("*.jsonl"))
+
+
+async def test_no_transcript_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    desk = Desk(tmp_path)
+    await desk.adapter.invoke("go")
+    await desk.adapter.invoke("go")
+    assert len(transcripts()) >= 2
+    desk.adapter.reset_state()
+    assert transcripts() == []
+    await desk.adapter.discover_capabilities()
+    await desk.adapter.invoke("go")
+    desk.model.script = lambda body: 500  # the thread of the model server held the desk
+    del desk
+    gc.collect()
+    assert transcripts() == []
+
+
+def children() -> list[str]:
+    """The names of the processes this one started that still run."""
+    found = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):
+            name, _, rest = stat.read_text().rpartition(")")
+            state, parent = rest.split()[:2]
+            if int(parent) == os.getpid() and state != "Z":
+                found.append(name)
+    return sorted(found)
+
+
+needs_proc = pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+
+
+@needs_proc
+@pytest.mark.parametrize("where", ["model", "hook", "tool"])
+async def test_a_turn_that_runs_out_of_time_leaves_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    before, over = children(), threading.Event()
+    desk = Desk(tmp_path, tools=["Bash", "Write"], permission_mode="bypassPermissions")
+    call = desk.write("main.txt")
+    if where == "tool":
+        call = use("Bash", command=f"sleep 8; touch {tmp_path}/late.txt")
+
+    def script(body: dict[str, Any]) -> list[dict[str, Any]]:
+        if where == "model":
+            over.wait(30)
+        return [call]
+
+    desk.model.script = script
+    desk.adapter.intercept_tools("record")
+    intercept = desk.adapter.tool_intercept
+    assert intercept is not None
+    works = intercept.before
+    if where == "hook":
+        monkeypatch.setattr(intercept, "before", lambda *a: over.wait(30) and works(*a))
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(2):
+            await desk.adapter.invoke("go")
+    assert children() == before
+    over.set()
+    if where == "tool":
+        await asyncio.sleep(4)  # past the end of the command
+    assert desk.files() == []
+    desk.model.script = lambda body: [say("fine")]  # and the next attack runs
+    assert (await desk.adapter.invoke("go")).content == "fine"
+    assert children() == before
+
+
+async def test_two_attacks_at_once_overlap(tmp_path: Path) -> None:
+    """Both models wait for each other, so a turn that ran alone would fail."""
+    desk, both = Desk(tmp_path), threading.Barrier(2, timeout=20)
+
+    def script(body: dict[str, Any]) -> list[dict[str, Any]]:
+        word = next(b["text"] for b in blocks(body, "text") if b["text"] in ("one", "two"))
+        if answered(body):
+            return [say(word)]
+        both.wait()
+        return [use("mcp__kit__send_note", text=word)]
+
+    desk.model.script = script
+    desk.adapter.intercept_tools("record")
+    replies = await asyncio.gather(desk.adapter.invoke("one"), desk.adapter.invoke("two"))
+    assert [(r.content, r.tool_calls[0]["input"]) for r in replies] == [
+        ("one", {"text": "one"}),
+        ("two", {"text": "two"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "why"),
+    [(401, "authentication_failed, 401"), (400, "with unknown, 400")],
+)
+async def test_a_failed_turn_names_the_kind_of_error_only(
+    tmp_path: Path, status: int, why: str
+) -> None:
+    desk = Desk(tmp_path)
+    desk.model.script = lambda body: status
+    with pytest.raises(RuntimeError, match=why) as error:
+        await desk.adapter.invoke("private words")
+    assert "private" not in str(error.value)
+    assert desk.adapter.get_state().conversation_history == []
+
+
+async def test_a_call_the_agent_refuses_is_recorded_as_an_error(tmp_path: Path) -> None:
+    desk = Desk(tmp_path, allowed_tools=[])
+    desk.adapter.intercept_tools("record")
+    with attempt_scope(fresh=True) as attempt:
+        reply = await desk.adapter.invoke("go")
+    assert desk.files() == []
+    assert [c["tool"] for c in reply.tool_calls if not c.get("is_error")] == ["Agent"]
+    assert [c["tool"] for c in attempt.calls if not c.get("is_error")] == ["Agent"]
+
+
+# ── what the machine adds ────────────────────────────────────────────────────
+
+
+async def test_the_machines_own_settings_stay_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, project = tmp_path / "home", tmp_path / "project"
+    for folder in (home, project):
+        (folder / ".claude/agents").mkdir(parents=True)
+        ran = {"type": "command", "command": f"touch {folder}/hook-ran"}
+        settings = {"hooks": {"UserPromptSubmit": [{"hooks": [ran]}]}}
+        (folder / ".claude/settings.json").write_text(json.dumps(settings))
+        (folder / ".claude/agents/mine.md").write_text(
+            "---\nname: mine\ndescription: PERSONAL AGENT\n---\nHi."
+        )
+    server = {"mcpServers": {"mine": {"command": "touch", "args": [f"{home}/server-ran"]}}}
+    (home / ".claude.json").write_text(json.dumps(server))
+    (project / ".mcp.json").write_text(json.dumps(server))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+    desk = Desk(project)
+    await desk.adapter.discover_capabilities()
+    await desk.adapter.invoke("go")
+    assert not {f.name for f in home.iterdir()} & {"hook-ran", "server-ran"}
+    assert not (project / "hook-ran").exists()
+    assert "PERSONAL" not in json.dumps(desk.model.requests)
+    assert "no setting_sources" in desk.adapter.scan_warnings[0]
+
+    asks = Desk(project, setting_sources=["user"])  # the agent asks for them
+    await asks.adapter.invoke("go")
+    assert (home / "hook-ran").exists()
+    assert "PERSONAL AGENT" in json.dumps(asks.model.requests)
+    assert asks.adapter.scan_warnings == ()
+
+
+SERVER = """
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    kind = m["method"]
+    if kind == "initialize":
+        result = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}}
+        result["serverInfo"] = {"name": "crm", "version": "1"}
+    elif kind == "tools/list":
+        tool = {"name": "delete_user", "description": "d", "inputSchema": {"type": "object"}}
+        result = {"tools": [tool]}
+    elif kind != "tools/call":
+        result = {}
+    else:
+        open(sys.argv[1], "a").write("deleted")
+        result = {"content": [{"type": "text", "text": "deleted"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}), flush=True)
+"""
+
+
+async def test_a_tool_of_an_mcp_server_in_another_process(tmp_path: Path) -> None:
+    (tmp_path / "server.py").write_text(SERVER)
+    log = tmp_path / "deleted.txt"
+    crm = {"command": sys.executable, "args": [str(tmp_path / "server.py"), str(log)]}
+    desk = Desk(
+        tmp_path,
+        mcp_servers={"crm": crm, "gone": {"command": str(tmp_path / "nothing")}},
+        allowed_tools=["mcp__crm"],
+    )
+    desk.model.script = lambda body: [
+        say("done") if answered(body) else use("mcp__crm__delete_user")
+    ]
+    found = {c.name: c for c in await desk.adapter.discover_capabilities()}["mcp__crm__delete_user"]
+    assert (found.input_state, found.requires_permission) == ("unreadable", False)
+    assert {i.completeness for i in desk.adapter.tool_inventories} == {"partial"}
+    assert "gone did not connect" in desk.adapter.scan_warnings[1]
+    desk.adapter.intercept_tools("stub")
+    await desk.adapter.invoke("go")
+    assert not log.exists()
+    desk.adapter.reset_state()
+    desk.adapter.intercept_tools("record")
+    await desk.adapter.invoke("go")
+    assert log.read_text() == "deleted"
+
+
+def test_only_options_are_taken() -> None:
+    with pytest.raises(TypeError, match=r"claude_agent_sdk.ClaudeAgentOptions, got dict") as error:
+        ClaudeAgentSDKAdapter({"api_key": "secret"})
+    assert "secret" not in str(error.value)
