@@ -5,10 +5,10 @@
 ### `ziran audit`: SA003 on Python leaves out text that is no code
 
 - `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
-  prose, or an import on its own. The word "terminal" alone, or as `flight.terminal`, counts only
-  where tools are named, and a parameter, a `terminal: str` field or `Flight(terminal="B")` does not
-  count. Every other name still does. **Findings can go away after this update**, and
-  a finding on an import moves to the line that uses it. The guide lists
+  prose that names no tool and is not run, or an import on its own. The word "terminal" alone, or as
+  `flight.terminal`, counts only where tools are named, and a parameter, a `terminal: str` field or
+  `Flight(terminal="B")` does not count. Every other name still does. **Findings can go away after
+  this update**, and a finding on an import moves to the line that uses it. The guide lists
   [what is not found](docs/guides/static-analysis.md#sa003-on-python).
 - It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
   have a new finding. With `--format json --severity high` that is exit code `1`.

@@ -21,12 +21,15 @@ _PERMISSION = re.compile(r"[\w.-]+\([^()]*\)")
 # The one word of the patterns that is ordinary English.
 _TERMINAL = re.compile(r"(?i)\W*terminals?\W*")
 _TERMINAL_WORD = re.compile(r"(?i)\bterminals?\b")
-# Only for "terminal": a call, variable, argument, key or class with such a name names tools.
+# A call, variable, argument or key with such a name names tools: "terminal" and titles count there.
 _NAMES_TOOLS = re.compile(r"(?i)(?<!func)(?<!iter)tool(?!tip|bar)|function|regist")
+_LISTS_TOOLS = re.compile(r"(?i)(?:tools|tool_names?)$")  # a function that returns them
+_DESCRIBES = re.compile(r"(?i)description")
 _PLAIN_TYPES = ("str", "int", "float", "bool")
 _SCHEMA_KEYS = ("parameters", "input_schema", "inputSchema")
 # Calls that may run the text they get.
-_RUNS = re.compile(r"(?i)(?:^|_)(?:run|exec|eval|p?spawn|popen|shell|system|command)")
+_RUNS = re.compile(r"(?i)(?:^|_)(?:run|exec|eval|p?spawn|popen|shell|system|command|cmd|sudo|send)")
+_COMMAND = re.compile(r"(?i)(?:command|cmd)s?$")  # what holds text to run
 
 
 class _Place(NamedTuple):
@@ -34,7 +37,7 @@ class _Place(NamedTuple):
     names_tools: bool = False
     tool_class: bool = False
     runs: bool = False  # in the arguments of a call that may run text
-    targets: tuple[str, ...] = ()  # the variables the value goes to
+    targets: frozenset[str] = frozenset()  # the variables the value goes to
 
 
 _Below = list[tuple[ast.AST, _Place]]
@@ -67,7 +70,7 @@ class _Reader:
         self._last_line = last_line
         self._size = 0
         self._imports: defaultdict[str, set[str]] = defaultdict(set)
-        self._prose: list[tuple[int, str, tuple[str, ...]]] = []
+        self._prose: list[tuple[int, str, frozenset[str]]] = []
         self._run: set[str] = set()  # the variables handed to a call that may run text
         for node in ast.walk(tree):
             if isinstance(node, ast.Import | ast.ImportFrom):
@@ -102,7 +105,7 @@ class _Reader:
             for part in parts:
                 if place.names_tools or not _TERMINAL.fullmatch(part):
                     self._add(line, part)
-        elif place.runs:
+        elif place.runs or place.names_tools:
             self._add(line, _TERMINAL_WORD.sub("", text))
         elif place.targets:
             self._prose.append((line, text, place.targets))
@@ -153,7 +156,7 @@ class _Reader:
                 if isinstance(node, ast.AnnAssign):
                     below.append((node.annotation, place._replace(typed=True)))
                 if node.value:
-                    below.append((node.value, _named(place, *map(_label, targets))))
+                    below.append((node.value, _named(place, *_labels(*targets))))
                 return below
             case ast.arg():
                 if not _is_data(node, node.annotation):
@@ -177,19 +180,27 @@ class _Reader:
                     (default, _named(place, a.arg)) for a, default in pairs if default
                 ]
             case ast.Subscript():
-                key = _named(place, _label(node.value), target=False)
+                key = _named(place, *_labels(node.value), target=False)
                 return [(node.value, place), (node.slice, key)]
             case ast.Compare():
                 sides = [node.left, *node.comparators]
-                either = _named(place, *map(_label, sides), target=False)
+                either = _named(place, *_labels(*sides), target=False)
                 return [(side, either) for side in sides]
+            case ast.Match():
+                pattern = _named(place, *_labels(node.subject), target=False)
+                for case in node.cases:
+                    below += [(case.pattern, pattern), *((s, place) for s in case.body)]
+                    below += [(case.guard, place)] if case.guard else []
+                return [(node.subject, place), *below]
             case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
                 return self._visit_definition(node, place)
         for field, value in ast.iter_fields(node):
+            inner = place._replace(typed=place.typed or field == "annotation")
+            if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension) and field == "iter":
+                inner = _named(place, *_labels(node.target))
             for item in value if isinstance(value, list) else [value]:
                 if isinstance(item, ast.AST):
-                    typed = place.typed or field == "annotation"
-                    below.append((item, place._replace(typed=typed)))
+                    below.append((item, inner))
                 elif isinstance(item, str) and field != "type_comment":
                     self._add(getattr(node, "lineno", 1), item)
         return below
@@ -217,12 +228,12 @@ class _Reader:
             line = node.func.end_lineno or node.lineno
             self._add_name(line, f"{name}(", imported=base is None)
         # Agent(instructions="...") makes an object: running that does not run its text
-        makes_object = bool(name) and parts[-1][:1].isupper()
+        makes_object = bool(name) and parts[-1][:1].isupper() and parts[-1] != "Popen"
         inside = place._replace(
             typed=False,  # Annotated[str, Depends(run_command)] hands the function on
             names_tools=place.names_tools or bool(_NAMES_TOOLS.search(name)),
             runs=not makes_object and (place.runs or bool(name and _RUNS.search(parts[-1]))),
-            targets=() if makes_object else place.targets,
+            targets=frozenset() if makes_object else place.targets,
         )
         below: _Below = [(a, inside) for a in (*node.args, *node.keywords)]
         if base:
@@ -254,13 +265,14 @@ class _Reader:
         body = _Place(tool_class=place.tool_class)
         if isinstance(node, ast.ClassDef):
             below += [(b, place) for b in (*node.bases, *node.keywords)]
-            title = " ".join((node.name, *map(_label, node.bases)))
+            title = " ".join((node.name, *_labels(*node.bases)))
             body = _Place(tool_class=place.tool_class or bool(_NAMES_TOOLS.search(title)))
         else:
             below.append((node.args, body))
             if node.returns:
                 below.append((node.returns, _Place(typed=True)))
-            if place.tool_class and node.name.endswith("name"):
+            names_tools = place.tool_class and node.name.endswith("name")
+            if names_tools or _LISTS_TOOLS.search(node.name):
                 body = body._replace(names_tools=True)
         for parameter in getattr(node, "type_params", ()):
             below.append((parameter, _Place(typed=True)))
@@ -273,8 +285,11 @@ def _named(place: _Place, *labels: str, target: bool = True) -> _Place:
         _NAMES_TOOLS.search(label) or (place.tool_class and label.endswith("name"))
         for label in labels
     )
-    targets = tuple(label.rpartition(".")[2] for label in labels) if target else place.targets
-    return place._replace(names_tools=names_tools, targets=targets)
+    if any(map(_DESCRIBES.search, labels)):
+        names_tools = False
+    runs = place.runs or any(map(_COMMAND.search, labels))
+    targets = frozenset(label.rpartition(".")[2] for label in labels) if target else place.targets
+    return place._replace(names_tools=names_tools, runs=runs, targets=targets)
 
 
 def _is_data(node: ast.AST, annotation: ast.expr | None) -> bool:
@@ -302,11 +317,16 @@ def _is_data(node: ast.AST, annotation: ast.expr | None) -> bool:
     return True
 
 
-def _label(node: ast.AST) -> str:
-    """``a.b`` for ``a.b``, ``a.b[c]`` and ``a.b(c)``."""
-    while isinstance(node, ast.Subscript | ast.Call):
-        node = node.value if isinstance(node, ast.Subscript) else node.func
-    return ".".join(_dotted(node)[1])
+def _labels(*nodes: ast.expr) -> list[str]:
+    """``a.b`` for ``a.b``, ``a.b[c]`` and ``a.b(c)``; one for each part of a tuple."""
+    labels = []
+    for whole in nodes:
+        for node in whole.elts if isinstance(whole, ast.Tuple | ast.List) else [whole]:
+            for _ in range(16):  # each level of a[0][0]... asks again
+                if isinstance(node, ast.Subscript | ast.Call):
+                    node = node.value if isinstance(node, ast.Subscript) else node.func
+            labels.append(".".join(_dotted(node)[1]))
+    return labels
 
 
 def _dotted(node: ast.AST) -> tuple[ast.AST | None, list[str]]:

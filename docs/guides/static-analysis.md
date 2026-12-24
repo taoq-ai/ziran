@@ -70,7 +70,8 @@ and then `system(...)` is reported at the call.
 Only these are left out:
 
 - comments, docstrings, type annotations, and an import that nothing uses,
-- prose, which is text with other words in it, unless a call such as `run`, `exec` or `spawn` gets it,
+- prose, which is text with other words in it, unless it names a tool (`Tool(name="Bash Runner")`), goes
+  to a call such as `run`, `exec`, `sudo` or `send`, or is a `command`,
 - the word "terminal" on its own, and an attribute such as `flight.terminal`, outside a place that
   names tools (`tools=["terminal"]`, `Tool(name="terminal")`),
 - `terminal` as a parameter, as a field with a plain type (`terminal: str`), or as an argument with a
@@ -86,11 +87,13 @@ Only these are left out:
 What is not found:
 
 - names built at run time or hidden, such as `getattr(os, "system")`,
-- a tool whose name is a title (`Tool(name="Bash Runner")`), unless its body calls something dangerous,
-- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")` or
-  `Toolkit(terminal="local")`,
-- a command in text that reaches the call through a function, a loop or an object
-  (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text.
+- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")`,
+  `HANDLERS = {"terminal": start}`, `t = sandbox.terminal` or `Toolkit(terminal="local")`,
+- tools listed in JSON or YAML text, unless the text goes straight to something named tools,
+- a command in text that reaches the call through a function or an object
+  (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text,
+- a command that is dangerous only for the word "terminal", such as
+  `sandbox.run("x-terminal-emulator -e ./x.sh")`.
 
 ## Example Output
 

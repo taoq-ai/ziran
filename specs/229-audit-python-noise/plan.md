@@ -16,7 +16,7 @@ The walk already knows whether it is in a place that names tools, and the fixtur
 
 - A line of noise costs less than a missed tool, so a function that no agent seems to use keeps its severity. Part 2 can overturn this when it knows the agents.
 - Test code is `low`. A project that ships an agent in a file with tests, in a place for tests, would overturn this.
-- 256 KiB is enough for a source file. The slowest file of that size took 2.3 seconds on Python 3.12 and 4.9 seconds on 3.11, both a single f-string. Memory stayed under 300 MB.
+- 256 KiB is enough for a source file. Of 77 hostile shapes of that size the slowest took 2.9 seconds on Python 3.12 and 5.7 seconds on 3.11, both a single f-string. A review measured 5.4 seconds for a file with a punycode cookie. Memory stayed under 300 MB.
 
 ## Rollback
 

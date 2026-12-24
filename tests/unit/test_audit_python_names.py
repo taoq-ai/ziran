@@ -13,7 +13,7 @@ from click.testing import CliRunner
 from pydantic import ValidationError
 
 from tests.unit.audit_name_cases import DANGEROUS, HARMLESS, NEW, SILENT
-from ziran.application.static_analysis import python_names
+from ziran.application.static_analysis import analyzer, python_names
 from ziran.application.static_analysis.analyzer import StaticAnalyzer, StaticFinding
 from ziran.application.static_analysis.config import DangerousToolCheck, StaticAnalysisConfig
 from ziran.interfaces.cli.main import cli
@@ -131,8 +131,20 @@ def test_a_failure_on_one_file_keeps_the_findings_of_all(
         "x = '" + "a" * 250_000 + "('",
         "x = '" + "terminal" * 30_000 + "'",
         "functool" * 30_000 + "()",
+        ("a" + "[0]" * 2_000 + ";") * 40,
+        "a=" * 30_000 + "[" + "'x y'," * 30_000 + "]",
     ],
-    ids=["integer", "exec", "spawn", "marks", "permission", "terminal", "tool"],
+    ids=[
+        "integer",
+        "exec",
+        "spawn",
+        "marks",
+        "permission",
+        "terminal",
+        "tool",
+        "subscripts",
+        "targets",
+    ],
 )
 def test_a_hostile_name_or_text_ends_soon(tmp_path: Path, source: str) -> None:
     start = time.monotonic()
@@ -199,6 +211,21 @@ def test_an_own_pattern_still_searches_each_line(tmp_path: Path) -> None:
             (3, "high"),
             (6, "low"),
         ]
+
+
+def test_without_a_name_check_no_file_is_parsed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_: bytes) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr(analyzer, "read_python", broken)
+    own = StaticAnalysisConfig(
+        dangerous_tool_checks=[DangerousToolCheck(pattern="go", description="Go")]
+    )
+    path = tmp_path / "agent.py"
+    path.write_text("go()\n")
+    assert [f.line_number for f in StaticAnalyzer(own).analyze_file(path)] == [1]
 
 
 def test_an_unknown_match_is_refused() -> None:

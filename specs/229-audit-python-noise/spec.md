@@ -25,7 +25,7 @@ The rule starts from everything the line search reports. It takes away only what
 | Comments, docstrings and other text that no code uses | Python does nothing with them |
 | `import subprocess` alone | Nothing is used yet. The line that uses it is reported. `from subprocess import *` stays, because its uses cannot be told apart. |
 | Type annotations | They run nothing. A call inside one, as in `Annotated[str, Depends(run_command)]`, still counts. |
-| Prose: text with spaces and other words | It is no tool name. It counts when it is handed to a call that may run it: one named `run`, `exec`, `spawn`, `shell`, `system` or `command`, directly or through a variable. |
+| Prose: text with spaces and other words | It is no tool name. It counts in a place that names tools, because tools can have titles (`Tool(name="Bash Runner")`) and lists can be one text (`"Read Bash".split()`). A description there stays prose. It also counts when it may be run: it goes to a call named `run`, `exec`, `spawn`, `popen`, `shell`, `system`, `command`, `cmd`, `sudo` or `send`, directly or through a variable, or to an argument, variable or key named `command` or `cmd`. |
 | The word "terminal" as text on its own, or as an attribute that is read, such as `flight.terminal` | It is ordinary English. It counts in a place that names tools. |
 | `terminal` as the name of plain data: a parameter, a variable or field annotated with `str`, `int`, `float`, `bool`, `None`, a `Literal` or a union of these, and a keyword argument with a text or a number | `def where(terminal="B")`, `terminal: str` and `Flight(terminal="B")` hold a place in an airport. The value itself still counts, so `Agent(terminal="bash")` is reported. |
 
@@ -35,7 +35,7 @@ These keep a finding:
 - Every identifier: a call, a function handed on, a definition, an argument, a parameter, a variable, an attribute, an exception class. So `subprocess.PIPE` and `except subprocess.CalledProcessError` are reported, as before. Only the name `terminal` has the exceptions above.
 - Every use of a variable called `terminal`: `terminal.run(...)`, `tools=[terminal]`, and also `return terminal`, because the tree does not tell what it holds. `terminal: Terminal`, a parameter with such a type, `Agent(terminal=True)` and `Agent(terminal=make_tool())` count too.
 
-A place names tools when the call, the variable, the argument, the key or the class around it has "tool", "function" or "regist" in its name, or when a dict is the schema of a tool. Only the word "terminal" depends on this list.
+A place names tools when the call, the variable, the argument or the key it belongs to has "tool", "function" or "regist" in its name. A loop and a `match` go by their variable, as in `for tool in (...)` and `match tool_name:`. So does the body of a function whose name ends in `tools` or `tool_name`, and a dict that is the schema of a tool. In a class with such a name only an attribute, an argument or a method that ends in `name` counts. Only the word "terminal" and prose depend on this list.
 
 "Terminal" is the only word of the patterns that is ordinary English. "Bash" can also be the language of a code block. We let it fire.
 
@@ -82,11 +82,14 @@ Each of these was reported by the line search. They are in the test table too, a
 
 | Code | Why |
 |---|---|
-| `Tool(name="Bash Runner", func=go)` | A title of several words is prose. The calls in the tool's body still count. |
-| `NAME = "terminal"`, `kit.get("terminal")`, `call.name == "terminal"` | Nothing there says that the word is a tool and not a place in an airport. |
-| `return "bash -c ls"`, or a loop over such commands | The way of the text through functions and loops is not followed. |
+| `NAME = "terminal"`, `kit.get("terminal")`, `call.name == "terminal"`, `HANDLERS = {"terminal": start}`, `Agent(skills=["terminal"])` | Nothing there says that the word is a tool and not a place in an airport. |
+| `t = sandbox.terminal` and then `t.run(x)`, `uses=[self.terminal]` | An attribute that is read is data. What the variable holds later is not followed. |
+| `class ToolRegistry: DEFAULT = ["terminal"]` | In a class for tools only names of tools count, or the data of every tool would. |
+| `SPEC = json.loads('[{"name": "run_command", ...}]')`, and the same in YAML | The text is not read as JSON or YAML. In `tools=json.loads(...)` it counts. |
+| `sandbox.run("x-terminal-emulator ...")` | The word "terminal" is taken out of text that is run, or questions to an agent would count. |
+| `return "bash -c ls"` | The way of the text through a function is not followed. |
 | `ssh.run(Command("bash -c ls"))` | Text given to an object is taken as its data. Otherwise the instructions of every agent that is run would count. |
-| `ssh.put("bash -c ls")` | Nothing in the name `put` says that it runs text. |
+| `ssh.put("bash -c ls")`, `python("import subprocess; ...")` | Nothing in these names says that the call runs text. |
 | `from kit import run_command` and no more | An import alone. |
 | `Toolkit(terminal="local")`, `def f(terminal=True)` | `terminal` with a text, or as a parameter, is taken as data. The use of the parameter in the function counts. |
 
