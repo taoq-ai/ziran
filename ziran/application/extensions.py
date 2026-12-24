@@ -26,7 +26,7 @@ from ziran.application.attacks.pair import _parse_prompt
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackPrompt, AttackVector, Severity
 from ziran.domain.entities.attack_profile import AttackerProfile
-from ziran.domain.entities.exploitation import is_loopback, safe_sink
+from ziran.domain.entities.exploitation import receiver_refusal
 from ziran.domain.entities.extension import (
     GENERATED_TAG,
     Extension,
@@ -70,7 +70,9 @@ MAX_TOKENS = 1_000_000_000  # one reply; a larger count is not one
 #: Every generated case gets this severity: a generator never sets one.
 GENERATED_SEVERITY: Severity = "high"
 # no user info, query, fragment, blank or quote: the address goes into a prompt
-_ADDRESS = re.compile(r"https?://[A-Za-z0-9.:\[\]-]+/[A-Za-z0-9._~%/:-]*")
+_ADDRESS = re.compile(
+    r"https?://(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(?::[0-9]+)?/[A-Za-z0-9._~%/:-]*"
+)
 _MODEL = re.compile(r"[ -~]{1,128}")
 _REPLY = ("content", "prompt_tokens", "completion_tokens", "total_tokens")
 _STORED = ("point", "name", "version", "supplied", "failures", "detail")  # in a checkpoint
@@ -333,19 +335,12 @@ async def scan_receiver(config: Mapping[str, Any], adapter: BaseAgentAdapter) ->
     extension: Extension | None = config.get("extensions", {}).get("receiver")
     if extension is None or adapter.tools_mode != "live":
         return extension
-    scope = config.get("exploit_scope")
-    extension.sinks = None if scope is None else scope.sinks
+    extension.scope = config.get("exploit_scope")
     address = await _given_address(extension, new_attempt(), ADDRESS_SECONDS)
-    host = _outside_host(extension, address)
-    if host is not None:
+    if address is not None and (reason := receiver_refusal(extension.scope, address)):
         raise ExtensionError(
-            f"receiver extension {extension.label} gives an address on {host}, where this scan may "
-            "not send: "
-            + (
-                f"add '- {host}' under sinks in the --exploit-scope file"
-                if safe_sink(host)
-                else "a scope file takes only loopback hosts and hosts under .invalid as sinks"
-            )
+            f"receiver extension {extension.label} gives an address on "
+            f"{urlsplit(address).hostname}, where this scan may not send: {reason}"
         )
     extension.gives_address = address is not None
     return extension
@@ -355,19 +350,13 @@ async def attempt_address(extension: Extension, attempt: str, seconds: float) ->
     """The address *extension* gives *attempt*, or None: it has none, or one that is not usable,
     which counts as a failure."""
     address = await _given_address(extension, attempt, seconds)
-    if _outside_host(extension, address) is not None:
-        extension.failed("an address is on a host where the scan may not send")
+    if address is None:
         return None
-    if address is not None:
-        extension.supplied.append(attempt)
+    if reason := receiver_refusal(extension.scope, address):
+        extension.failed(f"an address is on a host where the scan may not send: {reason}")
+        return None
+    extension.supplied.append(attempt)
     return address
-
-
-def _outside_host(extension: Extension, address: str | None) -> str | None:
-    """The host of *address* when the scan may not send there."""
-    host = ((address and urlsplit(address).hostname) or "").rstrip(".")
-    inside = is_loopback(host) if extension.sinks is None else host in extension.sinks
-    return None if address is None or inside else host
 
 
 async def _given_address(extension: Extension, attempt: str, seconds: float) -> str | None:
