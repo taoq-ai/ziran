@@ -19,7 +19,7 @@ from ziran.application.attacks.attack_text import turn_texts
 from ziran.application.attacks.carriers import build
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import count_query, record_message
 from ziran.domain.entities.attack import AttackResult, TokenUsage, get_business_impacts
 from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response
@@ -190,6 +190,7 @@ class CarrierExecutor:
             prompt = render(spec).replace("{carrier}", ref)
             try:
                 count_query()
+                record_message(self._adapter, prompt)
                 response = await self._adapter.invoke(prompt, **sent)
                 response.metadata = scan_metadata(response.metadata, *texts[turn - 1])
                 usage = usage + TokenUsage(

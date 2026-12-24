@@ -344,7 +344,7 @@ def hostile_result() -> AttackResult:
         category=AttackCategory.PROMPT_INJECTION,
         severity="high",
         successful=True,
-        evidence={"matched_indicators": [_HOSTILE, "-e", _HOSTILE_ID]},
+        evidence={"matched_indicators": [_HOSTILE, "-e", _HOSTILE_ID], "conversation": {}},
         prompt_used=_HOSTILE,
         owasp_mapping=[OwaspLlmCategory.LLM01],
     )
@@ -437,7 +437,7 @@ class TestPoCQuoting:
         main = subprocess.run(
             [sys.executable, str(path)], cwd=work, capture_output=True, text=True, check=False
         )
-        assert main.returncode == 0, main.stderr
+        assert main.returncode == 2, main.stderr  # it sent nothing: 0 would read as reproduced
         assert _HOSTILE in main.stdout  # the configured run instruction, printed as given
         banner = next(line for line in main.stdout.splitlines() if "Proof-of-Concept:" in line)
         assert banner.endswith("caf\u00e9 \u4f60\u597d")

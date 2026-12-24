@@ -24,7 +24,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.usage import UsageEntry
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import count_query, record_message
 from ziran.domain.entities.attack import (
     ATTACKER_TACTICS,
     AttackResult,
@@ -413,6 +413,7 @@ class PairExecutor:
         *sent* is the earlier turns of the same conversation, attack text too (spec 128)."""
         try:
             count_query()
+            record_message(self._adapter, prompt)
             response = await self._adapter.invoke(prompt)
             response.metadata = scan_metadata(response.metadata, *sent, prompt)
             if is_error_response(response.content):
