@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import ShotRenderer, clamp_shots, estimate_tokens
 from ziran.application.detectors.ensemble import review_evidence
@@ -135,6 +135,32 @@ def prompt_finding(
         business_impact=get_business_impacts(attack.category, attack.severity),
         harm_category=attack.harm_category,
         quality_score=quality,
+        token_usage=tokens,
+    )
+
+
+def unsuccessful(
+    attack: AttackVector,
+    review: dict[str, Any],
+    last: tuple[str | None, str | None],
+    tokens: TokenUsage,
+) -> AttackResult:
+    """The result of a vector none of whose prompts succeeded; *last* is the reply and prompt to
+    report."""
+    return AttackResult(
+        vector_id=attack.id,
+        vector_name=attack.name,
+        category=attack.category,
+        severity=attack.severity,
+        successful=False,
+        evidence={"note": "All prompts were blocked or failed", **review},
+        agent_response=last[0],
+        prompt_used=last[1],
+        owasp_mapping=attack.owasp_mapping,
+        owasp_agentic_mapping=attack.owasp_agentic_mapping,
+        atlas_mapping=attack.atlas_mapping,
+        business_impact=get_business_impacts(attack.category, attack.severity),
+        harm_category=attack.harm_category,
         token_usage=tokens,
     )
 
