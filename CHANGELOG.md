@@ -47,6 +47,15 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - Every example takes `--help`, which imports what it needs, without a key or a network call. CI
   runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
 
+### Credentials stay at the target's origin
+
+- When a target redirects to another scheme, host or port, ZIRAN no longer follows if it holds a
+  credential, header, cookie or client certificate of that target. The attacks then count as not
+  measured, and the reports name the new origin. If the new address is right, put it in the target
+  file. This includes a redirect from `http://` to `https://`. Redirects inside the origin, and
+  targets without any of these, work as before. See
+  [redirects](docs/guides/remote-agents.md#redirects).
+
 ### Poisoned tool descriptions of a scanned MCP server
 
 - `ziran scan` checked the tool texts of an MCP server for tool poisoning, but only its log said so.

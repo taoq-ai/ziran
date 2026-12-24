@@ -295,7 +295,7 @@ class ResultBuilder:
         judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
         skipped = [*self._graph.warnings, *unreached_tags(self._graph, radii), *analysis.warnings]
-        skipped += report_notes(attack_results)  # spec 224
+        skipped += [*report_notes(attack_results), *(adapter.scan_warnings if adapter else ())]
         warnings = list(dict.fromkeys([*filter(None, [judge_calls.warning(), steered]), *skipped]))
         if warnings:  # analysis the scan skipped (spec 086); absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings

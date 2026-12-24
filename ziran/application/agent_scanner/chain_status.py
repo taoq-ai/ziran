@@ -207,9 +207,8 @@ def _earned(
         "stop_also": others,
         "not_run": not_run,
     }
-    if (
-        attempt.status == "not_attempted" and state.outcome == "survived"
-    ):  # its vector left no result
+    # its vector left no result
+    if attempt.status == "not_attempted" and state.outcome == "survived":
         fields["status"] = "attempted_failed"
     chain.attempt = attempt.model_copy(update=fields)
 
