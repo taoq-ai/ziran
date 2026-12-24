@@ -7,6 +7,7 @@
 - [x] Take the ends of a trifecta from its legs.
 - [x] Say why an attempt is undecided.
 - [x] Change the stage integration test to discovered ids.
+- [x] Write down once what a negative result needs, and grade by that list.
 - [x] Let the scheduler of spec 185 compare ids.
 - [x] List the readers of the recorded names.
 - [x] Reverse each new branch once and see a test fail.

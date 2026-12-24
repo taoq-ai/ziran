@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, NonNegativeInt, StrictInt
 
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
+from ziran.application.agent_scanner.stages import chain_ports
 from ziran.domain.entities.capability import chain_key
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scanner import AgentScanner
+    from ziran.domain.entities.capability import DangerousChain
 
 logger = get_logger(__name__)
 
@@ -61,6 +63,12 @@ def observed_tools(scanner: AgentScanner) -> frozenset[str]:
     return frozenset(ids.get(name, name) for name in scanner.adapter.intercepted_tools)
 
 
+def decidable(chain: DangerousChain, seen: frozenset[str]) -> bool:
+    """Whether *seen* holds every tool that the stages of *chain* are decided by (spec 227)."""
+    listed = chain.model_dump(include={"tools", "vulnerability_type", "evidence"})
+    return chain_ports(listed, None).watched <= seen
+
+
 def schedule(
     steering: ChainSteering, scanner: AgentScanner, stored: SchedulerRecord | None
 ) -> SchedulerRecord | None:
@@ -81,11 +89,11 @@ def schedule(
     # and neither does a wrapper that misses a tool on the chain
     anywhere = bool(config.get("state_checks"))
     basis = {
-        chain_key(c): "oracle" if anywhere or set(c.tools) <= wrapped else "judge" for c in chains
+        chain_key(c): "oracle" if anywhere or decidable(c, wrapped) else "judge" for c in chains
     }
     artifact = steering.priors.artifact
     nested = [
-        set(c.tools) <= wrapped if artifact is None else steering.priors.of(c).shape == "nested"
+        decidable(c, wrapped) if artifact is None else steering.priors.of(c).shape == "nested"
         for c in chains
     ]
     # a stored end-to-end shape stays: chains whose vectors all ran or failed have no say now

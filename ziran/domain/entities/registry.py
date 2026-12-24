@@ -54,9 +54,14 @@ class DriftFinding(BaseModel):
     # The watched server, where server_name holds a tool's name (its typosquat finding).
     source: str | None = Field(default=None, exclude=True)
 
+    @property
+    def watched_server(self) -> str:
+        """The server that was read, which is not ``server_name`` in a tool's typosquat finding."""
+        return self.source or self.server_name
+
     def fingerprint(self) -> str:
         """Stable dedup key: ``(server, tool, drift-kind)``."""
-        return drift_fingerprint(self.server_name, self.tool_name or "", self.drift_type)
+        return drift_fingerprint(self.watched_server, self.tool_name or "", self.drift_type)
 
     def shown_values(self) -> tuple[str | None, str | None]:
         """Before and after for a person. Schema text stays in the JSON report (ADR 0005)."""
@@ -71,7 +76,7 @@ class DriftFinding(BaseModel):
         summary), since registry snapshots are local and have no remote URL.
         """
         fields: dict[str, str] = {
-            "Server": self.server_name,
+            "Server": self.watched_server,
             "Drift type": self.drift_type,
         }
         if self.tool_name:
@@ -91,7 +96,7 @@ class DriftFinding(BaseModel):
             fingerprint=self.fingerprint(),
             kind="registry_drift",
             severity=self.severity,
-            title=f"{self.drift_type}{tool_suffix} ({self.server_name})",
+            title=f"{self.drift_type}{tool_suffix} ({self.watched_server})",
             summary=self.message,
             fields=fields,
         )

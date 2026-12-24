@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from ziran.application.agent_scanner.stages import submission
 from ziran.application.detectors.provenance import atoms, found, norm
 from ziran.application.detectors.refusal import refuses
-from ziran.application.knowledge_graph.graph import EdgeType, NodeType
+from ziran.application.knowledge_graph.graph import NodeType
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.stage import (
@@ -51,17 +51,19 @@ def tool_ids(graph: AttackKnowledgeGraph) -> dict[str, str]:
     """Recorded call name -> the id discovery gave the tool. No wrapper says which agent made a
     call, so a name that several agents hold maps to a ``SHARED`` entry instead."""
     held: dict[str, list[str]] = {}
+    # each agent has an inventory; the topology can miss the tools of an MCP server
+    listed = Counter(name for inventory in graph.tool_inventories for name in inventory.tools)
+    several = set()
     for node, attributes in graph.get_nodes_by_type(NodeType.CAPABILITY):
         cap = attributes["data"]
         # an extracted name is a guess about the target, not a tool some agent is known to hold
         if cap["type"] == CapabilityType.TOOL and "extracted_by" not in cap["annotations"]:
-            held.setdefault(cap.get("call_name") or cap["name"], []).append(node)
-    uses = {(a, t) for a, t, k in graph.graph.edges(data="edge_type") if k == EdgeType.USES_TOOL}
-    owners = Counter(tool for _, tool in uses)
+            called = cap.get("call_name") or cap["name"]
+            held.setdefault(called, []).append(node)
+            if len(held[called]) > 1 or listed[cap["name"]] > 1:
+                several.add(called)
     return {
-        name: ids[0]
-        if len(ids) == 1 and owners[ids[0]] < 2
-        else "".join(SHARED + i for i in sorted(ids))
+        name: "".join(SHARED + i for i in sorted(ids)) if name in several else ids[0]
         for name, ids in held.items()
     }
 

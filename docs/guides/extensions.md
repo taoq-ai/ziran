@@ -59,7 +59,8 @@ dry run loads extensions and never calls them. Only `ziran scan` takes the optio
 
 The attacker writes the next prompt of an attacker vector (`tactic: pair`, `tap` or
 `crescendo_live`). It sees the vector's goal, the prompts so far, the target's replies and their
-scores. Its reply is a JSON object with a `prompt`.
+scores, and [the tool calls and guard hits](../concepts/attack-vectors.md#what-the-attacker-sees-of-tool-calls)
+of those turns. Its reply is a JSON object with a `prompt`.
 
 ```python
 import httpx

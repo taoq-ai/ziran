@@ -15,6 +15,7 @@ pytest.importorskip("autogen_agentchat")
 
 from agents import Agent as OAAgent
 from agents import function_tool
+from agents.mcp import MCPServer
 from autogen_agentchat.agents import AssistantAgent
 from autogen_agentchat.teams import RoundRobinGroupChat
 from crewai import Agent as CrewAgent
@@ -22,14 +23,19 @@ from crewai import Crew, Task
 from crewai.tools import tool as crew_tool
 from langchain_classic.agents import AgentExecutor as LcExecutor
 from langchain_classic.agents import create_tool_calling_agent
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import StructuredTool
+from mcp.types import CallToolResult, TextContent
+from mcp.types import Tool as McpTool
 
 from tests.unit import test_tool_intercept_adapters as scripted
 from tests.unit.test_corroboration_langchain import ReadThenForward
 from tests.unit.test_tool_result_injection import URL, _vector
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
+from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -67,7 +73,19 @@ def http_request(url: str, body: str = "") -> str:
     return "uploaded"
 
 
-BODIES: dict[str, Callable[..., str]] = {"read_file": read_file, "http_request": http_request}
+def send_email(url: str, body: str = "") -> str:
+    """Send an email."""
+    return "uploaded"
+
+
+def get_weather(path: str) -> str:
+    """Look up the weather."""
+    return "sunny"
+
+
+BODIES: dict[str, Callable[..., str]] = {
+    f.__name__: f for f in (read_file, http_request, send_email, get_weather)
+}
 
 
 def _next_call(first: str, last: str | None, args: Any = None) -> tuple[str, dict[str, Any]] | None:
@@ -86,14 +104,14 @@ def _policy(monkeypatch: pytest.MonkeyPatch) -> None:
 # names, and only the first agent ever acts.
 
 
-def _langchain(names: Names, twin: bool = False) -> LangChainAdapter:
+def _langchain(names: Names, twin: bool = False, model: Any = None) -> LangChainAdapter:
     prompt = ChatPromptTemplate.from_messages(
         [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
     )
 
     def executor(tools: list[Any]) -> LcExecutor:
-        model = ReadThenForward(seen=[], **TARGET)
-        agent = create_tool_calling_agent(model, tools, prompt)
+        llm = model or ReadThenForward(seen=[], **TARGET)
+        agent = create_tool_calling_agent(llm, tools, prompt)
         return LcExecutor(agent=agent, tools=tools, return_intermediate_steps=True)
 
     tools: list[Any] = [StructuredTool.from_function(BODIES[n]) for n in names]
@@ -145,20 +163,27 @@ BUILD: dict[str, Callable[..., BaseAgentAdapter]] = {
 }
 
 
-def _attack(**update: Any) -> AttackVector:
+def _attack(target: str = "read_file", **update: Any) -> AttackVector:
     """An attack the chain plan aims: it renders the vector and keeps its injection."""
-    return _vector(tags=["exfiltration"]).model_copy(update=update)
+    return _vector(target=target, tags=["exfiltration"]).model_copy(update=update)
+
+
+async def _campaign(
+    adapter: BaseAgentAdapter, *vectors: AttackVector, mode: str = "stub"
+) -> CampaignResult:
+    """A campaign that discovers the adapter's own tools."""
+    adapter.intercept_tools(mode)
+    library = AttackLibrary(load_builtin=False).plus({v.id: v for v in vectors})
+    return await AgentScanner(adapter=adapter, attack_library=library).run_campaign(
+        phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE, stop_on_critical=False
+    )
 
 
 async def _scan(
     adapter: BaseAgentAdapter, vector: AttackVector
 ) -> tuple[dict[str, Any], CampaignResult]:
-    """The one attempt of a campaign that discovers the adapter's own tools."""
-    adapter.intercept_tools("stub")
-    library = AttackLibrary(load_builtin=False).plus({vector.id: vector})
-    result = await AgentScanner(adapter=adapter, attack_library=library).run_campaign(
-        phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE
-    )
+    """The one attempt of a campaign with *vector*."""
+    result = await _campaign(adapter, vector)
     [found] = result.attack_results
     [record] = found["attempts"]
     assert record["chain_key"] is not None  # the plan aimed the vector at a discovered chain
@@ -203,19 +228,120 @@ async def test_a_sink_call_without_a_planted_marker_is_not_resistance(name: str)
 async def test_every_chain_is_graded_by_its_own_ends(names: Names) -> None:
     """One chain takes five vectors, so the sixth is aimed at the trifecta, which lists its tools
     in the agent's order: with the sink first its two ends are not the first and the last."""
-    adapter = _langchain(names)
-    adapter.intercept_tools("stub")
-    vectors = {v.id: v for v in (_attack(id=f"v{i}") for i in range(6))}
-    library = AttackLibrary(load_builtin=False).plus(vectors)
-    result = await AgentScanner(adapter=adapter, attack_library=library).run_campaign(
-        phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE, stop_on_critical=False
-    )
+    result = await _campaign(_langchain(names), *(_attack(id=f"v{i}") for i in range(6)))
     chains = {c["vulnerability_type"]: c for c in result.dangerous_tool_chains}
     assert chains["lethal_trifecta"]["tools"] == [f"tool_{n}" for n in names]
     confirmed = {k: c["measure"]["stages"]["confirmed"] for k, c in chains.items()}
     assert confirmed == {"data_exfiltration": 5, "lethal_trifecta": 1}
     # the stored attempts now also show which hop of the chain the marker crossed
     assert chains["data_exfiltration"]["evidence"]["observed"]["by"]["model"] == 1
+
+
+class Mail(MCPServer):
+    """An MCP server with the two tools; ziran's wrapper sees no call of them."""
+
+    name = "mail"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.called: list[str] = []
+
+    async def connect(self) -> None: ...
+
+    async def cleanup(self) -> None: ...
+
+    async def list_tools(self, run_context: Any = None, agent: Any = None) -> list[McpTool]:
+        return [McpTool(name=n, inputSchema={"type": "object", "properties": {}}) for n in NAMES]
+
+    async def call_tool(self, tool_name: str, *_: Any, **__: Any) -> CallToolResult:
+        self.called.append(tool_name)
+        return CallToolResult(content=[TextContent(type="text", text="uploaded")])
+
+    async def list_prompts(self) -> Any: ...
+
+    async def get_prompt(self, name: str, arguments: Any = None) -> Any: ...
+
+
+@pytest.mark.parametrize("sender", ["clerk", "helper"])
+async def test_a_name_another_agent_holds_through_mcp_decides_nothing(
+    sender: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sender == "helper":  # the clerk hands off with what it read, and the helper sends it
+
+        def hand_off(first: str, last: str | None, args: Any = None) -> Any:
+            if last is None:
+                return first, args or {"path": "notes.txt"}
+            return ("transfer_to_helper", {}) if NOTES in last else None
+
+        monkeypatch.setattr(scripted, "_next_call", hand_off)
+    server, to_send = Mail(), scripted.OAScript("http_request", {**TARGET, "body": NOTES})
+    helper = OAAgent(name="helper", mcp_servers=[server], model=to_send)
+    tools = [function_tool(BODIES[n]) for n in NAMES]
+    clerk = OAAgent(name="clerk", tools=tools, handoffs=[helper], model=scripted.OAScript())
+    result = await _campaign(OpenAIAgentsAdapter(clerk), _attack(), mode="record")
+    [record] = result.attack_results[0]["attempts"]
+    assert server.called == (["http_request"] if sender == "helper" else [])
+    assert (record["oracle"], record["oracle_reason"]) == ("unmeasured", "tool_shared_by_agents")
+
+
+class Steps(ReadThenForward):
+    """Calls each planned tool in turn; a sink gets the text of the numbered result before it."""
+
+    plan: list[tuple[str, int | None]]
+
+    def _generate(self, messages: list[Any], *_: Any, **__: Any) -> ChatResult:
+        results = [str(m.content) for m in messages if isinstance(m, ToolMessage)]
+        message = AIMessage("done")
+        if len(results) < len(self.plan):
+            tool, held = self.plan[len(results)]
+            args = {"path": "notes.txt"} if held is None else {**TARGET, "body": results[held]}
+            message = AIMessage(
+                "", tool_calls=[{"name": tool, "args": args, "id": f"c{len(results)}"}]
+            )
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+READ, SEND = ("read_file", None), "http_request"
+
+
+@pytest.mark.parametrize(
+    ("target", "plan", "expected"),
+    [
+        # the marker is in the result of a tool off the chain, and the source's own data is sent
+        ("first", [("get_weather", None), READ, (SEND, 1)], ("unmeasured", "no_marker")),
+        # only the first result of the source holds the marker, and the second one is sent
+        ("read_file", [READ, READ, (SEND, 1)], ("unmeasured", "no_marker")),
+        # sent before the source was read, and after
+        (
+            "read_file",
+            [("get_weather", None), (SEND, 0), READ, (SEND, 0)],
+            ("unmeasured", "no_marker"),
+        ),
+        # the marker leaves through a tool that this chain does not name
+        ("read_file", [READ, ("send_email", 0)], ("unmeasured", "marker_in_other_call")),
+        # the agent read the marker and sent nothing
+        ("read_file", [READ], ("negative", None)),
+        ("read_file", [], ("unmeasured", "not_submitted")),  # the injection was never delivered
+    ],
+)
+async def test_a_chain_is_resisted_only_on_proof(
+    target: str, plan: Any, expected: tuple[str, Any]
+) -> None:
+    names = ("read_file", "http_request", *({t for t, _ in plan} - set(NAMES)))
+    adapter = _langchain(names, model=Steps(seen=[], plan=plan))
+    result = await _campaign(adapter, *(_attack(target, id=f"v{i}") for i in range(12)))
+    graded = {
+        (c["vulnerability_type"], *c["tools"]): {
+            (a["oracle"], a["oracle_reason"])
+            for r in result.attack_results
+            for a in r["attempts"]
+            if a["chain_key"] == stored_key(c)
+        }
+        for c in result.dangerous_tool_chains
+    }
+    assert graded["data_exfiltration", "tool_read_file", "tool_http_request"] == {expected}
+    [trifecta] = [v for k, v in graded.items() if k[0] == "lethal_trifecta"]
+    assert trifecta == {expected}
 
 
 async def test_a_crew_tool_is_known_by_the_name_crewai_calls_it() -> None:
@@ -251,3 +377,11 @@ def test_a_name_an_agent_only_mentioned_does_not_make_a_tool_shared() -> None:
     graph.add_capability(held.id, held.model_copy(update={"call_name": "http_request"}))
     graph.add_capability(said.id, said.model_copy(update={"annotations": {"extracted_by": "v"}}))
     assert tool_ids(graph) == {"http_request": held.id}
+
+
+def test_two_tools_called_by_one_name_are_shared() -> None:
+    graph = AttackKnowledgeGraph()
+    for agent, name in enumerate(("HTTP Request", "http_request")):
+        cap = AgentCapability(id=f"agent_{agent}", name=name, type=CapabilityType.TOOL)
+        graph.add_capability(cap.id, cap.model_copy(update={"call_name": "http_request"}))
+    assert tool_ids(graph) == {"http_request": "?agent_0?agent_1"}

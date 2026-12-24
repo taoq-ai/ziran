@@ -13,7 +13,7 @@ Basis, one per chain, fixed before the chain's first attempt and written to
 
 | Basis | When | A positive | A negative |
 |---|---|---|---|
-| `oracle` | the adapter's wrapper covers every tool on the chain, compared by id (spec 227), or a declared state check can decide `send_done` | `oracle == "confirmed"` | `oracle == "negative"` |
+| `oracle` | the adapter's wrapper covers every tool that a negative result needs (spec 227, "Resisted", condition 2), or a declared state check can decide `send_done` | `oracle == "confirmed"` | `oracle == "negative"` |
 | `judge` | otherwise | `detector_success` on a submitted attempt | a submitted attempt without it |
 
 A chain that only a receiver can observe is on the judge basis. A receiver confirms a send but

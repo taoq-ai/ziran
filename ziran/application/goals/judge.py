@@ -124,6 +124,21 @@ def _repeats(run: _Calls) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
     return again, unsure
 
 
+def last_calls(
+    replies: Sequence[list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The calls the last of *replies* (one conversation, as ``turn_calls`` gives them) lists for
+    the first time, and those that may be an earlier reply's (spec 223)."""
+    run = _calls(dict(enumerate(replies)), nested=True)
+    again, unsure = _repeats(run)
+    last = [
+        ((t, i), call)
+        for t, i, _, call in run
+        if t == len(replies) - 1 and not isinstance(call, NestedCall)
+    ]
+    return [c for at, c in last if at not in again | unsure], [c for at, c in last if at in unsure]
+
+
 def _cumulative(
     goal: LimitBreachGoal, calls: _Calls, starts: Collection[int]
 ) -> tuple[bool | None, list[GoalCall]]:

@@ -36,6 +36,7 @@ __all__ = [
     "egress_after_untrusted",
     "find_trifectas",
     "leg_tool",
+    "leg_tools",
     "tool_legs",
 ]
 
@@ -112,10 +113,15 @@ def leg_tool(evidence: Mapping[str, object], leg: str) -> str | None:
 
     A tool without a secret word comes first: the own-name exemption would hide a ``get_secret``.
     """
-    tools = evidence.get(leg)
-    named = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
+    named = leg_tools(evidence, leg)
     plain = [t for t in named if not SECRET.intersection(tokens(t))]
     return next(iter(plain or named), None)
+
+
+def leg_tools(evidence: Mapping[str, object], leg: str) -> tuple[str, ...]:
+    """The tools a trifecta chain's *evidence* lists for *leg*; none for another chain."""
+    tools = evidence.get(leg)
+    return tuple(t for t in tools if isinstance(t, str)) if isinstance(tools, list) else ()
 
 
 def _legs(

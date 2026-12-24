@@ -570,7 +570,7 @@ async def test_a_typosquat_alert_survives_another_servers_flood(tmp_path: Path) 
         await emit_findings(findings, [(sink, "high")])
         tools["b"].append({"name": "read_fi1e"})
     titles = [f.title for f in sink.got]
-    assert "typosquat on tool 'read_fi1e' (read_fi1e)" in titles
+    assert "typosquat on tool 'read_fi1e' (b)" in titles
     assert titles.count("10 more finding(s) (hostile)") == 1
     assert len(titles) == MAX_SHOWN + 2
     assert "source" not in findings[-1].model_dump(mode="json")

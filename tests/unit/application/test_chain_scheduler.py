@@ -324,6 +324,13 @@ class TestSchedule:
         record = schedule(_steering(A), scanner, None)
         assert record is not None and record.basis == {chain_key(A): basis}
 
+    def test_a_trifecta_with_an_unwatched_egress_tool_is_counted_by_the_judge(self) -> None:
+        legs = {"private_data": ["read_a"], "egress": ["send_a", "post_a"]}
+        steering = _steering(chain := _chain("a", **legs))
+        for wrapped, basis in ((A.tools, "judge"), ((*A.tools, "post_a"), "oracle")):
+            record = schedule(steering, _scanner((*wrapped,), chain_scheduler="mean"), None)
+            assert record is not None and record.basis == {chain_key(chain): basis}
+
     def test_one_end_to_end_chain_makes_the_ranking_end_to_end(self) -> None:
         def shape(steering: ChainSteering, *wrapped: str) -> str:
             record = schedule(steering, _scanner(wrapped, chain_scheduler="mean"), None)
