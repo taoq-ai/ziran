@@ -28,7 +28,6 @@ from ziran.application.agent_scanner.chain_admission import Admission
 from ziran.application.agent_scanner.chain_attempts import Standing, graded, standing
 from ziran.application.agent_scanner.chain_planner import (
     aimed_chains,
-    attempts,
     rank_chains,
     replan,
     should_run,
@@ -39,6 +38,7 @@ from ziran.application.agent_scanner.chain_scheduler import (
     check_resume,
     schedule,
 )
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan_steering
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors

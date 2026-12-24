@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.trials import combine
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.domain.entities.attack import AttackResult

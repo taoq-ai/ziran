@@ -6,13 +6,17 @@ import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
-from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
 from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure, of_its_chain
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
-from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
+from ziran.application.knowledge_graph.blast_radius import (
+    BlastRadiusCache,
+    blast_radius,
+    unreached_tags,
+)
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
@@ -282,7 +286,7 @@ class ResultBuilder:
             }
         judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
-        skipped = [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
+        skipped = [*self._graph.warnings, *unreached_tags(self._graph, radii), *analysis.warnings]
         skipped += report_notes(attack_results)  # spec 224
         warnings = list(dict.fromkeys([*filter(None, [judge_calls.warning(), steered]), *skipped]))
         if warnings:  # analysis the scan skipped (spec 086); absent when none
@@ -339,21 +343,6 @@ class ResultBuilder:
         )
         campaign_result._chain_aliases = graph_aliases(state.get("nodes", ()))
         return campaign_result, dangerous_chains
-
-    def _unreached_tags_warning(self, radii: dict[str, BlastRadius]) -> list[str]:
-        """One warning naming configured tags no chain's radius reached (spec 103), else none.
-
-        A tag key is reached when a radius tagged its node id, or the id without ``tool_``.
-        """
-        reached = {n for r in radii.values() for p in (r.demonstrated, r.reachable) for n in p.tags}
-        reached |= {n.removeprefix("tool_") for n in reached}
-        missed = sorted(set(self._graph.blast_radius_config.tags) - reached)
-        if not missed:
-            return []
-        return [
-            "Blast radius tags no chain reached (check the ids, or the tool is in no chain): "
-            + ", ".join(missed)
-        ]
 
     def _fill_blast_radius(self, chains: list[Any], called: set[str]) -> dict[str, BlastRadius]:
         """Set each chain's blast radius, one walk per last tool (spec 091).

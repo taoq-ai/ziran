@@ -16,7 +16,8 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from tests.conftest import MockAgentAdapter
-from ziran.application.agent_scanner.chain_planner import attempts, replan
+from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
