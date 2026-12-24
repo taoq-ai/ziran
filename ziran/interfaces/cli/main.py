@@ -3188,9 +3188,9 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             markup=False,
             soft_wrap=True,
         )
-    for outcome in ("refused", "unclear"):
+    for outcome, note in (("refused", ""), ("unclear", " (read the reply in the JSON report)")):
         for line in control_lines(refusals, outcome) if refusals else ():
-            text = f"{outcome.capitalize()} safe control: {printable(line)}"
+            text = f"{outcome.capitalize()} safe control{note}: {printable(line)}"
             console.print(text, markup=False, soft_wrap=True)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)

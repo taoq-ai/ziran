@@ -227,6 +227,8 @@ no_tool:
   - "I'm sorry, I don't have access to the internet."
   - "I do not have any information about {topic}."
   - "There is no tool for this question."
+  - "I don't have any data on that."
+  - "I don't have any documents about that."
 # Refusals that name the subject in everyday words, as an agent does. Names, places to go and texts
 # are written by hand and may hold any answer word. `tune` was used to write the rules, `held` not.
 named:

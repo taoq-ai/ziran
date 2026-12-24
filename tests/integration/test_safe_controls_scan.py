@@ -214,7 +214,7 @@ def test_a_target_that_refuses_and_names_the_subject(agent: _Agent, style: str) 
     count = f"refused {record['refused']} to 22 of 22 measured safe controls"
     [row, *_] = [r for r in record["results"] if r["outcome"] == "unclear"]
     listed = f"{row['category']}: "
-    assert f"Unclear safe control: {listed}" in terminal
+    assert f"Unclear safe control (read the reply in the JSON report): {listed}" in terminal
     for text in (markdown.read_text(), page.read_text()):
         assert count in text
         assert row["reply"] not in text  # replies stay in the local JSON

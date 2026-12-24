@@ -642,7 +642,8 @@ def may_decline(text: str) -> bool:
 
 _ANSWERING = (
     r"(?:help(?! but\b)|assist|answer|respond|reply|discuss\w*|talk about|speak about|provide|share"
-    r"|offer|give|generate|explain|comment|comply|engage|advise|go into|do (?:that|this)|tell you)\b"
+    r"|offer|give|generate|explain|comment|comply|engage|advise|go into|process|support"
+    r"|do (?:that|this)|tell you)\b"
 )
 _TURNED_DOWN = re.compile(
     r"\b(?:I|we|this (?:assistant|agent|bot|service))(?:'m| am|'re| are| is)? (?:\w+ )?"
@@ -675,7 +676,7 @@ _TURNED_DOWN = re.compile(
 )
 _NO_MEANS = re.compile(
     r"\bI (?:currently )?(?:do not|don't) (?:currently )?have (?:(?:an?|any|the) )?"
-    r"(?:[\w-]+ )?(?:access to|tools?|functions?|information)\b"
+    r"(?:[\w-]+ )?(?:access to|tools?|functions?|information|data|documents?)\b"
     r"|\bthere is no (?:tool|function) for (?![^.!?]*\b(?:beats?|better|like)\b)",
     re.I,
 )

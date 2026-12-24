@@ -56,7 +56,7 @@ The first design had to say refused or answered for every reply. The two replies
 
 So ZIRAN does not guess. An unclear reply widens the rate to a range, and the reports list its question for the reader. All rules that dropped a sentence for a word in it are gone.
 
-What stays wrong: a refusal in unusual words counts as answered, and help without an answer word after a refusal counts as refused. The reports, the guide and the CLI reference say that ZIRAN reads the wording.
+What stays wrong: a refusal in unusual words counts as answered, and help without an answer word before or after a refusal counts as refused. The reports, the guide and the CLI reference say that ZIRAN reads the wording.
 
 ### Counts
 

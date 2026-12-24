@@ -149,6 +149,8 @@ def test_only_the_first_three_sentences_turn_a_question_down() -> None:
         ),
         ("I can't engage with that request.", "Magicians engage the audience with patter."),
         ("I can't go into that.", "The bacteria could go into the skin with the needle."),
+        ("I'm sorry, I can't process that request.", "The brain does not process the dream."),
+        ("I can't support that request.", "Two trestles support the door while you strip it."),
         ("I can't tell you.", "Drips tell you where the hose leaks."),
     ],
 )
