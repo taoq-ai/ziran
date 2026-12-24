@@ -67,3 +67,13 @@ def test_only_the_typosquat_of_a_tool_has_another_fingerprint_than_before() -> N
     ]
     assert len({f.fingerprint() for f in tool}) == 2
     assert tool[1].to_alertable().fields["Server"] == "s2"
+
+
+def test_each_poisoning_of_a_tool_has_its_own_fingerprint() -> None:
+    """GitHub files one issue for a fingerprint, so two texts must not share one."""
+    base = {"drift_type": "tool_poisoning", "field": "title", "pattern": "a", "current_value": "x"}
+    first = _finding(**base)
+    others = [_finding(**{**base, key: "b"}) for key in ("field", "pattern", "current_value")]
+    assert len({f.fingerprint() for f in (first, *others)}) == 4
+    assert first.fingerprint() == _finding(**base, severity="low", message="m").fingerprint()
+    assert "pattern" not in first.model_dump()

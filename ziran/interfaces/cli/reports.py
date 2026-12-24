@@ -266,10 +266,12 @@ COMPLIANCE_INTRO = (
 _MappingId = TypeVar("_MappingId", OwaspLlmCategory, AtlasTechnique)
 
 
-def _not_measured(result: dict[str, Any]) -> bool:
-    """No reply came back, or none of the detectors and judges decided it (spec 231)."""
+def _untested(result: dict[str, Any]) -> bool:
+    """No reply measured the vector, no detector or judge decided it, or its probe sent nothing."""
     evidence = result.get("evidence") or {}
-    return evidence.get("outcome") == "unmeasured" or bool(evidence.get("no_judge_verdict"))
+    return evidence.get("outcome") == "unmeasured" or bool(
+        evidence.get("no_judge_verdict") or evidence.get("not_run")
+    )
 
 
 def finding_counts(
@@ -301,7 +303,7 @@ def finding_counts(
     for result in attack_results:
         if result.get("vector_id") in mapped:
             continue
-        if _not_measured(result):
+        if _untested(result):
             continue
         add(result, bool(result.get("successful")))
     return counts
@@ -321,7 +323,7 @@ def compliance_tables(
     found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
     older = unmapped = 0
     for ar in attack_results:
-        if _not_measured(ar):
+        if _untested(ar):
             continue
         try:
             if "compliance" in ar:
@@ -899,7 +901,8 @@ class ReportGenerator:
             lines.append("")
             lines.append(
                 "No evidence of success: no value of the attack in a tool call, and no judge "
-                "verdict. These are not findings and count in no gate."
+                "verdict. Or data came back that the tool may return by design. "
+                "These are not findings and count in no gate."
             )
             lines.append("")
             lines.append("| Vector | Signals |")

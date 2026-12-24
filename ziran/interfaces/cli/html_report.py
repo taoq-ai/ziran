@@ -907,6 +907,10 @@ def _build_attack_log_html(
             result_label = "Exploited" if successful else "Needs review" if held else "Blocked"
             if evidence.get("no_judge_verdict"):  # spec 231: not resisted either
                 result_label = "No judge verdict"
+            elif not successful and evidence.get("outcome") == "unmeasured":  # nor this
+                result_label = "Needs review" if evidence.get("needs_review") else "Unmeasured"
+            elif evidence.get("not_run"):
+                result_label = "Not run"
 
             sev = severity.lower()
             sev_cls = (

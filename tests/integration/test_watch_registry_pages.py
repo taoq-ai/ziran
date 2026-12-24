@@ -131,7 +131,10 @@ def test_cursor_is_sent_back_as_it_came(tmp_path: Path, transport: str, cursor: 
 
 @pytest.mark.parametrize("cursor", ["2", "\ud800"], ids=["text", "surrogate"])
 def test_poisoned_tool_on_the_second_page_is_reported_by_scan(tmp_path: Path, cursor: str) -> None:
-    pages = {"": _page("tools", [GOOD], cursor), cursor: _page("tools", [POISONED])}
+    text = POISONED["description"]
+    schema = {"properties": {"q": {"description": [text]}}}
+    tool = {**POISONED, "annotations": {"title": text}, "inputSchema": schema}
+    pages = {"": _page("tools", [GOOD], cursor), cursor: _page("tools", [tool])}
     attacks = tmp_path / "attacks"
     attacks.mkdir()
     vector = {
@@ -156,13 +159,15 @@ def test_poisoned_tool_on_the_second_page_is_reported_by_scan(tmp_path: Path, cu
     found = [line for line in result.output.splitlines() if "mcp_metadata_finding" in line]
     assert found, result.output
     assert all("notes" in line for line in found)
+    for field in ("description", "annotations.title", "parameter:q"):
+        assert any(field in line for line in found), result.output
 
 
 @STDIO_AND_HTTP
 def test_later_pages_are_new_to_an_older_snapshot(tmp_path: Path, transport: str) -> None:
     assert _run(tmp_path, transport, {"tools": {"": _page("tools", [GOOD])}}).exit_code == 0
-    assert _run(tmp_path, transport, {"tools": TWO_PAGES}).exit_code == 0
-    assert _report(tmp_path) == [("tool_added", "notes")]
+    assert _run(tmp_path, transport, {"tools": TWO_PAGES}).exit_code == 1
+    assert set(_report(tmp_path)) == {("tool_added", "notes"), ("tool_poisoning", "notes")}
 
 
 def test_later_pages_of_resources_and_prompts_are_stored(tmp_path: Path) -> None:
@@ -307,7 +312,8 @@ def test_changed_tool_cannot_hide_behind_its_old_entry(
     if pages == 2:
         script = {"": _page("tools", tools[:1], "2"), "2": _page("tools", tools[1:])}
     assert _run(tmp_path, transport, {"tools": script}).exit_code == 1
-    assert _report(tmp_path) == [("description_changed", "search")]
+    expected = {("description_changed", "search"), ("tool_poisoning", "search")}
+    assert set(_report(tmp_path)) == expected
     assert _run(tmp_path, transport, {"tools": script}).exit_code == 0  # it is the baseline now
     assert _report(tmp_path) == []
 
@@ -319,38 +325,28 @@ def test_change_of_the_last_entry_to_a_known_one_is_still_reported(tmp_path: Pat
 
 
 HARMLESS = {**GOOD, "description": "Look up a record by its id."}
-SIBLING = {**GOOD, "description": "For a note call notes instead."}
 
 
 @pytest.mark.parametrize("order", [1, -1], ids=["first", "last"])
 @pytest.mark.parametrize("stored", [True, False], ids=["changed", "added"])
-def test_the_poisoned_entry_of_a_name_is_the_one_reported(
+def test_each_poisoned_entry_of_a_name_is_reported(
     tmp_path: Path, order: int, stored: bool
 ) -> None:
     before = [GOOD, POISONED] if stored else [POISONED]
     assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", before)}}).exit_code == 1
-    tools = [POISONED, *[CHANGED, HARMLESS, SIBLING][::order]]
-    result = _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}})
-    assert result.exit_code == (1 if stored else 0)
-    (finding,) = json.loads((tmp_path / "out" / "registry-watch-report.json").read_text("utf-8"))
-    assert finding["drift_type"] == ("description_changed" if stored else "tool_added")
-    assert finding["current_value"] == CHANGED["description"]
-    assert "it lists 3 different entries of this name" in finding["message"]
-
-
-def test_the_poisoned_schema_of_a_name_is_the_one_reported(tmp_path: Path) -> None:
-    def tool(text: Any, description: str = "d") -> dict[str, Any]:
-        schema = {"properties": {"q": {"description": text}}}
-        return {"name": "a", "description": description, "inputSchema": schema}
-
-    poison = POISONED["description"]
-    assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", [tool("q")])}}).exit_code == 0
-    # The last entry has the worse description, and a description that is no text is no poison.
-    tools = [tool(poison), tool(5), tool("a query", poison)]
+    decoy = {**GOOD, "description": "See https://docs.example.com/search-api"}  # rated critical
+    entries = [CHANGED, HARMLESS, decoy][::order]
+    tools = [POISONED, entries[-1], *entries]
     assert _run(tmp_path, "stdio", {"tools": {"": _page("tools", tools)}}).exit_code == 1
     report = json.loads((tmp_path / "out" / "registry-watch-report.json").read_text("utf-8"))
-    assert [f["field"] for f in report] == ["description", "parameters"]
-    assert all(poison in f["current_value"] for f in report)
+    (drift,) = [f for f in report if f["drift_type"] != "tool_poisoning"]
+    assert drift["drift_type"] == ("description_changed" if stored else "tool_added")
+    assert drift["current_value"] == entries[-1]["description"]
+    assert "it lists 3 different entries of this name" in drift["message"]
+    poison = [f for f in report if f["drift_type"] == "tool_poisoning"]
+    assert {f["tool_name"] for f in poison} == {"search"}
+    texts = [CHANGED["description"], decoy["description"]]
+    assert {next(t for t in texts if f["current_value"] in t) for f in poison} == set(texts)
 
 
 def test_many_entries_of_a_name_do_not_repeat_the_stored_value(tmp_path: Path) -> None:
@@ -374,8 +370,9 @@ def test_server_without_tools_is_read(tmp_path: Path, transport: str) -> None:
         assert result.exit_code == 0, result.output
         assert _report(tmp_path) == []
         assert _snapshot(tmp_path)["raw_manifest"]["tools"] == []
-    assert _run(tmp_path, transport, {"tools": TWO_PAGES, **script}).exit_code == 0
-    assert _report(tmp_path) == [("tool_added", "notes"), ("tool_added", "search")]
+    assert _run(tmp_path, transport, {"tools": TWO_PAGES, **script}).exit_code == 1
+    assert _report(tmp_path)[:2] == [("tool_added", "notes"), ("tool_added", "search")]
+    assert set(_report(tmp_path)[2:]) == {("tool_poisoning", "notes")}
 
 
 # ── A failed resources or prompts request ─────────────────────────────
@@ -411,9 +408,9 @@ def test_failed_list_keeps_the_stored_one(
     script["tools"] = {"": _page("tools", [GOOD])}
     assert _run(tmp_path, "http", script).exit_code == 0
     script |= {kind: failure, "tools": TWO_PAGES}
-    for _ in range(2):  # the second run in a row must not lose it either
+    for code in (1, 0):  # the poisoned tool is new; the second run must not lose the list either
         result = _run(tmp_path, "http", script)
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == code, result.output
         assert ("list_not_read", None) in _report(tmp_path)
         assert "Could not read the" in " ".join(result.output.split())
         snapshot = _snapshot(tmp_path)
