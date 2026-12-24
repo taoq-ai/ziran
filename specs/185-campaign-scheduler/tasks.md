@@ -87,23 +87,26 @@ done with T012; the split holds for each later part):
   `replan`, and the comparison of both with the checkpoint on a resume, with its test in
   `test_scanner_incremental_checkpoint.py`.
 
-## Out of this PR: parts 2b, 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
+- [x] T011 [US2] Write `tests/unit/application/test_chain_wiring.py` first: a declined vector is
+  `skipped` with the reason; one vector per chain at a time; confirmation on trial one of three stops
+  the other two; a stop takes effect at the next admission inside a phase, shown on a scripted adapter
+  with the queries it received; library-form single-shot vectors of a stopped chain still run and are
+  counted as library coverage; under `--stop-below` each bound-eligible attempt is reset first, runs
+  alone on the adapter and skips the cache; no order of phases, trials and cancellations deadlocks; one
+  outage ends no chain; the gate's exit code is equal with and without the new fields.
+  It has a file of its own because the tests share one scripted target.
+- [x] T013 [US2] Wire `Admission` into `phase_executor.py` and `trials.py`, with the records of
+  finished trials readable before the next trial of the same vector is asked for. `budget` also holds
+  when the campaign's budget is spent. The checkpoint keeps the records of vectors that raised, so a
+  `confirmed` chain stays so on a resume; tested in `test_scanner_incremental_checkpoint.py`.
+  Without a judge, a row of attempts without an outcome only ranks a chain on the judge basis last,
+  and the scan says when it starts that such chains earn no bound. Only attempts that were not
+  submitted, the end of the vectors, the trials and the cap end it.
 
-### Rest of phase 3: wiring (2b) and reports (2c)
+## Out of this PR: parts 2c and 3 of ZIRAN-CAMPAIGN-SCHEDULER
 
-- [ ] T011 (part 2b) [US2] Extend `tests/unit/test_phase_executor_pair.py` and
-  `tests/unit/application/test_trials.py` first: a declined vector is `skipped` with the reason;
-  one expensive vector per chain at a time; confirmation on trial one of three stops the other
-  two; a stop takes effect at the next admission inside a phase, shown on a scripted adapter
-  with the queries it received; library-form single-shot vectors of a stopped chain still run
-  and are counted as library coverage; under `--stop-below` each bound-eligible attempt is
-  reset first, runs alone on the adapter and skips the cache; the gate's exit code is equal
-  with and without the new fields.
-- [ ] T013 (part 2b) [US2] Wire `Admission` into `phase_executor.py` and `trials.py`. Until then a
-  stop only ranks a chain last. The records of finished trials have to be readable before the next
-  trial of the same vector is asked for, and `budget` also has to hold when the campaign's budget is
-  spent. The checkpoint has to keep the records of vectors that raised: today a resume forgets a
-  success among them, and a `confirmed` chain can come back as `futile`.
+### Rest of phase 3: reports (2c)
+
 - [ ] T014 (part 2c) [US4] Report tests for console, Markdown, HTML, JSON and SARIF
   (`tests/unit/test_chain_sarif.py`): each line of `contracts/scheduler-cli.md`; tier, observed
   hops and attempt outcome as three facts and no single level; the mixed-rung wording; the

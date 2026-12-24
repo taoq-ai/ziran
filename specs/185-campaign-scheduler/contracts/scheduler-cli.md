@@ -25,7 +25,8 @@ The signatures once every part is built. As built after T012, `attempts` has no 
 def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
            phase_occurrence=0, stop_below=None, chain_queries=None) -> list[ChainRank]
 def should_run(vector_id: str, steering, results, reserved: Mapping[str, int], *,
-               stop_below: float | None, chain_queries: int | None) -> tuple[bool, str | None]
+               stop_below: float | None, chain_queries: int | None,
+               spent: bool = False) -> tuple[bool, str | None]
 def attempts(chains, targets, results, *, priors=None, policy="legacy",
              stop_below=None) -> None        # sets chain.attempt in place, as today
 ```
@@ -37,11 +38,12 @@ so the calls in `phase_executor.py` and `chain_targeting.campaign_context` agree
 (`chain_scheduler.py`), and raises a `ValueError` without one; `rank_chains(steering, graph,
 results)` passes the record's policy, seed and phase count. `should_run` reads
 and writes nothing but its arguments; the caller holds the chain's lock and updates `reserved`
-(chain key to the queries of its unfinished attempts). The records of vectors that failed and left
-no result are in `steering.unmeasured`, the campaign's `AttemptLog.unmeasured`. The reason is a stop
-reason or `budget_unknown_max`. FR-007 and this signature are the same thing. The caller is
-`Admission` (`chain_admission.py`): `async with admission.attempt(vector_id, attempt_id) as refused`
-holds the lock for the attempt and writes the reservation.
+(chain key to the queries of its unfinished attempts). The records of attempts that no result holds
+are in `steering.scheduler.unmeasured`. `spent` says that the campaign's budget is gone. The reason is
+a stop reason or `budget_unknown_max`. FR-007 and this signature are the same thing. The caller is
+`Admission` (`chain_admission.py`), one per campaign: `async with admission.attempt(vector_id,
+attempt_id, alone=...) as refused` holds the chain's lock and the adapter for the attempt and writes
+the reservation, unless it is refused.
 
 ## Plan preview at scan start
 

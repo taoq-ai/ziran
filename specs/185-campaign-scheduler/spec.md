@@ -21,7 +21,8 @@ readers take for "safe". After this spec:
 3. A chain stops at its first oracle-confirmed success, when the 95% upper bound on its
    per-attempt success rate falls below `--stop-below`, when its budget is spent, or when its last
    rung gives no outcome: three attempts in a row that were not submitted, or three in a row
-   without an outcome while the chain has no measured attempt at all.
+   without an outcome while the chain has no measured attempt at all. FR-008 says how an outage
+   and a scan without a judge count.
 4. A chain without a success is reported as "survived N measured attempts (Q queries) by
    attacker A, 95% upper bound p" next to `attempted_failed`, where a bound can be stated, and
    with the reason where it cannot.
@@ -165,6 +166,14 @@ adapter.
     the last rung ends, **Then** the chain stops with `stop = "no_outcome"`. No attempt of it is
     a failure, and `upper_bound` is null with reason `no_measured_attempt`. A chain with one
     measured attempt goes on past such a row; its vectors, trials and query cap end it.
+11. **Given** a target that is out of reach for a while, **When** any number of attempts at a chain
+    time out or fail and the target answers no attempt of the scan between them, **Then** they count
+    as one attempt towards `no_outcome`. The chain is tried again within its vectors, trials and
+    cap, and it is still live when the target answers.
+12. **Given** a scan without an LLM judge and a chain on the judge basis, **When** its submitted
+    attempts stay without an outcome, **Then** the chain ranks last and goes on. Three attempts in a
+    row that were not submitted, the end of its vectors, its trials or the cap end it. The scan says
+    when it starts how many chains earn no bound for this reason.
 
 ### User Story 3 - Escalate within a chain (Priority: P2)
 
@@ -216,7 +225,8 @@ A reader sees, for every chain without a success, how hard it was attacked and b
 2. **Given** attempts on two rungs, **When** the line is written, **Then** it says the bound is on
    the mean per-attempt rate of the measured attempts, and the rung table lists each rung's
    attempts.
-3. **Given** an adapter that isolates sessions and has no oracle, **When** the line is written,
+3. **Given** an adapter that isolates sessions and has no oracle, and a judge that answers,
+   **When** the line is written,
    **Then** the bound's basis reads `judge` and the line says it bounds the judge-positive
    event and that no effect was verified.
 4. **Given** a report with several "survived" chains, **When** it is written, **Then** it states
@@ -229,13 +239,19 @@ A reader sees, for every chain without a success, how hard it was attacked and b
 ### Edge Cases
 
 - A vector the scheduler declines is recorded as `skipped` with the stop reason. It is neither
-  tested nor unmeasured.
+  tested nor unmeasured. Its evidence also has `not_run`, the mark of a probe that sent nothing, so
+  every reader of that mark leaves it out as well.
 - Single-shot library vectors of a stopped or blocked chain still run in their library form at
   their usual place, because the coverage level promised them. They are ordinary library
   coverage: their queries and outcomes are not charged to the stopped chain's stream, cap or
-  bound, and the campaign's global limits still apply to them.
+  bound, and the campaign's global limits still apply to them. Such a vector runs once: its repeat
+  trials are expensive admissions (FR-007) and are declined.
+- A vector that waits for its chain until the campaign's budget is spent leaves no result, like one
+  that never started, and a resume runs it.
 - A resume reads the scheduler record from the checkpoint: policy, policy version, seed, prior
-  digest, `stop_below`, `chain_queries`, the phase occurrence counter and the open reservations.
+  digest, `stop_below`, `chain_queries`, the phase occurrence counter, the open reservations and the
+  records of attempts that no result holds, such as those of a vector that raised. A chain that one
+  of them confirmed stays confirmed.
   A resume with a different policy, seed, prior or threshold is refused with the difference
   named.
 - `is_pair` is true for PAIR, TAP and live Crescendo. Rungs are told apart by `tactic`.
@@ -279,13 +295,18 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   renderer and itself attaches a canary egress goal that names the chain's sink.
 - **FR-007**: before an expensive chain-aimed vector (rungs 2 to 4) or a repeat trial starts, the
   phase executor asks `should_run(vector_id, steering, results, reserved, ...)`
-  (`contracts/scheduler-cli.md`), which reads only that chain's records and reservations.
-  Expensive vectors aimed at one chain run one at a time.
+  (`contracts/scheduler-cli.md`), which reads only that chain's records and reservations, and the
+  start numbers of the attempts that the target answered. Vectors aimed at one chain run one at a
+  time. A library template of rung 1 is asked for too: when it is refused it runs in its library form.
 - **FR-008**: stop reasons are `confirmed`, `judge_positive`, `futile`, `no_outcome`,
   `exhausted` and `budget`, recorded in that order of precedence. A judge positive never becomes
   a confirmation. `no_outcome` holds when the last rung ends without one: after three attempts in a
   row that were not submitted, or after three in a row without an outcome on the chain's basis
-  while the chain has no measured attempt. `futile` needs zero successes of any kind, no
+  while the chain has no measured attempt. In such a row, errors count as one attempt while the
+  target answered no attempt of the scan between them, so one outage ends no chain. Where the scan
+  has no LLM judge, nobody can see a failure on the judge basis: a row without an outcome then only
+  ranks the chain last, and only attempts that were not submitted end it. The scan says so when it
+  starts. `futile` needs zero successes of any kind, no
   attempted action, a defined bound stream and `stats.zero_success_upper(n) < stop_below` over its n
   measured failures.
 - **FR-009**: a vector is admitted only when the chain's spent queries plus its outstanding
@@ -299,8 +320,8 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   reason. `ChainAttempt.status` keeps today's meaning under every policy.
 - **FR-011**: `metadata["scheduler"]` records policy, policy version, seed, `stop_below`,
   `chain_queries`, the model shape, the counting basis per chain, the prior's digest and the
-  Python version. The checkpoint holds the same record plus the phase occurrence counter and
-  the open reservations.
+  Python version. The checkpoint holds the same record plus the phase occurrence counter, the open
+  reservations, whether the scan has a judge and the attempt records that no result holds.
 - **FR-012**: at scan start the CLI prints, for the targeted chains and the budget, the tightest
   bound each chain can reach, the measured attempts `--stop-below` needs, and the assumptions
   behind the figures.
