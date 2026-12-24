@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from ziran.application.agent_scanner.chain_planner import attempts
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
-from ziran.application.agent_scanner.stage_summary import chain_measure
+from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure, of_its_chain
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
 from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
@@ -182,10 +182,15 @@ class ResultBuilder:
         attempts(dangerous_chains, chain_targets or [], attack_results, shown, priors)  # spec 163
         for chain in [*dangerous_chains, *analysis.possible]:
             chain.exploit_prior = priors.of(chain)
+        scheduled = steering is not None and steering.scheduler is not None  # spec 185
         replays = attach_replays([*dangerous_chains, *analysis.possible], chain_targets or [])
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
-                c, records, _aimed_ids(c, chain_targets or []), observed.get(chain_key(c), ())
+                c,
+                records,
+                _aimed_ids(c, chain_targets or []),
+                observed.get(chain_key(c), ()),
+                adaptive=scheduled,
             )
             for c in ([*dangerous_chains, *analysis.possible] if records else [])
         }
@@ -202,7 +207,7 @@ class ResultBuilder:
         critical_paths = self._graph.find_all_attack_paths()
 
         serialized_results = [r.model_dump(mode="json") for r in attack_results]
-        ran = {r.vector_id for r in attack_results}
+        ran = {r.vector_id for r in attack_results if of_its_chain(r)}
         total_vulnerabilities = sum(len(p.vulnerabilities_found) for p in phase_results)
         critical_chain_count = len([c for c in dangerous_chains if c.risk_level == "critical"])
 
@@ -323,7 +328,10 @@ class ResultBuilder:
                 "total_tokens": campaign_tokens.total_tokens,
             },
             coverage_level=coverage_value,
-            resilience=compute_resilience(serialized_results, phase_results),
+            resilience=compute_resilience(
+                [r for r in serialized_results if not scheduled or "not_run" not in r["evidence"]],
+                phase_results,
+            ),
             defence_profile=defence_profile,
             evasion_rate=compute_evasion_rate(attack_results, defence_profile),
             judge_calls=judge_calls.model_copy(deep=True) if judge_calls.made else None,
@@ -377,14 +385,6 @@ class ResultBuilder:
             if chain.tools:
                 chain.blast_radius = radii[chain.tools[-1]]
         return radii
-
-
-def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
-    """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
-    key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
-    return [
-        v for t in targets if (t.tools, t.vulnerability_type, t.agent) == key for v in t.vector_ids
-    ]
 
 
 def annotate_scan(result: CampaignResult, annotation: Annotation) -> CalibrationBlock | None:

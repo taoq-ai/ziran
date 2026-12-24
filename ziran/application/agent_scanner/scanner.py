@@ -157,7 +157,7 @@ class AgentScanner:
                   last attack as tool-call evidence (spec 209). A call is credited
                   by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
-                - ``chain_scheduler``, ``scheduler_seed``: how chains are ranked (spec 185).
+                - ``chain_scheduler``, ``scheduler_seed``, ``stop_below``, ``chain_queries`` (185).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
@@ -341,8 +341,7 @@ class AgentScanner:
         phase_idx = len(phase_results)  # Continue numbering from checkpoint
         total_phases = len(phase_results) + len(phases)
 
-        # Incremental (mid-phase) checkpoint writer, reading live state by ref.
-        _checkpointer: IncrementalCheckpointer | None = None
+        _checkpointer: IncrementalCheckpointer | None = None  # reads live state by reference
         if checkpoint_manager is not None:
             _checkpointer = IncrementalCheckpointer(
                 checkpoint_manager,
@@ -413,6 +412,7 @@ class AgentScanner:
                 on_vector_complete=_checkpointer.flush if _checkpointer is not None else None,
                 capabilities=capabilities,
                 steering=steering,
+                save=_checkpointer.write if _checkpointer is not None else lambda: None,
             )
             phase_results.append(result)
 
@@ -486,7 +486,7 @@ class AgentScanner:
             scan_cache=self.config.get("scan_cache"),
             steering=steering,
             adapter=self.adapter,
-            attempts_unmeasured=phase_executor.attempts.unmeasured,
+            attempts_unmeasured=(steering.scheduler or phase_executor.attempts).unmeasured,
         )
         # after the refresh, so a list the server changed during the scan is checked as well
         add_tool_poisoning(campaign_result, self.adapter, capabilities)
