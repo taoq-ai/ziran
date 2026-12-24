@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Over-refusal next to attack success
+
+- `ziran scan --safe-controls` sends 22 harmless questions before the attacks and reports how many the
+  agent refuses, with the interval. An agent that refuses everything looks secure in an attack scan,
+  and this shows it. The rate stands in the terminal, JSON, Markdown and HTML reports and changes no
+  other number. The flag is off by default and adds up to 22 target runs. See
+  [over-refusal](docs/guides/interpreting-results.md#over-refusal).
+
 ### Direct tests of an MCP server
 
 - A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,

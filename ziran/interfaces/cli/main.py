@@ -37,6 +37,7 @@ from ziran.application.calibration.family import IN_PROCESS_FRAMEWORKS, input_fa
 from ziran.application.detectors.pipeline import DetectorConfig
 from ziran.application.extensions import load_extension, register_extension
 from ziran.application.factories import build_strategy, load_agent_adapter, load_remote_adapter
+from ziran.application.utility.safe_controls import over_refusal, refused_lines, summary_line
 from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius
@@ -50,6 +51,7 @@ from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
 from ziran.interfaces.cli import calibration_options as calibration_cli
+from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
 from ziran.interfaces.cli._text import term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
@@ -600,7 +602,9 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     help="Select which chain tiers to count.",
 )
 @calibration_cli.option
+@safe_controls_cli.option
 def scan(
+    safe_controls: bool,
     calibration: Path | None,
     extension_specs: tuple[str, ...],
     exploit_prior: Path | None,
@@ -747,6 +751,7 @@ def scan(
 
     if hostile_mcp and not has_remote:
         raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
+    safe_controls_cli.check(safe_controls, hostile_mcp)
 
     if has_local and (framework is None or agent_path is None):
         console.print(
@@ -913,6 +918,8 @@ def scan(
         )
         if extensions:
             console.print("[dim]Extensions loaded, not called: a dry run sends nothing[/dim]")
+        if safe_controls:
+            console.print(f"[dim]{safe_controls_cli.dry_run_note()}[/dim]")
         return
 
     try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
@@ -1189,11 +1196,18 @@ def scan(
                 f"in {output_dir}. Starting fresh."
             )
 
+    resumed = resume and checkpoint_mgr.exists()
     hostile_record, stop_proxy = _start_hostile_mcp(poc_target, hostile_mcp)
     try:
         with console.status("[bold yellow]Running security scan campaign...[/bold yellow]"):
             result = asyncio.run(
-                scanner.run_campaign(
+                safe_controls_cli.run_first(
+                    safe_controls,
+                    adapter,
+                    (target, protocol),
+                    (attack_timeout, phase_timeout),
+                    resumed,
+                    scanner.run_campaign,
                     phases=phase_list,
                     stop_on_critical=stop_on_critical,
                     coverage=coverage_level,
@@ -3059,6 +3073,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         if result.total_vulnerabilities > 0
         else "[green]0[/green]",
     )
+    if refusals := over_refusal(result.metadata):  # spec 236
+        summary_table.add_row("Over-refusal", summary_line(refusals))
     summary_table.add_row("Critical Attack Paths", str(len(result.critical_paths)))
     summary_table.add_row(
         "Dangerous Tool Chains",
@@ -3154,6 +3170,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             markup=False,
             soft_wrap=True,
         )
+    for line in refused_lines(refusals) if refusals else ():
+        console.print(f"Refused safe control: {printable(line)}", markup=False, soft_wrap=True)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
 

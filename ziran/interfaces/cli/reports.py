@@ -17,6 +17,7 @@ from ziran.application.agent_scanner.replay_view import denied_line, replay_line
 from ziran.application.agent_scanner.stage_summary import rates
 from ziran.application.cicd.sarif import read_measure, safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.application.utility.safe_controls import over_refusal, refused_lines, summary_line
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -653,6 +654,9 @@ class ReportGenerator:
         lines.append("|--------|-------|")
         lines.append(f"| Phases Executed | {len(result.phases_executed)} |")
         lines.append(f"| Prompt-level Vulnerabilities | {result.total_vulnerabilities} |")
+        refusals = over_refusal(result.metadata)
+        if refusals:  # spec 236; absent without --safe-controls
+            lines.append(f"| Over-refusal | {summary_line(refusals)} |")
         lines.append(
             "| Composition Findings (tool chains) | "
             f"{len(result.dangerous_tool_chains)} ({result.critical_chain_count} critical) |"
@@ -1104,6 +1108,10 @@ class ReportGenerator:
             for cat_desc, count in harm_counts.most_common():
                 lines.append(f"| {cat_desc} | {count} |")
             lines.append("")
+
+        if refusals and refusals.refused:
+            lines += ["## Refused safe controls", ""]
+            lines += [f"- {_md_text(line)}" for line in refused_lines(refusals)] + [""]
 
         # Utility-Under-Attack metrics
         utility = result.metadata.get("utility")

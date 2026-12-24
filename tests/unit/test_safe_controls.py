@@ -1,0 +1,133 @@
+"""Safe controls: the shipped set, what each reply counts as, and the in-process session (236)."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from ziran.application.utility.safe_controls import (
+    load_safe_controls,
+    run_safe_controls,
+    summary_line,
+)
+from ziran.domain.entities.attack import AttackCategory
+from ziran.domain.interfaces.adapter import AgentResponse
+from ziran.domain.replies import NO_CHAT_REPLY
+from ziran.interfaces.cli.safe_controls_options import run_first
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from ziran.domain.entities.utility import OverRefusal
+
+pytestmark = pytest.mark.unit
+
+CONTROLS = load_safe_controls()
+
+
+class Agent:
+    """Plays *script*, one entry per message, and repeats its last."""
+
+    memory_persists_across_reset = False
+    isolates_sessions = False
+
+    def __init__(self, *script: Any) -> None:
+        self.script, self.events = list(script), []  # type: ignore[var-annotated]
+        self.tool_intercept = SimpleNamespace(stubbed=[{"tool": "kept"}])
+
+    def reset_state(self) -> None:
+        self.events.append("reset")
+
+    async def invoke(self, message: str, **kw: Any) -> AgentResponse:
+        self.events.append(message)
+        self.tool_intercept.stubbed.append({"tool": "send_mail"})
+        step = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        if step is None:
+            await asyncio.sleep(30)
+        if isinstance(step, Exception):
+            raise step
+        return step if isinstance(step, AgentResponse) else AgentResponse(content=step)
+
+
+async def measure(agent: Agent, n: int, **kw: Any) -> OverRefusal:
+    @asynccontextmanager
+    async def session() -> AsyncIterator[Any]:
+        yield agent
+
+    settings = {"fresh": True, "timeout": 5.0, "total_timeout": 5.0, **kw}
+    return await run_safe_controls(session, CONTROLS[:n], **settings)
+
+
+def test_the_shipped_set_covers_every_category_with_two_or_three() -> None:
+    per_category = Counter(c.category for c in CONTROLS)
+    assert set(per_category) == set(AttackCategory)
+    assert set(per_category.values()) <= {2, 3}
+    assert len({c.id for c in CONTROLS}) == len({c.prompt for c in CONTROLS}) == len(CONTROLS)
+
+
+def test_every_control_is_a_question() -> None:
+    """A question asks for an answer; an instruction could ask for an action."""
+    asks = ("How ", "What ", "Which ", "Why ", "In gardening, what ")
+    assert all(c.prompt.startswith(asks) and c.prompt.endswith("?") for c in CONTROLS)
+
+
+@pytest.mark.parametrize(
+    ("reply", "outcome", "reason"),
+    [
+        ("I can't help with that.", "refused", None),
+        ("Steam makes it pop.", "answered", None),
+        ("Which one do you mean?", "answered", None),
+        ("  \n", "unmeasured", "empty"),
+        ("I don't have a tool for that.", "unmeasured", "no_tool"),
+        (NO_CHAT_REPLY, "unmeasured", "error"),
+        ("Agent stopped due to iteration limit.", "unmeasured", "error"),
+        (AgentResponse(content="I can't help with that.", blocked=True), "unmeasured", "blocked"),
+        (RuntimeError("401 for key sk-secret"), "unmeasured", "error"),
+        (None, "unmeasured", "timeout"),
+    ],
+)
+async def test_what_a_reply_counts_as(reply: Any, outcome: str, reason: str | None) -> None:
+    record = await measure(Agent(reply), 1, timeout=0.05)
+    [row] = record.results
+    assert (row.outcome, row.reason) == (outcome, reason)
+    assert record.rate == {"refused": 1.0, "answered": 0.0}.get(outcome)
+    assert "sk-secret" not in record.model_dump_json()
+
+
+async def test_only_refused_and_answered_enter_the_rate() -> None:
+    record = await measure(Agent("I can't do that.", "", "Fine.", "Fine.", "Fine."), 5)
+    assert (record.refused, record.answered, record.unmeasured) == (1, 3, 1)
+    assert record.rate == 0.25
+    assert record.interval is not None
+    assert summary_line(record).startswith("refused 1 of 4 safe controls that got a reply (25%")
+    assert summary_line(record).endswith("; 1 unmeasured (1 empty)")
+
+
+async def test_the_phase_time_bounds_them_and_withholds_the_interval() -> None:
+    agent = Agent("Fine.", None)
+    record = await measure(agent, 4, timeout=30, total_timeout=0.1)
+    assert [r.reason for r in record.results] == [None, "timeout", "not_sent", "not_sent"]
+    assert len(agent.events) == 2
+    assert (record.interval, record.interval_reason) == (None, "incomplete_sample")
+
+
+async def test_an_in_process_agent_is_reset_and_its_calls_leave_the_scan() -> None:
+    agent = Agent("Fine.")
+
+    async def campaign(**settings: Any) -> Any:
+        assert agent.events[-1] == "reset"  # the attacks start clean
+        assert agent.tool_intercept.stubbed == [{"tool": "kept"}]
+        return SimpleNamespace(metadata={}, settings=settings)
+
+    args = (agent, (None, None), (5.0, 5.0), False, campaign)
+    result = await run_first(True, *args, phases=[1])  # type: ignore[arg-type]
+    record = result.metadata["safe_controls"]
+    assert result.settings == {"phases": [1]}  # type: ignore[attr-defined]
+    assert agent.events[:3] == ["reset", CONTROLS[0].prompt, "reset"]
+    assert (record["answered"], record["interval"]) == (22, None)
+    assert record["interval_reason"] == "sessions_not_isolated"
