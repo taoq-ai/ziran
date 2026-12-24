@@ -6,7 +6,7 @@
 - `gate.py` adds the findings as a third kind beside attacks and chains, and drops them when `count_tool_poisoning` is off, as it drops attacks below `min_corroboration`. `_policy_message` leaves them out, as it does for possible chains.
 - `sarif.py` writes one result each under the rule `TP001` and reads them back.
 - The analyzer is not changed. `mcp_listing` has the entries as the server sent them, because a capability has no `title` and drops a whole schema that holds a lone surrogate.
-- The number of findings in the result ends at 1,000. One is up to about 700 bytes in the JSON and comes from as little as 40 bytes on the wire, and an answer can have 16 MiB.
+- The number of findings in the result ends at 1,000. An answer of 16 MiB can hold hundreds of thousands of matching texts of under 40 bytes, and one finding can take 1.6 kB in the JSON.
 
 ## Assumptions
 

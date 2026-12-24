@@ -34,7 +34,7 @@ In SARIF a finding that is not counted has the level `note` and no `security-sev
 
 ## Which targets
 
-Only a target that speaks MCP. The same check runs on the tools of every other agent, and it stays in the log for them. With the gate rule above, each agent with a tool "Send an email to a customer" would start to fail in CI, and the item does not promise that.
+Only a target that speaks MCP. The same check runs on the tools of every other agent, and it stays in the log for them. Their texts come from the user's own agent, a tool "Send an email to a customer" would be a finding in most of them, and the item promises MCP servers only.
 
 The check reads everything the server listed. Discovery keeps one entry for each name and drops a schema it cannot read, so a server could hide a poisoned text behind either. It runs at the end of the scan, so that a list that the server announced as changed is checked as well.
 
