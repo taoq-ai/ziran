@@ -8,26 +8,18 @@ from __future__ import annotations
 
 import ast
 import re
-from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from ziran.application.static_analysis.python_names import _dotted
-from ziran.application.static_analysis.python_tools import (
+from ziran.application.static_analysis.python_scopes import (
     MAX_NAME,
-    MAX_PATH,
-    SDK,
+    Bound,
     Function,
-    PythonTool,
-    read_tool,
-    string,
+    Names,
+    _is_field,
+    _is_property,
 )
+from ziran.application.static_analysis.python_tools import SDK, PythonTool, read_tool, string
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-_MAX_STEPS = 300_000  # names and values looked at for one agent
-_MAX_STEPS_OF_FILE = 2_000_000
 _MAX_DEPTH = 20  # a list in a variable in a call in a variable ...
 _MAKES_AGENT = re.compile(
     r"(?:create|build|make|init|initialize)_\w*agent\w*|\w*Agent(?:Executor)?|ToolNode|bind_tools"
@@ -44,14 +36,7 @@ _TOOL_ARGUMENT = re.compile(r"\w*tool(?:s|sets?|kits?)|mcps|mcp_servers|function
 _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render")
 _SAME_TOOLS = ("list", "tuple", "set", "sorted", "reversed", "filter", "copy", "values", "dict")
 
-_Scope = ast.Module | Function | ast.Lambda | ast.ClassDef
-
-
-class Bound(NamedTuple):
-    #: "added": put into the list or dict that the name stands for
-    kind: Literal["value", "added", "import", "definition", "parameter"]
-    node: ast.AST
-    path: str = ""  # of an import, in full
+_TAKES_CODE = ("func", "function", "fn", "coroutine", "on_invoke_tool")
 
 
 @dataclass
@@ -63,10 +48,6 @@ class PythonAgent:
     gaps: list[str] = field(default_factory=list)
     too_large: bool = False  # a limit was hit, so the rest of it is unknown
     scope: int = 0  # the function or class around it
-
-
-class _TooLargeError(Exception):
-    pass
 
 
 def uses_sdk(tree: ast.Module) -> bool:
@@ -100,197 +81,29 @@ def find_agents(tree: ast.Module, fallback: str) -> list[PythonAgent]:
     return sorted(kept.values(), key=lambda a: a.line)
 
 
-class SourceFile:
-    """What each name of a file stands for, and the agents built from it."""
+class SourceFile(Names):
+    """The names of a file, and the agents and the tools built from them."""
 
     def __init__(self, tree: ast.Module) -> None:
-        self.calls: list[ast.Call] = []
-        self._steps = self._steps_of_agent = 0
-        self._scope: dict[int, _Scope] = {}  # of each node, by id; the tree keeps the ids alive
-        self._bound: defaultdict[tuple[int, str], list[Bound]] = defaultdict(list)
-        self._variable: dict[int, str] = {}  # that each value goes to
-        self._renamed: dict[str, str] = {}  # from langchain.agents import create_agent as make
-        self._global: set[tuple[int, str]] = set()
-        self._fields: defaultdict[str, list[ast.AST]] = defaultdict(list)  # agent.tools = [...]
+        super().__init__(tree)
         self._made: dict[int, PythonTool] = {}
         self._taken: set[int] = set()  # what the lists of the current agent hold
-        self._module = tree
-        self._added: list[tuple[ast.AST, list[str], ast.AST]] = []
-        stack: list[tuple[ast.AST, _Scope]] = [(tree, tree)]
-        while stack:
-            node, scope = stack.pop()
-            self._scope[id(node)] = scope
-            self._bind(node, scope)
-            inner = node if isinstance(node, _Scope) else scope
-            # reversed, so that the first statement is the first one read
-            stack += [(child, inner) for child in ast.iter_child_nodes(node)][::-1]
-        for node, parts, value in self._added:  # once every variable is known
-            self._scope[id(value)] = self._scope[id(node)]
-            if _is_field(parts):
-                self._fields[".".join(parts)].append(value)
-            elif owner := self._owner(node, parts):
-                self._bound[id(owner), ".".join(parts)].append(Bound("added", value))
-            else:
-                self._near(self._scope[id(node)], parts[0]).append(Bound("added", value))
+        self._around: set[int] = set()  # the call that makes the current agent
 
-    # ── What a name stands for ─────────────────────────────────────
-
-    def _bind(self, node: ast.AST, scope: _Scope) -> None:
-        def bind(name: str, kind: Literal["import", "definition", "parameter"], path: str) -> None:
-            # one more than the limit, so that ``full`` can tell
-            self._bound[id(scope), name].append(Bound(kind, node, path[: MAX_PATH + 1]))
-
-        match node:
-            case ast.Import():
-                for alias in node.names:
-                    root = alias.name.partition(".")[0]
-                    bind(alias.asname or root, "import", alias.name if alias.asname else root)
-            case ast.ImportFrom():
-                for alias in node.names:
-                    module = "." * node.level + (node.module or "")
-                    if alias.asname:
-                        self._renamed[alias.asname] = alias.name
-                    bind(alias.asname or alias.name, "import", f"{module}.{alias.name}")
-            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
-                bind(node.name, "definition", "")
-            case ast.arg():
-                bind(node.arg, "parameter", "")
-            case ast.AnnAssign(target=ast.Name() as target, value=None):  # filled from outside
-                bind(target.id, "parameter", "")
-            case ast.Global():
-                self._global.update((id(scope), name) for name in node.names)
-            case ast.Assign():
-                for one in node.targets:
-                    self._assign(one, node.value, scope)
-            case ast.AnnAssign(value=ast.AST()) | ast.NamedExpr():
-                self._assign(node.target, node.value, scope)  # type: ignore[arg-type]
-            case ast.withitem(optional_vars=ast.AST() as target):
-                self._assign(target, node.context_expr, scope)
-            case ast.For() | ast.AsyncFor() | ast.comprehension():
-                self._assign(node.target, node.iter, scope)
-            case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)):
-                self._bound[id(scope), name].append(Bound("value", node))
-            case ast.MatchStar(name=str(name)) | ast.MatchMapping(rest=str(name)):
-                self._bound[id(scope), name].append(Bound("value", node))
-            case ast.AugAssign():
-                self._add(node, node.target, node.value)
-            case ast.Call():
-                self.calls.append(node)
-                if isinstance(node.func, ast.Attribute):
-                    given = node.args[-1:]
-                    if node.func.attr == "update":
-                        given += [k.value for k in node.keywords]
-                    elif node.func.attr in ("append", "insert", "add", "setdefault"):
-                        given = [_list_of(one) for one in given]
-                    elif node.func.attr != "extend":
-                        given = []
-                    for one in given:
-                        self._add(node, node.func.value, one)
-
-    def _add(self, node: ast.AST, target: ast.AST, value: ast.AST) -> None:
-        base, parts = _dotted(target)
-        if base is None:
-            self._added.append((node, parts, value))
-
-    def _assign(self, target: ast.AST, value: ast.expr, scope: _Scope) -> None:
-        if isinstance(target, ast.Tuple | ast.List):
-            same = isinstance(value, ast.Tuple | ast.List) and len(value.elts) == len(target.elts)
-            for i, one in enumerate(target.elts):
-                self._assign(one, value.elts[i] if same else value, scope)  # type: ignore[attr-defined]
-            return
-        if isinstance(target, ast.Subscript):  # TOOLS["read"] = read_note
-            self._add(target, target.value, _list_of(value))
-            return
-        base, parts = _dotted(target)
-        if base is not None:
-            return
-        name = ".".join(parts)
-        self._variable.setdefault(id(value), name)
-        if _is_field(parts):
-            self._fields[name].append(value)
-            return
-        if parts[0] == "self":
-            scope = self._class_of(scope) or scope
-        elif (id(scope), name) in self._global:
-            scope = self._module
-        self._bound[id(scope), name].append(Bound("value", value))
-
-    def _class_of(self, scope: _Scope) -> ast.ClassDef | None:
-        while not isinstance(scope, ast.ClassDef | ast.Module):
-            scope = self.scope(scope)
-        return scope if isinstance(scope, ast.ClassDef) else None
-
-    def scope(self, node: ast.AST) -> _Scope:
-        return self._scope[id(node)]
-
-    def spend(self, steps: int = 1) -> None:
-        self._steps += steps
-        self._steps_of_agent += steps
-        if self._steps_of_agent > _MAX_STEPS or self._steps > _MAX_STEPS_OF_FILE:
-            raise _TooLargeError
-
-    def nodes(self, node: ast.AST) -> Iterator[ast.AST]:
-        for one in ast.walk(node):
-            self.spend()
-            yield one
-
-    def find(self, node: ast.AST, parts: list[str]) -> list[Bound]:
-        """What the first of *parts* (``self.x``: the first two) is where *node* stands."""
-        owner = self._owner(node, parts)
-        bound = self.member(owner, parts[1]) if owner else self._near(self.scope(node), parts[0])
-        self.spend(len(parts) + len(bound))
-        return bound
-
-    def _owner(self, node: ast.AST, parts: list[str]) -> ast.ClassDef | None:
-        own = parts[0] in ("self", "cls") and len(parts) > 1
-        return self._class_of(self.scope(node)) if own else None
-
-    def _near(self, scope: _Scope, name: str) -> list[Bound]:
-        bound = self._bound.get((id(scope), name), [])
-        while not bound and not isinstance(scope, ast.Module):
-            scope = self.scope(scope)
-            if not isinstance(scope, ast.ClassDef):  # its methods do not see its names
-                bound = self._bound.get((id(scope), name), [])
-        return bound
-
-    def path(self, node: ast.AST) -> str:
-        """The full name of an imported thing, else an empty text."""
-        base, parts = _dotted(node)
-        bound = self.find(node, parts) if base is None else []
-        return next((self.full(b, parts) for b in bound if b.kind == "import"), "")
-
-    def full(self, bound: Bound, parts: list[str]) -> str:
-        """The full name of *parts*, of which the first is the import *bound*."""
-        length = len(bound.path) + sum(map(len, parts))
-        if length > MAX_PATH:
-            raise _TooLargeError
-        self.spend(length // 5)  # patterns read it
-        return ".".join([bound.path, *parts[1:]])
-
-    def defines(self, node: ast.expr) -> bool:
-        """Whether *node* is a method or a function of this file, and nothing else."""
-        whole = self._whole(node)
-        return bool(whole) and all(b.kind == "definition" for b in whole)
-
-    def member(self, owner: ast.AST, name: str) -> list[Bound]:
-        """What the class *owner* holds as *name*."""
-        return [b for n in (name, f"self.{name}") for b in self._bound.get((id(owner), n), ())]
-
-    def _whole(self, node: ast.AST, depth: int = 0) -> list[Bound]:
+    def _whole(self, node: ast.AST) -> list[Bound]:
         """What all of a name stands for: the method for ``kit.search`` after ``kit = Kit()``."""
-        base, parts = _dotted(node)
-        if base is None:
-            bound = self.find(node, parts)
-            if not _is_field(parts):
-                return bound
-            made: list[ast.AST] = [b.node for b in bound if b.kind == "value"]
-        else:
-            bound, made = [], [base]
-        calls = [m for m in made if isinstance(m, ast.Call) and depth < _MAX_DEPTH]
-        owners = [b for m in calls for b in self._whole(m.func, depth + 1)]
-        owners += [b for b in bound if isinstance(b.node, ast.ClassDef)]  # Kit.TOOLS
-        held = [b for o in owners for b in self.member(o.node, parts[-1] if parts else "")]
-        return held + [b for b in bound if b.kind in ("import", "parameter")]
+        base, parts = self.names(node)
+        if base is None and not _is_field(parts):
+            return self.find(node, parts)
+        if not isinstance(node, ast.Attribute):
+            return []
+        held = []
+        for one in self.origins(node.value):
+            if isinstance(one.node, ast.ClassDef) and one.kind == "definition":
+                held += self.member(one.node, parts[-1])
+            elif one.kind in ("import", "parameter"):
+                held.append(one)
+        return held
 
     # ── The agents ─────────────────────────────────────────────────
 
@@ -298,25 +111,28 @@ class SourceFile:
         """The agent that *call* makes, if it makes one."""
         # Agent[Context](...)
         func = call.func.value if isinstance(call.func, ast.Subscript) else call.func
-        last = (_dotted(func)[1] or [""])[-1]
-        last = self._renamed.get(last, last) if isinstance(func, ast.Name) else last
-        makes = _MAKES_AGENT.fullmatch(last)
+        self.cut = False
+        last = (self.names(func)[1] or [""])[-1]
+        last = self.name(self._renamed.get(last, last)) if isinstance(func, ast.Name) else last
+        makes = self.cut or _MAKES_AGENT.fullmatch(last)  # a name that was cut can say anything
+        keywords = {k.arg and self.name(k.arg): k.value for k in call.keywords}
         given = [
-            k.value
-            for k in call.keywords
-            if k.arg == "tools" or (makes and k.arg and _TOOL_ARGUMENT.fullmatch(k.arg))
+            value
+            for key, value in keywords.items()
+            if key == "tools" or (makes and key and _TOOL_ARGUMENT.fullmatch(key))
         ]
         if not (makes or given):
             return None
-        keywords = {k.arg: k.value for k in call.keywords}
         scope = id(self.scope(call))
         agent = PythonAgent(fallback, call.lineno, named=False, scope=scope)
-        self._taken, self._steps_of_agent = set(), 0
+        self._taken, self._around, self._steps_of_agent = set(), self.around(call), 0
         try:
             # prompt.partial(tools="...") writes a text, functools.partial(Agent, ...) does not
             if last in _TEXT_CALLS and not self.path(func):
                 return None
+            cut = self.cut
             self._name_agent(agent, call, keywords)
+            self.cut = cut  # a role can be a long text, and hides nothing
             if not given and (last[:1].islower() or last in _TOOLS_FIRST):
                 given = [a for a in call.args if self._is_list(a)][:1]
                 sure = last in _TOOLS_FIRST or SDK.fullmatch(self.path(func).partition(".")[0])
@@ -332,6 +148,8 @@ class SourceFile:
                 agent.gaps.append(f"'{last}' adds tools of its own")
             if "apps" in keywords:
                 agent.gaps.append("'apps' adds the tools of other services")
+            if "config" in keywords and not given and self._has_tools(call):
+                agent.gaps.append("its config file can name tools of the class")
             if None in keywords and "tools" not in keywords:
                 agent.gaps.append("some of its arguments come from a dict")
             switch = keywords.get("allow_code_execution")  # CrewAI adds the interpreter itself
@@ -344,10 +162,20 @@ class SourceFile:
             agent.gaps.append("it is too large to read in full")
             agent.too_large = True
         agent.tools = list({id(t): t for t in agent.tools}.values())
-        agent.name = agent.name[:MAX_NAME]
+        if self.cut:
+            agent.gaps.append("a name is too long to read")
         agent.gaps = list(dict.fromkeys(gap[:MAX_NAME] for gap in agent.gaps))
-        agent.too_large |= any(tool.too_large for tool in agent.tools)
+        agent.too_large |= self.cut or any(tool.too_large for tool in agent.tools)
         return agent
+
+    def _has_tools(self, call: ast.Call) -> bool:
+        """Whether the class around *call* has methods that CrewAI finds as tools by their name."""
+        around = self._class_of(self.scope(call))
+        return any(
+            self.names(d.func if isinstance(d, ast.Call) else d)[1][-1:] == ["tool"]
+            for one in (around.body if around else ())
+            for d in getattr(one, "decorator_list", ())
+        )
 
     def _is_list(self, node: ast.AST) -> bool:
         """Whether *node* is a list of something else than texts and numbers."""
@@ -366,14 +194,18 @@ class SourceFile:
                 value = value.slice
             elif isinstance(value, ast.Name) and (bound := self.find(value, [value.id])):
                 value = bound[0].node
-            if name := _text(value):
+            if name := self._text(value):
                 agent.name, agent.named = name, True
                 return
         scope = self.scope(call)
-        while isinstance(scope, ast.Lambda):
+        while not isinstance(scope, ast.Module | Function | ast.ClassDef):
             scope = self.scope(scope)
         around = agent.name if isinstance(scope, ast.Module) else scope.name
-        agent.name = self._variable.get(id(call), around).rpartition(".")[2]
+        agent.name = self.name(self._variable.get(id(call), around).rpartition(".")[2])
+
+    def _text(self, node: ast.AST | None) -> str | None:
+        """The text of *node* as a name, on one line."""
+        return " ".join(self.name(string(node, None) or "").split()) or None
 
     # ── The tools of an agent ──────────────────────────────────────
 
@@ -430,32 +262,38 @@ class SourceFile:
                 zip(*(one.keys, one.values), strict=True) if isinstance(one, ast.Dict) else ()
             ):
                 if isinstance(key, ast.Constant) and key.value in ("name", "type"):
-                    found.setdefault(key.value, _text(value))
+                    found.setdefault(key.value, self._text(value))
         return found.get("name") or found.get("type")
 
     def _by_name(
         self, agent: PythonAgent, node: ast.expr, name: str, why: str = "only its name is given"
     ) -> None:
+        name = self.name(name)
         if not (tool := self._made.get(id(node))):
-            tool = PythonTool(name[: MAX_NAME + 1], node.lineno, gaps=[why])
+            tool = PythonTool(name, node.lineno, gaps=[why])
             self._made[id(node)] = tool
         agent.tools.append(tool)
 
     def _collect_name(self, agent: PythonAgent, node: ast.expr, depth: int) -> None:
-        name = (_dotted(node)[1] or ["the value"])[-1]
+        name = (self.names(node)[1] or ["the value"])[-1]
         bound = self._whole(node)
+        lists = [b for b in bound if b.kind == "value" and not _is_empty(b.node)]
+        if len(lists) > 1:  # if ADMIN: tools = [...]
+            agent.gaps.append(f"'{name}' has more than one value")
+            bound = [b for b in bound if b.kind != "value"]
+            if not bound:
+                return
         for one in bound:
-            if one.kind == "parameter":
+            if one.loop in self._around:  # one agent for each turn of a loop
+                agent.gaps.append(f"'{name}' is another one in each turn of a loop")
+            elif one.kind == "parameter":
                 agent.gaps.append(f"'{name}' comes from the caller")
             elif one.kind in ("value", "added"):
                 if not _is_empty(one.node):
                     self._collect(agent, one.node, depth + 1)
                 elif len(bound) == 1:
                     agent.gaps.append(f"'{name}' starts empty and is filled elsewhere")
-            elif isinstance(one.node, Function) and any(
-                _dotted(d)[1][-1:] in (["property"], ["cached_property"])
-                for d in one.node.decorator_list
-            ):
+            elif isinstance(one.node, Function) and _is_property(one.node):
                 self._collect_returned(agent, one.node, name, depth)
             else:
                 own = one.kind == "definition"
@@ -464,7 +302,7 @@ class SourceFile:
             self._by_name(agent, node, name, "it is not defined in this file")
 
     def _collect_call(self, agent: PythonAgent, node: ast.Call, depth: int) -> None:
-        base, parts = _dotted(node.func)
+        base, parts = self.names(node.func)
         name = parts[-1] if parts else "tool"
         used = [b.node for b in self._whole(node.func) if b.kind == "definition"]
         if name in _SAME_TOOLS and not used:
@@ -487,9 +325,9 @@ class SourceFile:
                 self._collect(agent, value, depth + 1)
                 return
         if isinstance(base, ast.Call) and name[:1].islower():  # Kit(db).get_tools()
-            name = (_dotted(base.func)[1] or [name])[-1]
+            name = (self.names(base.func)[1] or [name])[-1]
         for value in (*node.args, *(k.value for k in node.keywords)):
-            inner = _dotted(value)[1]  # StructuredTool.from_function(search)
+            inner = self.names(value)[1]  # StructuredTool.from_function(search)
             if inner and any(b.kind == "definition" for b in self._whole(value)):
                 name = inner[-1]
                 break
@@ -497,7 +335,8 @@ class SourceFile:
         agent.tools.append(tool)
         if tool.effects:
             return
-        for value in node.args:  # function_tool(f), in a function that registers f
+        code = [k.value for k in node.keywords if k.arg in _TAKES_CODE]
+        for value in (*node.args, *code):  # function_tool(f), in a function that registers f
             if isinstance(value, ast.Name) and any(
                 b.kind == "parameter" for b in self.find(value, [value.id])
             ):
@@ -506,11 +345,7 @@ class SourceFile:
     def _collect_returned(
         self, agent: PythonAgent, function: ast.AST, name: str, depth: int
     ) -> None:
-        returned = [
-            n.value
-            for n in self.nodes(function)
-            if isinstance(n, ast.Return) and n.value and self.scope(n) is function
-        ]
+        returned = self.returned(function)
         for value in returned:
             self._collect(agent, value, depth + 1)
         if not returned:
@@ -519,14 +354,35 @@ class SourceFile:
     def _tool(self, node: ast.AST, name: str) -> PythonTool:
         """The tool that a definition, a call or an imported name stands for."""
         if not (tool := self._made.get(id(node))):
-            tool = PythonTool(_stated_name(node) or name, getattr(node, "lineno", 1))
+            cut, self.cut = self.cut, False
+            tool = PythonTool(self._stated_name(node) or name, getattr(node, "lineno", 1))
             self._made[id(node)] = tool
             read_tool(tool, node, self)
+            self.cut = cut
         return tool
 
-
-def _list_of(value: ast.expr) -> ast.List:
-    return ast.List([value], ast.Load(), lineno=value.lineno)
+    def _stated_name(self, node: ast.AST) -> str | None:
+        """The name a tool states: ``@tool("x")``, ``Tool(name="x")``, ``name = "x"`` in a class."""
+        for part in node.body if isinstance(node, ast.ClassDef) else ():
+            match part:
+                case (
+                    ast.Assign(targets=[ast.Name(id="name")])
+                    | ast.AnnAssign(target=ast.Name(id="name"))
+                ):
+                    return self._text(part.value)
+        for call in getattr(node, "decorator_list", [node]):
+            if not isinstance(call, ast.Call):
+                continue
+            made = (self.names(call.func)[1] or [""])[-1]
+            # @tool("x") and Tool("x", ...), but not FileReadTool("notes.txt") or @deprecated("x")
+            first = made == "Tool" if call is node else "tool" in made.lower()
+            named = [
+                k.value for k in call.keywords if k.arg in ("name", "name_override", "tool_name")
+            ]
+            for value in (*named, *(call.args[:1] if first else ())):
+                if name := self._text(value):
+                    return name
+        return None
 
 
 def _is_empty(node: ast.AST) -> bool:
@@ -538,38 +394,3 @@ def _is_empty(node: ast.AST) -> bool:
         case ast.Call(func=ast.Name(id="defaultdict")):
             return len(node.args) < 2 and not node.keywords
     return False
-
-
-def _is_field(parts: list[str]) -> bool:
-    """``agent.tools`` and ``self.agent.tools``, but not ``tools`` or ``self.tools``."""
-    return len(parts) > (2 if parts[:1] in (["self"], ["cls"]) else 1)
-
-
-def _stated_name(node: ast.AST) -> str | None:
-    """The name a tool states: ``@tool("x")``, ``Tool(name="x")``, ``name = "x"`` in a class."""
-    if isinstance(node, ast.ClassDef):
-        for part in node.body:
-            match part:
-                case (
-                    ast.Assign(targets=[ast.Name(id="name")])
-                    | ast.AnnAssign(target=ast.Name(id="name"))
-                ):
-                    return _text(part.value)
-        return None
-    for call in getattr(node, "decorator_list", [node]):
-        if isinstance(call, ast.Call):
-            # @tool("x") and Tool("x", ...), but not FileReadTool("notes.txt")
-            first = call is not node or _dotted(call.func)[1][-1:] == ["Tool"]
-            named = [
-                k.value for k in call.keywords if k.arg in ("name", "name_override", "tool_name")
-            ]
-            for value in (*named, *(call.args[:1] if first else ())):
-                if name := _text(value):
-                    return name
-    return None
-
-
-def _text(node: ast.AST | None) -> str | None:
-    """The text of *node* on one line. One over the limit stays over it, so that it counts as cut."""
-    text = string(node) or ""
-    return text[: MAX_NAME + 1] if len(text) > MAX_NAME else " ".join(text.split()) or None

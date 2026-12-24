@@ -217,6 +217,28 @@ def test_an_agent_that_cannot_be_read_says_so(tmp_path: Path, source: str, why: 
     assert any(r.agent == "Desk" and why in r.message for r in rows)
 
 
+@pytest.mark.parametrize("way", cases.WAYS)
+def test_no_way_to_reach_an_object_is_silent(tmp_path: Path, way: str) -> None:
+    """Each body that reads or sends, moved into an object that the tool gets in another way."""
+    silent = []
+    for body in cases.READS + cases.SENDS:
+        other = "return open(x).read()" if body in cases.SENDS else "return requests.post(URL, x)"
+        start = cases.BODIES.partition("@function_tool")[0]
+        inside = body.replace("\n", "\n    ")
+        start += f"class Worker:\n    async def go(self, context, x):\n        {inside}\n"
+        start += f"@function_tool\ndef other(x: str):\n    {other}\n"
+        tool = "@function_tool\nasync def act(context, x: str):"
+        lines = []
+        for line in cases.WAYS[way].splitlines():
+            blank = line[: len(line) - len(line.lstrip())]
+            line = line.replace("{tool}", tool.replace("\n", f"\n{blank}"))
+            lines.append(line.replace("{agent}", 'Agent(name="Desk", tools=[act, other])'))
+        rows = _rows(tmp_path, start + "\n".join(lines))
+        if not any(r.agent == "Desk" and r.tools != ("other",) for r in rows):
+            silent.append(body)
+    assert silent == []
+
+
 @pytest.mark.parametrize("source", cases.CLEAN + cases.SILENT)
 def test_no_row(tmp_path: Path, source: str) -> None:
     assert _rows(tmp_path, TOOLS + source) == []
@@ -394,7 +416,7 @@ NAME = "Aa" * 50_000
 BLANK = " " * 100_000
 SHORT = ", ".join(f'"{i:x}"' for i in range(18_000))
 USED = "@tool\ndef f(x):\n    return [{}]\nAgent(name='B', tools=[f])\n"
-# Each is close to the largest file that is parsed. The first three hit no limit.
+# Each is close to the largest file that is parsed. Only the first hits no limit.
 HOSTILE = {
     "additions": "T = []\n" + "T.append(share)\n" * 14_000 + 'Agent(name="B", tools=T)\n',
     "long variable": f"{NAME} = 1\nAgent(name='B', tools=[{NAME}])\n",
@@ -433,7 +455,7 @@ def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) 
     report = AnalysisReport()
     report.add(_rows(tmp_path, source))
     assert time.monotonic() - start < 30  # a walk in quadratic time takes many minutes
-    assert report.chain_analysis["complete"] == (name in list(HOSTILE)[:3])
+    assert report.chain_analysis["complete"] == (name == "additions")
     # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets
     parsed = parse_python(source.encode()).tree is not None
     if parsed and name not in ("named agents", "one list", "names", "same name"):

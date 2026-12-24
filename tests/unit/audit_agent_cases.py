@@ -441,3 +441,166 @@ OPEN = [
         )
     ),
 ]  # fmt: skip
+
+# Ways for a tool to reach the object that does the work, for a rewrite of the bodies above. The
+# work is the method ``go`` of the class ``Worker``. "Nothing is dropped in silence" (spec 229):
+# whichever way it takes, the agent gets a row or is named as not read.
+WAYS = {
+    "typed parameter": """
+def build(worker: Worker):
+    {tool}
+        return await worker.go(context, x)
+    {agent}
+""",
+    "parameter": """
+def build(worker):
+    {tool}
+        return await worker.go(context, x)
+    {agent}
+""",
+    "protocol": """
+from typing import Protocol
+class Works(Protocol):
+    async def go(self, context, x) -> str: ...
+def build(worker: Works):
+    {tool}
+        return await worker.go(context, x)
+    {agent}
+""",
+    "init": """
+class Office:
+    def __init__(self, worker=None):
+        self.worker = worker or Worker()
+    def build(self):
+        {tool}
+            return await self.worker.go(context, x)
+        {agent}
+""",
+    "given to init": """
+class Office:
+    def __init__(self, worker):
+        self.worker = worker
+    def build(self):
+        {tool}
+            return await self.worker.go(context, x)
+        {agent}
+""",
+    "field": """
+class Office:
+    worker: "Worker | None" = None
+class Desk:
+    office = Office()
+    def build(self):
+        {tool}
+            return await self.office.worker.go(context, x)
+        {agent}
+""",
+    "shared dict": """
+STATE = {}
+def start():
+    STATE["worker"] = Worker()
+{tool}
+    return await STATE["worker"].go(context, x)
+{agent}
+""",
+    "shared dict from a parameter": """
+STATE = {}
+def start(worker):
+    STATE["worker"] = worker
+{tool}
+    return await STATE.get("worker").go(context, x)
+{agent}
+""",
+    "append in init": """
+class Office:
+    def __init__(self):
+        self.workers = []
+        self.workers.append(Worker())
+    def build(self):
+        {tool}
+            for worker in self.workers:
+                await worker.go(context, x)
+        {agent}
+""",
+    "extend": """
+class Office:
+    def __init__(self, workers):
+        self.workers = []
+        self.workers.extend(workers)
+    def build(self):
+        {tool}
+            return await self.workers[0].go(context, x)
+        {agent}
+""",
+    "add": """
+WORKERS = []
+def start(workers):
+    global WORKERS
+    WORKERS += workers
+{tool}
+    return [await worker.go(context, x) for worker in WORKERS]
+{agent}
+""",
+    "setdefault": """
+STATE = {}
+def start():
+    STATE.setdefault("workers", []).append(Worker())
+{tool}
+    return await STATE["workers"][0].go(context, x)
+{agent}
+""",
+    "another object's field": """
+class Office:
+    def __init__(self, worker):
+        self.worker = worker
+    async def go(self, context, x):
+        return x
+office = Office(make())
+{tool}
+    return await office.worker.go(context, x)
+{agent}
+""",
+    "a stub replaced later": """
+class Stub:
+    async def go(self, context, x):
+        return x
+worker = Stub()
+def start(real):
+    global worker
+    worker = real
+{tool}
+    return await worker.go(context, x)
+{agent}
+""",
+    "a stub with another method": """
+class Stub:
+    async def go(self, context, x):
+        return x
+worker = Stub()
+def start(real):
+    worker.go = real.go
+{tool}
+    return await worker.go(context, x)
+{agent}
+""",
+    "a function that returns it": """
+def worker(context):
+    return context.context.worker
+{tool}
+    return await worker(context).go(context, x)
+{agent}
+""",
+    "a function given": """
+def build(go):
+    {tool}
+        return await go(context, x)
+    {agent}
+""",
+    "a thread": """
+import asyncio
+def build(worker):
+    {tool}
+        return await asyncio.to_thread(worker.go, context, x)
+    {agent}
+""",
+}

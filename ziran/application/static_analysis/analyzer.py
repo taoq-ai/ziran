@@ -299,7 +299,7 @@ def _agent_findings(path: Path, source: bytes, test_note: str) -> list[StaticFin
 
     rows = []
     try:
-        tree, cut = parse_python(source)
+        tree, cut, _ = parse_python(source)
         if tree is not None and uses_sdk(tree):
             rows = python_agent_findings(tree, path)
             if cut:

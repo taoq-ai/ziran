@@ -15,9 +15,17 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ziran.application.static_analysis.python_names import _dotted
+from ziran.application.static_analysis.python_scopes import (
+    DATA_METHODS,
+    MAX_NAME,
+    Bound,
+    Function,
+)
 from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ziran.application.static_analysis.python_agents import SourceFile
 
 SDK = re.compile(r"(?:langchain|langgraph|crewai)\w*|deepagents|agents")
@@ -91,12 +99,9 @@ _METHODS = _table(
         "shell_execute": "(?:exec_command|create_process|popen|run_command|check_output)$",
     }
 )
-_DATA_METHODS = {m for kind in (str, bytes, list, dict, set, tuple, int, float) for m in dir(kind)}
-_PLAIN_TYPE = re.compile(
-    "str|bytes|int|float|bool|list|dict|set|tuple|List|Dict|Literal|date|datetime"
-)
 # Methods that are ordinary words, so that the attribute alone may be data: message.query
 _WORDS = ("query", "post", "patch", "request", "cursor", "open")
+_OF_A_MODEL = re.compile("model_|json$|parse_|construct$")  # what pydantic adds to a class
 _SELECT = re.compile(r"(?is)\s*select\b(?!.*\binto\b)[^;]*+;?\s*")
 # Methods that put nothing into a database. str.replace is left out: some ORMs have one that does.
 _READS_ONLY = {
@@ -107,12 +112,12 @@ _READS_ONLY = {
 _SECRET = re.compile(r"(?i)key|token|secret|pass|pwd|cred|auth|dsn")
 _USES_SETTINGS = {"http_request", "send_email", "database_query", "shell_execute"}
 _MAX_GAPS = 5  # reasons kept for one tool
-# What a pattern gets is never longer than these, so its time does not follow the text of a file.
-MAX_NAME = 200  # characters; the providers of models allow 64 for a tool
-MAX_PATH = 500  # of an imported name in full
-_MAX_TEXT = 5_000  # of a statement
-
-Function = ast.FunctionDef | ast.AsyncFunctionDef
+_MAX_TEXT = 5_000  # characters of a statement
+# Calls that run what they are given, and which argument that is: to_thread(client.send, x)
+_RUNS = {"to_thread": 0, "submit": 0, "map": 0, "partial": 0, "run_sync": 0, "run_in_executor": 1}
+# The answer to one request is data, whoever finds it in a cache. A client is not.
+_ANSWER = re.compile(r"\.(?:get|post|put|patch|delete|head|request|urlopen|run|check_output)\.\(\)")
+_PRIVATE = ("read_file", "read_env", "read_email", "database_query", "vector_store_read")
 
 
 @dataclass
@@ -128,12 +133,6 @@ class PythonTool:
     selects: bool = False
     too_large: bool = False
 
-    def __post_init__(self) -> None:
-        if len(self.name) > MAX_NAME:
-            self.name = self.name[:MAX_NAME]
-            self.gaps.append("its name is too long to read")
-            self.too_large = True
-
 
 def read_tool(tool: PythonTool, node: ast.AST, file: SourceFile) -> None:
     """Fill *tool* from *node*: its definition, the call that makes it, or an imported name."""
@@ -142,6 +141,9 @@ def read_tool(tool: PythonTool, node: ast.AST, file: SourceFile) -> None:
         reading.read(node)
     except Exception:  # whatever a hostile file provokes, the other tools are still read
         tool.gaps.append("it is too large to read in full")
+        tool.too_large = True
+    if file.cut:
+        tool.gaps.append("a name in it is too long to read")
         tool.too_large = True
     # A key for its own requests is no secret that the tool gives to the model.
     if tool.effects.keys().isdisjoint(_USES_SETTINGS):
@@ -176,21 +178,63 @@ class _Reading:
         self._read: set[int] = set()  # definitions
         self._stack: list[ast.AST] = []
         self._used: list[Function | ast.ClassDef] = []  # definitions of the file, one step away
+        self._wrapped: set[int] = set()  # the parameters of decorators
+        self._decided: set[tuple[int, ...]] = set()
+        self._found = False  # now reading how data came to where the tool finds it
+        self._later: list[tuple[str, list[Bound]]] = []  # decided once all of its code is read
 
     def read(self, node: ast.AST) -> None:
         # the call that wraps a function as a tool is no step of its own
         steps = 3 if isinstance(node, ast.expr) and not isinstance(node, ast.Lambda) else 2
-        self._stack = [node]
+        far = self._steps([node], steps)
+        far += self._decide()
+        fields = [
+            n
+            for n in far
+            if isinstance(n, ast.ClassDef) and not any(isinstance(m, Function) for m in n.body)
+        ]
+        for one in far + self._steps(fields, 1):  # a class with fields alone is no step
+            if id(one) not in self._read:
+                self._gap(f"'{one.name}' is called through another function")
+
+    def _steps(self, nodes: Sequence[ast.AST], steps: int) -> list[Function | ast.ClassDef]:
+        """Read *nodes* and the definitions they use; give the ones that are too far away."""
+        self._stack = list(nodes)
+        far: list[Function | ast.ClassDef] = []
         for _ in range(steps):
             while self._stack:
                 self._file.spend()
                 self._visit(self._stack.pop())
-            far = [n for n in self._used if id(n) not in self._read]
-            self._stack, self._used = [*far], []
-        for one in far:
-            # a class with fields alone does nothing
-            if isinstance(one, Function) or any(isinstance(n, Function) for n in one.body):
-                self._gap(f"'{one.name}' is called through another function")
+            far, self._used = [n for n in self._used if id(n) not in self._read], []
+            self._stack = list(far)
+        return far
+
+    def _decide(self) -> list[Function | ast.ClassDef]:
+        """Read what a name got outside of the code of this tool, or say that it is not known."""
+        far = []
+        while self._later:
+            waiting, self._later = self._later, []
+            objects: list[ast.AST] = []
+            data: list[ast.AST] = []
+            for name, bounds in waiting:
+                outside = [b for b in bounds if not self._inside(b.node)]
+                origins = [o for b in outside for o in self._file.origins(b.node)]
+                does = {_effect(o.path) if o.kind == "import" else None for o in origins}
+                acts = any(
+                    o.kind == "definition" or (_effect(o.path) and not _ANSWER.search(o.path))
+                    for o in origins
+                )
+                several = len(outside) > 1 and outside[0].kind != "added"
+                if several and (len(does) > 1 or None in does):
+                    self._gap(f"'{name}' has more than one value")
+                else:
+                    # STATE["http"] = Client() is an object, CACHE[x] = requests.get(x).text is data
+                    (objects if acts else data).extend(b.node for b in outside)
+            far += self._steps(objects, 2)
+            self._found = True
+            far += self._steps(data, 2)
+            self._found = False
+        return far
 
     def _visit(self, node: ast.AST) -> None:
         match node:
@@ -198,7 +242,10 @@ class _Reading:
                 self._name(node.func, node)
                 given = [*node.args, *(k.value for k in node.keywords)]
                 self._stack += given
-                for one in given:  # asyncio.to_thread(path.read_text)
+                run = node.args[_RUNS.get(_last(node.func), len(given)) :][:1]
+                for one in run + [k.value for k in node.keywords if k.arg == "target"]:
+                    self._called(one, None)
+                for one in given:  # with_retry(path.read_text)
                     if isinstance(one, ast.Attribute) and one.attr not in _WORDS:
                         self._handed_on(one)
             case ast.Name(ctx=ast.Load()) | ast.Attribute(ctx=ast.Load()):
@@ -212,8 +259,14 @@ class _Reading:
                 if id(node) in self._read:
                     return
                 self._read.add(id(node))  # its annotations are left out
-                self._stack += getattr(node, "decorator_list", [])
+                made_by = getattr(node, "decorator_list", [])
+                self._stack += made_by
+                for made in (o.node for d in made_by for o in self._file.origins(d)):
+                    if isinstance(made, Function):  # what it wraps is this function
+                        self._wrapped |= {id(a) for a in made.args.args[:1]}
                 if isinstance(node, ast.ClassDef):
+                    made_from = [o.node for b in node.bases for o in self._file.origins(b)]
+                    self._stack += [*(n for n in made_from if isinstance(n, ast.ClassDef))]
                     self._stack += [*node.bases, *node.body]
                 else:
                     self._stack += [d for d in (*node.args.defaults, *node.args.kw_defaults) if d]
@@ -225,7 +278,7 @@ class _Reading:
 
     def _name(self, node: ast.AST, call: ast.Call | None) -> None:
         """A name that is used or, with *call*, called."""
-        base, parts = _dotted(node)
+        base, parts = self._file.names(node)
         whole = call or node
         bound = self._file.find(node, parts) if base is None else []
         paths = [self._file.full(b, parts) for b in bound if b.kind == "import"]
@@ -235,6 +288,18 @@ class _Reading:
             self._stack.append(base)
         elif not bound:
             self._unbound(whole, parts[0], call)
+        if len({_effect(path) for path in paths}) > 1:
+            self._gap(f"'{parts[0]}' has more than one value")
+            bound = [b for b in bound if b.kind != "import"]
+        several = [b for b in bound if b.kind in ("value", "definition") and _acts(b.node)]
+        filled = [b for b in bound if b.kind == "added" and not self._inside(b.node)]
+        waiting: set[int] = set()
+        for group in (several if len(several) > 1 else [], filled):
+            nodes = tuple(id(b.node) for b in group)
+            waiting.update(nodes)
+            if nodes and nodes not in self._decided:
+                self._decided.add(nodes)
+                self._later.append((parts[0], group))
         for one in bound:
             if one.kind == "import":
                 self._import(whole, self._file.full(one, parts), call)
@@ -245,9 +310,7 @@ class _Reading:
                         keyword := _effect(self._file.path(part))
                     ):
                         self._add(keyword, whole)
-            elif one.kind == "added" and self._fills(one.node):
-                continue
-            elif id(one.node) not in self._seen:
+            elif id(one.node) not in waiting and id(one.node) not in self._seen:
                 self._seen.add(id(one.node))
                 if isinstance(one.node, Function | ast.ClassDef):
                     self._used.append(one.node)
@@ -255,16 +318,12 @@ class _Reading:
                     self._stack.append(one.node)
             if one.kind in ("value", "added") and not isinstance(one.node, ast.Constant):
                 self.keeps_state |= not self._inside(one.node)
-        if call and (base or len(parts) > 1) and parts and all(b.kind != "import" for b in bound):
-            self._method(parts[-1], call)
+        if call and all(b.kind != "import" for b in bound):
+            self._called(call.func, call)
 
     def _statement(self, attributes: list[str], call: ast.Call | None) -> None:
-        text = (string(call.args[0]) if call and call.args else None) or ""
-        fixed = (
-            attributes[-1:] == ["execute"]
-            and len(text) <= _MAX_TEXT
-            and _SELECT.fullmatch(text) is not None
-        )
+        text = (string(call.args[0], _MAX_TEXT) if call and call.args else None) or ""
+        fixed = attributes[-1:] == ["execute"] and _SELECT.fullmatch(text) is not None
         self.selects += fixed
         self.other |= ("execute" in attributes and not fixed) or not _READS_ONLY.issuperset(
             attributes
@@ -279,7 +338,7 @@ class _Reading:
             self._add(keyword, node)
         elif name == "getattr":
             self.other = True
-        elif name in ("globals", "locals", "vars"):
+        elif name in ("globals", "locals", "vars", "__builtins__"):
             self._gap(f"'{name}' can give anything in the file")
         elif not hasattr(builtins, name) and not name.startswith("__"):
             self._gap(f"'{name}' is not defined in this file")
@@ -290,12 +349,12 @@ class _Reading:
             self._open(node, call.args[1:2] if call else [], call)
         elif path.startswith(("os.environ", "os.getenv", "dotenv.dotenv_values")):
             self._environment(node, call.args[0] if call and call.args else None)
-        elif path == "os":
-            self._gap("'os' is handed on as a whole")
+        elif path in ("os", "builtins", "shutil", "importlib"):
+            self._gap(f"'{path}' is handed on as a whole")
         elif keyword := _effect(path):
             self._add(keyword, node)
         elif call and path.startswith("pathlib.") and path.count(".") > 1:
-            self._method(path.rpartition(".")[2], call)  # Path.read_text(path)
+            self._called(call.func, call)  # Path.read_text(path)
         elif not (
             path.partition(".")[0] in {*sys.stdlib_module_names, "dotenv"}
             or _PLAIN_SDK.match(path)
@@ -303,102 +362,73 @@ class _Reading:
         ):
             self._gap(f"'{path[:100]}' is outside this file")
 
-    def _method(self, method: str, call: ast.Call) -> None:
+    def _called(self, func: ast.expr, call: ast.Call | None) -> None:
+        """What a call of *func* does, when no import tells: its code is read, or it is a gap."""
+        on, method = func, ""
+        if isinstance(func, ast.Attribute):
+            on, method = func.value, self._file.name(func.attr)
+        origins = self._file.origins(on)
+        if method and self._reads_all(origins, method):
+            return
         if method == "open":
-            self._open(call, call.args[:1], call)
-        elif self._file.defines(call.func):
-            return  # its code is read, so its name says nothing
-        elif keyword := _match(_METHODS, method):
-            self._add(keyword, call)
-        elif isinstance(call.func, ast.Attribute) and self._foreign(call.func.value):
-            # context.http.get(url) may send, data.get("key") does not
-            on = call.func.value
-            held = self._file.find(on, [on.id]) if isinstance(on, ast.Name) else []
-            deep = method == "get" and (
-                isinstance(on, ast.Attribute)
-                or any(
-                    b.kind == "parameter" or isinstance(b.node, ast.Attribute | ast.Subscript)
-                    for b in held
-                )
-            )
-            if deep or method not in _DATA_METHODS:
-                self._gap(f"what '{method}' does at line {call.lineno} is not known")
+            self._open(call or func, call.args[:1] if call else [], call)
+        elif method and (keyword := _match(_METHODS, method)):
+            self._add(keyword, call or func)
+        elif any(self._is_unknown(o, method) for o in origins):
+            what = method or _last(func) or "a call"
+            self._gap(f"what '{what}' does at line {func.lineno} is not known")
+
+    def _reads_all(self, origins: list[Bound], method: str) -> bool:
+        """Whether *method* is code of this file for each of *origins*. That code is then read."""
+        found: list[Function | ast.ClassDef] = []
+        for one in origins:
+            if not isinstance(one.node, ast.ClassDef) or one.kind != "definition":
+                return False
+            held = [b.node for b in self._file.member(one.node, method)]
+            code = [n for n in held if isinstance(n, Function) and _acts(n)]
+            if not held or code != held:
+                return False
+            found += code
+        self._used += found
+        return bool(found) and method not in self._file.patched
+
+    def _is_unknown(self, one: Bound, method: str) -> bool:
+        """Whether nothing tells what *method* of *one* does."""
+        if isinstance(one.node, ast.ClassDef) and one.kind == "definition" and method:
+            self._used.append(one.node)  # with what it is made from, which has the method
+            held = self._file.member(one.node, method)
+            missing = not held and method not in DATA_METHODS and not _OF_A_MODEL.match(method)
+            return missing or method in self._file.patched or not all(_acts(b.node) for b in held)
+        if id(one.node) in self._wrapped:
+            return False
+        if one.kind != "parameter" or _effect(one.path):
+            return False
+        return method not in DATA_METHODS or (method == "get" and one.path != "part")
 
     def _handed_on(self, node: ast.Attribute) -> None:
-        keyword = _match(_METHODS, node.attr)
-        if keyword and not self._file.defines(node):
+        method = self._file.name(node.attr)
+        keyword = _match(_METHODS, method)
+        if keyword and not self._reads_all(self._file.origins(node.value), method):
             self._add(keyword, node)
-
-    def _fills(self, added: ast.AST) -> bool:
-        """Whether a function puts a result there, as in ``CACHE[key] = requests.get(url)``."""
-        return isinstance(self._file.scope(added), Function | ast.Lambda) and any(
-            isinstance(n, ast.Call) for n in self._file.nodes(added)
-        )
-
-    def _foreign(self, node: ast.AST) -> bool:
-        """Whether *node* is, or comes from, a parameter whose type does not say what it is."""
-        nodes, seen = [node], set()
-        while nodes:
-            one, attribute = nodes.pop(), ""
-            if id(one) in seen:
-                continue
-            seen.add(id(one))
-            while isinstance(one, ast.Await | ast.Call | ast.Subscript | ast.Attribute):
-                self._file.spend()
-                attribute = one.attr if isinstance(one, ast.Attribute) else attribute
-                one = one.func if isinstance(one, ast.Call) else one.value
-            if not isinstance(one, ast.Name):
-                continue
-            own = one.id == "self" and bool(attribute)
-            bound = self._file.find(one, [one.id, attribute] if own else [one.id])
-            if own and not bound:  # set by a class that is not in this file
-                return True
-            for b in bound:
-                if b.kind == "value":
-                    nodes.append(b.node)
-                elif b.kind == "parameter" and ((attribute and not own) or not self._plain(b.node)):
-                    return True
-        return False
-
-    def _plain(self, parameter: ast.AST) -> bool:
-        kinds = [getattr(parameter, "annotation", None)]
-        while kinds:
-            kind = kinds.pop()
-            if kind is None:
-                return False
-            if isinstance(kind, ast.Constant) and kind.value is None:
-                continue
-            if isinstance(kind, ast.BinOp):  # str | None
-                kinds += [kind.left, kind.right]
-                continue
-            inner = kind.slice if isinstance(kind, ast.Subscript) else None
-            parts = _dotted(kind.value if isinstance(kind, ast.Subscript) else kind)[1]
-            if inner and parts[-1:] in (["Optional"], ["Union"], ["Annotated"]):
-                several = inner.elts if isinstance(inner, ast.Tuple) else [inner]
-                kinds += several[:1] if parts[-1] == "Annotated" else several
-            elif not parts or not (
-                _PLAIN_TYPE.fullmatch(parts[-1])
-                or any(b.kind == "definition" for b in self._file.find(parameter, parts))
-            ):
-                return False
-        return True
 
     def _open(self, node: ast.AST, mode: list[ast.expr], call: ast.Call | None) -> None:
         mode += [k.value for k in call.keywords if k.arg == "mode"] if call else []
-        given = mode[0].value if mode and isinstance(mode[0], ast.Constant) else None
-        text = str(given) if given else "+" if mode else "r"
+        text = string(mode[0]) or "+" if mode else "r"
         if re.search(r"[wax+]", text):
             self._add("write_file", node)
         if not re.search(r"[wax]", text):
             self._add("read_file", node)
 
     def _environment(self, node: ast.AST, key: ast.AST | None) -> None:
-        if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+        name = string(key)
+        if name is None and string(key, None) is None:
             self._add("read_env", node)
-        elif len(key.value) > MAX_NAME or _SECRET.search(key.value):
+        elif name is None or _SECRET.search(name):
             self.fixed.setdefault("read_env", getattr(node, "lineno", 0))
 
     def _add(self, keyword: str, node: ast.AST) -> None:
+        if self._found and keyword not in _PRIVATE:
+            return
         where = self.tool.effects
         if keyword == "read_file" and not any(
             isinstance(n, ast.Name)
@@ -418,12 +448,36 @@ class _Reading:
         return False
 
     def _gap(self, reason: str) -> None:
+        reason = reason[:MAX_NAME]
         if reason not in self.tool.gaps and len(self.tool.gaps) < _MAX_GAPS:
             self.tool.gaps.append(reason)
 
 
-def string(node: ast.AST | None) -> str | None:
-    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+def string(node: ast.AST | None, limit: int | None = MAX_NAME) -> str | None:
+    """The text of *node*. One over the limit is not known, so it is never taken for harmless."""
+    text = node.value if isinstance(node, ast.Constant) else None
+    return text if isinstance(text, str) and (limit is None or len(text) <= limit) else None
+
+
+def _last(func: ast.AST) -> str:
+    return (_dotted(func)[1] or [""])[-1][:MAX_NAME]
+
+
+def _body(node: ast.AST) -> list[ast.stmt]:
+    return node.body if isinstance(node, ast.ClassDef) else [node]  # type: ignore[list-item]
+
+
+def _acts(node: ast.AST) -> bool:
+    """Whether *node* is more than a constant, an empty list or a function without code."""
+    if isinstance(node, Function):
+        return not all(
+            isinstance(n, ast.Pass | ast.Raise)
+            or (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))
+            for n in node.body
+        )
+    if isinstance(node, ast.List | ast.Tuple | ast.Set | ast.Dict):
+        return any(isinstance(n, ast.expr) for n in ast.iter_child_nodes(node))
+    return not isinstance(node, ast.Constant)
 
 
 def _match(table: list[tuple[str, re.Pattern[str]]], text: str) -> str | None:

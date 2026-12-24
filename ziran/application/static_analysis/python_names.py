@@ -46,15 +46,17 @@ class _Place(NamedTuple):
 _Below = list[tuple[ast.AST, _Place]]
 
 
-# the parser of Python joins a dotted import part by part: 256 KiB of them take gigabytes
-_LONG_IMPORT = re.compile(
-    r"(?:\b(?:from|import)\b|,)[\s\\.]*+\w++(?:[\s\\]*+\.[\s\\]*+\w++){499,}+"
-)
+# The parser of Python joins a dotted import part by part: 256 KiB of them take gigabytes. A part
+# is all that is no blank or sign, since a name can hold an accent that is a character of its own.
+_IMPORT_LINE = re.compile(r"(?m)(?:^|[;:])[ \t\f]*+(?:from|import)\b(?:\\\n|[^\n;#()'\"])*+")
+_DOTTED_NAME = re.compile(r"[^\s\\.,]++(?:[\s\\]*+\.[\s\\]*+[^\s\\.,]++)*+")
+_USUAL_CODEC = re.compile(r"utf-8(?:-sig)?|ascii|iso-?8859-\d+|(?:cp|windows-)125\d")
 
 
 class Parsed(NamedTuple):
     tree: ast.Module | None  # None when the file is too large or cannot be read as Python 3
     cut: bool = False  # a limit kept a part of the file from being read
+    lines: tuple[tuple[int, str], ...] = ()  # that hold a shortened import, with their number
 
 
 @functools.lru_cache(maxsize=1)  # two passes read the tree of a file, and neither changes it
@@ -64,10 +66,15 @@ def parse_python(source: bytes) -> Parsed:
         return Parsed(None, cut=True)
     try:
         text = decode_python(source)
-        short = _LONG_IMPORT.sub(_shorten, text)
+        # "raise error from a.b" has no import after its from
+        short = _IMPORT_LINE.sub(
+            lambda m: _DOTTED_NAME.sub(_shorten, m[0]) if "import" in m[0] else m[0], text
+        )
+        lines = enumerate(zip(text.split("\n"), short.split("\n"), strict=True), 1)
+        changed = tuple((n, line) for n, (line, now) in lines if line is not now and line != now)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            return Parsed(ast.parse(short), cut=short != text)
+            return Parsed(ast.parse(short), bool(changed), changed)
     except (MemoryError, RecursionError):
         return Parsed(None, cut=True)
     except Exception:  # whatever a hostile file provokes, it must not end the audit
@@ -75,16 +82,24 @@ def parse_python(source: bytes) -> Parsed:
 
 
 def decode_python(source: bytes, errors: str = "strict") -> str:
-    """The text of a file in the encoding it names, as Python reads it."""
+    """The text of a file in the encoding it names, as Python reads it.
+
+    No pattern gets the text of a file any other way. Some encodings take quadratic time, so a file
+    over the limit is read in a usual one only.
+    """
     # detect_encoding refuses a first line that is not UTF-8, which Python accepts
     head = re.sub(rb"[\x80-\xff]", b"?", b"".join(source.splitlines(keepends=True)[:2]))
     encoding, _ = tokenize.detect_encoding(io.BytesIO(head).readline)
+    if len(source) > MAX_SOURCE and not _USUAL_CODEC.fullmatch(encoding.lower()):
+        raise MemoryError(f"a large file in {encoding[:50]}")
     text = source.removeprefix(b"\xef\xbb\xbf").decode(encoding, errors)
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _shorten(name: re.Match[str]) -> str:
     parts = name[0].split(".")
+    if len(parts) < 500:
+        return name[0]
     start, end = ".".join(parts[:200]), ".".join(parts[-200:])
     gone = name[0].count("\n") - start.count("\n") - end.count("\n")
     return start + " \\\n" * gone + "." + end  # the lines keep their numbers
@@ -97,12 +112,14 @@ def read_python(source: bytes) -> tuple[dict[int, list[str]], bool] | None:
     ``from subprocess import run`` gives ``subprocess.run(`` too. None when the file is too large
     or cannot be read as Python 3.
     """
-    tree = parse_python(source).tree
+    tree, _, shortened = parse_python(source)
     if tree is None:
         return None
     try:
         reader = _Reader(tree, len(source.splitlines()))
         reader.read(tree)
+        for number, line in shortened:  # what was taken out is searched as text
+            reader._add(number, line)
     except Exception:  # whatever a hostile file provokes, it must not end the audit
         return None
     return reader.names, reader.has_tests
@@ -122,6 +139,7 @@ class _Reader:
                 module = f"{node.module or ''}." if isinstance(node, ast.ImportFrom) else ""
                 for alias in node.names:
                     if alias.asname or module:
+                        self._count(module + alias.name)
                         self._imports[alias.asname or alias.name].add(module + alias.name)
                     root = (module + alias.name).partition(".")[0]
                     self.has_tests |= root in ("pytest", "unittest")
@@ -130,10 +148,13 @@ class _Reader:
             elif isinstance(node, ast.ClassDef):
                 self.has_tests |= node.name.startswith("Test")
 
-    def _add(self, line: int, text: str) -> None:
+    def _count(self, text: str) -> None:
         self._size += len(text)
         if self._size > _MAX_NAMES:
             raise MemoryError
+
+    def _add(self, line: int, text: str) -> None:
+        self._count(text)
         # an encoding such as UTF-7 can hold lines that the bytes do not show
         self.names[min(line, self._last_line)].append(text)
 
