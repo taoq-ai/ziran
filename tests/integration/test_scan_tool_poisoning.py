@@ -194,6 +194,7 @@ def test_an_accepted_finding_fails_again_when_its_text_changes(
     listed = _ci(report, *options)
     assert listed.exit_code == 1
     row = next(line for line in listed.output.splitlines() if "[critical]" in line)
+    assert "notes description exfiltration_directive" in row
     keys = dict(re.findall(r"(fingerprint|content_hash)=(\w+)", row))
     entry = {**keys, "reason": "read", "added_by": "t"}
     accepted.write_text(yaml.safe_dump({"version": 1, "entries": [entry]}))
