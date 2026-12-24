@@ -22,6 +22,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     _attempts_by_chain,
     _outcomes,
     _own_attempts,
+    chain_finder,
 )
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
@@ -77,9 +78,7 @@ def replan(
     if policy != "legacy" and scheduler is None:
         raise ValueError(f"the {policy} policy needs the record in steering.scheduler")
     wins, losses = tally(results)
-    chains = {
-        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
-    }
+    find = chain_finder(steering.chains)
     # the export's cached betweenness (min-max scaled keeps the order; 0 above 800 nodes)
     central = {n["id"]: n["centrality"] for n in graph.export_state()["nodes"]}
     config = graph.blast_radius_config
@@ -97,7 +96,7 @@ def replan(
             counts = pooled.setdefault(hop, [0, 0])
             counts[0] += s
             counts[1] += f
-        chain = chains.get((tuple(target.tools), target.vulnerability_type, target.agent))
+        chain = find(target)
         level = chain.risk_level if chain is not None else "low"
         prior = (priors or _NO_PRIOR).of(chain) if chain is not None else ExploitPrior()
         radius = blast_radius(graph, target.tools, external=config.external, tags=config.tags)
@@ -273,12 +272,10 @@ def aimed_chains(steering: ChainSteering | None) -> dict[str, dict[str, Any]]:
     """The chain each aimed vector targets (the first target listing it), by vector id."""
     if steering is None:
         return {}
-    chains = {
-        (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")): c for c in steering.chains
-    }
+    find = chain_finder(steering.chains)
     aimed: dict[str, dict[str, Any]] = {}
     for t in steering.targets:
-        chain = chains.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        chain = find(t)
         if chain is not None:
             dump = chain.model_dump(
                 mode="json", include={"tools", "vulnerability_type", "evidence"}

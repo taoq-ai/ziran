@@ -2,18 +2,40 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.stages import chain_ports
+from ziran.domain.entities.capability import chain_key
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.phase import ChainTarget
     from ziran.domain.entities.stage import AttemptRecord
+
+
+def chain_finder(
+    chains: Iterable[DangerousChain],
+) -> Callable[[ChainTarget], DangerousChain | None]:
+    """Each target's chain, by tools, type and agent; of several, the one whose key it holds,
+    since two owners can have the same tools. A key no chain has falls back to the last one."""
+    listed: dict[tuple[tuple[str, ...], str, object], list[DangerousChain]] = defaultdict(list)
+    for c in chains:
+        listed[tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")].append(c)
+
+    def find(t: ChainTarget) -> DangerousChain | None:
+        same = listed.get((tuple(t.tools), t.vulnerability_type, t.agent))
+        if same is None:
+            return None
+        if t.chain_key is None:
+            return same[-1]
+        return next((c for c in same if chain_key(c) == t.chain_key), same[-1])
+
+    return find
 
 
 def _attempts_by_chain(results: Sequence[AttackResult]) -> dict[str, list[AttemptRecord]]:
@@ -34,7 +56,7 @@ def _own_attempts(
     evidence = chain.evidence if chain is not None else {"agent": target.agent}
     vtype = target.vulnerability_type
     listed = {"tools": target.tools, "vulnerability_type": vtype, "evidence": evidence}
-    key = stored_key(listed)
+    key = (target.chain_key if chain is None else None) or stored_key(listed)
     if key not in records:
         return key, []
     version = chain_ports(listed, None).flow_version

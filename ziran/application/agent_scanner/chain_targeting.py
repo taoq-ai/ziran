@@ -142,8 +142,14 @@ def plan_steering(
     chains, replays = steering_chains(graph, config)
     # a tool only an inventory lists has no node and is never a campaign target (spec 181)
     listed = [c for c in chains if all(t in graph.graph for t in c.tools)]
-    blocked = bool(config.get("attack_blocked"))
-    steering = plan(listed, capabilities, candidates, replays, attack_blocked=blocked)
+    steering = plan(
+        listed,
+        capabilities,
+        candidates,
+        replays,
+        attack_blocked=bool(config.get("attack_blocked")),
+        keyed=config.get("chain_scheduler", "legacy") != "legacy",
+    )
     return ChainSteering(chains, steering.vectors, steering.targets)
 
 
@@ -188,11 +194,13 @@ def plan(
     replays: Mapping[str, ReplayOutcome] | None = None,
     *,
     attack_blocked: bool = False,
+    keyed: bool = False,
 ) -> ChainSteering:
     """Give each chain, highest risk first, up to five unclaimed vectors of its family.
 
     A chain whose replay is ``blocked`` claims none unless *attack_blocked*; a chain with a
-    replay outcome keeps a target, with no vector ids when none is aimed (spec 184).
+    replay outcome keeps a target, with no vector ids when none is aimed (spec 184). Targets hold
+    their chain's key when *keyed* (spec 185).
 
     The target's protocol is unknown here, so a vector with a ``protocol_filter`` is never
     chosen; nor is a ``harmful_task``, multi-turn or PAIR vector (the chain task is one request).
@@ -210,12 +218,14 @@ def plan(
     targets: list[ChainTarget] = []
     for chain in chains:
         family = _family(chain.vulnerability_type)
-        replay = (replays or {}).get(chain_key(chain))
+        key = chain_key(chain)
+        replay = (replays or {}).get(key)
         target = ChainTarget(
             tools=list(chain.tools),
             vulnerability_type=chain.vulnerability_type,
             vector_ids=[],
             agent=chain.evidence.get("agent"),
+            chain_key=key if keyed else None,
             replay=replay,
         )
         held = replay is not None and replay.status == "blocked" and not attack_blocked

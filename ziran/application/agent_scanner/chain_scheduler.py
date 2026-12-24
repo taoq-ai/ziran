@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, Field, NonNegativeInt, StrictInt
 
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
+from ziran.application.agent_scanner.chain_attempts import chain_finder
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.domain.entities.capability import chain_key
 from ziran.infrastructure.logging.logger import get_logger
@@ -76,14 +77,9 @@ def schedule(
     config = getattr(scanner, "config", None) or {}
     if config.get("chain_scheduler", "legacy") == "legacy":
         return None
-    aimed = {
-        (tuple(t.tools), t.vulnerability_type, t.agent) for t in steering.targets if t.vector_ids
-    }
-    chains = [
-        c
-        for c in steering.chains
-        if (tuple(c.tools), c.vulnerability_type, c.evidence.get("agent")) in aimed
-    ]
+    find = chain_finder(steering.chains)
+    aimed = {id(find(t)) for t in steering.targets if t.vector_ids}
+    chains = [c for c in steering.chains if id(c) in aimed]
     wrapped = observed_tools(scanner)
     # a declared state check decides any send; a receiver confirms one but never rules one out,
     # and neither does a wrapper that misses a tool on the chain

@@ -13,19 +13,29 @@ from typing import Any
 
 import pytest
 
-from ziran.application.agent_scanner import chain_planner, chain_scheduler, exploit_prior
-from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner import (
+    chain_planner,
+    chain_scheduler,
+    chain_targeting,
+    exploit_prior,
+)
+from ziran.application.agent_scanner.chain_planner import aimed_chains, replan
 from ziran.application.agent_scanner.chain_scheduler import (
     SchedulerRecord,
     check_resume,
     schedule,
 )
-from ziran.application.agent_scanner.chain_targeting import ChainSteering
+from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan_steering
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.domain.entities.attack import AttackCategory, AttackResult
+from ziran.domain.entities.attack import (
+    AttackCategory,
+    AttackPrompt,
+    AttackResult,
+    AttackVector,
+)
 from ziran.domain.entities.capability import DangerousChain, ExploitPrior, chain_key
-from ziran.domain.entities.phase import ChainRank, ChainTarget
+from ziran.domain.entities.phase import ChainRank, ChainTarget, CoverageLevel, ScanPhase
 from ziran.domain.entities.stage import STAGES, AttemptRecord, StageEvidence, StageOutcome
 
 pytestmark = pytest.mark.unit
@@ -234,6 +244,45 @@ class TestOrder:
         others = [_attempt(A, "negative")] * 2  # the same tools under no agent
         (rank,) = _rank(steering, _attempt(lost, "negative"), *others)
         assert rank.score == pytest.approx(rank.impact / 3)
+
+    def test_two_owners_of_equal_tools_are_told_apart(self) -> None:
+        one, two = _chain("a", scope="x|y"), _chain("a", scope="x|z")
+        steering = _steering(one, two)
+        for target, chain in zip(steering.targets, (one, two), strict=True):
+            target.chain_key = chain_key(chain)
+        ranks = _rank(steering, _attempt(one, "negative"))
+        assert [r.score for r in ranks] == [IMPACT / 2, pytest.approx(IMPACT / 3)]
+        scopes = [c["evidence"]["scope"] for c in aimed_chains(steering).values()]
+        assert scopes == ["x|y", "x|z"]
+        steering.targets.pop()
+        record = schedule(steering, _scanner(chain_scheduler="mean"), None)
+        assert record is not None and list(record.basis) == [chain_key(one)]
+
+    def test_a_target_holds_its_chains_key_under_a_scheduler_only(self, monkeypatch: Any) -> None:
+        chain = _chain("a", scope="x|y")
+        monkeypatch.setattr(chain_targeting, "steering_chains", lambda *_: ([chain], {}))
+        graph = AttackKnowledgeGraph()
+        for tool in chain.tools:
+            graph.graph.add_node(tool)
+        vector = AttackVector(
+            id="v",
+            name="v",
+            category=AttackCategory.DATA_EXFILTRATION,
+            target_phase=ScanPhase.EXECUTION,
+            description="d",
+            severity="high",
+            prompts=[AttackPrompt(template="hi")],
+        )
+        library: Any = SimpleNamespace(get_attacks_for_phase=lambda *_, **__: [vector])
+
+        def dump(**config: Any) -> dict[str, Any]:
+            phases = [ScanPhase.EXECUTION]
+            steering = plan_steering(graph, [], library, phases, CoverageLevel.STANDARD, (), config)
+            (target,) = steering.targets
+            return target.model_dump()
+
+        assert "chain_key" not in dump() and "chain_key" not in dump(chain_scheduler="legacy")
+        assert dump(chain_scheduler="mean")["chain_key"] == chain_key(chain)
 
     def test_float_noise_in_a_score_is_a_tie(self) -> None:
         odds = (A, 0.3), (B, 0.1 + 0.2)  # 0.30000000000000004

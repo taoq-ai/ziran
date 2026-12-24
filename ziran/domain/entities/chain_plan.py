@@ -20,6 +20,12 @@ class ChainTarget(BaseModel):
         default=None,
         description="The chain's agent (evidence.agent); two agents keep a target each",
     )
+    chain_key: str | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The chain's key, which also names its owners; set under a chain scheduler "
+        "(spec 185), absent under the legacy policy",
+    )
     replay: ReplayOutcome | None = Field(
         default=None,
         description="The chain's replay outcome (spec 184); a blocked chain keeps no vector ids",
