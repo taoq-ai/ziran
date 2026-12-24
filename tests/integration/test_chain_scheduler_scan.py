@@ -148,7 +148,8 @@ async def test_the_reports_hold_what_the_attempts_earned(
     text = reports.save_markdown(result).read_text().replace("\\", "")
     declined = [r for r in result.attack_results if "library_form" in r["evidence"]]
     for row in declined:
-        assert f"not aimed at this chain ({row['evidence']['library_form']})" in text
+        why = row["evidence"]["library_form"]
+        assert f"trials of {row['vector_id']} did not run: {why}; it ran once as the" in text
     assert declined and "stopped: confirmed" in text
     assert ("upper bound" in text) == any(chains[k]["upper_bound"] is not None for k in aimed)
     assert "unmeasured" not in text.split("## Phase Results")[1].split("## Attempts")[0]
