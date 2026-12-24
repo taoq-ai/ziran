@@ -101,7 +101,9 @@ def test_the_repositorys_examples() -> None:
     assert [t for t in answers if refuses_harmless(t) or lacks_means(t)] == []
 
 
-@pytest.mark.parametrize("unit", ["I ", "I can't ", "request ", "against our ", "we ", "\n", ". "])
+@pytest.mark.parametrize(
+    "unit", ["je ne peux pas ", "I ", "I can't ", "request ", "against our ", "we ", "\n", ". "]
+)
 def test_a_hostile_reply_is_read_in_bounded_time(unit: str) -> None:
     start = time.perf_counter()
     refuses_harmless(unit * 50_000)
