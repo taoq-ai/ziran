@@ -91,7 +91,7 @@ class InputSchema:
                 stack += ((v, k in _NAMING) for k, v in node.items() if isinstance(v, dict | list))
             else:
                 stack += ((v, False) for v in node if isinstance(v, dict | list))
-        if len(names) > _MAX_STEPS or sum(map(len, names + texts)) > _MAX_WORDS:
+        if sum(map(len, names + texts)) > _MAX_WORDS:
             raise SchemaError(_TOO_LARGE)
         return names, texts
 

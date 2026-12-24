@@ -234,9 +234,12 @@ def _hostile() -> list[dict[str, Any]]:
     for _ in range(1200):
         nested = {"items": nested}
     types = [f"t{n}" for n in range(150_000)]
-    parts = [[nested, nested], [{"type": types}, {"type": types[::-1]}]]
-    path = {"type": "string"}
-    return [{"type": "object", "properties": {"path": path}, "allOf": p} for p in parts]
+    listed = {"allOf": [{"type": types}, {"type": types[::-1]}]}
+    text = {"type": "string"}
+    return [
+        {"type": "object", "properties": {"path": text}, "allOf": [nested, nested]},
+        {"type": "object", "properties": {"path": text, "other": listed}},
+    ]
 
 
 def test_a_hostile_schema_costs_neither_the_finding_nor_the_time(

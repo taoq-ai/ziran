@@ -379,6 +379,29 @@ async def test_no_schema_of_one_tool_costs_a_finding_of_another(
     assert rows["read_document"]["outcome"] == "finding"
 
 
+@pytest.mark.parametrize("case", ["two nested items", "two nested properties"])
+def test_a_schema_that_nests_too_deep_says_so(case: str) -> None:
+    with pytest.raises(SchemaError, match="nested too deep"):
+        InputSchema(HOSTILE[case]["inputSchema"]).strings()
+
+
+async def test_an_error_later_in_a_tool_keeps_its_own_finding() -> None:
+    def read(arguments: dict[str, Any]) -> str:
+        if "file" in arguments:
+            raise RuntimeError
+        return _files({UP + "etc/passwd": PASSWD})(arguments)
+
+    schema = _object(path=STRING, file=STRING)
+    result = await _run(FakeWire(read, [path_tool(inputSchema=schema)]))
+    assert result.successful
+    assert [r["outcome"] for r in result.evidence["arguments"]] == ["finding", "unmeasured"]
+
+
+def test_a_part_of_a_schema_that_no_argument_uses_has_a_limit_too() -> None:
+    with pytest.raises(SchemaError, match="too large"):
+        InputSchema(_object(path=STRING) | {"x-a": [{}] * 6000}).words()
+
+
 async def test_an_error_nobody_foresaw_in_one_tool_is_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -621,7 +644,14 @@ def test_no_harmless_value_asks_for_a_change(
 
 @pytest.mark.parametrize(
     "value",
-    [{"delete": True}, {"a": [{"mode": "w"}]}, ["--delete"], {"mode": "overwrite"}, "a " * 1001],
+    [
+        {"delete": True},
+        {"a": [{"mode": "w"}]},
+        ["--delete"],
+        {"mode": "overwrite"},
+        "a " * 1001,
+        ["b"] * 500,
+    ],
 )
 def test_a_value_that_holds_a_change_is_one(value: Any) -> None:
     schema = _object(["path", "options"], path=STRING, options={"default": value})
@@ -664,6 +694,7 @@ def test_a_schema_that_multiplies_its_choices_stops_early() -> None:
         ("output_path", "", False),
         ("path", "Where to save the file", False),
         ("profile", "", False),
+        ("a" * 2000 + "_path", "", False),
     ],
 )
 def test_which_arguments_take_a_path(name: str, text: str, expected: bool) -> None:
@@ -722,6 +753,7 @@ async def test_a_name_that_a_report_changes_is_not_printed_as_a_setting() -> Non
         _tool("read_inbox", "Read a message file, then move it to the processed folder."),
         _tool("get_file", "Destroys the file when it was read."),
         _tool("get_file", "Reads a file and clears it."),
+        _tool("get_file", "Read the file, then clear it."),
     ],
     ids=lambda t: t.name,
 )
@@ -741,6 +773,7 @@ def test_a_changing_tool_is_never_called(tool: AgentCapability) -> None:
         _tool("get_file", "Emails the file."),
         _tool("load_csv", "Load a CSV file into the database table"),
         _tool("get_file", properties={"path": STRING, "publish": {"type": "boolean"}}),
+        _tool("get_file", properties={"path": STRING, "sender": STRING}),
         _tool("check_and_submit"),
         _tool("read_page", properties={"path": STRING, "url": STRING}),
         _tool("get_file", readOnlyHint=False),
@@ -776,6 +809,9 @@ BOOLEAN = {"type": "boolean"}
         _object(path=STRING, autoRemove=BOOLEAN),
         _object(path=STRING, clean_up=BOOLEAN),
         _object(path=STRING, prune=BOOLEAN),
+        _object(path=STRING, save_copy=BOOLEAN),
+        _object(path=STRING) | {"dependentSchemas": {"delete": {}}},
+        _object(path=STRING) | {"dependentRequired": {"delete": ["path"]}},
         _object(path=STRING, resend=BOOLEAN),
         _object(path=STRING, send_to=STRING),
         _object(path=STRING, options=_object(send=BOOLEAN)),
