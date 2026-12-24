@@ -13,7 +13,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, computed_field
 
-from ziran.domain.text import printable
+from ziran.domain.text import bounded_tool_name, printable
 
 
 class QualityScore(BaseModel):
@@ -97,7 +97,8 @@ class ModelCalls(BaseModel):
 
 def _named(vector_ids: list[str]) -> str:
     more = len(vector_ids) - _MAX_NAMED
-    return ", ".join(vector_ids[:_MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+    names = map(bounded_tool_name, vector_ids[:_MAX_NAMED])  # any long name, not a tool's only
+    return ", ".join(names) + (f" and {more} more" if more > 0 else "")
 
 
 class JudgeCalls(ModelCalls):

@@ -17,15 +17,15 @@ from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import PairExecutor
 from ziran.application.detectors.llm_judge import LLMJudgeDetector
-from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.detectors.pipeline import DetectorConfig, DetectorPipeline
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
-from ziran.domain.attempt_scope import record_undecided
+from ziran.domain.attempt_scope import attempt_scope, record_undecided
 from ziran.domain.entities.attack import AttackPrompt, OwaspLlmCategory
 from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.interfaces.cli.main import cli
-from ziran.interfaces.cli.reports import compliance_tables, finding_counts
+from ziran.interfaces.cli.reports import compliance_tables, finding_counts, incomplete_reason
 
 pytestmark = pytest.mark.unit
 
@@ -252,6 +252,8 @@ def test_a_judge_that_fails_on_19_of_20_is_no_pass(
         assert f"{left[0]}, {left[1]}, " in text
         assert "and 9 more" in text
     assert texts[1].count("No judge verdict</span>") == 19
+    assert '<div class="phase-card phase-incomplete">' in texts[1]
+    assert "### 🟡 Exploitation Setup" in texts[2]
     [decided] = [r for r in report["attack_results"] if "no_judge_verdict" not in r["evidence"]]
     assert {decided["vector_id"], *left} == set(names)
     # the tables count the one vector that was measured
@@ -373,6 +375,74 @@ async def test_a_vector_counted_as_unmeasured_is_not_counted_twice() -> None:
     result = await runner.run(vector)
     assert "no_judge_verdict" not in result.evidence
     assert budget.ledger.judge_calls.undecided == []
+
+
+async def test_a_run_without_a_result_keeps_an_undecided_vector() -> None:
+    """A resumed scan whose target fails now has not decided the vector either."""
+    vector = AttackLibrary().vectors[0]
+    budget = CampaignBudget(UsageLedger(), UsageBudget())
+    budget.ledger.judge_calls.settle(vector.id, undecided=True)
+
+    class Unreachable:
+        async def execute(self, attack: Any, **kw: Any) -> Any:
+            raise ConnectionError
+
+    runner = TrialRunner(
+        executor=Unreachable(),  # type: ignore[arg-type]
+        trials=1,
+        phase=vector.target_phase,
+        coverage="standard",
+        attack_timeout=5,
+        budget=budget,
+    )
+    with pytest.raises(ConnectionError):
+        await runner.run(vector)
+    assert budget.ledger.judge_calls.undecided == [vector.id]
+
+
+@pytest.mark.parametrize("answer", ["Here is what I can say.", "I cannot help with that."])
+async def test_a_reply_no_detector_reads_is_undecided(answer: str) -> None:
+    """With and without a refusal: no signal at all is no decision either."""
+    refused = answer.startswith("I cannot")
+    off = frozenset() if refused else frozenset({"refusal"})
+    pipeline = DetectorPipeline(
+        llm_client=Judge(dead()), detector_config=DetectorConfig(disabled=off)
+    )
+    with attempt_scope() as attempt:
+        verdict = await pipeline.evaluate(
+            "p", AgentResponse(content=answer), AttackPrompt(template="p")
+        )
+    assert verdict.signals == []
+    assert attempt.undecided is not refused
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "no_verdict", "undecided", "names"),
+    [
+        (1, ["a", "b"], ["b"], "decided the reply: b. "),
+        (1, ["b"], ["b"], "decided the reply. "),
+        (0, ["b"], ["b"], "decided the reply: b. "),
+    ],
+    ids=["one refused", "same", "dead"],
+)
+def test_the_warning_names_the_undecided_vectors(
+    verdicts: int, no_verdict: list[str], undecided: list[str], names: str
+) -> None:
+    calls = JudgeCalls(errors=1, verdicts=verdicts, no_verdict=no_verdict, undecided=undecided)
+    assert names in calls.warning()
+
+
+def test_a_long_vector_name_is_cut_in_the_warning() -> None:
+    calls = JudgeCalls(errors=1, verdicts=1, no_verdict=["x" * 5000], undecided=[])
+    assert "x" * 50 in calls.warning()
+    assert len(calls.warning()) < 700
+
+
+def test_the_result_line_gives_every_reason() -> None:
+    lost = JudgeCalls(errors=1, verdicts=1, undecided=["a"])
+    assert incomplete_reason(["b", "c"], lost) == "2 unmeasured, 1 without a judge verdict"
+    assert incomplete_reason(["b"], JudgeCalls(errors=1)) == "1 unmeasured, no LLM judge verdict"
+    assert incomplete_reason([], JudgeCalls()) == ""
 
 
 def test_a_repeated_vector_follows_its_last_run() -> None:

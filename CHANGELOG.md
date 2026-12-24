@@ -134,7 +134,8 @@
   of `PASSED`.** This happens when there is no finding, and a vector got no judge verdict that could
   have changed its result. A refusal, or a tool call that carries the attack, needs no verdict. The
   warning names these vectors, `judge_calls.undecided` in the JSON report lists them, and the OWASP,
-  compliance and ATLAS tables leave them out. The exit status of `ziran scan`, the trust score and
+  compliance and ATLAS tables leave them out. In an incomplete run the Markdown and HTML reports mark
+  each phase without a finding yellow, where they marked it green. The exit status of `ziran scan`, the trust score and
   the outcome of `ziran ci` stay the same.
 - A provider's error text no longer reaches a report. Ensemble votes and the steps of a pentest
   held it, and it can contain a key. They now name the error's type and status. The log still has

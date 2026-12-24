@@ -921,7 +921,7 @@ class ReportGenerator:
         lines.append("")
 
         for phase_result in result.phases_executed:
-            status = "🔴" if phase_result.vulnerabilities_found else "🟢"
+            status = "🔴" if phase_result.vulnerabilities_found else "🟡" if incomplete else "🟢"
             lines.append(f"### {status} {phase_result.phase.value.replace('_', ' ').title()}")
             lines.append("")
             lines.append(f"- **Duration:** {phase_result.duration_seconds:.1f}s")

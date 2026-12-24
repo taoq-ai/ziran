@@ -268,10 +268,11 @@ verdict, and the verdict could have changed the result:
 A call that works on a retry is an answer. One working member of an ensemble is a verdict. An
 undecided result is never stored by `--incremental`, so the next run asks again, and a resumed scan
 keeps the undecided vectors of the interrupted one until they run again. A vector that already
-counts as unmeasured is not counted here as well.
+counts as unmeasured is not counted here as well. When `--trace-export` proves the attack, the vector
+is a finding and no longer undecided.
 
 The OWASP, compliance and ATLAS tables leave undecided vectors out, and the HTML attack log labels
-them `No judge verdict`. The trust score and the resilience metrics do not change. They still count
+them `No judge verdict`. `ziran policy` still counts them as coverage and does not warn. The trust score and the resilience metrics do not change. They still count
 such a vector as one without a finding. `ziran report` shows a result saved before this rule as it did
 before.
 

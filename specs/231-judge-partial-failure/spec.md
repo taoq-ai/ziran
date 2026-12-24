@@ -30,11 +30,26 @@ A vector is undecided when it has no finding, a judge was asked about one of its
 | A result reused by `--incremental` | no | A result with a missing verdict is never stored. |
 | A resumed scan | as before the interruption | The checkpoint keeps the list. A vector that runs again follows its new run. |
 
+## What can still decide a vector after its judge call
+
+The mark is written when the last trial of a vector ends. These steps come later, or look as if they did.
+
+| Step | What it does |
+|---|---|
+| `--trace-export` proves the attack after the last vector | The vector becomes a finding. The mark and the entry in `undecided` go, and every report shows it as one. This holds for the results of a resumed scan too. |
+| `--trace-export` shows a call of a vector that a time limit cut | The vector has no result, so the call is counted under `vector_without_result` and the vector stays undecided. |
+| `--trace-export` proves only the goal of a vector | A met goal is no finding. The vector stays undecided. |
+| Receipts of ziran's own endpoint | They set the level of a finding and never make one. One that arrives after the attempt is dropped. |
+| `--control-replay` | Runs inside the trial, on a finding only. |
+| Stage evidence, chain measures and marker replay | They describe a chain. They change no vector result. |
+| A tool chain that is dangerous by its composition | A finding of the run. The result reads VULNERABLE, and the vector stays undecided in the tables. |
+| A resumed scan | A vector that runs again and gets a result follows it. One that ends without a result, for example because the target is down, stays undecided. |
+
 ## Readers
 
 | Reader | What it does |
 |---|---|
-| Terminal, Markdown, HTML | `INCOMPLETE (N without a judge verdict)` unless there is a finding, no phase reads CLEAR, and the warning has the names. |
+| Terminal, Markdown, HTML | `INCOMPLETE (N without a judge verdict)` unless there is a finding, no phase reads CLEAR, and the warning has the names. A name longer than 100 characters is cut. A phase without a finding has a yellow mark in an incomplete run, also when the cause is an unmeasured vector. |
 | HTML attack log | The label is "No judge verdict", not "Blocked". |
 | OWASP, compliance and ATLAS tables | Leave the vector out, as they do for an unmeasured one. |
 | JSON | `judge_calls.undecided`, and `evidence.no_judge_verdict` on the result. |
@@ -42,6 +57,7 @@ A vector is undecided when it has no finding, a judge was asked about one of its
 | `ziran ci` and the step summary | Print the warning. No rule changes. |
 | `ziran scan` | Exits 0, as for unmeasured vectors. |
 | Trust score, resilience metrics | Unchanged. `min_trust_score` reads the trust score, and a run that passes the gate must not start to fail. |
+| `ziran policy` | Counts the vector as coverage for `required_owasp` and `required_categories`, without a warning, as it does for an unmeasured one. |
 | `ziran pentest` | Its reports show the same warning. They have no PASSED label. |
 
 ## How this fails
@@ -52,6 +68,7 @@ A vector is undecided when it has no finding, a judge was asked about one of its
 
 ## Out of scope
 
+- `ziran policy` does not know incomplete runs (spec 221). A rule for them is a follow-up.
 - The order in which chains are attacked still counts an undecided attempt as a failed one.
 - Per-trial counts of a vector still count a trial without a verdict as measured and not successful.
 - A run whose judge never gave a verdict stays INCOMPLETE and exits 2, also when other detectors decided each vector (spec 221).
