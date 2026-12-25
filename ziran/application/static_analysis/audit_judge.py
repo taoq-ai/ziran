@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
@@ -19,14 +20,23 @@ from ziran.application.hybrid.jobs import (
     QUOTED_PLAUSIBILITY_VERSION,
     PairUnit,
     judge_quoted_pairs,
+    pairs_of,
 )
+from ziran.application.hybrid.mask import mask
 from ziran.application.hybrid.prompts import load
 from ziran.application.rate_limiting import status_code
 from ziran.domain.entities.guard import Guard
 from ziran.domain.tool_aliases import open_shell
-from ziran.infrastructure.llm.base import BaseLLMClient, LLMResponse, PendingResponse
+from ziran.infrastructure.llm.base import (
+    BaseLLMClient,
+    LLMError,
+    LLMResponse,
+    PendingResponse,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ziran.application.hybrid import HybridResult
     from ziran.application.hybrid.jobs import Pair, PairAnswer
     from ziran.application.static_analysis.analyzer import AnalysisReport
@@ -100,11 +110,14 @@ class _Judge(BaseLLMClient):
                 messages, temperature=temperature, max_tokens=max_tokens, **kwargs
             )
         except Exception as exc:  # any: the answers already paid for are kept
-            cause = type(exc.__cause__ or exc).__name__
+            error: BaseException = exc
+            while isinstance(error, LLMError) and error.__cause__:  # each retry layer wraps it
+                error = error.__cause__
+            cause = type(error).__name__
             if "ContentPolicy" in cause:
                 return PendingResponse(reason=REFUSED)
             # the message is left out: a provider can repeat a part of the key in it
-            code = status_code(exc)
+            code = status_code(error)
             return PendingResponse(reason=f"{cause} {code}" if code else cause)
         if reply.metadata.get("finish_reason") in ("content_filter", "refusal"):
             return PendingResponse(reason=REFUSED)
@@ -125,11 +138,30 @@ def _only_open_shell(chain: DangerousChain) -> bool:
     )
 
 
+def _shells(chains: Sequence[DangerousChain]) -> set[Pair]:
+    return {(c.tools[0], c.tools[1]) for c in chains if _only_open_shell(c)}
+
+
+def _masked(value: Any) -> Any:
+    """Each string masked by itself: the quotes that JSON escapes would hide a secret."""
+    if isinstance(value, dict):
+        return {k: _masked(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked(v) for v in value]
+    return mask(value) if isinstance(value, str) else value
+
+
 def _guards(chains: list[DangerousChain]) -> list[tuple[str, str]]:
-    """The guards of the typed chains as the request's one approval file, without their paths."""
+    """The guards of the typed chains as the request's one approval file, without their files."""
     rules = {
-        Guard.model_validate(g).model_dump_json(
-            exclude_defaults=True, exclude={"file", "line", "tool_id_arg"}
+        json.dumps(
+            _masked(
+                Guard.model_validate(g).model_dump(
+                    mode="json", exclude_defaults=True, exclude={"file", "line", "tool_id_arg"}
+                )
+            ),
+            ensure_ascii=False,
+            separators=(",", ":"),
         )
         for c in chains
         if c.typed
@@ -164,8 +196,11 @@ def _state(answers: list[JudgeAnswer]) -> PairState:
 def undecided_agents(
     report: AnalysisReport,
 ) -> list[tuple[ClaudeCodeAgent, list[DangerousChain]]]:
-    """The agents and skills with a pair that an answer can decide. No other text is sent."""
-    return [(a, chains) for a, chains in report.typed_agents if any(map(_only_open_shell, chains))]
+    """The agents and skills whose request asks about a pair that an answer can decide. No other
+    text is sent, so not that of an agent whose deciding pairs are all over a request's limit."""
+    return [
+        (a, chains) for a, chains in report.typed_agents if _shells(chains) & {*pairs_of(chains)}
+    ]
 
 
 async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeReport:
@@ -187,7 +222,7 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
     )
     lines: dict[tuple[str, str | None, tuple[str, ...]], list[str]] = {}
     for unit, (agent, chains, _, _) in units.items():
-        shell = {tuple(c.tools) for c in chains if _only_open_shell(c)}
+        shell = _shells(chains)
         for pair, first in runs[0].verdicts[unit].items():
             asked = first.answer != NOT_ASSESSED
             answers = [_answer(run, unit, pair) for run in runs] if asked else []

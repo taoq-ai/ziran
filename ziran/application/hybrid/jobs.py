@@ -496,7 +496,8 @@ class PairAnswer(NamedTuple):
     line: str | None = None  # the quoted line, with a yes only
 
 
-_FENCE = re.compile(r"\s*```(?:json)?\s*\n(.*)\n\s*```\s*", re.DOTALL)
+# no newline in the inner blanks: with one, a reply of blank lines takes cubic time
+_FENCE = re.compile(r"\s*```(?:json)?[^\S\n]*\n(.*)\n[^\S\n]*```\s*", re.DOTALL)
 
 
 def _quoted_answers(text: str, content: str) -> list[PairAnswer] | None:

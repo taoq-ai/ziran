@@ -16,15 +16,16 @@ In our words: many agents can read things and also have a shell with no limits. 
 
 - FR-001: `--judge-model MODEL` is the only way to turn the judge on. No variable, config file or default names a model. A blank name exits 2.
 - FR-002: The option adds typed chains. Like those, it is refused with `--baseline` and `--write-baseline`.
-- FR-003: The judge is asked about each Claude Code agent and skill with a pair that its answers can decide (FR-004), one request a definition, three times. No other definition is sent. Pairs between two agents, pairs of a session and pairs of Python agents are not asked about.
+- FR-003: The judge is asked about each Claude Code agent and skill with a pair that its answers can decide (FR-004), one request a definition, three times. No other definition is sent, and neither is one whose deciding pairs are all over the limit of one request. Pairs between two agents, pairs of a session and pairs of Python agents are not asked about.
 - FR-004: The answers decide a pair when it is a `typed_data_exfiltration` pair of the possible tier, its sink is a shell with no scope (`Bash`, `Bash(*)`, `PowerShell`, another client's shell name) and no guard confines that shell. No other row moves.
 - FR-005: The strict prompt is version 2 of the plausibility prompt. Version 1 keeps its bytes and its job.
 - FR-006: A yes needs a whole line of the AGENT part of the record that was sent. Spaces at its ends and the `| ` mark may differ, nothing else. A yes without one is unusable.
 - FR-007: An answer is `answered`, `refused`, `failed` or `unusable`. Only an answered one holds a yes, no or unsure.
 - FR-008: Three usable yes answers confirm a pair. One no or unsure means not confirmed. Without either, the pair takes the state of the missing answer.
-- FR-009: The request is masked before it goes out. It holds the name, description, tools and instructions of the definition, the guards that apply to its tools, the roles and the pairs. It holds no path, and the labels of the hybrid jobs do not reach the provider.
-- FR-010: A failed answer is shown with an error class and a status. The provider's message is left out, because it can hold a part of the key.
+- FR-009: The request is masked before it goes out, and each string of a guard before it is written as JSON. It holds the name, description, tools and instructions of the definition, the guards that apply to its tools, the roles and the pairs. It leaves out where the definition and the settings files lie. A path that stands in the definition or in a rule is sent, and the docs say so. The labels of the hybrid jobs do not reach the provider.
+- FR-010: A failed answer is shown with the error class and the status of the provider, also after retries. The provider's message is left out, because it can hold a part of the key.
 - FR-011: When every request failed, the audit exits 2, unless it exits 1 for its findings. This is the rule of spec 221.
+- FR-012: The key and the address of the provider come from the environment, never from a `.env` file, because the audited folder could supply one. With `--format json` only the report goes to stdout.
 
 ## How this fails
 

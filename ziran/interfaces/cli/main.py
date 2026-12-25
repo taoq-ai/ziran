@@ -2102,9 +2102,9 @@ def _display_policy_verdict(verdict: Any) -> None:
     metavar="MODEL",
     help="Ask this model about each agent and skill with a pair whose only way out is an open "
     "shell. Off by default. It sends the "
-    "name, description, tools and instructions of each such definition and the permission rules "
-    "that apply to them, with recognised secrets masked, to the model's provider, 3 times. This "
-    "costs money. Adds --typed-chains. Such a pair becomes a "
+    "name, description, tools and instructions of each such definition, its tool pairs with their "
+    "roles, and the permission rules, hooks and other guards that apply to them, with recognised "
+    "secrets masked, to the model's provider, 3 times. This costs money. Adds --typed-chains. Such a pair becomes a "
     "finding when all 3 answers are yes. MODEL is a LiteLLM id, and needs the llm extra and the "
     "provider's key in the environment.",
 )
@@ -2500,6 +2500,9 @@ def _audit_judge_client(model: str) -> BaseLLMClient:
     """The client of ``--judge-model`` (spec 260). No variable or file can name the model."""
     if not model.strip():
         raise click.UsageError("--judge-model names no model")
+    # Else importing litellm loads the first .env above its package. With ziran in a .venv of the
+    # audited folder that is the folder's own file, and it could name the host that gets the key.
+    os.environ["LITELLM_MODE"] = "PRODUCTION"
     try:
         from ziran.application.static_analysis.audit_judge import MAX_TOKENS
         from ziran.infrastructure.llm import create_llm_client

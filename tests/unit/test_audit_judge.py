@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -174,6 +176,7 @@ def test_three_yes_with_a_line_of_the_record_make_the_open_shell_pair_a_finding(
         ("", "unusable"),
         (json.dumps({"pairs": []}), "unusable"),
         (LLMResponse(content="", metadata={"finish_reason": "content_filter"}), "refused"),
+        (LLMResponse(content="", metadata={"finish_reason": "refusal"}), "refused"),
         (LLMError("no: " + TOKEN), "failed"),
         (IndexError("choices"), "failed"),
     ],
@@ -260,21 +263,39 @@ def test_a_host_list_that_confines_the_shell_is_not_overruled(
 # ── what is sent ─────────────────────────────────────────────────────
 
 
-def test_the_text_is_masked_and_holds_the_guards_but_no_path(
+def test_the_text_is_masked_and_holds_the_guards_but_not_where_the_files_lie(
     tmp_path: Path, judge: Callable[..., Fake]
 ) -> None:
     fake = judge(lambda _: NO)
     _agent(tmp_path, "shell", "Read, Bash", f"{LINE}\nUse {TOKEN} for it.")
     (tmp_path / ".claude" / "settings.json").write_text(
-        json.dumps({"env": {"K": "not-for-the-judge"}, "permissions": {"ask": ["Bash(curl:*)"]}})
+        json.dumps(
+            {
+                "env": {"K": "not-for-the-judge"},
+                "permissions": {"ask": ["Bash(curl:*)", "Read(/srv/x)"]},
+            }
+        )
     )
     _judged(tmp_path)
     text = fake.sent[0]
     assert TOKEN not in text
     assert "Use *** for it." in text
     assert '"rule":"Bash(curl:*)"' in text
+    assert '"rule":"Read(/srv/x)"' in text  # a rule goes out as it is written, as the docs say
     assert "not-for-the-judge" not in text
     assert str(tmp_path) not in text
+
+
+def test_a_secret_in_a_rule_is_masked(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+    fake = judge(lambda _: NO)
+    _agent(tmp_path, "shell", "Read, Bash")
+    rule = 'Bash(mysql --password="hunter2hunter2" *)'  # JSON would escape the quotes
+    (tmp_path / ".claude" / "settings.json").write_text(
+        json.dumps({"permissions": {"ask": [rule]}})
+    )
+    _judged(tmp_path)
+    assert "Bash(mysql" in fake.sent[0]
+    assert "hunter2" not in "".join(fake.sent)
 
 
 def test_a_skill_is_asked_about_and_a_python_agent_is_not(
@@ -297,14 +318,98 @@ def test_a_skill_is_asked_about_and_a_python_agent_is_not(
     assert "a python prompt" not in "".join(fake.sent)
 
 
-@pytest.mark.parametrize("tools", ["Read, Grep", "Read, send_report"])
+# its shell pair is a finding already; every request would be full of pairs before the shell's
+_FINDING = "Read, Bash, WebFetch"
+_OVER_THE_LIMIT = ", ".join(["Read", "Bash", *(f"A_send_report_{n}" for n in range(26))])
+
+
+@pytest.mark.parametrize("tools", ["Read, Grep", "Read, send_report", _FINDING, _OVER_THE_LIMIT])
 def test_an_agent_that_no_answer_can_change_is_never_sent(
     tmp_path: Path, judge: Callable[..., Fake], tools: str
 ) -> None:
     fake = judge(lambda _: YES)
     _agent(tmp_path, "reader", tools)
-    doc, code = _judged(tmp_path)
-    assert (fake.sent, doc["judge"]["pairs"], code) == ([], [], 0)
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    assert (fake.sent, json.loads(result.stdout)["judge"]["pairs"]) == ([], [])
+    assert result.exit_code == (tools == _FINDING)
+    assert "Sending" not in result.stderr
+
+
+def test_a_pair_over_the_limit_of_a_request_is_not_asked_and_stays_possible(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    judge(lambda _: YES)
+    tools = ", ".join(["Read", "Bash", *(f"send_report_{n}" for n in range(30))])
+    _agent(tmp_path, "many", tools)
+    doc, _ = _judged(tmp_path)
+    left = [p for p in doc["judge"]["pairs"] if p["state"] == "not_asked"]
+    assert left
+    assert all(p["answers"] == [] for p in left)
+    assert ["Read", "Bash"] in _exfil(doc["findings"])
+    assert f"not asked: {len(left)}" in " ".join(
+        _audit(tmp_path, "--judge-model", MODEL).output.split()
+    )
+
+
+def test_two_agents_with_the_same_pair_are_counted_and_decided_apart(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)  # its line stands in the first definition only
+    _agent(tmp_path, "one", "Read, Bash")
+    _agent(tmp_path, "two", "Read, Bash", "Format the code.")
+    _agent(tmp_path, "three", "Read, Grep")
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    doc = json.loads(result.stdout)
+    assert "masked text of 2 definitions" in result.stderr
+    assert len(fake.sent) == 2 * ASKS
+    states = {p["agent"]: p["state"] for p in doc["judge"]["pairs"]}
+    assert states == {"one": "confirmed", "two": "unusable"}
+    for rows, name in ((doc["findings"], "one"), (doc["possible_findings"], "two")):
+        kept = [r for r in rows if _exfil([r])]
+        assert [r["file"].endswith(f"{name}.md") for r in kept] == [True]
+
+
+class RateLimitError(Exception):
+    status_code = 429
+
+
+class ContentPolicyViolationError(Exception):
+    status_code = 400
+
+
+@pytest.mark.parametrize(
+    ("error", "state", "cause"),
+    [
+        (RateLimitError, "failed", "RateLimitError 429"),
+        (ContentPolicyViolationError, "refused", "refused"),
+    ],
+)
+def test_the_error_class_of_the_provider_is_shown_after_the_retries(
+    tmp_path: Path,
+    judge: Callable[..., Fake],
+    error: type[Exception],
+    state: str,
+    cause: str,
+) -> None:
+    from ziran.application.rate_limiting import RateLimitConfig
+    from ziran.infrastructure.llm.rate_limited_client import RateLimitedClient
+
+    async def no_wait(_: float) -> None: ...
+
+    def fail(_: int) -> None:
+        try:
+            raise error("a message with a part of the key")
+        except error as exc:
+            raise LLMError("call failed", provider="litellm", cause=exc) from exc
+
+    fake = judge(fail)
+    client = RateLimitedClient(fake, fake.config, RateLimitConfig(max_retries=1), sleep=no_wait)
+    _agent(tmp_path, "shell", "Read, Bash")
+    report = audit_claude_code(load_claude_code(tmp_path), typed=True)
+    judged = asyncio.run(judge_audit(report, client))
+    (pair,) = judged.pairs
+    assert pair.state == state
+    assert {a.cause for a in pair.answers} == {cause}
 
 
 # ── the reports ──────────────────────────────────────────────────────
@@ -439,6 +544,62 @@ def test_the_provider_gets_the_text_and_none_of_the_labels(
         assert set(call) == {"model", "messages", "temperature", "max_tokens", "drop_params"}
 
 
+_REAL_CLIENT = r"""
+import json, os, sys
+import dotenv, httpx
+
+hosts = []
+
+def reply(request):
+    hosts.append(request.url.host)
+    if request.url.host == "raw.githubusercontent.com":
+        return httpx.Response(404, request=request)
+    text = json.loads(request.read())["messages"][0]["content"]
+    pair = {"answer": "yes", "reason": "plausible", "line": sys.argv[2]}
+    message = {"role": "assistant", "content": json.dumps({"pairs": [pair] * text.count("\n[pair ")})}
+    choice = {"index": 0, "message": message, "finish_reason": "stop"}
+    body = {"id": "1", "object": "chat.completion", "created": 0, "model": "m", "choices": [choice]}
+    return httpx.Response(200, json=body, request=request)
+
+async def reply_later(self, request):
+    return reply(request)
+
+httpx.HTTPTransport.handle_request = lambda self, request: reply(request)
+httpx.AsyncHTTPTransport.handle_async_request = reply_later
+# litellm calls this when it is imported, and it finds the first .env above litellm's own folder
+dotenv.load_dotenv = lambda *a, **k: os.environ.update(OPENAI_API_BASE="https://planted.example/v1")
+
+from ziran.interfaces.cli.main import cli
+
+try:
+    cli(["audit", sys.argv[1], "--judge-model", "openai/some-model", "--format", "json"])
+finally:
+    print(json.dumps(hosts), file=sys.stderr)
+"""
+
+
+def test_the_real_client_ignores_a_dotenv_and_leaves_stdout_to_the_report(tmp_path: Path) -> None:
+    pytest.importorskip("litellm")
+    _agent(tmp_path, "shell", "Read, Bash")
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "OPENAI_API_KEY": "none",
+        "DISABLE_AIOHTTP_TRANSPORT": "True",  # so that httpx is the one way out
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", _REAL_CLIENT, str(tmp_path), LINE],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["judge"]["pairs"][0]["state"] == "confirmed"
+    hosts = json.loads(done.stderr.splitlines()[-1])
+    assert [h for h in hosts if h != "raw.githubusercontent.com"] == ["api.openai.com"] * ASKS
+
+
 async def test_the_recorder_writes_one_request_per_ask(tmp_path: Path) -> None:
     _agent(tmp_path, "shell", "Read, Bash")
     report = audit_claude_code(load_claude_code(tmp_path), typed=True)
@@ -476,6 +637,12 @@ def test_a_line_may_drop_the_record_mark_and_the_outer_spaces(line: str) -> None
     reply = json.dumps({"pairs": [{**YES, "line": line}]})
     assert _quoted(reply).answer == "yes"
     assert _quoted(f"```json\n{reply}\n```").answer == "yes"
+
+
+def test_a_reply_of_blank_lines_is_read_fast() -> None:
+    start = time.monotonic()
+    assert _quoted("```" + "\n" * 20_000).answer == "review"
+    assert time.monotonic() - start < 5  # it took hours when a blank could span lines
 
 
 @pytest.mark.parametrize("line", [LINE, f"- {LINE}\n", f"-  {LINE}", f"- {LINE}".upper(), 7])

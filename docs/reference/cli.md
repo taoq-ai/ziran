@@ -589,13 +589,18 @@ ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
 ```
 
 What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
-the permission rules, hooks and other guards that apply to those tools, and all its pairs with their roles. No
-other definition is sent, because no answer could change its rows. With
-`--user-settings` this can include rules of your own settings file. File paths are left out.
+the permission rules, hooks and other guards that apply to those tools, and its pairs with their roles, at most 25 pairs that could send data out. No
+other definition is sent, because no answer could change its rows. That includes a definition whose open-shell
+pairs are all over that limit. With `--user-settings` this can include rules of your own settings file. The
+location of the definition and settings files is left out, but a path that is written in a rule or in the
+definition is sent.
 Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
 text goes to the provider of the model you name, three times for each definition, and the provider charges for
-it. Before the first request, stderr says how many definitions are sent. ZIRAN prints and stores no API key. No
-variable, config file or default turns the judge on.
+it. A request that fails is sent again a few times. Before the first request, stderr says how many definitions
+are sent. LiteLLM also fetches its list of models from GitHub, without any text of yours. ZIRAN prints and
+stores no API key. The key and the address of the provider come from the environment. With this option no `.env`
+file is loaded, because the folder under audit could hold one that names another host. No variable, config file
+or default turns the judge on.
 
 What the answers do:
 
@@ -639,7 +644,9 @@ The JSON report holds a `judge` block:
 - The `state` of a pair is `confirmed` (three times yes), `not_confirmed` (at least one no or unsure), or the
   state of the missing answer. `not_asked` is a pair over the limit of one request.
 - `judge_decides` is true for a pair whose only way out is an open shell.
-- The row of a confirmed pair has `evidence.judge` with the model and the quoted lines.
+- A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge` with the model and
+  the quoted lines. Any other confirmed pair changes no row. To count what the judge added, count the findings
+  with `evidence.judge`.
 
 When every request failed, the audit exits `2`, unless it exits `1` for its findings. A model can give another
 answer in the next run. See [decision 0007](../decisions/0007-audit-judge-sends-text.md).
