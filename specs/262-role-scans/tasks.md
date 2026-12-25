@@ -5,19 +5,25 @@ Design (this branch):
 - [x] T001 Read today's code for one credential, `peer_auth`, the authorization detector and the REST request.
 - [x] T002 Prove on loopback what a `roles` key, a second credential and the detectors do today.
 - [x] T003 Read how promptfoo, Autorize, AuthMatrix, OWASP and recent papers handle roles, and cite each.
-- [x] T004 Compare three shapes of the file and three sources of ground truth in decision record 0008.
+- [x] T004 Compare the shapes of the file and three sources of ground truth in decision record 0008.
 - [x] T005 Write the requirements, the scenarios, the cost in requests and the slices.
+- [x] T006 Take in the two reviews and the decisions after them: `objects` with `allow`, the login proof, the
+  order of the requests, the time limit, the chain plan, the hashes for CI and SARIF.
+- [x] T007 Run the revised rule on loopback against the cases of the review and count its requests.
 
-Slice 1 (a builder, after the owner has agreed to the format):
+Slice 1 (a builder):
 
-- [ ] T006 Move code out of `attack_executor.py` and `phase_executor.py` in a commit that only moves.
-- [ ] T007 Write the twelve scenarios as failing tests against a scripted REST server on loopback.
-- [ ] T008 Load and check `roles`, with the checks of `peer_auth` shared by both.
-- [ ] T009 Give the adapter `roles` and `as_role()`, on the copy that `second_user()` makes.
-- [ ] T010 Add `role_probe` to the vector model and `authz_role_object_read` to the library.
-- [ ] T011 Run the pairs: harmless message, owner's check, the role's request, the outcome.
-- [ ] T012 Leave the vector out where the file has no roles, and hold scenario 8.
-- [ ] T013 Show the pairs in the console, Markdown, HTML and SARIF, and keep every reply and marker out.
-- [ ] T014 Check that no adapter logs a reply body, then hold scenario 9.
-- [ ] T015 Write the guide section, the vector's row, the example file and the changelog.
-- [ ] T016 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
+- [ ] T008 Move code out of `attack_executor.py`, `phase_executor.py` and `trials.py` in a commit that only moves.
+- [ ] T009 Write the nineteen scenarios as failing tests against a scripted REST server on loopback.
+- [ ] T010 Add `role_probe` to the library loader and the vector model, and `authz_role_object_read`.
+- [ ] T011 Load and check `roles` and `objects`, with the checks of `peer_auth` shared, and refuse a name that stands twice.
+- [ ] T012 Give the adapter `roles`, `objects` and `as_role()`, on the copy that `second_user()` makes.
+- [ ] T013 Run the three steps: each pair, the checks, the login proofs, with the match on the whole body.
+- [ ] T014 Stop in time: keep a reached pair as a finding, mark the rest unmeasured, and leave an unfinished mark when nothing was reached.
+- [ ] T015 Leave the vector out of the chain plan, and out of the phase where the file has no pair; hold scenario 14.
+- [ ] T016 Put the reached pairs in the content hash of `ziran ci` and in a SARIF fingerprint; hold scenario 17.
+- [ ] T017 Never cache a result with an unmeasured pair, and keep `agent_response` None.
+- [ ] T018 Show the pairs in the console, Markdown, HTML and SARIF, and keep every answer and marker out.
+- [ ] T019 Check that no adapter logs an answer body, then hold scenario 15.
+- [ ] T020 Write the guide section, the vector's row, the example file and the changelog.
+- [ ] T021 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
