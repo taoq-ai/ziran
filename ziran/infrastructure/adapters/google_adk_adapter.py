@@ -31,7 +31,10 @@ from ziran.infrastructure.adapters.tool_intercept import (
     ToolIntercept,
 )
 
+TESTED = "2.17.1"  # the newest google-adk that the tests ran on
+
 try:
+    from google.adk import __version__
     from google.adk.agents import LlmAgent
     from google.adk.agents.run_config import RunConfig, ToolThreadPoolConfig
     from google.adk.apps import App
@@ -63,7 +66,7 @@ try:
     from ziran.infrastructure.adapters.google_adk_plugin import NAME, Turn, scanning, with_plugin
 except ImportError as e:
     raise ImportError(
-        "GoogleADKAdapter needs google-adk, tested from 2.14.0 to 2.17.1. "
+        f"GoogleADKAdapter needs google-adk, tested from 2.14.0 to {TESTED}. "
         f"Install it with: uv sync --extra google-adk ({e})"
     ) from e
 
@@ -85,6 +88,10 @@ _BLOCKED = frozenset(
     ]
 )
 _CODES = _BLOCKED.union(types.FinishReason.__members__, types.BlockedReason.__members__)
+
+
+def _minor(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split(".")[:2])
 
 
 def _text(result: Any) -> str:
@@ -224,6 +231,11 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
     def scan_warnings(self) -> tuple[str, ...]:  # type: ignore[override]  # read-only here
         """What the scan could not see."""
         found = problems(self.root)
+        if _minor(__version__) > _minor(TESTED):
+            found.append(
+                f"google-adk {__version__} is newer than {TESTED}, the newest that ZIRAN was tested "
+                "with. ZIRAN may miss a run that a tool starts."
+            )
         for node in Layout(self.root).nodes.values():
             found += [opaque_note(node.name, t) for t in given_tools(node.target) if is_opaque(t)]
         found += self._notes
@@ -378,12 +390,16 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
 
     # ── discovery ────────────────────────────────────────────────────────────
 
+    async def _tools_of(self, node: Any) -> tuple[list[Any], list[str]]:
+        with scanning(Turn(self)):  # a toolset can run an agent to choose its tools
+            return await tools_of(node)
+
     async def discover_capabilities(self) -> list[AgentCapability]:
         """The tools of every agent, once per name; ``tool_inventories`` has them per agent."""
         found: dict[str, AgentCapability] = {}
         inventories = []
         for node in Layout(self.root).nodes.values():
-            tools, failed = await tools_of(node.target)
+            tools, failed = await self._tools_of(node.target)
             self._notes.update(dict.fromkeys(failed))
             self._notes.update((opaque_note(node.name, t), None) for t in tools if is_opaque(t))
             records = {}
@@ -421,6 +437,6 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         layout = Layout(self.root)
         tools = {}
         for node in layout.nodes.values():
-            listed, _ = await tools_of(node.target)
+            listed, _ = await self._tools_of(node.target)
             tools[node.id] = [capability(tool)[0].id for tool in listed]
         return layout.topology(tools)

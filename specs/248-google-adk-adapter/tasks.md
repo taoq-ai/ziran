@@ -14,3 +14,4 @@
 - [x] Catch a run whose method was taken before the scan, and a function that a callback puts in the request.
 - [x] Hold `run_lock` until the synchronous tools of a stopped turn are over.
 - [x] Accept agents whose methods a tracer has wrapped.
+- [x] Keep a run guarded that outlives its turn, the listing of tools, and nodes that a tool runs.

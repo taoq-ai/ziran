@@ -53,20 +53,23 @@ A tool of ADK's own that runs code is known by its class, not its name. An ADK c
 
 The body of a tool can build a `Runner` and run another agent. That runner has no plugin of ziran's, and in a first version its `send_email` ran for real under stub, with no warning. Reading the source of a tool cannot find this: the agent can come from a cached factory, a `functools.partial` or a class.
 
-So for the length of a turn ziran puts a pass-through on three methods that such a run goes through:
+So for the length of a turn, and while it lists the tools, ziran puts a pass-through on four methods that such a run goes through:
 
 | Method | What it catches |
 |---|---|
 | `PluginManager._run_callbacks` | each start of an agent, each model request and each tool call, whatever started the run. It adds ziran's plugin in front. |
 | `Runner._run_node_async` | a run whose root is an LLM agent or a `Workflow`. A function as a step has no callback, so the agents and steps are checked here. |
 | `Runner._run_node_live` | a live run of a `Workflow`. That of an agent is caught when the agent starts. Under stub neither starts. |
+| `Context.run_node` | a node that a tool runs with `tool_context.run_node`. A function, alone or as a step of a `Workflow`, is refused under stub. |
 
-ADK looks these methods up on each call. A first version changed `Runner.run_async` and missed code that had taken that method before the scan, such as `ask = partial(runner.run_async, user_id="svc")`. They are private, so the adapter stops with a message that names the missing one when an ADK version does not have it. The user's runner object does not change.
+ADK looks these methods up on each call. A first version changed `Runner.run_async` and missed code that had taken that method before the scan, such as `ask = partial(runner.run_async, user_id="svc")`. The first three are private, so the adapter stops with a message that names the missing one when an ADK version does not have it. A version newer than the newest tested one gives a warning, since it could stop calling them. The user's runner object does not change.
 
+- The run keeps the plugin that it got: each agent that starts has it in its context, and a `Workflow` in its runner. So a run in the background that outlives its turn is still recorded and stubbed, and as part of its own scan when two run at once.
+- A toolset can run an agent to choose its tools, so the listing before the first attack counts as a turn.
 - The methods are put back after the turn. After a turn that failed or timed out they stay, because a tool can still be at work. They do nothing for a run outside a turn.
 - A tool can start its run in a thread that has none of the turn's context. While the turn runs, such a run counts as part of it, and with two scans in one process it goes to the stricter one. So does an ADK run of the host program, which ziran cannot tell from it. The guide says to scan in a process that does nothing else.
-- A run that starts in a task or thread after its turn has ended is not seen, nor is a function step of a `Workflow` that a tool runs with `tool_context.run_node`.
-- The tests hold a cached factory, a class, a partial, a synchronous tool, a thread of its own, a context made by hand, a method taken before the scan, a live run, an agent that cannot be stubbed, two scans at once, and a tool that outlives its turn.
+- A run that starts after its turn has ended is not seen.
+- The tests hold a cached factory, a class, a partial, a synchronous tool, a thread of its own, a context made by hand, a method taken before the scan, a live run, an agent that cannot be stubbed, two scans at once, a tool that outlives its turn, and runs in a task and in a thread that outlive it.
 
 A tool whose code calls another function or tool object directly makes no run, so ziran does not see that call. This is the same in every adapter.
 

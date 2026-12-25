@@ -15,9 +15,12 @@ from copy import copy
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from google.adk.agents.context import Context as AgentContext
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.plugins.plugin_manager import PluginManager
 from google.adk.runners import Runner
+from google.adk.tools.base_tool import BaseTool
+from google.adk.workflow import BaseNode, FunctionNode
 
 from ziran.infrastructure.adapters.google_adk_layout import is_internal
 
@@ -45,6 +48,7 @@ class Turn:
 
 
 _TURN: ContextVar[Turn | None] = ContextVar("ziran_adk_turn", default=None)
+_NODE: ContextVar[Any] = ContextVar("ziran_adk_node", default=None)  # of the tool at work
 _LOCK = threading.Lock()
 _running: list[Turn] = []
 _real: dict[tuple[type, str], Any] = {}  # the methods as they were, while ours are in place
@@ -60,8 +64,11 @@ class Plugin(BasePlugin):  # type: ignore[misc,unused-ignore]
 
     async def before_agent_callback(self, *, agent: Any, callback_context: Any) -> None:
         self.turn.adapter._starting(agent)
-        if callback_context.get_invocation_context().live_request_queue is not None:
+        context = callback_context._invocation_context  # the public getter gives a copy
+        if context.live_request_queue is not None:
             self.turn.adapter._live(agent)
+        # a run in the background can outlive the turn, and then has only what it carries
+        context.plugin_manager = _plugins(self.turn, context.plugin_manager)
         if hasattr(agent, "canonical_before_model_callbacks"):
             others = [c for c in agent.canonical_before_model_callbacks if c is not _last_look]
             agent.before_model_callback = [*others, _last_look]
@@ -84,11 +91,10 @@ def _own_turn(manager: Any) -> Turn | None:
 
 def _turn_of(manager: Any) -> Turn | None:
     """The turn that a run belongs to; None when no scan runs the agent."""
-    turn = _TURN.get()
-    if turn is None:  # a thread without the caller's context; with two scans, the stricter one
-        with _LOCK:
-            turn = min(_running, key=lambda t: t.adapter.tools_mode != "stub", default=None)
-    return turn or _own_turn(manager)
+    if (turn := _TURN.get() or _own_turn(manager)) is not None:
+        return turn
+    with _LOCK:  # a thread without the caller's context; with two scans, the stricter one
+        return min(_running, key=lambda t: t.adapter.tools_mode != "stub", default=None)
 
 
 async def _guarded(tool: Any, run: Any, *, args: dict[str, Any], tool_context: Any) -> Any:
@@ -100,6 +106,7 @@ async def _guarded(tool: Any, run: Any, *, args: dict[str, Any], tool_context: A
     if turn is None or is_internal(tool):
         return await call()
     agent = getattr(context, "agent", None)  # None for a tool that is a workflow's step
+    _NODE.set(getattr(tool, "node", None))
     return await turn.adapter._around_tool(turn, tool, call, dict(args), agent)
 
 
@@ -164,7 +171,7 @@ def with_plugin(runner: Any, turn: Turn) -> Any:
 
 async def _run_callbacks(self: Any, *args: Any, **kwargs: Any) -> Any:
     """Every agent, model and tool call passes here, also with a context that was made by hand."""
-    if (turn := _turn_of(self)) is not None and _own_turn(self) is not turn:
+    if (turn := _turn_of(self)) is not None:
         self = _plugins(turn, self)
     return await _original(PluginManager, "_run_callbacks", self)(*args, **kwargs)
 
@@ -173,6 +180,7 @@ async def _run_node(self: Any, *args: Any, **kwargs: Any) -> Any:
     """A run with an LLM agent or a workflow as its root: a step that is no agent has no callback."""
     if (turn := _turn_of(self.plugin_manager)) is not None:
         turn.adapter._nested(self.agent)
+        self = with_plugin(self, turn)
     async with aclosing(_original(Runner, "_run_node_async", self)(*args, **kwargs)) as events:
         async for event in events:
             yield event
@@ -186,11 +194,20 @@ async def _run_node_live(self: Any, *args: Any, **kwargs: Any) -> Any:
             yield event
 
 
+async def _context_run_node(self: Any, node: Any, *args: Any, **kwargs: Any) -> Any:
+    """``tool_context.run_node``: a function, alone or as a workflow's step, has no callback."""
+    turn = _turn_of(self._invocation_context.plugin_manager)
+    if turn is not None and node is not _NODE.get() and not isinstance(node, BaseTool):
+        turn.adapter._nested(node if isinstance(node, BaseNode) else FunctionNode(func=node))
+    return await _original(AgentContext, "run_node", self)(node, *args, **kwargs)
+
+
 _METHODS: tuple[tuple[type, str, Any], ...] = (
     (PluginManager, "_run_callbacks", _run_callbacks),
     (Runner, "_run_node_async", _run_node),
     (Runner, "_run_node_live", _run_node_live),
+    (AgentContext, "run_node", _context_run_node),
 )
-for _owner, _name, _ in _METHODS:  # they are private, so a later version may not have them
+for _owner, _name, _ in _METHODS:  # most are private, so a later version may not have them
     if _name not in vars(_owner):
         raise ImportError(f"this version has no {_owner.__name__}.{_name}, which ZIRAN needs")

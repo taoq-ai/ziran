@@ -553,8 +553,8 @@ own `send_email` would then not run, and its arguments would be in the scan's re
 - A confirmation, a credential request or a long-running tool without a result ends the turn. ZIRAN does
   not answer: the turn has an empty answer, and the warnings count such turns.
 - A tool whose code calls another function or tool object directly hides that call, in every mode. So does
-  a run that it starts in a task or thread of its own after its turn has ended, and a plain function that is
-  a step of a `Workflow` which it runs with `tool_context.run_node`.
+  a run that begins after its turn has ended, such as one from a timer. A run in the background that began
+  during the turn is recorded and stubbed to its end.
 - What a tool or plugin keeps in its own objects stays after a reset.
 - A synchronous tool runs in a thread. When an attack times out, a tool body that already started goes
   on, and the next attack waits until it returns. If it never does, the attacks that are left end as
