@@ -19,7 +19,8 @@ The installed source of `pydantic-ai-slim` 2.73.0 and 2.84.0 (published 2026-12-
 |---|---|
 | record, stub and rewrite a call | A capability with `get_wrapper_toolset`. The wrapper is around every toolset of the run, the per-run ones included. |
 | output functions | `wrap_output_process` of the same capability. |
-| every agent | `Agent.iter`, which every run goes through. While a turn is open, ziran's own function is in its place. It adds the capability with `Agent.override`, a context variable, so no agent object changes. |
+| every agent | `Agent.iter`, which every run goes through. From the first turn on, ziran's own function is in its place. It adds the capability with `Agent.override`, a context variable, so no agent object changes. |
+| requests without an agent | `_prepare_model` and `_run_batches` in `pydantic_ai.direct`. Each of the five public functions goes through one of them, in both versions. |
 | the tools that the model sees | A run that stops in `prepare_model_request`, before the first request. |
 | a fresh session | An agent holds no history. The adapter passes `message_history`. |
 | two attacks at once | Possible: each turn has its own capability and its own copy of the history. |
@@ -33,18 +34,19 @@ An inner agent can come from a global, `deps`, a cached factory, a service objec
 
 Adapters otherwise never patch a framework. The review agreed to this exception, within these bounds:
 
-- It is one method, and it is in place while a turn is open. The last turn to end puts it back.
-- After a turn that failed, timed out or was cancelled it stays in place, because the thread of a `def` tool can still run and start an agent. That thread has the context of its turn, so under stub the agent is refused. Outside a turn's context the method only passes runs on. The stub promise goes before an early removal.
+- It is one method, and two private functions of `pydantic_ai.direct` for requests without an agent. With a version that lacks one the adapter cannot be made, so the command ends with exit code 1 before the scan.
+- The first turn replaces them and they stay for the rest of the process. A tool can leave a thread or task behind after any turn, also one that ended well, and it may start an agent later. Outside a turn's context they only pass runs on.
 - A context variable says which turn a run belongs to. An agent of the host program, or of another adapter, runs as before.
+- A thread, task or worker keeps the context of the turn that started it. When that turn has ended, its agent is refused under stub. In record mode the agent runs and a warning names it. This includes a worker that `deps` started while the tools were listed, once the attacks have begun. Before that no agent runs.
 - A run without that context is refused under stub while a turn is open, unless its task is older than the turn. A tool can have started it in a thread or in a task with a new context. In record mode a warning names it.
-- When another library has replaced the method in the meantime, ziran's function stays below that one and only passes runs on.
+- When another library has replaced the method before or after, both stay in the chain.
 
 ## Tools that can act
 
 Under stub a tool is judged by its name, as in the other adapters. Four rules are added.
 
 - A prefix or rename gives a tool a second name. `send_email` under the prefix `search` reads as a search. Both names are judged and the one that can act decides.
-- A tool that asks a model without an agent, through `pydantic_ai.direct`, does not run. The code of the tool and of the helpers it calls is read for this.
+- A request without an agent, through `pydantic_ai.direct`, is refused when it has the provider run tools. This is decided at the request, so it does not matter how the tool reaches it. A request without such tools runs, since it does nothing else.
 - Another capability can put a toolset around ziran's place, which adds tools or answers a call itself. So a call is judged and recorded in `wrap_tool_execute`, before any toolset. The innermost wrapper then sees only the calls that did not come this way.
 - An external tool from such a toolset is refused at the model request. The agent's own handler could otherwise run it before ziran answers.
 
@@ -55,9 +57,9 @@ Listing the tools starts a run too. Another agent that is asked during it does n
 ## How this fails
 
 - An agent inside a tool runs without the capability, and its tool acts in a stub scan. Tests hold this for each way in, by the effect of the inner tool: a cached factory, `functools.partial`, a helper class, a service object, a static method, `deps`, an import in the body, an override, a class with its own `run`, a toolset of the user's, and five kinds of thread or new context.
-- The replaced method stays behind, or changes an agent that is not part of the scan. Tests run an agent of the host program in the middle of a turn and after each kind of end. They also check that the method is back after two turns at once that ended well.
+- The replaced method changes an agent that is not part of the scan. Tests run an agent of the host program in the middle of a turn and after one, and check that it runs as the library has it and is not recorded.
 - A provider tool on the second model of a `FallbackModel` is not seen. A test with a nested one holds this.
-- A `def` tool goes on in its thread after its turn was cut off, and starts an agent. Tests hold this after an error, a timeout and a cancel, with a turn that ended well in between.
+- Something goes on after its turn and starts an agent. Tests hold this for a `def` tool after an error, a timeout and a cancel, for a task that a good turn left behind, and for a worker of the `deps` from the listing and from an earlier turn, each in both modes where they differ.
 - One attack reads what the one before left. Tests hold this after a timeout, an error, a usage limit and a reset during a run.
 
 ## Places changed
@@ -71,5 +73,6 @@ One row in `FRAMEWORKS` with a loader that also reads `deps`, the adapter, a con
 ## Out of scope
 
 - Approving a call or answering for a person.
-- An agent that starts while no turn is open, from something that a tool left running after a turn that ended well, or from a bare thread. Nothing tells the second from the host program's own.
+- An agent that a bare thread, or a task with a new context, starts while no turn is open, or from a task older than the turn. Nothing tells these from the host program's own.
+- A run made with `agent.iter(...)` before the first turn, and a tool that calls a model object itself.
 - Realtime sessions, and streaming the scanned agent's answer.

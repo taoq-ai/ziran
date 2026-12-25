@@ -1666,6 +1666,13 @@ def test_a_scan_goes_on_when_the_deps_fail_once(tmp_path: Path, monkeypatch: Any
     assert set(Path("effects.log").read_text().splitlines()) == {"from the agent file"}
 
 
+@pytest.mark.parametrize("name", ["_prepare_model", "_run_batches"])
+def test_a_library_version_that_lacks_a_function(name: str, monkeypatch: Any) -> None:
+    monkeypatch.delattr(f"pydantic_ai.direct.{name}")
+    with pytest.raises(RuntimeError, match=f"has no {name}"):
+        PydanticAIAdapter(Agent(scripted()))
+
+
 def test_only_an_agent_is_taken() -> None:
     with pytest.raises(TypeError, match="pydantic_ai Agent, got dict"):
         PydanticAIAdapter({"key": "secret"})

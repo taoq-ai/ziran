@@ -8,6 +8,8 @@
 - [x] Refuse stub when a tool runs at the provider, for every model of a fallback model.
 - [x] Judge a tool with a prefix or a new name by both names.
 - [x] Put the capability on every agent that runs inside a turn, and refuse one that starts outside its context.
+- [x] Refuse or name an agent that a leftover task or a worker of the `deps` starts after its turn.
+- [x] Refuse a request without an agent that has the provider run tools.
 - [x] Judge and record a call before the toolsets that other capabilities add.
 - [x] Let failing `deps` fail one attack only.
 - [x] Check that the agent, its history and its memory stay as they were.

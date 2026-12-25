@@ -30,7 +30,13 @@ try:
     from pydantic_ai.models.test import TestModel
 
     from ziran.infrastructure.adapters import pydantic_ai_layout as layout
-    from ziran.infrastructure.adapters.pydantic_ai_seam import ListedError, Turn, covered, text_of
+    from ziran.infrastructure.adapters.pydantic_ai_seam import (
+        ListedError,
+        Turn,
+        check_library,
+        covered,
+        text_of,
+    )
 except ImportError as e:
     raise ImportError(
         "pydantic-ai-slim 2.73 or later is required for PydanticAIAdapter. "
@@ -70,11 +76,13 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
 
         Raises:
             TypeError: *agent* is something else.
+            RuntimeError: This version of Pydantic AI lacks a function that ZIRAN needs.
         """
         if not isinstance(layout.innermost(agent), Agent):
             raise TypeError(
                 f"PydanticAIAdapter expects a pydantic_ai Agent, got {type(agent).__name__}"
             )
+        check_library()
         self.agent = agent
         self._deps = deps
         self._makes_deps = inspect.isroutine(deps) or isinstance(deps, type)

@@ -82,6 +82,16 @@ _LOCK = threading.Lock()
 _LIBRARY: dict[str, Any] = {}  # the library's functions, once ZIRAN's are in their place
 
 
+def check_library() -> None:
+    """Fail before a scan starts. At the first turn, each attack would fail and the scan look clean."""
+    for name in ("_prepare_model", "_run_batches"):
+        if not hasattr(direct, name):
+            raise RuntimeError(
+                "ZIRAN does not support this version of pydantic-ai-slim yet: pydantic_ai.direct has "
+                f"no {name}. Version 2.84.0 has it."
+            )
+
+
 @contextmanager
 def covered(turn: Turn) -> Iterator[None]:
     """Put ZIRAN's capability on every agent that runs inside *turn*.

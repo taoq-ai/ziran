@@ -3,7 +3,7 @@
 | File | Change |
 |---|---|
 | `ziran/infrastructure/adapters/pydantic_ai_adapter.py` | new: runs, sessions, inventory, warnings |
-| `ziran/infrastructure/adapters/pydantic_ai_seam.py` | new: the capability that sees each call, and the pass-through on `Agent.iter` |
+| `ziran/infrastructure/adapters/pydantic_ai_seam.py` | new: the capability that sees each call, and the pass-throughs on `Agent.iter` and `pydantic_ai.direct` |
 | `ziran/infrastructure/adapters/pydantic_ai_layout.py` | new: agents, output functions and provider tools, read without a run |
 | `ziran/application/factories.py` | one row in `FRAMEWORKS` and its loader |
 | `pyproject.toml`, `uv.lock` | the extra `pydantic-ai`, also in `all` |
