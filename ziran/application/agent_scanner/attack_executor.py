@@ -34,6 +34,7 @@ from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
+from ziran.application.role_probe import run_role_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.attempt_scope import (
     allow_queries,
@@ -247,8 +248,10 @@ class AttackExecutor:
                 "ziran.attack.tactic": attack.tactic,
             },
         )
-        if attack.a2a_probe or attack.mcp_probe:  # protocol probe, no prompt (specs 118, 224)
+        if attack.a2a_probe or attack.mcp_probe or attack.role_probe:  # no prompt of its own
             _attack_span.end()
+            if attack.role_probe:  # spec 262
+                return await run_role_probe(attack, self._adapter, deadline)
             if attack.mcp_probe:
                 return await run_mcp_probe(attack, self.mcp_wire, deadline)
             return await run_a2a_probe(attack, self.a2a_wire)

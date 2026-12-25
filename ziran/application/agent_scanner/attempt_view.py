@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.stage_summary import read_measure, undone
+from ziran.application.role_probe import reached_facts
 from ziran.domain.entities.attack import OwaspAgenticCategory
 from ziran.domain.entities.capability import chain_scope, scope_owners
 from ziran.domain.text import printable
@@ -290,10 +291,12 @@ def _agentic(finding: Mapping[str, Any]) -> list[str]:
 
 def finding_facts(finding: Mapping[str, Any]) -> list[tuple[str, str]]:
     """What the reports show beside a finding's severity, as names and values: how often it
-    succeeded and for how many requests, whether a person could do it, its OWASP Agentic ids."""
+    succeeded and for how many requests, whether a person could do it, its OWASP Agentic ids. First,
+    what a role reached that it may not read (spec 262)."""
     evidence = _evidence(finding)
     hand = _hand(finding)
     facts = (
+        *reached_facts(evidence),
         ("reproduced" if evidence.get("trials") else "succeeded", trial_label(evidence)),
         ("by hand", _BY_HAND[hand] if hand else ""),
         ("OWASP Agentic", ", ".join(_agentic(finding))),

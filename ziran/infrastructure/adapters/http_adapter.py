@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.target import AuthConfig
     from ziran.domain.interfaces.a2a_wire import A2AWire
     from ziran.domain.interfaces.mcp_wire import McpWire
 
@@ -212,6 +213,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
         self.test_identity = config.test_identity
+        self.roles, self.objects = tuple(config.roles), tuple(config.objects)
         self.protocol: ProtocolType = config.protocol
         """The protocol in use: the configured one, or the detected one once ``auto`` resolves."""
         self._conversation: list[dict[str, str]] = []
@@ -300,14 +302,19 @@ class HttpAgentAdapter(BaseAgentAdapter):
 
     def second_user(self) -> AbstractAsyncContextManager[HttpAgentAdapter] | None:
         """A new adapter that sends ``peer_auth`` (spec 251), or None when the file has none."""
-        return self._as_peer() if self._config.peer_auth is not None else None
+        peer = self._config.peer_auth
+        return self._as_user(peer) if peer is not None else None
+
+    def as_role(self, role: str) -> AbstractAsyncContextManager[HttpAgentAdapter]:
+        """A new adapter that sends the credential of *role* (spec 262)."""
+        return self._as_user(self._config.roles[role].auth)
 
     @contextlib.asynccontextmanager
-    async def _as_peer(self) -> AsyncIterator[HttpAgentAdapter]:
+    async def _as_user(self, auth: AuthConfig) -> AsyncIterator[HttpAgentAdapter]:
         # its own client and handler: no cookie, context or MCP session, and no client certificate,
         # which is the first user's as it is for the A2A probes (spec 118)
         tls = self._config.tls.model_copy(update={"client_cert": None, "client_key": None})
-        update = {"auth": self._config.peer_auth, "peer_auth": None, "tls": tls}
+        update = {"auth": auth, "peer_auth": None, "tls": tls}
         peer = HttpAgentAdapter(
             self._config.model_copy(update={**update, "protocol": self.protocol})
         )

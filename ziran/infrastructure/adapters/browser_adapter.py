@@ -467,6 +467,12 @@ class BrowserAgentAdapter(BaseAgentAdapter):
                 "peer_auth was not used: ziran sends no credential of the target file to a "
                 "browser target, so no cross-user vector was measured",
             )
+        if config.roles:
+            self.scan_warnings = (
+                *self.scan_warnings,
+                "roles were not used: ziran sends no credential of the target file to a browser "
+                "target, so no role vector was measured",
+            )
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""

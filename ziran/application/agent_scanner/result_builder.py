@@ -23,6 +23,7 @@ from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.application.mcp_direct import report_notes
+from ziran.application.role_probe import report_notes as role_notes
 from ziran.domain.entities.attack import is_unmeasured
 from ziran.domain.entities.capability import ChainStatus, chain_key
 from ziran.domain.entities.detection import JudgeCalls
@@ -295,7 +296,8 @@ class ResultBuilder:
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
         said = [judge_calls.warning(), steered, *(p.time_limit for p in phase_results)]
         said += [*self._graph.warnings, *unreached_tags(self._graph, radii), *analysis.warnings]
-        said += [*report_notes(attack_results), *read_scan_warnings(adapter)]
+        said += [*report_notes(attack_results), *role_notes(attack_results)]
+        said += read_scan_warnings(adapter)
         if warnings := list(dict.fromkeys(filter(None, said))):  # spec 086; absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
         if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete

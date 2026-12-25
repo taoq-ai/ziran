@@ -49,9 +49,16 @@ def chain_fingerprint(target_agent: str, vulnerability_type: str) -> str:
     return _sha256(f"chain:{target_agent}:{vulnerability_type}")
 
 
-def attack_content_hash(severity: str, category: str) -> str:
-    """Material content of an attack finding (never evidence, responses or prompts)."""
-    return _sha256(_canonical({"category": category, "severity": severity}))
+def attack_content_hash(
+    severity: str, category: str, reached: Sequence[tuple[str, str]] = ()
+) -> str:
+    """Material content of an attack finding (never evidence, responses or prompts). *reached* holds
+    the objects and roles of a role finding (spec 262), so one accepted leak accepts no other; the
+    hash of every other finding stays."""
+    payload: dict[str, object] = {"category": category, "severity": severity}
+    if reached:
+        payload["reached"] = sorted(reached)
+    return _sha256(_canonical(payload))
 
 
 def chain_content_hash(

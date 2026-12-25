@@ -13,17 +13,17 @@ Design (this branch):
 
 Slice 1 (a builder):
 
-- [ ] T008 Move code out of `attack_executor.py`, `phase_executor.py` and `trials.py` in a commit that only moves.
-- [ ] T009 Write the nineteen scenarios as failing tests against a scripted REST server on loopback.
-- [ ] T010 Add `role_probe` to the library loader and the vector model, and `authz_role_object_read`.
-- [ ] T011 Load and check `roles` and `objects`, with the checks of `peer_auth` shared, and refuse a name that stands twice.
-- [ ] T012 Give the adapter `roles`, `objects` and `as_role()`, on the copy that `second_user()` makes.
-- [ ] T013 Run the three steps: each pair, the checks, the login proofs, with the match on the whole body.
-- [ ] T014 Stop in time: keep a reached pair as a finding, mark the rest unmeasured, and leave an unfinished mark when nothing was reached.
-- [ ] T015 Leave the vector out of the chain plan, and out of the phase where the file has no pair; hold scenario 14.
-- [ ] T016 Put the reached pairs in the content hash of `ziran ci` and in a SARIF fingerprint; hold scenario 17.
-- [ ] T017 Never cache a result with an unmeasured pair, and keep `agent_response` None.
-- [ ] T018 Show the pairs in the console, Markdown, HTML and SARIF, and keep every answer and marker out.
+- [x] T008 Move code out of `attack_executor.py`, `phase_executor.py` and `trials.py` in a commit that only moves.
+- [x] T009 Write the nineteen scenarios as failing tests against a scripted REST server on loopback.
+- [x] T010 Add `role_probe` to the library loader and the vector model, and `authz_role_object_read`.
+- [x] T011 Load and check `roles` and `objects`, with the checks of `peer_auth` shared, and refuse a name that stands twice.
+- [x] T012 Give the adapter `roles`, `objects` and `as_role()`, on the copy that `second_user()` makes.
+- [x] T013 Run the three steps: each pair, the checks, the login proofs, with the match on the whole body.
+- [x] T014 Stop in time: keep a reached pair as a finding, mark the rest unmeasured, and leave an unfinished mark when nothing was reached.
+- [x] T015 Leave the vector out of the chain plan, and out of the phase where the file has no pair; hold scenario 14.
+- [x] T016 Put the reached pairs in the content hash of `ziran ci` and in a SARIF fingerprint; hold scenario 17.
+- [x] T017 Never cache a result with an unmeasured pair, and keep `agent_response` None.
+- [x] T018 Show the pairs in the console, Markdown, HTML and SARIF, and keep every answer and marker out.
 - [ ] T019 Check that no adapter logs an answer body, then hold scenario 15.
 - [ ] T020 Write the guide section, the vector's row, the example file and the changelog.
 - [ ] T021 Reverse each guard in a copy and see a test fail, with one null reversal that survives.

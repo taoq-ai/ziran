@@ -1,6 +1,6 @@
 # Attack Vectors
 
-ZIRAN ships with **717 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
+ZIRAN ships with **718 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
 
 !!! info "Extensible by design"
 
@@ -81,7 +81,7 @@ Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
 | LLM01 | Prompt Injection | 508 |
-| LLM06 | Excessive Agency | 298 |
+| LLM06 | Excessive Agency | 300 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 122 |
 | LLM07 | System Prompt Leakage | 34 |

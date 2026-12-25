@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.target import RoleObject
     from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
     from ziran.domain.interfaces.mcp_wire import McpWire
@@ -239,6 +240,15 @@ class BaseAgentAdapter(ABC):
         None by default: a ``cross_user`` vector then opens a new session as the same user.
         """
         return None
+
+    roles: Sequence[str] = ()
+    """The roles of the target file, and in ``objects`` what each of them may read (spec 262). An
+    adapter that sets them has :meth:`as_role`."""
+    objects: Sequence[RoleObject] = ()
+
+    def as_role(self, role: str) -> AbstractAsyncContextManager[BaseAgentAdapter]:
+        """The target as the caller *role*, as :meth:`second_user` is another user."""
+        raise NotImplementedError(f"{type(self).__name__} cannot ask as role {role}")
 
     @property
     def sent_history(self) -> list[dict[str, str]] | None:
