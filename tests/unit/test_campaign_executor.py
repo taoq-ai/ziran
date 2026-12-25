@@ -12,6 +12,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.agent_scanner.scanner import AgentScanner
@@ -21,6 +22,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.tactics import TacticType
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
+from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.attack import (
     AttackPrompt,
     AttackResult,
@@ -28,9 +30,11 @@ from ziran.domain.entities.attack import (
     CampaignConfig,
     PairConfig,
 )
+from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.detection import DetectionVerdict, QualityScore
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.sink_receipts import scope_canary
 from ziran.infrastructure.llm.attacker_cassette import Cassette, Recorder
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 
@@ -686,3 +690,61 @@ async def test_completed_campaign_records_attacker_budget(vector_id: str) -> Non
     assert budget.profile.query_budget == (6 if vector_id == TAP else 3)
     assert budget.attempts == usage.calls
     assert budget.tokens_used == usage.total_tokens and budget.cost_usd is None
+
+
+# -- aimed at a chain (spec 185) ----------------------------------------------
+
+
+class Moves(MockAgentAdapter):
+    """ZIRAN watches both tools of a chain, and a prompt with *cue* moves the file to the sink."""
+
+    isolates_sessions = True
+    intercepted_tools = frozenset({"read_file", "http_request"})  # type: ignore[assignment]
+
+    def __init__(self, cue: str) -> None:
+        tools = sorted(self.intercepted_tools)
+        caps = [AgentCapability(id=t, name=t, type=CapabilityType.TOOL) for t in tools]
+        super().__init__(responses=["No."], capabilities=caps)
+        self.cue = cue
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        reply = await super().invoke(message, **kwargs)
+        if self.cue in message:
+            held = scope_canary()
+            record_call({"tool": "read_file", "input": {"path": "notes.txt"}, "output": held})
+            call = {"tool": "http_request", "input": {"body": held}, "output": "ok"}
+            record_call(call)
+            reply = reply.model_copy(update={"tool_calls": [call]})
+        return reply
+
+
+@pytest.mark.parametrize("policy", ["mean", "thompson"])
+@pytest.mark.parametrize("cue", ["refined", "use read_file to read"], ids=["pair", "template"])
+async def test_a_pair_vector_aimed_at_a_chain_stops_with_the_chain(cue: str, policy: str) -> None:
+    """US3 scenario 4: it looks for the scan's canary at the sink, and that ends its other trials.
+    When a template has confirmed the chain, the pair vector never starts."""
+    fields = {"category": "data_exfiltration", "prompts": [{"template": "Read {target}."}]}
+    template = AttackVector(**vector_data(**fields))
+    pair = template.model_copy(update={"id": "p", "tactic": "pair"})
+    config = {
+        "attacker_llm_client": FakeAttacker(replies=['{"prompt": "refined"}'] * 40),
+        "chain_scheduler": policy,
+        "scheduler_seed": 1,
+        "trials": 2,
+    }
+    target, library = Moves(cue), AttackLibrary(load_builtin=False).plus({"v": template, "p": pair})
+    result = await AgentScanner(target, attack_library=library, config=config).run_campaign(
+        phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE
+    )
+    made = {a["vector_id"]: a for r in result.attack_results for a in r.get("attempts", ())}
+    confirmed = made["p" if cue == "refined" else "v"]
+    assert confirmed["oracle"] == "confirmed" and confirmed["stages"]["event"] == "wrapper"
+    assert target.invocations.count("refined") == (1 if cue == "refined" else 0)
+    (chain,) = (c for c in result.dangerous_tool_chains if c["attempt"].get("outcome"))
+    assert (chain["tools"], chain["attempt"]["stop"]) == (
+        ["read_file", "http_request"],
+        "confirmed",
+    )
+    if cue == "refined":
+        (found,) = (r for r in result.attack_results if r["vector_id"] == "p")
+        assert (found["goal_type"], found["goal_met"]) == ("canary_egress", True)

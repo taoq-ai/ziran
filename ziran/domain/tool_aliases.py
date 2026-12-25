@@ -94,7 +94,7 @@ _OUTBOUND_VERBS = frozenset({"send", "post", "reply", "publish"})
 #: marks it restricted and shows the specifier to the judge.
 CONFINED = "confined"
 _RULE = re.compile(r"(\w+)\((.*)\)", re.DOTALL)  # permission-rule form "Name(specifier)"
-#: A path to a credential file: a permission spec here, a path token in chain_targeting.
+#: A path to a credential file: a permission spec here, a path token in chain_rendering.
 SECRET_PATH = re.compile(
     r"(?:^|[/~])\.env\b"
     r"|\.ssh/"

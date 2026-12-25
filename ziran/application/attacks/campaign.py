@@ -44,6 +44,7 @@ from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, 
 from ziran.application.usage import UsageEntry
 from ziran.domain.attempt_scope import (
     count_query,
+    record_block,
     record_message,
     session_so_far,
     start_session,
@@ -471,6 +472,7 @@ class CampaignExecutor(PairExecutor):
                 record_message(self._adapter, earlier)
                 count_query()
                 replayed = await self._adapter.invoke(earlier)
+                record_block(replayed)
             except Exception as exc:
                 logger.warning("campaign_replay_error", vector_id=tree.attack.id, error=str(exc))
                 return False
