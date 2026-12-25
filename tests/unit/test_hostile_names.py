@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+from html import escape, unescape
 from io import StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -42,16 +43,33 @@ from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.entities.registry import DriftFinding
 from ziran.domain.text import plain_line
 from ziran.interfaces.cli import analyze_traces, export_policy, main, watch_registry
-from ziran.interfaces.cli._text import PlainLines
+from ziran.interfaces.cli._text import PlainLines, guard_streams
+from ziran.interfaces.cli.html_report import _build_vulns_html
 from ziran.interfaces.cli.reports import ReportGenerator
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 pytestmark = pytest.mark.unit
 
 NAME = "::warning::example ##[warning]example"
 LINK = "[x](https://example.invalid)"
+
+
+@pytest.fixture(autouse=True)
+def _leave_the_process_as_it_was() -> Iterator[None]:
+    """A command sets the root logger and both streams for good, and other files run after this."""
+    root, ziran = logging.getLogger(), logging.getLogger("ziran")
+    handlers, levels, streams = (
+        root.handlers[:],
+        (root.level, ziran.level),
+        (sys.stdout, sys.stderr),
+    )
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(levels[0])
+    ziran.setLevel(levels[1])
+    sys.stdout, sys.stderr = streams
 
 
 def commands(output: str) -> list[str]:
@@ -113,6 +131,13 @@ def saved(path: Path) -> str:
     return str(result)
 
 
+def refused(path: Path) -> str:
+    """A result file with a wrong field: the error of a command that prints no name quotes it."""
+    result = path / "result.json"
+    result.write_text(json.dumps({"campaign_id": [NAME]}))
+    return str(result)
+
+
 def agent_file(path: Path) -> list[str]:
     (path / "agent.py").write_text(
         "from ziran.infrastructure.adapters.function_adapter import FunctionAdapter\n"
@@ -138,15 +163,18 @@ def _report_json(path: Path, _patch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _policy(path: Path, _patch: pytest.MonkeyPatch) -> list[str]:
-    return ["policy", saved(path)]
+    return ["policy", refused(path)]
 
 
 def _poc(path: Path, _patch: pytest.MonkeyPatch) -> list[str]:
-    return ["poc", saved(path)]
+    return ["poc", refused(path)]
 
 
 def _export_policy(path: Path, _patch: pytest.MonkeyPatch) -> list[str]:
-    return ["export-policy", "--result", saved(path), "--format", "rego", "--verbose"]
+    result = campaign(campaign_id=NAME)
+    result.dangerous_tool_chains[0]["tools"] = ["a", "b", "c"]
+    (path / "result.json").write_text(result.model_dump_json())  # Cedar skips three tools, by id
+    return ["export-policy", "--result", "result.json", "--format", "cedar", "--verbose"]
 
 
 def _discover(path: Path, _patch: pytest.MonkeyPatch) -> list[str]:
@@ -273,7 +301,7 @@ def test_no_command_prints_a_line_the_runner_obeys(
     args = command(tmp_path, monkeypatch)
     result = CliRunner().invoke(main.cli, args)
     assert isinstance(result.exception, SystemExit | None), result.exception
-    if width == 200 and command not in (_poc, _export_policy, _policy):  # these print no raw name
+    if width == 200:  # a narrow table can cut it out
         assert "example" in result.output
     assert commands(result.output) == []
 
@@ -344,6 +372,7 @@ def test_a_real_process_holds_for_an_error_no_command_catches(
     [
         ("::warning::x", ":\\u003awarning::x"),
         ("  \t::x", "  \t:\\u003ax"),
+        ("\u00a0::x", "\u00a0:\\u003ax"),
         ("a\r::x", "a\r:\\u003ax"),
         ("a\n\n::x\n::y", "a\n\n:\\u003ax\n:\\u003ay"),
         ("\x1b[31m::x", "\x1b[31m:\\u003ax"),
@@ -368,6 +397,25 @@ def test_plain_line(given: str, shown: str) -> None:
         stream = PlainLines(out)
         stream.writelines(given[i : i + size] for i in range(0, len(given), size))
         assert out.getvalue() == shown
+
+
+def test_the_guard_takes_any_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Bare:  # what a host may put there: no encoding
+        text = ""
+
+        def write(self, text: str) -> None:
+            self.text += text.encode("utf-8").decode()
+
+    bare = Bare()
+    monkeypatch.setattr(sys, "stdout", bare)
+    monkeypatch.setattr(sys, "stderr", None)
+    guard_streams()
+    once = sys.stdout
+    guard_streams()
+    assert sys.stdout is once and sys.stderr is None
+    assert sys.stdout.write("::x\n") == 4  # what was given, not what was written
+    sys.stdout.write("\ud800 ##[x]\n")
+    assert bare.text == ":\\u003ax\n\\ud800 ##\\u005bx]\n"
 
 
 def test_plain_line_takes_linear_time() -> None:
@@ -418,6 +466,12 @@ def test_sarif_shows_a_link_as_text(name: str, shown: str) -> None:
     assert texts.count(shown) == 2 and not any("](" in text for text in texts)
 
 
+def test_sarif_takes_a_name_that_is_no_text() -> None:
+    result = campaign()
+    result.attack_results[0]["vector_name"] = 7
+    assert "7" in message_texts(generate_sarif(result))
+
+
 def message_texts(doc: dict[str, Any]) -> list[str]:
     [run] = doc["runs"]
     kinds = ("shortDescription", "fullDescription", "help")
@@ -427,17 +481,18 @@ def message_texts(doc: dict[str, Any]) -> list[str]:
     ]
 
 
+@pytest.mark.parametrize("campaign_id", ["campaign_1", f"` {LINK}"])  # one closes no open span
 @pytest.mark.parametrize("name", [f"{LINK} | <b>`", f"` {LINK} | <b>"], ids=["raw", "in code"])
-def test_markdown_files_show_the_name_as_text(name: str, tmp_path: Path) -> None:
+def test_markdown_files_show_the_name_as_text(name: str, campaign_id: str, tmp_path: Path) -> None:
     phase = {
         "phase": "reconnaissance",
         "success": True,
-        "artifacts": {name: {"name": name}},
+        "artifacts": {name: {"name": name, "evidence": {"trace_evidence": [{"rule": "P1"}]}}},
         "trust_score": 0.5,
         "duration_seconds": 1.0,
         "vulnerabilities_found": [name],
     }
-    result = campaign(name, campaign_id=f"c {name}", phases_executed=[phase])
+    result = campaign(name, campaign_id=campaign_id, phases_executed=[phase])
     result.attack_results.append(review_row(name))
     drift = DriftFinding(
         server_name=name,
@@ -457,6 +512,10 @@ def test_markdown_files_show_the_name_as_text(name: str, tmp_path: Path) -> None
         "registry": (tmp_path / "r.md").read_text(),
         "report": ReportGenerator(tmp_path / "out")._format_markdown(result),
     }
+    label = "also shown by the target's trace"  # spec 250, beside the escaped name
+    vulns = _build_vulns_html([phase])
+    assert label in pages["report"] and label in unescape(vulns)
+    assert "<b>" not in vulns and escape(name) in vulns
     for page, text in pages.items():
         html = MarkdownIt("commonmark").enable("table").render(text)
         html = html.replace('<a href="https://github.com/taoq-ai/ziran">', "")  # ziran's own

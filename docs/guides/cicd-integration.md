@@ -386,6 +386,9 @@ as `:\u003awarning::x`. A program that parses JSON from stdout still gets the ex
 In SARIF a message shows `[text](target)` as text, `[text]\(target)`. Rule ids and `properties` keep
 the exact names. The step summary escapes them too.
 
+Commands of other systems, such as `##vso[` in Azure Pipelines and `##teamcity[` in TeamCity, are not
+covered. Neither are the scripts that `ziran poc` writes.
+
 ### Step Summary
 
 ```bash

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, TextIO, cast
 
 from rich.markup import escape
 
-from ziran.domain.text import plain_line, printable
+from ziran.domain.text import plain_line, printable, well_formed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -27,7 +27,7 @@ class PlainLines:
         self._line = ""
 
     def write(self, text: str) -> int:
-        plain, self._line = plain_line(text, self._line)
+        plain, self._line = plain_line(well_formed(text), self._line)
         self.stream.write(plain)
         return len(text)
 
@@ -40,12 +40,16 @@ class PlainLines:
 
 
 def guard_streams() -> None:
-    """Put :class:`PlainLines` around stdout and stderr, for the rest of the process."""
+    """Put :class:`PlainLines` around stdout and stderr, for the rest of the process.
+
+    They stay after ``cli.main(standalone_mode=False)`` returns: a caller that wants its own streams
+    back sets ``sys.stdout`` and ``sys.stderr`` again.
+    """
     for name in ("stdout", "stderr"):
         stream = getattr(sys, name)
         if stream is None or isinstance(stream, PlainLines):
             continue
-        if codecs.lookup(stream.encoding or "utf-8").name == "ascii":
+        if codecs.lookup(getattr(stream, "encoding", None) or "utf-8").name == "ascii":
             stream.reconfigure(encoding="utf-8")  # click would write past us to do the same
         setattr(sys, name, PlainLines(stream))
 

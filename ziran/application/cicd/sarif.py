@@ -593,7 +593,7 @@ def _sarif_document(
     for rule in rules:
         messages += [rule[k] for k in ("shortDescription", "fullDescription", "help") if k in rule]
     for message in messages:
-        message["text"] = message["text"].replace("](", "]\\(")
+        message["text"] = str(message["text"]).replace("](", "]\\(")
     run: dict[str, Any] = {
         "tool": {
             "driver": {
