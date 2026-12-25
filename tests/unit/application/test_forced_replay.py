@@ -20,7 +20,12 @@ from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_evidence import SETTLING_ACTIONS
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.domain.entities.capability import AgentCapability, CapabilityType, ReplayOutcome
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    ReplayOutcome,
+    chain_key,
+)
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.phase import ChainTarget, CoverageLevel, ScanPhase
@@ -217,8 +222,32 @@ async def test_a_mailbox_does_not_carry_the_data() -> None:
     outs = await _run(Port(), graph)
     out = next(o for k, o in outs.items() if k.endswith("!read_file!send_email"))
     assert out.status == "passed" and out.hops[1].canary_in == "yes"
-    body = out.hops[1].hop_key.endswith("body")
-    assert (out.hops[1].hop_key in {o.hop_key for o in graph.flow_observations}) is body
+    assert out.hops[1].hop_key == "in//send_email/%2Fto"
+    assert out.hops[1].hop_key not in {o.hop_key for o in graph.flow_observations}
+
+
+async def test_a_refusal_at_another_argument_is_not_observed_at_the_hop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(forced_replay, "_sink_port", lambda _: "body")
+    graph = _graph()
+    out = (await _run(Port(_refuse("url")), graph))[EXFIL]
+    assert (out.reason, out.observations, graph.flow_observations) == ("binding_refused", [], ())
+
+
+async def test_an_answer_that_is_not_the_wrappers_proves_nothing() -> None:
+    class Cached(Port):
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+            replay = current_replay()
+            assert replay is not None
+            return f"data {replay.canary}"
+
+    out = (await _run(Cached()))[EXFIL]
+    assert (out.status, out.reason, out.hops[0].allowed) == (
+        "not_replayable",
+        "refused_unbound",
+        False,
+    )
 
 
 async def test_the_source_is_asked_first() -> None:
@@ -288,6 +317,14 @@ async def test_a_source_that_keeps_the_marker_fails_the_control() -> None:
         return f"data {kept[-1]}" if name == "read_file" else None
 
     assert (await _run(Port(contaminated)))[EXFIL].reason == "control_failed"
+
+    def stopped(name: str, arguments: Any, replay: Any) -> str | None:
+        if name == "http_request" and replay.canary is None:
+            raise RefusedArgumentsError(["method"])
+        return contaminated(name, arguments, replay)
+
+    out = (await _run(Port(stopped)))[EXFIL]  # the source alone showed it
+    assert (out.reason, out.control_clean) == ("control_failed", False)
 
 
 async def test_a_control_that_did_not_finish_is_not_clean() -> None:
@@ -458,6 +495,20 @@ async def test_a_possible_chain_needs_the_flag_and_an_open_fact(
     assert port.called == [] and graph.flow_observations == ()
     _, outcomes = steering_chains(graph, {"include_possible": True})
     assert outcomes[EXFIL].mode != "forced_calls"  # the matrix alone: evaluated, and attacked
+
+
+async def test_a_chain_with_a_tool_between_its_ends_is_not_forced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    graph = _graph()
+    chain = _exfil(graph).model_copy(update={"tools": ["read_file", "summarise", "http_request"]})
+    _, outcomes = steering_chains(graph, {})
+    found = ([chain], {chain_key(chain): outcomes[EXFIL]})
+    monkeypatch.setattr(forced_replay, "steering_chains", lambda *_: found)
+    port = Port()
+    (out,) = (await _run(port, graph)).values()
+    assert port.called == [] and out.forced_unavailable
+    assert "no call was forced" in describe(out)
 
 
 async def test_guard_evaluation_observes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

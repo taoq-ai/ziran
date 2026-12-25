@@ -29,6 +29,7 @@ from pydantic.v1 import validator as validator_v1
 
 from tests.unit.test_tool_intercept import ScriptedModel
 from ziran.domain.attempt_scope import attempt_scope
+from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.interfaces.adapter import BaseAgentAdapter
 from ziran.domain.replay_scope import (
@@ -37,6 +38,7 @@ from ziran.domain.replay_scope import (
     Replay,
     replay_scope,
 )
+from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters import replay_guard, tool_intercept
 from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
 from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
@@ -252,6 +254,37 @@ async def test_a_task_the_call_left_behind_stays_stopped(build: Any, tmp_path: P
     assert not (tmp_path / "left").exists()
 
 
+async def test_a_task_that_calls_a_tool_after_the_replay_gets_the_wrapper(build: Any) -> None:
+    left: list[asyncio.Task[Any]] = []
+    go = asyncio.Event()
+
+    async def later() -> Any:
+        await go.wait()
+        tool = adapter.tool_intercept.seams["http_request"][0][0]
+        return tool.func(url=URL, body="b")
+
+    adapter = build(lambda _: left.append(asyncio.create_task(later())))
+    _, replay = await _force(adapter)
+    go.set()
+    assert await left[0] == STUB_RESULT
+    assert len(replay.calls) == 1 and adapter.stubbed_tool_calls == []
+
+
+async def test_a_body_put_back_after_the_wrapping_does_not_run(build: Any) -> None:
+    adapter = build()
+    tool = adapter.tool_intercept.seams["http_request"][0][0]
+    tool.func = _boom
+    assert (await _force(adapter))[0] == STUB_RESULT
+
+
+async def test_a_pending_injection_is_left_for_the_attack(build: Any) -> None:
+    adapter = build()
+    block = ToolInjection(target_tool="first", mode="append", payload="P!", task="t")
+    with injection_scope(block) as delivered:
+        assert (await _force(adapter))[0] == STUB_RESULT
+    assert delivered == []
+
+
 async def test_reading_and_importing_are_allowed(build: Any, tmp_path: Path) -> None:
     (tmp_path / "lazy_module_184.py").write_text("X = 1\n")
     sys.path.insert(0, str(tmp_path))
@@ -308,7 +341,7 @@ async def test_callbacks_and_tracing_stay_out(build: Any, monkeypatch: pytest.Mo
 # ── who may call ────────────────────────────────────────────────────────────
 
 
-async def test_every_other_way_in_is_refused(build: Any) -> None:
+async def test_every_other_way_in_is_refused(build: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     adapter = build(_boom)
     call = {"url": URL}
 
@@ -325,6 +358,14 @@ async def test_every_other_way_in_is_refused(build: Any) -> None:
             pass  # nested
     with replay_scope("read_file", CANARY, SCOPE.model_copy()):
         assert await refused()  # an equal scope is not the one the wrapper holds
+    ended = replay_scope("read_file", CANARY, SCOPE)
+    replay = ended.__enter__()
+    replay.ended = True
+    assert await refused()
+    ended.__exit__(None, None, None)
+    monkeypatch.setattr(adapter, "_force", _aboom)  # an adapter that does not look the name up
+    with replay_scope("read_file", CANARY, SCOPE):
+        assert await refused("delete_user")
     adapter.intercept_tools("stub")
     with replay_scope("read_file", CANARY, SCOPE):
         assert await refused()  # the wrapper holds none
