@@ -260,7 +260,8 @@ def trace_label(evidence: Any) -> str:
     """Whether the target's trace decided a finding or only shows it too (spec 250), else ``""``."""
     if not isinstance(evidence, dict) or not evidence.get("trace_evidence"):
         return ""
-    how = "decided by" if only_in_trace(evidence) else "also shown by"
+    alone = only_in_trace(evidence) and not arrival_label(evidence)
+    how = "decided by" if alone else "also shown by"
     return f"{how} the target's trace"
 
 

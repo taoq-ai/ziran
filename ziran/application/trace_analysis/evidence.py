@@ -281,7 +281,7 @@ def judge_task(sessions: Iterable[TraceSession], task: str) -> list[dict[str, An
 
 
 def only_in_trace(evidence: dict[str, Any]) -> bool:
-    """Whether nothing but the target's trace showed the finding *evidence* is of."""
+    """Whether no reply showed the finding *evidence* is of, only the target's trace."""
     matched = evidence.get("matched_indicators")
     return (
         bool(evidence.get("trace_evidence") and matched)

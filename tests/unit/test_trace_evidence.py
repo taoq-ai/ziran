@@ -22,6 +22,7 @@ from ziran.application.agent_scanner.trace_findings import (
     add_trace_findings,
     sent_attacks,
 )
+from ziran.application.poc.replay import limits_of
 from ziran.application.trace_analysis.evidence import (
     Attack,
     Credit,
@@ -38,7 +39,7 @@ from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSessi
 from ziran.domain.ports.trace_ingestor import ExportError, TraceIngestor
 from ziran.domain.probe_markers import parent_id
 from ziran.interfaces.cli.html_report import _build_vulns_html
-from ziran.interfaces.cli.reports import ReportGenerator, trace_evidence_line
+from ziran.interfaces.cli.reports import ReportGenerator, trace_evidence_line, trace_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -560,6 +561,15 @@ def test_the_reports_say_that_the_trace_showed_a_finding(
     page = html.unescape(_build_vulns_html([phase.model_dump(mode="json")]))
     for text in (line, page):
         assert (label in text) if label else ("target's trace" not in text)
+
+
+def test_a_finding_the_receiver_showed_first_is_not_the_traces_alone() -> None:
+    evidence = {"phase": "execution", "found_by": "remote_receiver", "reference_present": True}
+    call = _call({"body": TOKEN}, trace=OURS)
+    result, *_ = _judge(_Fixed(call), _vector(), successful=True, evidence=evidence)
+    assert trace_label(result.evidence) == "also shown by the target's trace"
+    # and no reply showed it, so the PoC script still says that a reply cannot refute it
+    assert any("cannot refute" in line for line in limits_of(result))
 
 
 def test_the_attempts_of_a_finding_say_it_succeeded() -> None:

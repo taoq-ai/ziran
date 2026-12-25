@@ -183,7 +183,8 @@ its evidence, and the corroboration level is the one ZIRAN gives a call it saw. 
 attack value adds nothing, and an export never removes a finding.
 
 The Markdown and HTML reports mark such a finding `decided by the target's trace` when nothing else
-showed it, and `also shown by the target's trace` when the replies or their judge had found it too.
+showed it, and `also shown by the target's trace` when the replies, their judge or a remote receiver
+had shown it too.
 
 Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can
 only meet canary egress and output sink goals. A breached limit or a bypassed approval that only the

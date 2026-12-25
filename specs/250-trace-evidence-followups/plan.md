@@ -12,7 +12,7 @@
 ## Assumptions
 
 - Chain analysis of an operator's own `--input` keeps reading the whole file. Spec 209 decided that, and a limit would break runs that work today. An owner's wish for a limit there would overturn it.
-- 64 MiB is enough for a report or an AI-BOM. A real one above it would overturn this.
+- 64 MiB is enough for a report or an AI-BOM. A scripted scan at comprehensive coverage gave 6.6 MB with replies of 100 characters and 9.3 MB with 4,000. A real one above the limit would overturn this.
 - LangSmith pads in front, as the gate of spec 209 saw it. No live export was read. An export that pads at the end would overturn this.
 - `infrastructure` may import this reader from `application`, as other modules there already do. `application` does not import `infrastructure` for it.
 

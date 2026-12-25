@@ -59,8 +59,8 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
 
     try:
         text = read_operator_file(config_path)
-    except (InputError, UnicodeDecodeError) as exc:
-        raise DetectorConfigError(f"{config_path}: cannot read file ({exc})") from exc
+    except InputError as exc:  # it names the file
+        raise DetectorConfigError(f"cannot read file: {exc}") from exc
 
     try:
         doc = yaml.compose(text, Loader=yaml.SafeLoader)

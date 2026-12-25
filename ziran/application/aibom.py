@@ -379,8 +379,8 @@ def load_bom(path: Path) -> dict[str, Any]:
         bom = json.loads(read_operator_file(path, REPORT_LIMIT))
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: invalid JSON at line {exc.lineno}") from None
-    except (UnicodeDecodeError, RecursionError):
-        raise ValueError(f"{path}: not readable JSON (UTF-8, nested too deep?)") from None
+    except RecursionError:
+        raise ValueError(f"{path}: JSON nested too deep") from None
     if (
         not isinstance(bom, dict)
         or bom.get("bomFormat") != "CycloneDX"

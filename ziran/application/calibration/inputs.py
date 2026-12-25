@@ -1,4 +1,7 @@
-"""Bounded local calibration inputs. Keep the original bytes for digest checks."""
+"""Reads of local files: regular ones only, checked on the open file, up to a limit.
+
+Calibration inputs keep their original bytes for digest checks.
+"""
 
 import json
 import os
@@ -20,11 +23,14 @@ class InputError(ValueError):
 
 
 @contextmanager
-def regular_file(path: Path) -> Iterator[BinaryIO]:
+def regular_file(path: Path, *, follow: bool = False) -> Iterator[BinaryIO]:
+    """*path* open for reading. A link is refused, unless *follow*."""
     try:
-        if not stat.S_ISREG(path.lstat().st_mode):
+        if not stat.S_ISREG(path.stat(follow_symlinks=follow).st_mode):
             raise InputError("Not a regular file")
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        if not follow:
+            flags |= getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(path, flags), "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise InputError("Not a regular file")
@@ -44,13 +50,15 @@ def read_bytes(path: Path) -> bytes:
 def read_operator_file(path: Path, limit: int = LIMIT) -> str:
     """The UTF-8 text of a file the operator names, which may be a link. An error names *path*."""
     try:
-        with regular_file(path.resolve()) as stream:
+        with regular_file(path, follow=True) as stream:
             data = stream.read(limit + 1)
         if len(data) > limit:
             raise InputError(f"Larger than {limit >> 20} MiB")
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise InputError(f"{path}: Not UTF-8 text") from None
     except InputError as exc:
         raise InputError(f"{path}: {exc}") from None
-    return data.decode("utf-8")
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

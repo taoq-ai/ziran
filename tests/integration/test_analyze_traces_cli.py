@@ -527,6 +527,25 @@ def test_an_input_that_is_no_file_within_its_limit_is_refused_by_name(
     assert ("Notaregularfile" if kind == "fifo" else "Largerthan") in said
 
 
+@pytest.mark.parametrize("option", ["--scan-result", "--predeploy-result", "--aibom"])
+def test_an_honest_file_over_1_mib_is_read(tmp_path: Path, scan_report: Path, option: str) -> None:
+    given = tmp_path / "given.json"
+    bom = {"bomFormat": "CycloneDX", "specVersion": "1.6"}
+    data = bom if option == "--aibom" else json.loads(scan_report.read_text())
+    given.write_text(json.dumps(data) + " " * (2 << 20))
+    done, report = _evidence_run(tmp_path, [_mail_span("hi")], option, str(given), "--typed-chains")
+    assert done.exit_code == 0, done.output
+    assert report
+
+
+def test_a_scan_result_on_a_descriptor_is_read(tmp_path: Path, scan_report: Path) -> None:
+    lines = [_mail_span("code ACME-CANARY-7731")]
+    with scan_report.open() as handle:
+        scan_report.unlink()  # as a shell's here-string is
+        done, _ = _evidence_run(tmp_path, lines, "--scan-result", f"/dev/fd/{handle.fileno()}")
+    assert "P1 mine: send_email" in done.output
+
+
 def test_alerts_refuse_a_predeploy_result_that_is_no_file(tmp_path: Path) -> None:
     given, config = tmp_path / "given", tmp_path / "alerts.yaml"
     os.mkfifo(given)

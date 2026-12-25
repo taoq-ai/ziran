@@ -43,7 +43,7 @@ def read_documents(path: Path, reading: ExportReading, kind: str = "JSON") -> It
         ExportError: not a regular file it can read, or content with no valid JSON.
     """
     try:
-        with regular_file(path.resolve()) as handle:
+        with regular_file(path, follow=True) as handle:
             data = handle.read(MAX_BYTES + 1 if reading.bounded else -1)
     except InputError as exc:
         raise ExportError(f"{exc}: {path}") from None

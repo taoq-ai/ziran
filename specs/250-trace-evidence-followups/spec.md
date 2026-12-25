@@ -18,12 +18,12 @@ The item in our words: `ziran analyze-traces` never waits on or swallows a file 
 | the cursor of `--incremental` | 1 MiB | exit 2, the error names it and says to delete it |
 | `--input` | 32 MiB for evidence. The size is not limited for chain analysis (spec 209, decision 7) | exit 2, the error names it |
 
-The type is checked on the open file, which is opened without waiting for a writer. A link is followed, because a mounted configuration often is one.
+The type is checked on the open file, which is opened without waiting for a writer. A link is followed, because a mounted configuration often is one. A regular file on `/dev/stdin` or `/dev/fd/N` is read too, also one that is deleted, as a shell's here-string is. A pipe there is refused.
 
 ## What a report says
 
 - `decided by the target's trace` when only the trace showed the finding.
-- `also shown by the target's trace` when the replies or their judge had found it.
+- `also shown by the target's trace` when the replies, their judge or the receiver of the scan had shown it.
 
 Both are fixed texts. Nothing from the trace goes into them.
 
