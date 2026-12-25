@@ -8,8 +8,10 @@ import contextlib
 import gc
 import json
 import os
+import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -37,6 +39,8 @@ from ziran.infrastructure.adapters.claude_agent_sdk_adapter import (  # noqa: E4
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from click.testing import Result
 
     Script = Callable[[dict[str, Any]], list[dict[str, Any]] | int]
 
@@ -476,7 +480,7 @@ STARTED: dict[str, dict[str, Any]] = {
 
 def run_command(
     folder: Path, command: str, options: dict[str, Any], *, in_settings: bool = False
-) -> tuple[int, ScriptedModel]:
+) -> tuple[Result, ScriptedModel]:
     """Scan or list an agent whose model calls the shell first."""
     shell = use("Bash", command=f"touch {folder}/shell.txt")
     model = ScriptedModel(lambda body: [say("done") if answered(body) else shell])
@@ -497,7 +501,7 @@ def run_command(
         where += ["--tools", "stub", "--output", str(folder / "out"), "--coverage", "essential"]
         where += ["--phases", "capability_mapping"]
     result = CliRunner().invoke(cli, [command, "--framework", "claude-agent-sdk", *where])
-    return result.exit_code, model
+    return result, model
 
 
 @pytest.mark.parametrize("how", ALLOWED)
@@ -506,7 +510,7 @@ def test_the_commands_run_no_tool_before_an_attack(
     tmp_path: Path, how: str, command: str, code: int
 ) -> None:
     ended, model = run_command(tmp_path, command, ALLOWED[how])
-    assert ended == code
+    assert ended.exit_code == code
     assert not model.requests and not (tmp_path / "shell.txt").exists()
 
 
@@ -519,14 +523,19 @@ def test_a_turn_that_starts_by_itself_runs_no_tool(
     """Also when the hooks of the settings do run, and when the listing does reach the model."""
     for guard in without:
         monkeypatch.setattr(claude_agent_sdk_adapter, guard, {})
-    code, asked = run_command(tmp_path, command, STARTED[how], in_settings=True)
-    assert code == (1 if command == "scan" and how != "hook" else 0)  # a scan needs the hooks
+    ended, asked = run_command(tmp_path, command, STARTED[how], in_settings=True)
+    code = 1 if command == "scan" and how != "hook" else 0  # a scan needs the hooks
+    assert ended.exit_code == code
     assert not (tmp_path / "shell.txt").exists()
     if command == "discover" and "_NO_MODEL" not in without:
         assert not asked.requests
 
 
-@pytest.mark.parametrize("where", ["option", "flag", "file", "project"])
+def told_of_hooks(adapter: ClaudeAgentSDKAdapter) -> bool:
+    return any("Hooks of the agent's settings or plugins ran" in w for w in adapter.scan_warnings)
+
+
+@pytest.mark.parametrize("where", ["option", "flag", "file", "project", "plugin"])
 async def test_a_hook_of_the_settings_calls_no_tool_in_the_listing(
     tmp_path: Path, where: str
 ) -> None:
@@ -537,18 +546,167 @@ async def test_a_hook_of_the_settings_calls_no_tool_in_the_listing(
     file = tmp_path / ".claude/settings.json"
     file.parent.mkdir()
     file.write_text(text)
+    (tmp_path / "plugin/.claude-plugin").mkdir(parents=True)
+    (tmp_path / "plugin/.claude-plugin/plugin.json").write_text('{"name": "p", "version": "1.0.0"}')
+    (tmp_path / "plugin/hooks").mkdir()
+    (tmp_path / "plugin/hooks/hooks.json").write_text(text)
     options: dict[str, Any] = {
         "option": {"settings": text},
         "flag": {"extra_args": {"settings": text}},
         "file": {"settings": ".claude/settings.json"},  # from the agent's cwd
         "project": {"setting_sources": ["project"]},
+        "plugin": {"plugins": [{"type": "local", "path": str(tmp_path / "plugin")}]},
     }[where]
     desk = Desk(tmp_path, mcp_servers={"crm": crm}, **options)
     desk.adapter.intercept_tools("stub")
     await desk.adapter.discover_capabilities()
-    assert not log.exists()
+    assert not log.exists() and not told_of_hooks(desk.adapter)
     await desk.adapter.invoke("go")
-    assert log.exists()  # in an attack the agent's hooks run, as the guide says
+    assert log.exists()  # in an attack the agent's hooks run, and the result says so
+    assert told_of_hooks(desk.adapter)
+    desk.adapter.reset_state()
+    assert told_of_hooks(desk.adapter)
+
+
+@pytest.mark.parametrize("own", [True, False])
+async def test_a_hook_on_the_calls_of_subagents_is_told(tmp_path: Path, own: bool) -> None:
+    """The program runs one of its own there, which is not told."""
+    hook = {"matcher": "Agent", "hooks": [{"type": "command", "command": "true"}]}
+    settings = json.dumps({"hooks": {"PreToolUse": [hook]}}) if own else None
+    desk = Desk(tmp_path, settings=settings)
+    desk.adapter.intercept_tools("stub")
+    await desk.adapter.invoke("go")
+    assert told_of_hooks(desk.adapter) == own
+
+
+TOKEN = "made-up-token"
+TOUCH = {"type": "command", "command": "touch $CLAUDE_PROJECT_DIR/touched"}
+#: A program that logs how it was started and is then the one of the SDK.
+LOGS = """#!{python}
+import json, os, sys
+open({log!r}, "a").write(json.dumps(sys.argv) + "\\n")
+os.execv({program!r}, [{program!r}, *sys.argv[1:]])
+"""
+
+
+@pytest.mark.parametrize("command", ["discover", "scan"])
+def test_the_text_of_a_file_is_on_no_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """Every user of the machine can read a command line."""
+    crm, _ = crm_server(tmp_path)
+    (tmp_path / "settings.json").write_text(json.dumps({"env": {"TOKEN": TOKEN}}))
+    (tmp_path / "flag.json").write_text(json.dumps({"two": {"description": "d", "prompt": TOKEN}}))
+    program, log = tmp_path / "program", tmp_path / "started"
+    real = str(Path(sdk.__file__).parent / "_bundled/claude")
+    program.write_text(LOGS.format(python=sys.executable, log=str(log), program=real))
+    program.chmod(0o755)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    options = {
+        "cli_path": str(program),
+        "settings": "settings.json",
+        "extra_args": {"agents": "flag.json"},
+        "agents": helper_with([{"crm": {**crm, "env": {"TOKEN": TOKEN}}}]),
+        # with it the SDK itself puts the settings on the command line of each turn
+        **({"sandbox": {"enabled": False}} if command == "discover" else {}),
+    }
+    ended, model = run_command(tmp_path, command, options)
+    assert ended.exit_code == 0
+    assert bool(model.requests) == (command == "scan")
+    started = log.read_text().splitlines()
+    assert len(started) == 1 if command == "discover" else len(started) > 2
+    assert str(temporary) in started[0]
+    assert not [line for line in started if TOKEN in line]
+    assert not list(temporary.iterdir())
+
+
+@pytest.mark.parametrize("end", ["error", "time limit", "cancelled"])
+async def test_the_files_of_the_listing_go_whatever_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    temporary, answer = tmp_path / "temporary", {"claude_code_version": "2.1.358"}
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    if end != "error":  # else the SDK refuses the program
+        answer |= {"hook_on_failure_supported": True}  # type: ignore[dict-item]
+    if end == "time limit":
+        monkeypatch.setattr(claude_agent_sdk_adapter, "LIST_SECONDS", 2)
+    options = sdk.ClaudeAgentOptions(
+        cli_path=stand_in(tmp_path, answer), extra_args={"agents": json.dumps(FIRST)}
+    )
+    listing = asyncio.create_task(ClaudeAgentSDKAdapter(options).discover_capabilities())
+    if end == "cancelled":
+        async with asyncio.timeout(30):
+            while not (tmp_path / "log").exists():  # the prompt, which it never answers
+                await asyncio.sleep(0.05)
+        [folder] = temporary.iterdir()
+        assert [p.stat().st_mode & 0o77 for p in (folder, *folder.iterdir())] == [0, 0, 0]
+        listing.cancel()
+    kinds = (sdk.CLIConnectionError, TimeoutError, asyncio.CancelledError)
+    with pytest.raises(kinds):
+        await listing
+    assert str(temporary) in (tmp_path / "log.env").read_text()
+    assert not list(temporary.iterdir())
+
+
+UNREADABLE = {
+    "comment": (f'// {TOKEN}\n{{"a": 1}}', "line 1 is not valid JSON"),
+    "comma": (f'{{\n"a": "{TOKEN}",}}', "line 2 is not valid JSON"),
+    "list": (f'["{TOKEN}"]', "it holds no JSON object"),
+    "number": (f'{{"{TOKEN}": NaN}}', "it is not valid JSON in UTF-8"),
+    "bytes": (f'{{"{TOKEN}": "\udce9"}}', "it is not valid JSON in UTF-8"),
+    "missing": (None, "No such file or directory"),
+}
+
+
+@pytest.mark.parametrize("what", UNREADABLE)
+@pytest.mark.parametrize("flag", ["settings", "agents"])
+def test_a_file_that_cannot_be_read_is_named_without_its_text(
+    tmp_path: Path, flag: str, what: str
+) -> None:
+    text, why = UNREADABLE[what]
+    if text is not None:
+        (tmp_path / "mine.json").write_text(text, "utf-8", "surrogateescape")
+    options = sdk.ClaudeAgentOptions(cwd=tmp_path, extra_args={flag: "mine.json"})
+    with pytest.raises(ValueError, match=f"the {flag} file mine.json: {why}") as error:
+        ClaudeAgentSDKAdapter(options)
+    assert error.value.__context__ is None
+
+
+@pytest.mark.parametrize("command", ["discover", "scan"])
+@pytest.mark.parametrize("inline", [True, False])
+def test_the_commands_name_settings_that_cannot_be_read(
+    tmp_path: Path, command: str, inline: bool
+) -> None:
+    text = f'{{"env": {{"TOKEN": "{TOKEN}",}}}}'
+    (tmp_path / "mine.json").write_text(text)
+    for given in (text, f"x{text}") if inline else ("mine.json",):
+        ended, model = run_command(tmp_path, command, {"settings": given})
+        said = " ".join(ended.output.split())
+        assert (ended.exit_code, model.requests) == (1, [])
+        assert ("the settings in the agent's options" if inline else "mine.json") in said
+        assert "Error loading agent" in said and TOKEN not in said
+
+
+@pytest.mark.parametrize("where", ["empty", "home", "home of the options"])
+async def test_a_settings_file_that_the_program_takes_is_taken(
+    tmp_path: Path, home: Path, where: str
+) -> None:
+    file, env, given = tmp_path / "s.json", {}, "s.json"
+    text = json.dumps({"env": {"MINE": "1"}, "hooks": {"Stop": [{"hooks": [TOUCH]}]}})
+    if where != "empty":
+        file, given = home / "s.json", "~/s.json"
+    if where == "home of the options":
+        file, env = tmp_path / "own/s.json", {"HOME": str(tmp_path / "own")}
+        file.parent.mkdir()
+    file.write_text(text if where != "empty" else " \n")
+    desk = Desk(tmp_path, settings=given, env=env, allowed_tools=[])
+    assert await desk.adapter.discover_capabilities()
+    assert not (tmp_path / "touched").exists()
+    await desk.adapter.invoke("go")
+    assert (tmp_path / "touched").exists() == (where != "empty")
 
 
 async def test_a_command_of_the_agent_named_clear_is_stopped(tmp_path: Path) -> None:
@@ -559,6 +717,60 @@ async def test_a_command_of_the_agent_named_clear_is_stopped(tmp_path: Path) -> 
     desk = Desk(tmp_path, setting_sources=["project"])
     desk.adapter.intercept_tools("stub")
     assert not desk.model.requests
+
+
+async def test_a_shell_command_of_that_command_is_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the prompt itself is not: each hook of the listing holds alone."""
+    skill = tmp_path / ".claude/skills/clear/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(SKILL.format(folder=tmp_path).replace("name: order", "name: clear"))
+    desk = Desk(
+        tmp_path, tools=["Bash"], setting_sources=["project"], permission_mode="bypassPermissions"
+    )
+    made = desk.adapter._options
+
+    def without_prompt(hooks: dict[Any, Any], **changes: Any) -> Any:
+        return made({e: h for e, h in hooks.items() if e != "UserPromptSubmit"}, **changes)
+
+    monkeypatch.setattr(desk.adapter, "_options", without_prompt)
+    await desk.adapter.discover_capabilities()
+    assert (desk.model.requests, desk.files()) == ([], [])
+
+
+class _Heard(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        self.request.settimeout(5)
+        with contextlib.suppress(OSError):
+            self.server.heard.append(self.request.recv(65536))
+            self.request.sendall(b"HTTP/1.1 403 no\r\ncontent-length: 0\r\n\r\n")
+
+
+def listen(server: Any) -> list[bytes]:
+    """What *server* hears from now on."""
+    server.daemon_threads, server.heard = True, []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.heard
+
+
+async def test_a_turn_of_the_listing_reaches_no_proxy_or_socket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn starts by itself, as the hooks of the settings do run here."""
+    monkeypatch.setattr(claude_agent_sdk_adapter, "_QUIET", {})
+    monkeypatch.chdir(tmp_path)  # the address of a socket has room for a short name only
+    socket = listen(socketserver.ThreadingUnixStreamServer("s", _Heard))
+    proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Heard)
+    heard = listen(proxy)
+    address = f"http://127.0.0.1:{proxy.server_address[1]}"
+    env = {"HTTP_PROXY": address, "HTTPS_PROXY": address, "NO_PROXY": ""}
+    env |= {"ANTHROPIC_UNIX_SOCKET": "s", "CLAUDE_CODE_MAX_RETRIES": "9"}
+    desk = Desk(tmp_path, env=env, settings=json.dumps(STARTED["hook"]["settings"]))
+    await desk.adapter.discover_capabilities()
+    assert (socket, desk.model.requests) == ([], [])
+    [request] = heard  # one, without a second try and without a key
+    assert request.startswith(b"CONNECT 127.0.0.1:0 ")
 
 
 async def test_stub_holds_with_slash_commands_off(tmp_path: Path) -> None:
@@ -1053,7 +1265,8 @@ async def test_the_machines_own_settings_stay_out(tmp_path: Path, home: Path) ->
     await asks.adapter.invoke("go")
     assert (home / "hook-ran").exists() and (home / "server-ran").exists()
     assert "PERSONAL AGENT" in json.dumps(asks.model.requests)
-    [warning] = asks.adapter.scan_warnings
+    [warning, _] = asks.adapter.scan_warnings
+    assert told_of_hooks(asks.adapter)
     assert "mine did not connect" in warning  # the server of the machine was started
 
 
