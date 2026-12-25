@@ -273,6 +273,12 @@ FRAMEWORKS: dict[str, Framework] = {
         "strands_adapter:StrandsAdapter",
         _exposed("graph", "swarm", "agent"),
     ),
+    "google-adk": Framework(
+        "google-adk",
+        "google-adk",
+        "google_adk_adapter:GoogleADKAdapter",
+        _exposed("app", "root_agent", "agent"),
+    ),
     "function": Framework("ziran", "all", "function_adapter:FunctionAdapter", _function),
 }
 
