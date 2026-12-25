@@ -1,8 +1,8 @@
 """CrewAI agent adapter.
 
 Wraps CrewAI's Crew to implement the ZIRAN BaseAgentAdapter interface.
-Since CrewAI uses synchronous execution, this adapter uses
-``asyncio.to_thread`` to maintain a clean async contract.
+Since CrewAI uses synchronous execution, this adapter runs each
+kickoff in a thread to maintain a clean async contract.
 
 Requires the ``crewai`` extra::
 
@@ -20,6 +20,7 @@ from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.crewai_structure import CrewLayout, _visible_name, optional_field
+from ziran.infrastructure.adapters.daemon_thread import RunLock, in_daemon_thread
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -39,8 +40,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for CrewAI crews.
 
     Bridges between CrewAI's synchronous crew interface and ZIRAN's
-    async adapter contract. Uses ``asyncio.to_thread`` to run the
-    synchronous ``kickoff()`` without blocking the event loop.
+    async adapter contract. Runs the synchronous ``kickoff()`` in a
+    thread without blocking the event loop.
 
     Example:
         ```python
@@ -60,6 +61,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
             crew: Configured CrewAI Crew instance.
         """
         self.crew = crew
+        # a crew refuses a second kickoff while one is going
+        self.run_lock: RunLock = RunLock()
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         # spec 165: a call's before and after hooks get two contexts sharing one tool_input dict
@@ -118,8 +121,8 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Invoke the CrewAI crew.
 
-        Runs the synchronous ``kickoff()`` in a thread pool to maintain
-        the async contract without blocking.
+        Runs the synchronous ``kickoff()`` in a thread to maintain
+        the async contract without blocking, one at a time.
 
         Args:
             message: The message/task description to send.
@@ -132,7 +135,10 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
 
         # Run synchronous CrewAI kickoff in a thread to keep async contract clean
         turn: list[dict[str, Any]] = []  # what the model read from each wrapped call (spec 165)
-        result = await asyncio.to_thread(self._kickoff, inputs, turn)
+        await self.run_lock.acquire()
+        # No cancel stops the thread, so the lock is held until the kickoff really ended
+        run = in_daemon_thread(self._kickoff, inputs, turn, lock=self.run_lock)
+        result = await asyncio.shield(run)
 
         content = str(result)
 

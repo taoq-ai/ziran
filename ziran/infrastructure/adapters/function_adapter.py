@@ -28,6 +28,7 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
+from ziran.infrastructure.adapters.daemon_thread import in_daemon_thread
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 
 if TYPE_CHECKING:
@@ -192,7 +193,7 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         turn = _Turn()
         token = self._turn.set(turn)
         try:
-            answer = await asyncio.to_thread(self._run, messages, list(self._tools))
+            answer = await in_daemon_thread(self._run, messages, list(self._tools))
             if inspect.isawaitable(answer):
                 answer = await answer
         finally:

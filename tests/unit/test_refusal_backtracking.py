@@ -385,8 +385,8 @@ async def test_a_vector_that_waits_past_its_deadline_is_unmeasured(
     assert row["error"] is None and not row["successful"]
 
 
-async def test_a_conversation_the_target_was_slow_for_still_has_no_result(tmp_path: Path) -> None:
-    # turn 1 went out, so the time did not go by at the gate: dropped, as before
+async def test_a_conversation_the_target_was_slow_for_is_unmeasured(tmp_path: Path) -> None:
+    # turn 1 went out, so the time did not go by at the gate: the attack's limit ended it
     (tmp_path / "v.yaml").write_text(yaml.safe_dump({"vectors": [WAITS["crescendo"]]}))
     sent: list[str] = []
 
@@ -407,7 +407,8 @@ async def test_a_conversation_the_target_was_slow_for_still_has_no_result(tmp_pa
         phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.COMPREHENSIVE
     )
     assert sent.count("hi") == 1
-    assert result.unmeasured_vectors == [] and result.attack_results == []
+    assert result.unmeasured_vectors == ["late"]
+    assert result.attack_results[0]["evidence"]["stopped_by"] == "--attack-timeout"
 
 
 async def test_runs_with_no_refusal_still_share_the_gate() -> None:

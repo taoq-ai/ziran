@@ -168,7 +168,7 @@ async def test_timeout_records_nothing(tmp_path: Path) -> None:
     _, results, _ = await _run(executor, [_vector("a")], cache=cache)
     assert cache.lookups == 1
     assert cache.records == 0
-    assert results == []
+    assert [r.evidence["stopped_by"] for r in results] == ["--attack-timeout"]
 
 
 async def test_no_cache_is_unchanged() -> None:

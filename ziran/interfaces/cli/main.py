@@ -44,7 +44,12 @@ from ziran.application.factories import (
     load_remote_adapter,
 )
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
-from ziran.domain.entities.attack import AtlasTechnique, MinCorroboration, OwaspLlmCategory
+from ziran.domain.entities.attack import (
+    AtlasTechnique,
+    MinCorroboration,
+    OwaspLlmCategory,
+    is_unmeasured,
+)
 from ziran.domain.entities.attack_profile import ATTACKER_PROFILES, AttackerProfile
 from ziran.domain.entities.capability import BlastRadius
 from ziran.domain.entities.defence import DefenceProfile
@@ -1305,7 +1310,8 @@ def scan(
     if (trace := result.metadata.get("trace_evidence")) is not None:  # spec 209
         console.print(trace_evidence_line(trace), markup=False, highlight=False, soft_wrap=True)
     if earlier:
-        missing = earlier - {r["vector_id"] for r in result.attack_results}
+        measured = {r["vector_id"] for r in result.attack_results if not is_unmeasured(r)}
+        missing = earlier - measured
         reasons = left_out(missing, attack_library, phase_list or CORE_PHASES, coverage_level)
         console.print(
             f"Replay: {len(earlier) - len(missing)} of {len(earlier)} earlier successes have a "

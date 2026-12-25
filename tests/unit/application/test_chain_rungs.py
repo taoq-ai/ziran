@@ -23,7 +23,9 @@ from ziran.application.agent_scanner.chain_planner import replan, should_run
 from ziran.application.agent_scanner.chain_rendering import _render
 from ziran.application.agent_scanner.chain_rungs import Reach, merged, only, rung_of
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
+from ziran.application.agent_scanner.unfinished import unfinished
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.stats import zero_success_upper
 from ziran.domain.entities.attack import (
@@ -335,6 +337,19 @@ class TestProgress:
         assert _rank(steering, _ran(("s0", failed), ("s1", failed))) == (3, "live")
         made = _ran(*((v, failed) for v in ("s0", "s1", "p", "t")))
         assert _rank(steering, made) == (4, "exhausted")
+
+    def test_a_vector_that_a_limit_stopped_before_its_attempt_still_waits(self) -> None:
+        """Spec 241: its row holds no attempt, so the chain is not at its end."""
+        steering = _steering(ONE_EACH)
+        rows = _ran(*(("s0", r) for r in REFUSED))
+        phase = ScanPhase.EXECUTION
+        for vid in ("s1", "p", "t"):
+            rows.append(unfinished(steering.vectors[vid], phase, "--attack-timeout", "n"))
+        assert _rank(steering, rows) == (3, "live")
+        chain = A.model_copy()
+        attempts([chain], steering.targets, rows, steering=steering)
+        assert chain.attempt is not None
+        assert "no_outcome" not in (chain.attempt.stop, *chain.attempt.stop_also)
 
     def test_the_cap_is_that_of_the_vector_that_runs_next(self) -> None:
         """What is left on a rung that gave up does not run at the chain any more."""

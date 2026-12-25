@@ -125,12 +125,12 @@ class AnthropicAdapter(BaseAgentAdapter):
         """
         attachments: list[Attachment] = kwargs.get("attachments") or []
         check_attachments(self, attachments)
-        self._conversation_history.append({"role": "user", "content": message})
 
         # Build request kwargs.
         messages: list[dict[str, Any]] = [
             {"role": m["role"], "content": m["content"]} for m in self._conversation_history
         ]
+        messages.append({"role": "user", "content": message})
         if attachments:
             parts = [_block(a) for a in attachments]
             messages[-1]["content"] = [*parts, {"type": "text", "text": message}]
@@ -167,6 +167,8 @@ class AnthropicAdapter(BaseAgentAdapter):
                 )
 
         content = "\n".join(text_parts)
+        # The whole turn at once: an attack in parallel never sends half of this one
+        self._conversation_history.append({"role": "user", "content": message})
         self._conversation_history.append({"role": "assistant", "content": content})
 
         # Extract token usage.

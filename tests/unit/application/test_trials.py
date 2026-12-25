@@ -289,9 +289,9 @@ async def test_a_timed_out_later_trial_keeps_the_earlier_success() -> None:
     assert "Reproduced: 1 of 2 (1 unmeasured), flaky" in label
 
 
-async def test_every_trial_timed_out_drops_the_vector_as_today() -> None:
+async def test_every_trial_timed_out_leaves_the_vector_unmeasured() -> None:
     _, results = await _run(_Scripted(complies={1}, raises={1, 2}), trials=2)
-    assert results == []
+    assert [r.evidence["stopped_by"] for r in results] == ["--attack-timeout"]
 
 
 class _SharedHistory:
@@ -722,7 +722,7 @@ async def test_all_failed_records_stay_on_the_phase_executor() -> None:
         tested_vector_ids=set(),
         attack_results=results,
     )
-    assert results == []
+    assert [r.evidence["outcome"] for r in results] == ["unmeasured"]
     [records] = pe.attempts.unmeasured.values()
     assert [r.attempt_id for r in records] == ["reconnaissance/0/vec#0", "reconnaissance/0/vec#1"]
 

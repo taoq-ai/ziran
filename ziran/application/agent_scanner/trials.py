@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.chain_attempts import by_arrival, graded
 from ziran.application.agent_scanner.stage_summary import _measured, combine
 from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
+from ziran.application.run_limits import until_free
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.attempt_scope import Attempt, attempt_scope
 from ziran.domain.entities.capability import chain_key
@@ -211,9 +212,8 @@ class TrialRunner:
             other[0] = True
         self._active.append(shared)
         injection = getattr(attack, "injection", None)
-        ports = chain_ports(chain, injection.target_tool if injection is not None else None)
         ident: dict[str, Any] = {
-            "ports": ports,
+            "ports": chain_ports(chain, getattr(injection, "target_tool", None)),
             "attempt_id": self._attempt_id(attack, trial),
             "seq": seq,
             "trial": trial,
@@ -224,6 +224,7 @@ class TrialRunner:
         missed, slot = self.log.missed if aimed else {}, f"{attack.id}#{trial}"
         with attempt_scope() as attempt:
             try:
+                await until_free(getattr(self.executor, "run_lock", None))  # a stopped run (241)
                 if reset:  # in here, so a reset that fails leaves a record too
                     missed[slot] = "reset failed"
                     self.executor.reset_state()
@@ -280,8 +281,7 @@ class TrialRunner:
 
     def _isolating(self, attack: AttackVector) -> bool:
         sources = self._sources(attack)
-        if sources is not None:
-            # a scheduler's bound needs sessions that share nothing
+        if sources is not None:  # a scheduler's bound needs sessions that share nothing
             return sources.isolates and not (self.log.strict and sources.persists)
         return getattr(self.executor, "isolates_sessions", False) is True
 
