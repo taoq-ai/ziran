@@ -3,7 +3,7 @@
 Only ``ziran audit --judge-model`` runs this. The judge can add a finding and removes none: a
 typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
 when every answer is a yes that quotes the record. Every other row stays as it is. A pair whose shell
-waits for an approval (spec 261) is not asked about.
+waits for an approval (spec 264) is not asked about.
 """
 
 from __future__ import annotations

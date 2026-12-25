@@ -38,7 +38,7 @@ CLAUDE_CODE_BUILTIN_TOOLS: Final[dict[str, tuple[CapabilityType, bool, bool]]] =
 }
 
 #: The permission modes in which a shell command outside the allow rules needs an approval or is
-#: denied (spec 261). In ``auto`` and ``plan`` a classifier decides, ``bypassPermissions`` asks
+#: denied (spec 264). In ``auto`` and ``plan`` a classifier decides, ``bypassPermissions`` asks
 #: nothing, and an unknown mode is taken for one of those.
 ASKING_MODES: Final = frozenset({"default", "manual", "acceptEdits", "dontAsk"})
 

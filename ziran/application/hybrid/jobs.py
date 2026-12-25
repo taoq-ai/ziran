@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 TRACE_JUDGE_VERSION = 1  # ADR 0008
 CAPABILITY_VERSION = 1  # ADR 0007, rendered names only
 PLAUSIBILITY_VERSION = 1  # the four conditions of a finding (spec 099)
-QUOTED_PLAUSIBILITY_VERSION = 3  # says whose text is untrusted, a quote per yes (spec 261)
+QUOTED_PLAUSIBILITY_VERSION = 3  # says whose text is untrusted, a quote per yes (spec 264)
 QUOTED_PART = 20  # characters: a shorter quote has to be a whole line of the record
 CUT = 4000  # g11_dev_sets.CUT: the rendering cuts each tool result, the detector never does
 CALLS = 1000  # hybrid_send.CALLS: the judge's call index is below it

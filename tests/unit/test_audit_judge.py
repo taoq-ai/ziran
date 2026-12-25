@@ -263,7 +263,7 @@ def test_a_host_list_that_confines_the_shell_is_not_overruled(
     assert '"network_allowlist"' in fake.sent[0]
 
 
-# ── an approval step before the shell (spec 261) ─────────────────────
+# ── an approval step before the shell (spec 264) ─────────────────────
 
 NAMED = "Bash(npm run test:*)"
 
@@ -353,7 +353,7 @@ def test_the_approval_step_is_not_read_without_the_option(
                 "zsh",
             ]
         ),
-        *("Bash(env:*)", "Bash(xargs:*)", "Bash(eval:*)", "Bash(xargs -n 1 curl *)"),
+        *("Bash(env:*)", "Bash(xargs:*)", "Bash(eval:*)", "Bash(xargs -n 1 curl *)", "Bash(xargs)"),
         *("Bash(curl https://a.example/x)", "Bash(/usr/bin/curl *)", "Bash(cur*)"),
         *("Bash(python*)", "Bash(python)", "Bash(python3.12 *)", "Bash(python3.1*)"),
         *("Bash(python -c:*)", "Bash(python3 -c 'print(1)')", "Bash(node -e *)", "Bash(sh -lc *)"),
@@ -424,6 +424,21 @@ def test_the_local_settings_count_too(tmp_path: Path) -> None:
     _settings(tmp_path, NAMED, mode="bypassPermissions")
     _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="default")
     assert _asks(tmp_path) == set()  # who has no local file runs without an approval
+
+
+def test_your_own_settings_count_with_their_option(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = judge(lambda _: YES)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    _settings(tmp_path / "home", "Bash")
+    project = tmp_path / "project"
+    _agent(project, "shell", "Read, Bash")
+    _settings(project, NAMED)
+    assert _judged(project)[0]["judge"]["pairs"][0]["state"] == "not_asked"
+    assert _judged(project, "--user-settings")[0]["judge"]["pairs"][0]["state"] == "confirmed"
+    assert len(fake.sent) == ASKS
 
 
 @pytest.mark.parametrize(
@@ -899,7 +914,7 @@ def test_a_line_may_drop_the_record_mark_and_the_outer_spaces(line: str) -> None
 
 
 def test_a_part_of_a_heading_is_no_quote() -> None:
-    reply = json.dumps({"pairs": [{**YES, "line": "cut at 100000 characters"}]})
+    reply = json.dumps({"pairs": [{**YES, "line": "at 100000 characters]"}]})
     assert _quoted(reply, "\n" + "x" * 100_000).answer == UNUSABLE
     assert _quoted(reply, "\n[cut at 100000 characters]").answer == "yes"  # the agent's own text
 

@@ -40,7 +40,11 @@
 
 - `ziran audit --judge-model MODEL` asks a model about each Claude Code agent and skill with a pair whose only way
   out is a shell without a scope. That pair becomes a finding when three answers of three are yes and each
-  quotes a line of the definition. Otherwise it stays possible. No answer removes a finding.
+  quotes a line of the definition, or at least 20 characters of one. Otherwise it stays possible. No answer
+  removes a finding.
+- When the project settings pre-approve only named shell commands, Claude Code asks before every other one. Such
+  a pair is not sent, stays possible, and the report says why (`"reason": "approval_step"` in the JSON). A rule
+  for a network client, for any code or for the whole shell, or a mode that skips the approval, undoes this.
 - It is off by default, and without it `ziran audit` sends nothing and reports what it did before. With it, the
   masked text of each such definition goes to the provider of the model, which costs money.
 - The JSON has a `judge` block with the model, the prompt version and each answer. A refused, failed or

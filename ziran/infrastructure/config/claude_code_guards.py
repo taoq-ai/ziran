@@ -382,7 +382,7 @@ def extract_claude_code_asking_shells(
     scan: ClaudeCodeScan, *, user_settings: bool = False
 ) -> frozenset[str]:
     """``Bash`` and ``PowerShell``, each when the settings pre-approve only named commands of it
-    (spec 261). Claude Code then asks before every other command, or denies it.
+    (spec 264). Claude Code then asks before every other command, or denies it.
 
     A shell is left out when no rule names a command of it, when a rule allows the whole shell, a
     network client or any code, and when a mode or the sandbox runs commands without asking.
