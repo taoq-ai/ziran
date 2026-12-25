@@ -164,7 +164,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         self.external: set[str] = set()  # tools that run outside this process
         self.under_way: list[Any] = []  # calls on record that did not reach the tap yet
         self.deferred: dict[Any, tuple[Any, Any]] = {}  # by call id, where the tool did not answer
-        self.answered: list[Any] = []  # deferred calls that ZIRAN answered
+        self.answered: set[Any] = set()  # deferred calls that ZIRAN answered, by name and id
 
     def get_ordering(self) -> Any:
         return CapabilityOrdering(position="innermost")
@@ -296,7 +296,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
                 entry = await asyncio.to_thread(self._begin, name, inputs, origin)
                 known = entry, {"tool": name, "input": inputs, "output": None}
                 self.turn.calls.append(known[1])
-                self.answered.append((name, part.tool_call_id))
+                self.answered.add((name, part.tool_call_id))
             entry, reported = known
             answer = entry["output"] if entry.get("stubbed") else EXTERNAL_RESULT
             calls[part.tool_call_id] = self.finish(entry, reported, answer)
@@ -348,8 +348,8 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
                 key = part.tool_name, part.tool_call_id
                 native = isinstance(part, NativeToolCallPart) and part.tool_name != "tool_search"
                 if key in self.answered:
-                    self.answered.remove(key)
-                elif native or (isinstance(part, ToolCallPart) and part.tool_name in self.external):
+                    continue
+                if native or (isinstance(part, ToolCallPart) and part.tool_name in self.external):
                     inputs = _inputs(part.args_as_dict())
                     entry = {"tool": part.tool_name, "input": inputs, "output": ""}
                     waiting.append((key, entry))

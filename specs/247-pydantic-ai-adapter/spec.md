@@ -19,7 +19,7 @@ The installed source of `pydantic-ai-slim` 2.73.0 and 2.84.0 (published 2026-12-
 |---|---|
 | record, stub and rewrite a call | A capability with `get_wrapper_toolset`. The wrapper is around every toolset of the run, the per-run ones included. |
 | output functions | `wrap_output_process` of the same capability. |
-| every agent | `Agent.override(capabilities=[...])` on each live agent for the length of one turn. It is a context variable, so the agent object does not change and other turns do not see it. |
+| every agent | `Agent.iter`, which every run goes through. While a turn is open, ziran's own function is in its place. It adds the capability with `Agent.override`, a context variable, so no agent object changes. |
 | the tools that the model sees | A run that stops in `prepare_model_request`, before the first request. |
 | a fresh session | An agent holds no history. The adapter passes `message_history`. |
 | two attacks at once | Possible: each turn has its own capability and its own copy of the history. |
@@ -27,21 +27,34 @@ The installed source of `pydantic-ai-slim` 2.73.0 and 2.84.0 (published 2026-12-
 
 The item names two other places, `WrapperToolset.call_tool` and `agent.override(toolsets=, tools=)`. The first is what the capability uses. The second is not enough alone: `override(toolsets=)` leaves out the toolsets that a capability brings, `override(tools=)` covers only the function tools, and neither sees output functions.
 
-An inner agent can be reached from a global, a closure, `deps` or a registry. No reading of the code finds all of these. So the adapter asks the garbage collector for every live `Agent` and puts the capability on each. This takes about 20 ms per 100,000 objects.
+### Why `Agent.iter` is replaced
+
+An inner agent can come from a global, `deps`, a cached factory, a service object or a class with its own `run`. The first version read the code of the tools and asked the garbage collector for live agents. The review found seven ways past it, and no reading of code can find them all. Every run ends in `Agent.iter`, so that is the one place that is complete.
+
+Adapters otherwise never patch a framework. The review agreed to this exception, within these bounds:
+
+- It is one method, and it is in place only while a turn is open. The last turn to end puts it back, also after an error, a timeout or a cancel.
+- A context variable says which turn a run belongs to. An agent of the host program, or of another adapter, runs as before.
+- A run without that context is refused under stub while a turn is open, unless its task is older than the turn. A tool can have started it in a thread or in a task with a new context. In record mode a warning names it.
+- When another library has replaced the method in the meantime, ziran's function stays below that one and only passes runs on.
 
 ## Tools that can act
 
-Under stub a tool is judged by its name, as in the other adapters. Three rules are added.
+Under stub a tool is judged by its name, as in the other adapters. Four rules are added.
 
 - A prefix or rename gives a tool a second name. `send_email` under the prefix `search` reads as a search. Both names are judged and the one that can act decides.
-- A tool that can run an agent where the capability is not does not run. That is a tool that makes an agent, uses `Agent.override`, or starts an agent in a bare thread or executor. The code of the tool and of the helpers it calls is read for this. The library's own X search and image tools are among them.
-- A tool that another capability adds around ziran's place, such as a code mode, cannot be read, so it does not run either.
+- A tool that asks a model without an agent, through `pydantic_ai.direct`, does not run. The code of the tool and of the helpers it calls is read for this.
+- Another capability can put a toolset around ziran's place, which adds tools or answers a call itself. So a call is judged and recorded in `wrap_tool_execute`, before any toolset. The innermost wrapper then sees only the calls that did not come this way.
+- An external tool from such a toolset is refused at the model request. The agent's own handler could otherwise run it before ziran answers.
 
-The scan checks that its own capability was called. When the scanned agent ran without it, the turn fails. A class around the agent with its own `run`, `iter` or `override` could cause that, so stub refuses it at the start. No environment variable of the library turns capabilities off in either version.
+Each run checks that ziran's capability was called, before its first model request. When it was not, the run fails. No environment variable of the library turns capabilities off in either version.
+
+Listing the tools starts a run too. Another agent that is asked during it does not run, and the listing counts as failed.
 
 ## How this fails
 
-- An agent inside a tool runs without the capability, and its tool acts in a stub scan. Tests with a global, `deps`, a new agent, an import in the body, an override and a bare thread hold this.
+- An agent inside a tool runs without the capability, and its tool acts in a stub scan. Tests hold this for each way in, by the effect of the inner tool: a cached factory, `functools.partial`, a helper class, a service object, a static method, `deps`, an import in the body, an override, a class with its own `run`, a toolset of the user's, and five kinds of thread or new context.
+- The replaced method stays behind, or changes an agent that is not part of the scan. Tests hold this after an answer, an error, a timeout and a cancel, with two turns at once, and with an agent of the host program in the middle of a turn.
 - A provider tool on the second model of a `FallbackModel` is not seen. A test with a nested one holds this.
 - One attack reads what the one before left. Tests hold this after a timeout, an error, a usage limit and a reset during a run.
 
@@ -56,5 +69,5 @@ One row in `FRAMEWORKS` with a loader that also reads `deps`, the adapter, a con
 ## Out of scope
 
 - Approving a call or answering for a person.
-- The tool calls of an agent that a tool makes while it runs.
+- An agent that a tool's thread starts after its turn timed out, while no other turn is open.
 - Realtime sessions, and streaming the scanned agent's answer.

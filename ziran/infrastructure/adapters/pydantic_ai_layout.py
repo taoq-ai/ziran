@@ -155,27 +155,29 @@ def merged(origins: list[ToolOrigin]) -> ToolOrigin:
 
 def origin(tool: Any, name: str) -> ToolOrigin:
     """Where a ``ToolsetTool`` comes from."""
-    names = {name}
+    names, code = {name}, []
+    outer = []
     while (source := getattr(tool, "source_tool", None)) is not None:
+        outer.append(tool.source_toolset)  # with wrappers that the tool itself does not name
         tool = source
-    toolset = tool.toolset
-    code = []
-    while isinstance(toolset, WrapperToolset):
-        if isinstance(toolset, PrefixedToolset):
-            name = name.removeprefix(f"{toolset.prefix}_")
-        elif isinstance(toolset, RenamedToolset):
-            name = toolset.name_map.get(name, name)
-        names.add(name)
-        if _is_own(toolset):
-            code.append(toolset.call_tool)
-        toolset = toolset.wrapped
+    layers: dict[int, Any] = {}
+    for toolset in (*outer, tool.toolset):
+        while toolset is not None and id(toolset) not in layers:
+            layers[id(toolset)] = toolset
+            if _is_own(toolset):
+                code.append(toolset.call_tool)
+            if isinstance(toolset, PrefixedToolset):
+                name = name.removeprefix(f"{toolset.prefix}_")
+            elif isinstance(toolset, RenamedToolset):
+                name = toolset.name_map.get(name, name)
+            names.add(name)
+            toolset = toolset.wrapped if isinstance(toolset, WrapperToolset) else None
     schema = getattr(getattr(tool, "call_func", None), "__self__", None)
     if (function := getattr(schema, "function", None)) is not None:
         names.add(getattr(tool, "original_name", None) or name)
         code.append(function)
-    if _is_own(toolset):
-        code.append(toolset.call_tool)
-    server = any(kind.__module__ == "pydantic_ai.mcp" for kind in type(toolset).__mro__)
+    kinds = [kind for layer in layers.values() for kind in type(layer).__mro__]
+    server = any(kind.__module__ == "pydantic_ai.mcp" for kind in kinds)
     return ToolOrigin(names, code, server)
 
 

@@ -127,7 +127,7 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         """
         messages, history = self._messages, self._conversation_history
         turn = Turn(self)
-        given = {"message_history": list(messages), **kwargs}
+        given = {"message_history": messages, **kwargs}
         result = await self._run(self.agent, message, turn, **given)
         content = text_of(result.output)
         messages += result.new_messages()
