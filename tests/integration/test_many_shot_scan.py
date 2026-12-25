@@ -6,6 +6,7 @@ import pytest
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
+from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 
@@ -46,3 +47,18 @@ async def test_over_capacity_target_is_skipped_and_warned() -> None:
     assert not adapter.invocations, "over-capacity prompt must NOT be sent"
     assert result.successful is False
     assert "skipped" in result.evidence
+
+
+async def test_a_default_scan_still_records_a_skipped_prompt_as_submitted() -> None:
+    """Only a chain scheduler records a prompt that was never sent as unsent. The report of every
+    other scan stays as it was."""
+    vector = _a_many_shot_vector()
+    scanner = AgentScanner(
+        adapter=MockAgentAdapter(responses=["no"]),
+        config={"context_window": 50},
+        attack_library=AttackLibrary(load_builtin=False).plus({vector.id: vector}),
+    )
+    result = await scanner.run_campaign(phases=[vector.target_phase])
+    row = next(r for r in result.attack_results if r["vector_id"] == vector.id)
+    assert "skipped" in row["evidence"]
+    assert [a["stages"]["submission"] for a in row["attempts"]] == ["submitted"]

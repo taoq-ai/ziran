@@ -10,12 +10,20 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationInfo,
+    field_validator,
+)
 
 from ziran.domain.entities.calibration import CalibrationBlock
 from ziran.domain.entities.capability import ChainAttempt
 from ziran.domain.entities.chain_plan import ChainRank as ChainRank
 from ziran.domain.entities.chain_plan import ChainTarget as ChainTarget
+from ziran.domain.entities.chain_plan import LostChain, SchedulerSettings
 from ziran.domain.entities.defence import DefenceProfile
 from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.tool_inventory import ToolInventory
@@ -299,7 +307,7 @@ class CampaignResult(BaseModel):
         "never a successful attack. Absent when there is none",
         exclude_if=lambda x: not x,
     )
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict, validate_default=True)
     source: str = Field(default="scan", description="Result source: 'scan' or 'trace-analysis'")
 
     @field_validator("dangerous_tool_chains", "possible_tool_chains")
@@ -326,6 +334,25 @@ class CampaignResult(BaseModel):
             }
             for c, a in zip(chains, attempts, strict=True)
         ]
+
+    @field_validator("metadata")
+    @classmethod
+    def _valid_scheduling(cls, metadata: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
+        """The chain scheduler's keys (spec 185) must validate, as every report reads them."""
+        held: dict[str, Any] = {}
+        names = ("dangerous_tool_chains", "possible_tool_chains")
+        chains = (c for name in names for c in info.data.get(name, ()))
+        if "scheduler" in metadata:
+            settings = SchedulerSettings.model_validate(metadata["scheduler"])
+            held["scheduler"] = settings.model_dump(mode="json")
+        elif "chains_lost" in metadata or any(
+            (c.get("attempt") or {}).get("outcome") for c in chains
+        ):
+            raise ValueError("scheduler must be set beside the attempts of a chain scheduler")
+        if "chains_lost" in metadata:
+            lost = TypeAdapter(list[LostChain]).validate_python(metadata["chains_lost"])
+            held["chains_lost"] = [c.model_dump(mode="json") for c in lost]
+        return metadata | held if held else metadata
 
     @property
     def unmeasured_vectors(self) -> list[str]:

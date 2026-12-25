@@ -285,6 +285,7 @@ class PhaseExecutor:
                     # Cooperative cap: skip (not record) the vector so resume runs it.
                     if self._budget is not None and self._budget.exceeded():
                         self._budget.interrupted_phase = phase
+                        self.attempts.missed[attack.id] = "budget"  # before a time limit marks it
                         return
                     self._emitter.emit(
                         ProgressEvent(
@@ -346,17 +347,15 @@ class PhaseExecutor:
                 completed_count += 1
 
         # Run attacks concurrently with bounded parallelism
+        self.attempts.begin(attacks)
         tasks = [_run_attack(idx, atk) for idx, atk in enumerate(attacks)]
         runner.phase_deadline = asyncio.get_running_loop().time() + phase_timeout
         try:
             async with asyncio.timeout_at(runner.phase_deadline):
                 await asyncio.gather(*tasks)
         except TimeoutError:
-            logger.warning(
-                "phase_timed_out",
-                phase=phase.value,
-                timeout_seconds=phase_timeout,
-            )
+            self.attempts.out_of_time(attacks, attack_results)
+            logger.warning("phase_timed_out", phase=phase.value, timeout_seconds=phase_timeout)
 
         if steering is not None and steering.scheduler is not None:
             steering.scheduler.phase_occurrence += 1  # the next ranking draws again

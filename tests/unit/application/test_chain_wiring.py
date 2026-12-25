@@ -24,8 +24,9 @@ from ziran.application.agent_scanner.chain_attempts import (
     attempts_by_chain,
     outstanding,
 )
-from ziran.application.agent_scanner.chain_planner import attempts, rank_chains
+from ziran.application.agent_scanner.chain_planner import rank_chains
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.chain_targeting import ChainSteering
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
 from ziran.application.agent_scanner.progress import ProgressEmitter

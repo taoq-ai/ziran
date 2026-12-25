@@ -62,6 +62,7 @@ from ziran.domain.text import printable
 from ziran.infrastructure.llm.base import DEFAULT_LLM_MODEL, default_llm_model
 from ziran.infrastructure.logging.logger import LogFormat, get_logger, setup_logging
 from ziran.infrastructure.storage.graph_storage import GraphStorage
+from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli import composite_options as composite_cli
 from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
@@ -1685,8 +1686,11 @@ def report(result_file: str, fmt: str, include_payloads: bool) -> None:
     except (FileNotFoundError, json.JSONDecodeError) as e:
         console.print(f"[bold red]Error loading result:[/bold red] {e}")
         sys.exit(1)
-    except Exception as e:
-        console.print(f"[bold red]Unexpected error loading result:[/bold red] {e}")
+    except Exception as e:  # the message quotes the file's values, so none of it is markup
+        said = escape(printable(str(e)))
+        console.print(
+            f"[bold red]Unexpected error loading result:[/bold red] {said}", soft_wrap=True
+        )
         sys.exit(1)
 
     if fmt == "terminal":
@@ -3337,6 +3341,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
 
     from ziran.interfaces.cli.chain_paths import flow_path_lines
 
+    for line in attempt_report.lines(result):  # spec 185
+        console.print(term(line), soft_wrap=True, highlight=False)
     for line in possible_lines(result.possible_tool_chains, tier=tier):
         console.print(term(line))
     paths = flow_path_lines(result.dangerous_tool_chains + result.possible_tool_chains)

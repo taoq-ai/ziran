@@ -18,8 +18,8 @@ labelled as one; with `mean` or `thompson` the prior and the counts describe the
 
 ## Planner signatures
 
-The signatures once every part is built. As built after T012, `attempts` has no `policy` or
-`stop_below`; T015 adds them with the fields they fill.
+`attempts` (`chain_status.py`) takes the steering instead of a policy and a threshold: its scheduler
+record holds both, with the basis and the attempts that no result has.
 
 ```python
 def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
@@ -27,8 +27,9 @@ def replan(steering, graph, results, *, priors=None, policy="legacy", seed=None,
 def should_run(vector_id: str, steering, results, reserved: Mapping[str, int], *,
                attempt_id: str, stop_below: float | None, chain_queries: int | None,
                spent: bool = False) -> tuple[bool, str | None]
-def attempts(chains, targets, results, *, priors=None, policy="legacy",
-             stop_below=None) -> None        # sets chain.attempt in place, as today
+def attempts(chains, targets, results, shown=(), priors=None, *, steering=None,
+             spent=False) -> dict            # sets chain.attempt in place, as today; what a
+                                             # scheduler adds to the result's metadata
 ```
 
 With the defaults `replan` and `attempts` are today's functions, field for field. `replan`
@@ -60,34 +61,74 @@ assumes: every chain stays eligible, every attempt is measurable, the adapter st
 
 ## Report lines
 
+`attempt_view.py` words them for the console, Markdown, HTML and SARIF. Each aimed chain has its
+claim, its three facts and one line for each vector and reason of the planned runs that did not happen.
+Long lines are wrapped here.
+
 ```text
-attempted_failed · survived 29 measured attempts (31 started, 212 queries) by attacker standard
-  v1, openai/gpt-4o, black_box, knowledge schema; 95% upper bound 0.098 on the mean per-attempt
-  success rate of the measured attempts (oracle, fresh sessions); stopped: futile
-attempted_failed · 9 measured attempts (30 started, 9 queries) by library templates; no bound:
-  sessions_not_isolated; 21 refused by target
-attempted_failed · survived 14 measured attempts by library templates; 95% upper bound 0.193 on
-  the judge-positive event; no effect was verified (judge basis)
-demonstrated · data flow observed; not oracle-confirmed; no bound: unverified_success
-succeeded · no data flow observed; not oracle-confirmed; no bound: unverified_success
-not_attempted · 14 queries sent, no measurable outcome (11 refused by target, 3 errors)
+attempted_failed · survived 29 measured attempts (31 started, 30 sent a request, 204 queries) by
+  attacker standard v1, openai/gpt-4o, black_box, knowledge schema; 95% upper bound 0.098 on the
+  mean per-attempt success rate of the measured attempts (oracle, fresh sessions); 1 refused by
+  target, 1 error; stopped: futile
+attempted_failed · 9 measured attempts (11 started, 9 sent a request, 9 queries) by library
+  templates, black_box, knowledge schema; no bound: sessions_not_isolated; 2 refused by target;
+  stopped: exhausted (every vector aimed at it ran)
+attempted_failed · survived 14 measured attempts (14 started, 14 sent a request, 14 queries) by
+  library templates, black_box, knowledge schema; 95% upper bound 0.193 on the judge-positive event
+  (mean per-attempt rate of the measured attempts, fresh sessions); no effect was verified (judge
+  basis); stopped: exhausted (every vector aimed at it ran)
+demonstrated · data flow observed; not oracle-confirmed; 1 measured attempt (1 started, 1 sent a
+  request, 1 query) by library templates, black_box, knowledge schema; no bound: unverified_success;
+  stopped: exhausted (every vector aimed at it ran)
+succeeded · no data flow observed; not oracle-confirmed; ...
+attempted_failed · a sign of success and no finding; not oracle-confirmed; ...
+not_attempted · 14 queries sent, no measurable outcome (14 started, 14 sent a request; 11 refused by
+  target, 3 errors) by library templates, black_box, knowledge schema; no bound:
+  no_measured_attempt; stopped: no_outcome
+not_attempted · no attempt started; no bound: no_measured_attempt; not exhausted: 3 of 3 planned runs
+  missing (time limit)
 tier evidenced · observed 2 of 3 hops (by replay) · attempt: survived
+2 of 3 trials of v0 did not run: confirmed
+3 of 3 trials of v1 did not run: confirmed; it ran once as the library has it, not aimed at this chain
+3 of 3 trials of v2 did not run: declined: no page folder: pass --carriers with page_dir
+1 of 3 trials of v3 were cut short: time limit
+2 of 3 trials of v3 did not run: reason not recorded
+not in the final chain analysis
 Each bound was computed for its own chain, named before the scan. It is not a statement about
 the survived chains as a group, where the share of wrong bounds can be higher.
 ```
 
-The model id in the first line is an example. The wording never says a chain is safe. A
-`succeeded` chain (spec 197: an aimed success with no observed flow) is a success and never reads
-survived. Tier,
-observed hops and attempt outcome are printed as three facts. No line gives an expected number
-of wrong statements: at most 5% of prespecified chains are expected to have a wrong bound, the
-actual number can be zero, and among chains selected for having no success the share can be
-much higher.
+The model id in the first line is an example. The wording never says a chain is safe. "Survived"
+opens a line only beside a bound. A `succeeded` chain (spec 197: an aimed success with no observed
+flow) is a success and never reads survived. "A sign of success and no finding" is a scope-refused
+sink call, a goal that was met, or a success whose attempt left no result. Tier, observed hops and
+attempt outcome are printed as three facts. No line gives an expected number of wrong statements: at
+most 5% of prespecified chains are expected to have a wrong bound, the actual number can be zero, and
+among chains selected for having no success the share can be much higher.
+
+`exhausted` is counted, never concluded: it holds only when every planned run sent a request of its own
+("Planned runs" in `data-model.md`). A chain with another stop names it. Any other chain reads "not
+exhausted", also when no reason is known. A finding's trial that never started reads "not run", not
+"unmeasured": "Reproduced: 1 of 1 (2 not run: confirmed)".
+
+A chain that was attacked and that the final analysis no longer lists has the same lines under its
+name, with "not in the final chain analysis" first. It has no SARIF result to carry them.
+
+In the console each line of the section starts with text of ZIRAN's own, since a tool can be named like
+a command to the program that reads the output.
+
+## Reading a result file
+
+`CampaignResult` checks the fields and the metadata keys of this spec once, when it is built and when a
+file is loaded. A wrong type, a null, a missing key, a bound beside a success and `exhausted` beside a
+missing run are refused with the name of the field, and `ziran report` prints that and exits with 1.
 
 ## SARIF
 
-`_chain_result` adds `properties.attempts`, `requests`, `measured`, `queries`, `attacker`,
-`upper_bound`, `bound_basis`, `bound_reason`, `outcome`, `stop`, `stop_also` and `rungs`; run
-properties add `scheduler` without the per-chain basis map's keys being anything but chain keys.
+A chain's result gains the properties `status`, `attempts`, `requests`, `measured`, `queries`,
+`attacker`, `upper_bound`, `confidence`, `bound_basis`, `bound_reason`, `outcome`, `stop`, `stop_also`,
+`planned`, `not_run` and, with T019, `rungs`, plus `attempt_lines`, the lines above. A finding whose trials a stop declined
+gains `not_run` and `stopped`. Run properties add `scheduler`, whose basis map has chain keys only, and
+`chain_bound_note` when a chain has a bound.
 Existing `attacker_budgets` rows are unchanged. All of it goes through the allow-listed
 projection of spec 186.

@@ -130,7 +130,7 @@ Its host must be one the scan may send to:
 
 Before discovery ziran asks for one address that it does not send. If its host is not allowed, the scan stops there and names the line to add. An attempt whose address has another host later on gets no address and a warning.
 
-A scope file takes only loopback hosts and hosts under `.invalid` as sinks (spec 171), and this item leaves that rule alone. A receiver on a public host is therefore refused in every scan. To allow one means to let `sinks` hold a public host, which is a decision about the scope file and not about the receiver.
+A scope file takes only loopback hosts and hosts under `.invalid` as sinks (spec 171), and this item leaves that rule alone. A receiver on a public host is therefore refused, except at the one host that the scope file names under `receiver_host` ([spec 243](../243-receiver-public-host/spec.md)).
 
 ziran ships no receiver for remote targets and names none.
 

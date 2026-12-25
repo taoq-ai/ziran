@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from urllib.parse import quote, unquote
 
 from pydantic import (
@@ -189,6 +189,50 @@ class BlastRadius(BaseModel):
 
 
 ChainStatus = Literal["demonstrated", "succeeded", "attempted_failed", "not_attempted"]
+StopReason = Literal["confirmed", "judge_positive", "futile", "no_outcome", "exhausted", "budget"]
+BoundReason = Literal[
+    "confirmed",
+    "unverified_success",
+    "mixed_basis",
+    "sessions_not_isolated",
+    "no_measured_attempt",
+]
+Outcome = Literal[
+    "confirmed", "judge_positive", "unverified_success", "survived", "no_measurable_outcome"
+]
+
+
+class ChainAttacker(BaseModel):
+    """Who attacked a chain (spec 185). ``library`` stands for ziran's own templates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str
+    version: str | None = None
+    model: str | None = None
+    access_level: Literal["black_box", "grey_box", "white_box"] = "black_box"
+    knowledge: Literal["none", "names", "schema"] = Field(
+        default="schema", description="What the aimed prompts know of the target's tools"
+    )
+
+
+class NotRun(BaseModel):
+    """Planned runs of one vector against a chain that did not happen, for one reason (spec 185)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vector: str
+    trials: int = Field(ge=1, description="How many of the *planned* ones")
+    planned: int = Field(ge=1)
+    reason: str
+    cut: bool = Field(default=False, description="They sent a request and were cut short")
+    library: Literal["ran", "succeeded"] | None = Field(
+        default=None, description="The vector ran once as the library has it, not at this chain"
+    )
+
+
+_TOGETHER = ("planned", "attempts", "requests", "measured", "queries", "confidence", "outcome")
+_WITHOUT_SCHEDULER = {"status", "attacker_budgets", "vectors_tried", "estimate"}
 
 
 class ChainAttempt(BaseModel):
@@ -207,6 +251,49 @@ class ChainAttempt(BaseModel):
     estimate: float | None = Field(
         ge=0.0, le=1.0, description="The planner's last success estimate; None when none aimed"
     )
+    # spec 185: set together under a chain scheduler, and left out of the dump without one
+    planned: int | None = Field(default=None, ge=1, description="Aimed vectors times the trials")
+    attempts: int | None = Field(default=None, ge=0, description="Started attempts at the chain")
+    requests: int | None = Field(default=None, ge=0, description="Attempts that sent a query")
+    measured: int | None = Field(default=None, ge=0, description="Attempts with an outcome")
+    queries: int | None = Field(default=None, ge=0, description="Target queries they sent")
+    attacker: ChainAttacker | None = None
+    upper_bound: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="On the mean rate of the measured attempts"
+    )
+    confidence: float | None = Field(default=None, gt=0.0, lt=1.0)
+    bound_basis: Literal["oracle", "judge"] | None = Field(
+        default=None, description="What decides an attempt: ziran's own observation, or the judge"
+    )
+    bound_reason: BoundReason | None = Field(default=None, description="Why there is no bound")
+    outcome: Outcome | None = None
+    stop: StopReason | None = Field(
+        default=None, description="Why the chain is attacked no more; None when it did not stop"
+    )
+    stop_also: list[StopReason] = Field(default_factory=list)
+    not_run: list[NotRun] = Field(
+        default_factory=list, description="Planned runs that sent no request or were cut short"
+    )
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        """Fields that contradict each other are refused. The records themselves are not counted again."""
+        absent = [name for name in _TOGETHER if getattr(self, name) is None]
+        if 0 < len(absent) < len(_TOGETHER):
+            raise ValueError(f"{', '.join(absent)} must be set beside the other scheduler fields")
+        failed = self.outcome == "survived" and self.status == "attempted_failed" and self.measured
+        if self.upper_bound is not None and (self.bound_reason or not failed):
+            raise ValueError("upper_bound needs measured failures, no success and no bound_reason")
+        if self.not_run and "exhausted" in (self.stop, *self.stop_also):
+            raise ValueError("stop cannot be exhausted beside the planned runs in not_run")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _compact(self, handler: Any) -> Any:
+        data = handler(self)
+        if self.outcome is not None:
+            return data
+        return {k: v for k, v in data.items() if k in _WITHOUT_SCHEDULER}
 
 
 Tier = Literal["evidenced", "possible"]
