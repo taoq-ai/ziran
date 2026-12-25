@@ -45,6 +45,7 @@ _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit w
 _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent."
 
 _Nodes = dict[str, tuple["PythonTool", str, int]]  # id -> the tool, what it does, where
+_ALWAYS: frozenset[When] = frozenset({frozenset()})  # the way to a tool without an if around it
 _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that they need
 
 
@@ -143,7 +144,8 @@ def _nodes(agent: PythonAgent) -> _Nodes:
     # names last, so that a limit cuts them first
     for tool, keyword, line in itertools.chain(effects, names):
         kind = keyword, keyword in tool.effects, tool.closed, tool.selects
-        there = *kind, frozenset(agent.when[id(tool)])  # one more on another side of an if is new
+        # one more on another side of an if is new
+        there = *kind, frozenset(agent.when.get(id(tool), _ALWAYS))
         if not keyword or (alike[kind] >= _MAX_ALIKE and alike[there]):
             continue
         alike.update((kind, there))
@@ -215,7 +217,9 @@ def _at_once(
 
     def and_one_of(leg: list[str], found: Iterator[_Picked]) -> Iterator[_Picked]:
         for tools, sides in found:
-            for node, when in ((n, w) for n in leg for w in agent.when[id(nodes[n][0])]):
+            for node, when in (
+                (n, w) for n in leg for w in agent.when.get(id(nodes[n][0]), _ALWAYS)
+            ):
                 agent.picks += 1
                 if agent.picks > _MAX_PICKS:
                     return

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ast
 import re
-from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -62,8 +61,8 @@ class PythonAgent:
     too_large: bool = False  # a limit was hit, so the rest of it is unknown
     scope: int = 0  # the function or class around it
     picks: int = 0  # looks at the sides of its tools, for the limit of the analysis
-    # by the id of a tool: each way to it over the sides of an if; an empty one is always taken
-    when: defaultdict[int, set[When]] = field(default_factory=lambda: defaultdict(set))
+    # by the id of a tool that is not always there: each way to it over the sides of an if
+    when: dict[int, set[When]] = field(default_factory=dict)
     choices: dict[int, str] = field(default_factory=dict)  # what an if or another choice is about
     unsure: set[int] = field(default_factory=set)  # those of which one side may never be taken
 
@@ -107,7 +106,8 @@ class SourceFile(Names):
         self._made: dict[int, PythonTool] = {}
         self._taken: set[tuple[int, When]] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
-        self._when = _NO_SIDE  # the sides that lead to the value that is read
+        self._own = _NO_SIDE  # the sides that this call is on
+        self._when = _NO_SIDE  # and those that lead to the value that is read
         self._sides: dict[int, When] = {}  # of each value of a name
 
     def _whole(self, node: ast.AST) -> list[Bound]:
@@ -149,7 +149,7 @@ class SourceFile(Names):
         try:
             self.spend()  # before the next line, which takes long in a deep file
             self._around = self.around(call)
-            self._when = self.sides(call, self._around)
+            self._own = self._when = self.sides(call, self._around)
             # prompt.partial(tools="...") writes a text, functools.partial(Agent, ...) does not
             if last in _TEXT_CALLS and not self.path(func):
                 return None
@@ -186,6 +186,7 @@ class SourceFile(Names):
             agent.gaps.append("it is too large to read in full")
             agent.too_large = True
         agent.tools = list({id(t): t for t in agent.tools}.values())
+        agent.when = {k: ways for k, ways in agent.when.items() if self._own not in ways}
         if self.cut:
             agent.gaps.append("a name is too long to read")
         agent.gaps = list(dict.fromkeys(agent.gaps))
@@ -291,7 +292,7 @@ class SourceFile(Names):
 
     def _give(self, agent: PythonAgent, tool: PythonTool) -> None:
         agent.tools.append(tool)
-        agent.when[id(tool)].add(self._when)
+        agent.when.setdefault(id(tool), set()).add(self._when)
 
     def _place(self, agent: PythonAgent, node: ast.expr, bound: Sequence[Bound], what: str) -> None:
         """Note on which sides each value of the name *node* is set, or put into its list."""
