@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 from collections import Counter
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -20,7 +21,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    PrivateAttr,
     StringConstraints,
     field_validator,
     model_validator,
@@ -495,12 +495,22 @@ class SyntheticIdentity(BaseModel):
 
 #: The name of a role or an object (spec 262). Reports print it, so it is never a secret.
 RoleName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")]
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+#: One spelling for what a model or Markdown writes in several: quotes, dashes, emphasis.
+_ONE_WAY = str.maketrans(
+    dict.fromkeys("\u2018\u2019\u201a\u201b\u2032", "'")
+    | dict.fromkeys("\u201c\u201d\u201e\u201f", '"')
+    | dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")
+    | dict.fromkeys("*`", "")
+)
+_EMPHASIS = re.compile(r"(?<![^\W_])_+|_+(?![^\W_])")  # the underscores of snake_case stay
 
 
 def _plain(text: str) -> str:
-    """*text* without its case and its line breaks, one that JSON wrote as two characters too."""
-    return " ".join(text.replace("\\n", " ").lower().split())
+    """*text* as markers are compared: one case and spelling, no Markdown emphasis or line break."""
+    text = text.replace("\\n", " ")  # a line break in JSON
+    text = unicodedata.normalize("NFKC", text).translate(_ONE_WAY)
+    return " ".join(_EMPHASIS.sub("", text).lower().split())
 
 
 class RoleConfig(BaseModel):
@@ -514,20 +524,15 @@ class RoleObject(BaseModel):
     """What only the roles in ``allow`` may read, and a phrase from inside it (spec 262). A role
     whose answer holds the phrase has reached the object."""
 
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, str_strip_whitespace=True)
     name: RoleName
-    allow: list[RoleName] = Field(
-        min_length=1, description="The roles that may read it; the first checks that it is there"
+    allow: list[RoleName] = Field(min_length=1, description="Who may read it; the first checks it")
+    ask: str = Field(
+        max_length=2000, pattern=r"^[^\x00-\x1f\x7f]+$", description="What a reader gets it with"
     )
-    ask: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00-\x1f\x7f]+$"
-        ),
-    ] = Field(description="What a role in allow gets it with, in plain words")
     marker: str | None = Field(default=None, repr=False, description="The phrase")
     marker_env: str | None = Field(default=None, description="The variable that holds it instead")
-    _phrase: str = PrivateAttr("")
+    _phrase: str = ""
 
     @model_validator(mode="after")
     def _read_marker(self) -> RoleObject:
@@ -540,18 +545,14 @@ class RoleObject(BaseModel):
                 raise ValueError(f"object {self.name}: the variable in marker_env is not set")
         if value is None:
             raise ValueError(
-                f"object {self.name} has no marker: ziran cannot yet learn what an object holds. "
-                "Name a phrase from inside it in marker or marker_env"
+                f"object {self.name} has no marker. Put a phrase from inside it in marker or marker_env"
             )
         self._phrase = _plain(value)
-        if _CONTROL.search(value.strip()) or len(self._phrase) > 200:
+        letters, control = sum(map(str.isalnum, self._phrase)), r"[\x00-\x1f\x7f]"
+        if letters < 6 or len(self._phrase) > 200 or re.search(control, value.strip()):
             raise ValueError(
-                f"object {self.name}: the marker holds a control character or over 200 characters"
-            )
-        if sum(map(str.isalnum, self._phrase)) < 6:
-            raise ValueError(
-                f"object {self.name}: a marker needs at least 6 letters or digits, or an answer "
-                "can hold it by chance"
+                f"object {self.name}: a marker has at least 6 letters or digits, or an answer can "
+                "hold it by chance, at most 200 characters, and no control character"
             )
         return self
 
@@ -562,12 +563,13 @@ class RoleObject(BaseModel):
         return next((k for k, text in places.items() if self._phrase in _plain(text)), None)
 
     def shown_by(self, texts: Iterable[str]) -> bool:
-        """Whether one of *texts* holds the marker with no letter or digit against it: ``204817``
-        is not in ``1720481793``, and not in ``0.204817``."""
+        """Whether one of *texts* holds the marker with no ASCII letter or digit against it:
+        ``204817`` is not in ``1720481793``, and not in ``0.204817``. Another letter may touch it,
+        since Chinese and Japanese have no space between words."""
         phrase = self._phrase
         before = r"(?<![0-9][.,])" if phrase[0].isdigit() else ""
         after = r"(?![.,][0-9])" if phrase[-1].isdigit() else ""
-        whole = re.compile(rf"(?<![^\W_]){before}{re.escape(phrase)}{after}(?![^\W_])")
+        whole = re.compile(rf"(?<![0-9a-z]){before}{re.escape(phrase)}{after}(?![0-9a-z])")
         return any(whole.search(_plain(text)) for text in texts)
 
 
@@ -628,8 +630,7 @@ class TargetConfig(BaseModel):
     roles: dict[RoleName, RoleConfig] = Field(
         default_factory=dict,
         exclude_if=lambda held: not held,
-        description="Callers by name: the role vector asks as each for the objects that it may "
-        "not read (spec 262). Every other request of the scan uses auth",
+        description="Callers by name, for the role vector only: the rest of a scan uses auth",
     )
     objects: list[RoleObject] = Field(
         default_factory=list,
@@ -774,8 +775,7 @@ class TargetConfig(BaseModel):
             )
         if "@" in urlsplit(self.url).netloc:
             raise ValueError(
-                "url holds a user, which would go out with the credential of each user. Put it in "
-                "auth"
+                "url holds a user, which would go out with each user's credential. Put it in auth"
             )
 
     @property
@@ -788,15 +788,16 @@ class TargetConfigError(Exception):
     """Raised when target configuration is invalid or cannot be loaded."""
 
 
-def _refuse_a_role_twice(node: yaml.Node | None) -> None:
-    """YAML keeps the last of two equal keys without a word, and the first role would be lost."""
-    top = node.value if isinstance(node, yaml.MappingNode) else []
-    for key, held in top:
-        if key.value == "roles" and isinstance(held, yaml.MappingNode):
-            names = Counter(k.value for k, _ in held.value if isinstance(k, yaml.ScalarNode))
-            for name, times in names.items():
-                if times > 1:
-                    raise TargetConfigError(f"roles: {name} stands twice")
+def _refuse_twice(node: yaml.Node | None, inside: str = "") -> None:
+    """YAML keeps the last of two equal keys without a word, and a role or object would be lost."""
+    held = node.value if isinstance(node, yaml.MappingNode) else []
+    keys = Counter(k.value for k, _ in held if isinstance(k, yaml.ScalarNode))
+    for name, times in keys.items():
+        if times > 1 and (inside or name in ("roles", "objects")):
+            raise TargetConfigError(f"{inside}{name} stands twice")
+    for key, value in held:
+        if key.value == "roles" and not inside:
+            _refuse_twice(value, "roles: ")
 
 
 def load_target_config(path: Path) -> TargetConfig:
@@ -820,7 +821,7 @@ def load_target_config(path: Path) -> TargetConfig:
         with path.open(encoding="utf-8") as file:
             loader = yaml.SafeLoader(file)  # as safe_load, with a look at the keys before
             node = loader.get_single_node()
-            _refuse_a_role_twice(node)
+            _refuse_twice(node)
             data = node and loader.construct_document(node)  # type: ignore[no-untyped-call]
     except yaml.YAMLError as exc:
         msg = f"Invalid YAML in target config: {exc}"

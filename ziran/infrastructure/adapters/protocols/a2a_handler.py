@@ -249,7 +249,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
             self._agent_card = A2AAgentCard(**data)
             logger.info("extended_agent_card_loaded", skill_count=len(self._agent_card.skills))
         except (httpx.HTTPError, Exception) as exc:
-            logger.warning("extended_agent_card_fetch_failed", error=str(exc))
+            logger.warning("extended_agent_card_fetch_failed", error=type(exc).__name__)
 
     # ── Message Sending ──────────────────────────────────────────
 

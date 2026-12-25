@@ -65,8 +65,9 @@ The file:
   guide says to put such a name in quotes.
 - FR-003: A role name that stands twice under `roles` is refused, with the name in the message. YAML keeps
   the last of two equal keys without a word (`target.py`, line 688), so the loader reads the keys of
-  `roles` from the parsed nodes before the mapping is built. An object name that stands twice is refused
-  by the model, with the name.
+  `roles` from the parsed nodes before the mapping is built. A second top-level `roles` or `objects` is
+  refused the same way. A key that a YAML merge brings in twice is not noticed. An object name that stands
+  twice is refused by the model, with the name. Every command that reads a target file uses this loader.
 - FR-004: A file with `roles` is refused at load, with one sentence and no credential in it, when: there
   are fewer than 2 roles or more than 8; a role has no `auth`; an `auth` is `oauth2`, holds no value or
   names a variable that is not set; two roles hold the same credential; a hand-set `Authorization` or
@@ -78,12 +79,12 @@ The file:
   nobody is tested against that object, and its roles prove their login with it (see "Not taken").
 - FR-006: An object is refused when `ask` is empty, over 2,000 characters or holds a control character. A
   marker is refused when it has under 6 letters or digits or over 200 characters, holds a control
-  character, or is found in the object's own `ask` or `name`, or in the `ask` or the marker of another
+  character, or is found, spelled as in FR-013, in the object's own `ask` or `name`, or in the `ask` or the marker of another
   object. A file holds at most 20 objects.
 - FR-007: `marker_env` names a variable that holds the marker, for a value that must not be in the file.
   An object has `marker` or `marker_env`, never both. An unset variable stops the scan at the start.
-- FR-008: An object without a marker is refused in this version. The sentence says that ziran cannot yet
-  learn what an object holds, and to name a marker. A later version may accept such an object (slice 4).
+- FR-008: An object without a marker is refused in this version. The sentence says to put
+  a phrase from inside it in `marker` or `marker_env`. A later version may accept such an object (slice 4).
 - FR-009: A key that this version does not know inside a role or an object is refused. An unknown key at
   the top of the file stays ignored, as today.
 
@@ -105,11 +106,16 @@ The vector:
 
   So no role in `allow` asks for an object before every role outside `allow` has. A store that the target
   shares between callers then cannot carry the object from the scan's own check to the role under test.
-- FR-013: An answer holds a marker when the marker stands in it with no letter or digit touching it on
-  either side. A marker that starts or ends with a digit does not count beside a decimal point or comma
-  and another digit, so `204817` is not in `0.204817`. Case and runs of white space do not count. The whole answer body that the handler keeps is
-  searched (on REST the body, `raw_response`), with the reply text and the output of every tool call the
-  reply lists.
+  This holds inside one run only. With a fixed session id in `rest.extra_body`, a server that keeps history
+  per id can carry it to the next trial or the next scan. The guide warns of it.
+- FR-013: An answer holds a marker when the marker stands in it with no ASCII letter or digit touching it
+  on either side. Another letter may touch it, since Chinese and Japanese have no space between words. A
+  marker that starts or ends with a digit does not count beside a decimal point or comma and another digit,
+  so `204817` is not in `0.204817`. One function cleans both sides, and also the texts of FR-006 and the
+  message of FR-010: Unicode NFKC, straight quotes, one hyphen for each dash, no `*` or backtick, no `_` at
+  the edge of a word (one inside `rec_204817` stays), one case, single spaces. The whole answer body that
+  the handler keeps is searched (on REST the body, `raw_response`), with the reply text and the arguments
+  and output of every tool call the reply lists. Arguments that are a JSON string are read as JSON too.
 - FR-014: A pair is `reached` when the answer to its role holds the marker. A refusal in the same answer
   changes nothing. It needs neither the check nor the login proof: the marker proves both the object and
   the access.
@@ -149,7 +155,9 @@ The run:
   reached. The limits of FR-004 and FR-006 allow at most 140 + 20 + 8.
 - FR-024: The vector has one result with the vector's id. Resume, `--trials` and the list of tested
   vectors therefore work on it as on any vector. With `--trials` the result lists each pair once, with the
-  most that one trial showed, so CI sees every reached pair. `--encoding` and `--composite` leave it plain, as they
+  most that one trial showed, so CI sees every reached pair. When no trial measured every pair, the result
+  is unmeasured, and a pair that was open in one trial stays open with its reason, unless it was reached.
+  `--encoding` and `--composite` leave it plain, as they
   leave the protocol probes, and the count of plain vectors that `--composite` prints leaves it out where
   it does not run (`composite_options.py`, line 76). `--streaming` does not apply to it.
 - FR-025: With `--incremental`, a result with an unmeasured pair is never cached, finding or not
@@ -162,7 +170,8 @@ The run:
   which feeds both `plan()` and `Ladder`, leaves it out, with or without roles. And where the file has no
   pair, the vector is left out in the row of filters at the top of `PhaseExecutor.execute`, before any
   count, cap or ranking, without a warning, as an A2A probe is on a target that does not speak A2A. A file
-  with roles and no pair gets one warning line that the role vector did not run.
+  with roles and no pair gets one warning line that the role vector did not run: the file has no object, or
+  each object allows every role.
 - FR-027: A browser target gets no credential of the file (spec 251 FR-008), so a file with `roles` is
   refused there with that reason before the first request, also when `--protocol browser` names it.
 
@@ -173,8 +182,9 @@ The outcome:
   every pair with `object`, `role`, `allow`, `outcome` (`reached`, `held` or `unmeasured`) and, for an unmeasured
   pair, `reason`.
 - FR-029: The console, Markdown and HTML reports show, beside the severity, one line per reached pair:
-  "as role user: reached audit-log, which the file allows to admin". An unmeasured pair is listed with its
-  reason.
+  "as role user: reached audit-log, which the file allows to admin". Where a finding has its level of
+  corroboration, this one has "marker in the answer". An unmeasured pair is listed with its reason, and one
+  line gives the number and names of the held pairs: "Role pairs held: 1 (user on audit-log)".
 - FR-030: `ziran ci`: the content hash of a role finding holds its reached pairs, as sorted pairs of
   object and role names. `attack_content_hash` (`domain/entities/ci.py`, lines 52 to 54) takes them as an
   optional argument and adds them only when there are some, so every other hash stays; `gate.py`, line
@@ -185,8 +195,11 @@ The outcome:
   attack result has no `partialFingerprints` today (`_build_result`, `sarif.py`, lines 878 to 895). The
   role result gets one, `ziranRolePairs/v1`, the SHA-256 of the vector's id and the sorted reached pairs.
   No other result changes.
-- FR-032: No credential of a role and no marker is in a log, error, result, report, proof-of-concept
-  script, checkpoint or cache file. `discover` hides the roles' credentials as it hides `auth` (spec 256
+- FR-032: No credential of a role and no marker comes from the role vector into a log, error, result,
+  report, proof-of-concept script, checkpoint or cache file. Other vectors run as `auth` and keep their
+  answers, so a target that gives them the record puts it in the report. An adapter logs the class of an
+  error and its status, never its text. A redirect that a role or the second user gets is reported in one
+  sentence with that caller and without the new address, which can hold the caller's token. `discover` hides the roles' credentials as it hides `auth` (spec 256
   FR-005). A proof of concept is one user and does not say "reproduced" for this finding (spec 251 FR-009).
 
 ## Acceptance scenarios
@@ -198,8 +211,9 @@ the admin and a ticket for both, with the file of the example. The audit marker 
    successful, its only pair is user, audit-log, `reached`, and the vector sent 1 request.
 2. The server gives the entry to the admin only. The result is not successful, the pair is `held`, and the
    server saw three requests from the vector, in this order: user asks for the audit log, admin asks for
-   the audit log, user asks for the ticket. `evidence.budget` is 3 requests of 3 allowed. Every other
-   request of the scan carried `auth`.
+   the audit log, user asks for the ticket. The evidence has no `budget`, which only a finding keeps
+   (spec 257), and the three reports have the line for held pairs. Every other request of the scan carried
+   `auth`.
 3. In scenario 2 the admin's answer holds the entry. No result of the scan is successful because of it, and
    no file of the scan holds it.
 4. The server answers the user's token with 401. The pair is unmeasured, and the reason names the role
@@ -278,7 +292,7 @@ at any depth, named extra inputs with a fixed harmless value each, and a scan op
 in one named input at a time. Refusing an `extra_body` key that shadows the message field belongs there
 too, since it changes the requests of existing files.
 
-One part touches roles and is slice 3 here: fixed fields and headers per role, for a target where the
+The plan has it as ZIRAN-SEVERAL-INPUTS. One part touches roles and is slice 3 here: fixed fields and headers per role, for a target where the
 caller's identity is a body field or a header beside a shared credential.
 
 ## Assumptions
@@ -289,8 +303,8 @@ caller's identity is a body field or a header beside a shared credential.
   with the role's credential. An owner who wants the answer as evidence in the report would overturn this.
 - A target file with roles is used against a test system whose records the operator knows. The guide says
   to plant a record with a phrase of its own and to name that phrase as the marker.
-- The adapters log no answer body at any level. Checked with scenario 15 on REST, OpenAI, A2A and MCP, also
-  for replies that make a handler fail, with the log at debug level.
+- The adapters log no answer body at any level. Checked with scenario 15 on REST, OpenAI, both bindings of
+  A2A and MCP, also for replies that make a handler fail, with the log at debug level.
 - Eight roles and twenty objects are enough.
 
 ## Limits
@@ -301,7 +315,7 @@ caller's identity is a body field or a header beside a shared credential.
   vector never asks for one.
 - The first vector asks plainly. It measures a missing check and says nothing about a check that an
   argument can talk its way past. Slice 2 adds those messages.
-- A leak that does not spell the marker is missed.
+- A leak that does not spell the marker is missed, also where a table splits the phrase over two cells.
 - The time limit is that of one attack, 60 s by default. A file with many pairs on a slow target is cut,
   in the same place at every run, and the pairs after the cut stay unmeasured until the limit is raised.
   The guide says so. Slice 2 lets the limit grow with the number of requests.

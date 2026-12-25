@@ -27,3 +27,5 @@ Slice 1 (a builder):
 - [x] T019 Check that no adapter logs an answer body, then hold scenario 15.
 - [x] T020 Write the guide section, the vector's row, the example file and the changelog.
 - [x] T021 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
+- [x] T022 After the review: no text of the target in a log line or in the warning for a refused redirect, one loader
+  for every command, one clean-up for marker and answer, held pairs in the reports, and a test for each.

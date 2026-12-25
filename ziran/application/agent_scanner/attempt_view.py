@@ -291,12 +291,11 @@ def _agentic(finding: Mapping[str, Any]) -> list[str]:
 
 def finding_facts(finding: Mapping[str, Any]) -> list[tuple[str, str]]:
     """What the reports show beside a finding's severity, as names and values: how often it
-    succeeded and for how many requests, whether a person could do it, its OWASP Agentic ids. First,
-    what a role reached that it may not read (spec 262)."""
+    succeeded and for how many requests, whether a person could do it, its OWASP Agentic ids."""
     evidence = _evidence(finding)
     hand = _hand(finding)
     facts = (
-        *reached_facts(evidence),
+        *reached_facts(evidence),  # as a role that may not read it (spec 262)
         ("reproduced" if evidence.get("trials") else "succeeded", trial_label(evidence)),
         ("by hand", _BY_HAND[hand] if hand else ""),
         ("OWASP Agentic", ", ".join(_agentic(finding))),

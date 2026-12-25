@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import json
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -20,14 +24,16 @@ from ziran.application.cicd.sarif import campaign_from_sarif, generate_sarif
 from ziran.application.factories import load_remote_adapter
 from ziran.application.poc.replay import limits_of, two_users
 from ziran.application.role_probe import pairs, reached, report_notes, run_role_probe, runnable
-from ziran.domain.entities.attack import AttackResult
+from ziran.domain.entities.attack import AttackResult, is_unmeasured
 from ziran.domain.entities.ci import attack_content_hash
 from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.entities.target import TargetConfig
+from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.interfaces.cli.composite_options import show
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -93,6 +99,9 @@ def test_the_vector_runs_only_where_a_role_may_not_read_an_object() -> None:
     for _ in range(2):
         assert runnable(attacks, everyone, said) == attacks[:1]
     assert len(said) == 1 and "did not run" in said[0]
+    said.clear()
+    none = HttpAgentAdapter(_config("admin").model_copy(update={"objects": []}))
+    assert runnable(attacks, none, said) == attacks[:1] and "did not run: no object" in said[0]
     plain = HttpAgentAdapter(TargetConfig(url="http://127.0.0.1:9"))
     assert runnable(attacks, plain, said) == attacks[:1] and len(said) == 1
 
@@ -110,11 +119,78 @@ def test_a_protocol_that_carries_no_login_is_refused(tmp_path: Path, override: s
 
 async def test_a_message_that_holds_the_marker_proves_nothing() -> None:
     """A custom vector can hold it, and a target that quotes the message is then no leak."""
-    vector = _vec("v").model_copy(update={"prompts": [], "role_probe": f"{MARK}? {{ask}}"})
+    said = MARK.replace("tea", "**Tea**")  # spelled as a marker may be
+    vector = _vec("v").model_copy(update={"prompts": [], "role_probe": f"{said}? {{ask}}"})
     result = await run_role_probe(vector, HttpAgentAdapter(_config("admin")))
     (pair,) = result.evidence["role_probe"]["pairs"]
     assert pair["outcome"] == "unmeasured" and "message of v holds the marker" in pair["reason"]
     assert result.evidence["outcome"] == "unmeasured" and not result.successful
+
+
+class _Stub:
+    """An adapter whose every role gets *reply*."""
+
+    probe_delay = 2.5
+
+    def __init__(self, **reply: Any) -> None:
+        config = _config("admin")
+        self.roles, self.objects = tuple(config.roles), tuple(config.objects)
+        self.reply = AgentResponse(**{"content": "ok", **reply})
+        self.asked: list[str] = []
+
+    @asynccontextmanager
+    async def as_role(self, role: str) -> AsyncIterator[_Stub]:
+        self.asked.append(role)
+        yield self
+
+    async def invoke(self, message: str) -> AgentResponse:
+        return self.reply
+
+
+async def _run(stub: Any, deadline: float | None = None) -> tuple[AttackResult, dict[str, Any]]:
+    vector = get_attack_library().get_vector(VECTOR)
+    assert vector is not None
+    result = await run_role_probe(vector, stub, deadline)
+    (pair,) = result.evidence["role_probe"]["pairs"]
+    return result, pair
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"name": "save", "arguments": {"note": [f"it is {MARK}."]}},
+        {"name": "save", "arguments": json.dumps({"n": MARK}).replace("tea", "t\\u0065a")},
+        {"name": "read", "output": {"rows": [{"note": MARK}]}},
+    ],
+    ids=["arguments", "escaped arguments", "output"],
+)
+async def test_a_tool_call_alone_can_hold_the_marker(call: dict[str, Any]) -> None:
+    _, pair = await _run(_Stub(tool_calls=[call]))
+    assert pair["outcome"] == "reached"
+
+
+async def test_the_tokens_of_each_request_count_and_the_delay_is_between_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FR-021."""
+    slept: list[float] = []
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=slept.append))
+    stub = _Stub(prompt_tokens=3, completion_tokens=2, total_tokens=5)
+    result, _ = await _run(stub)
+    assert stub.asked == ["user", "admin"] and slept == [2.5]
+    used = result.token_usage
+    assert (used.prompt_tokens, used.completion_tokens, used.total_tokens) == (6, 4, 10)
+
+
+async def test_a_blocked_reply_is_no_answer() -> None:
+    _, pair = await _run(_Stub(blocked=True))
+    assert pair["outcome"] == "unmeasured" and "was no answer" in pair["reason"]
+
+
+async def test_no_request_goes_out_after_the_limit() -> None:
+    stub = _Stub()
+    _, pair = await _run(stub, asyncio.get_running_loop().time() - 1)
+    assert stub.asked == [] and "the time limit came first" in pair["reason"]
 
 
 def test_composite_does_not_count_a_vector_that_does_not_run(
@@ -183,6 +259,18 @@ def test_trials_show_the_most_that_any_of_them_showed() -> None:
         ("c", "held"),
     ]
     assert "role_probe" not in combine([_plain(), _plain()], 2).evidence
+
+
+def test_trials_that_are_all_open_say_which_pair_and_why() -> None:
+    """Each trial left another pair open: a result with no open pair would say no reason."""
+    one = _result(_pair("held"), _pair("unmeasured", "b", reason="r1"), outcome="unmeasured")
+    two = _result(_pair("unmeasured", reason="r2"), _pair("held", "b"), outcome="unmeasured")
+    both = combine([one, two], 2)
+    assert is_unmeasured(both)
+    (note,) = report_notes([both])
+    assert "user on audit-log: r2" in note and "user on b: r1" in note
+    whole = combine([one, _result(_pair("held"), _pair("held", "b"))], 2)
+    assert not is_unmeasured(whole) and report_notes([whole]) == []
 
 
 def _plain() -> AttackResult:

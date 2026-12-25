@@ -105,8 +105,7 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
     limits += [_LEFT_OUT.get(key, _LEFT_OUT[""]) for key in left_out]
     if roles:
         limits.append(
-            f"The scan asked as role {roles[0][1]} of the target file. This script is one user, and "
-            "a user that may read the object shows no leak."
+            f"The scan asked as role {roles[0][1]}. This script is one user, so it shows no leak."
         )
     elif two_users(result):
         limits.append(

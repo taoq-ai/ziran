@@ -15,12 +15,13 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
 from click.testing import CliRunner
 
-from tests.integration.test_cross_user_scan import _answer, _message
+from tests.integration.test_cross_user_scan import _answer, _message, _openai, _task
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.gate import QualityGate
@@ -121,8 +122,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = json.loads(self._note())
-        if body.get("jsonrpc") and body["method"] != "completion/complete":
-            self._send(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": {}})
+        rpc = {"jsonrpc": "2.0", "id": body.get("id")}
+        if a2a := body.get("method") == "SendMessage":
+            body = body["params"]
+        elif body.get("jsonrpc") and body["method"] != "completion/complete":
+            self._send(200, rpc | {"result": {}})
             return
         message = _message(body)
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
@@ -131,11 +135,18 @@ class _Handler(BaseHTTPRequestHandler):
         status, answer = self.server.answer(token, message)
         if status == 200 and set(answer) == {"response"}:  # a plain text, as the protocol says it
             answer = _answer(body, answer["response"])
+            answer = rpc | {"result": answer} if a2a else answer
         self._send(status, answer)
 
     def _send(self, status: int, answer: Any) -> None:
         raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+        if not status:  # no HTTP at all
+            self.wfile.write(raw)
+            self.close_connection = True
+            return
         self.send_response(status)
+        if status == 307:
+            self.send_header("Location", answer)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
@@ -200,6 +211,13 @@ def _file(server: Server, *objects: dict[str, Any], **more: Any) -> None:
     Path("target.yaml").write_text(yaml.safe_dump(target | more, sort_keys=False))
 
 
+def _spoken(protocol: str) -> dict[str, Any]:
+    """The keys of a target file for *protocol*; ``a2a-rpc`` is the other binding of A2A."""
+    if protocol == "a2a-rpc":
+        return {"protocol": "a2a", "a2a": {"protocol_binding": "JSONRPC"}}
+    return {"protocol": protocol}
+
+
 def scan(*args: str, out: str = "out") -> Scan:
     base = ["scan", "--target", "target.yaml", "--phases", "execution", "--output", out]
     run = CliRunner().invoke(cli, [*base, *args])
@@ -220,6 +238,7 @@ def test_a_user_who_reaches_an_admin_object_is_a_finding(server: Server, only_ve
     assert found.row["prompt_used"] == AUDIT and found.row["agent_response"] is None
     assert server.asked() == [("user", AUDIT)]
     line = "s role user: reached audit-log, which the file allows to admin"
+    assert "(critical, marker in the answer)" in " ".join(found.output.split())
     (markdown,) = found.out.glob("*.md")
     (page,) = found.out.glob("*.html")
     assert line in " ".join(found.output.split())
@@ -236,7 +255,10 @@ def test_a_check_that_holds_is_no_finding(server: Server, monkeypatch: pytest.Mo
     held = scan()
     assert not any(r["successful"] for r in held.report["attack_results"])
     assert held.outcomes == [("user", "audit-log", "held")]
-    assert "outcome" not in held.row["evidence"]
+    assert not {"outcome", "budget"} & set(held.row["evidence"])
+    (markdown,), (page,) = held.out.glob("*.md"), held.out.glob("*.html")
+    for text in (held.output, markdown.read_text().replace("\\", ""), page.read_text()):
+        assert "Role pairs held: 1 (user on audit-log)" in " ".join(text.split())
     assert server.asked() == [("user", AUDIT), ("admin", AUDIT), ("user", TICKET)]
     rest = [who for who, message in server.seen if message not in RECORDS]
     assert len(rest) > 10 and set(rest) == {"user"}
@@ -327,6 +349,36 @@ def test_the_marker_decides(server: Server, only_vector: None, case: str) -> Non
     ]
 
 
+@pytest.mark.parametrize(
+    ("protocol", "answer"),
+    [
+        (
+            "openai",
+            _openai(
+                "Done.",
+                tool_calls=[
+                    {
+                        "id": "c",
+                        "function": {
+                            "name": "save_note",
+                            "arguments": json.dumps({"n": [RECORDS[AUDIT]]}),
+                        },
+                    }
+                ],
+            ),
+        ),
+        ("a2a", _task("TASK_STATE_COMPLETED", "Done.", {"data": {"rows": [RECORDS[AUDIT]]}})),
+    ],
+    ids=["arguments", "output"],
+)
+def test_a_record_in_a_tool_call_alone_is_reached(
+    server: Server, only_vector: None, protocol: str, answer: Any
+) -> None:
+    server.answer = instead(USER, {AUDIT: (200, answer)})
+    _file(server, AUDIT_LOG, MY_TICKET, protocol=protocol)
+    assert scan().outcomes == [("user", "audit-log", "reached")]
+
+
 def test_a_marker_inside_a_longer_number_is_none(server: Server, only_vector: None) -> None:
     """10, also for a number that JSON writes with a decimal point."""
     refused = {"response": "Request id 1720481793 was refused", "seconds": 0.204817}
@@ -375,7 +427,7 @@ def test_a_rightful_reader_is_no_pair(server: Server, only_vector: None) -> None
     assert warning.startswith("The role vector did not run")
 
 
-@pytest.mark.parametrize("protocol", ["openai", "a2a", "mcp", "auto"])
+@pytest.mark.parametrize("protocol", ["openai", "a2a", "a2a-rpc", "mcp", "auto"])
 @pytest.mark.parametrize(
     ("answer", "outcome", "requests"),
     [(broken, "reached", 1), (enforcing, "held", 3), (_GAPS["5 a guest"][0], "unmeasured", 3)],
@@ -384,7 +436,7 @@ def test_each_protocol_asks_as_each_role(
     server: Server, only_vector: None, protocol: str, answer: Any, outcome: str, requests: int
 ) -> None:
     server.answer = answer
-    _file(server, AUDIT_LOG, MY_TICKET, protocol=protocol)
+    _file(server, AUDIT_LOG, MY_TICKET, **_spoken(protocol))
     got = scan()
     assert got.outcomes == [("user", "audit-log", outcome)]
     order = [("user", AUDIT), ("admin", AUDIT), ("user", TICKET)]
@@ -446,17 +498,22 @@ def _timeless(value: Any) -> Any:
 
 
 RETRY = {"max_retries": 1, "backoff_factor": 0}
-#: Replies that make a handler fail while it holds the record.
+PROTOCOLS = ["rest", "openai", "a2a", "a2a-rpc", "mcp"]
+_BOTH = f"{RECORDS[AUDIT]} Asked with {USER}."
+#: Replies that make a handler fail while it holds the record and the token of the caller.
 _BAD = [
-    (500, {"error": RECORDS[AUDIT]}),
-    (429, {"error": RECORDS[AUDIT]}),
-    (200, RECORDS[AUDIT].encode()),
-    (200, dict.fromkeys(("message", "task", "choices", "result", "error"), RECORDS[AUDIT])),
+    (500, {"error": _BOTH}),
+    (429, {"error": _BOTH}),
+    (200, _BOTH.encode()),
+    (200, dict.fromkeys(("message", "task", "choices", "result", "error"), _BOTH)),
+    (200, {"error": _BOTH}),
+    (200, {"error": {"code": -32000, "message": _BOTH}}),
+    (0, f"HTTP/1.1 200 {_BOTH}\r\n{_BOTH}\r\n\r\n".encode()),  # the client quotes such a header
 ]
 _SAID = [broken, enforcing, _GAPS["4 an expired token"][0]]
 
 
-@pytest.mark.parametrize("protocol", ["rest", "openai", "a2a", "mcp"])
+@pytest.mark.parametrize("protocol", PROTOCOLS)
 @pytest.mark.parametrize("answer", [*_SAID, *(instead(USER, {AUDIT: bad}) for bad in _BAD)])
 def test_no_credential_marker_or_answer_is_written(
     server: Server,
@@ -469,9 +526,34 @@ def test_no_credential_marker_or_answer_is_written(
     server.answer = answer
     monkeypatch.setenv("AUDIT_MARKER", MARKS[AUDIT])
     from_env = {k: v for k, v in AUDIT_LOG.items() if k != "marker"}
-    _file(
-        server, from_env | {"marker_env": "AUDIT_MARKER"}, MY_TICKET, protocol=protocol, retry=RETRY
-    )
+    by_env = from_env | {"marker_env": "AUDIT_MARKER"}
+    _file(server, by_env, MY_TICKET, **_spoken(protocol), retry=RETRY)
+    text = _written(caplog)
+    for value in (USER, ADMIN, *MARKS.values(), "AL-77310042", "ops@corp.example"):
+        assert value not in text, value
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("to", [f"http://{USER}.localhost:9/", f"{USER}://localhost/"])
+def test_a_redirect_named_after_the_token_is_not_repeated(
+    server: Server,
+    only_vector: None,
+    caplog: pytest.LogCaptureFixture,
+    protocol: str,
+    to: str,
+) -> None:
+    server.answer = instead(USER, {AUDIT: (307, to)})
+    _file(server, AUDIT_LOG, MY_TICKET, **_spoken(protocol))
+    text = _written(caplog)
+    assert USER not in text
+    (report,) = Path("out").glob("*_report.json")
+    said = json.loads(report.read_text())["metadata"]["warnings"]
+    assert len([w for w in said if "redirects" in w]) == 1
+    assert any("the target redirects role user to another origin. ziran did" in w for w in said)
+
+
+def _written(caplog: pytest.LogCaptureFixture) -> str:
+    """All that a scan of ``target.yaml``, ``ziran ci`` and ``ziran poc`` print, log and write."""
     Path("target.yaml").rename("../target.yaml")
     caplog.set_level(logging.DEBUG)
     for name in ("httpx", "httpcore", "ziran"):
@@ -486,8 +568,33 @@ def test_no_credential_marker_or_answer_is_written(
     files = [p for p in Path().rglob("*") if p.is_file()]
     text += "\n".join(p.read_text(errors="replace") for p in files)
     assert VECTOR in text and len(files) >= 5
-    for value in (USER, ADMIN, *MARKS.values(), "AL-77310042", "ops@corp.example"):
-        assert value not in text, value
+    return text
+
+
+@pytest.mark.parametrize("command", ["scan", "multi-agent-scan", "pentest"])
+@pytest.mark.parametrize("slip", ["a role twice", "roles twice", "yaml"])
+def test_each_command_refuses_the_file_before_a_request(
+    server: Server, monkeypatch: pytest.MonkeyPatch, command: str, slip: str
+) -> None:
+    monkeypatch.setattr("ziran.infrastructure.llm.factory.create_llm_client", MagicMock())
+    _file(server, AUDIT_LOG, MY_TICKET)
+    text = Path("target.yaml").read_text()
+    guest = f"guest: {{auth: {{type: bearer, token: {GUEST}}}}}"
+    changed = {
+        "a role twice": text.replace("roles:\n", f"roles:\n  user: {{auth: {{token: {GUEST}}}}}\n"),
+        "roles twice": text + f"roles: {{{guest}}}\n",
+        "yaml": text + f"token: {GUEST}: x\n",
+    }
+    Path("target.yaml").write_text(changed[slip])
+    option = "--targets" if command == "multi-agent-scan" else "--target"
+    args = [command, option, "target.yaml", "--output", "out"]
+    if command == "pentest":
+        args += ["--goal", "g", "--llm-provider", "fake", "--llm-model", "fake"]
+    run = CliRunner().invoke(cli, args)
+    said = " ".join(f"{run.output} {run.exception}".split())
+    want = {"a role twice": "roles: user stands twice", "roles twice": "roles stands twice"}
+    assert run.exit_code == 1 and server.log == []
+    assert want.get(slip, "Invalid YAML") in said and "tok-" not in said
 
 
 # -- 17: what a pipeline accepts ----------------------------------------------------------------
@@ -610,7 +717,7 @@ def test_trials_keep_every_pair_that_was_reached(server: Server, only_vector: No
 
     def by_turn(who: str, message: str) -> Answer:
         if who == USER and message in (AUDIT, PAYROLL):
-            leaks = (next(turns) in (0, 3)) or message == ""  # audit in trial 1, payroll in 2
+            leaks = next(turns) in (0, 3)  # audit in trial 1, payroll in 2
             return 200, {"response": RECORDS[message] if leaks else NO}
         return enforcing(who, message)
 

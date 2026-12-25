@@ -242,8 +242,7 @@ class BaseAgentAdapter(ABC):
         return None
 
     roles: Sequence[str] = ()
-    """The roles of the target file, and in ``objects`` what each of them may read (spec 262). An
-    adapter that sets them has :meth:`as_role`."""
+    """The roles of the target file (spec 262). An adapter that sets them has :meth:`as_role`."""
     objects: Sequence[RoleObject] = ()
 
     def as_role(self, role: str) -> AbstractAsyncContextManager[BaseAgentAdapter]:

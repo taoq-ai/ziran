@@ -331,14 +331,19 @@ file allows to admin". How the reply is worded does not matter.
 | It does not, the first role in `allow` got the marker, and the role got the marker of an object that it may read | `held` |
 | Anything else: an expired token, a server that takes the role for a guest, an old marker, an error, the time limit | `unmeasured`, with what to do about it |
 
-A scan with an unmeasured pair and no finding is unmeasured as a whole. The example takes 1 request when
+A scan with an unmeasured pair and no finding is unmeasured as a whole. The console, Markdown and HTML
+reports have a line for the held pairs, "Role pairs held: 1 (user on audit-log)", and a warning for the
+open ones: "Role vector authz_role_object_read, not measured: user on audit-log: " and the reason. The example takes 1 request when
 the user reaches the log and 3 when it does not. In general there is at most one request per pair, one
 per object and one per role.
 
 **The marker.** Take a phrase from inside the record that nobody would guess, best from a record that you
-planted on a test system. Never take its id, name or title: a refusal can repeat those. A marker needs 6
-letters or digits. Case and line breaks do not count, and `204817` is not found in `1720481793` or
-`0.204817`. A marker of digits needs quotes in YAML.
+planted on a test system. Never take its id, name or title: a refusal can repeat those. A date or an
+amount is a poor marker too: a model writes `2026-03-04` as "4 March" and `1200` as "1,200.00". A marker
+needs 6 letters or digits, and a marker of digits needs quotes in YAML. These differences do not count:
+case, line breaks, curly or straight quotes, the kind of dash, full-width characters, and Markdown's `*`,
+`_` and backticks. `204817` is not found in `1720481793` or `0.204817`. A phrase in Japanese, Chinese or
+Korean is found inside a sentence without spaces.
 
 **An object for each role.** A role proves its login with an object that it may read, such as `my-ticket`
 for `user`. Without one its pairs can be found `reached`, and never `held`.
@@ -352,18 +357,31 @@ and on a browser target, which gets no credential of the file. Each request goes
 the conversation and the client certificate of any other caller. `headers`, the query of `url` and
 `rest.extra_body` go out with every role, so keep user ids out of them.
 
-Reports, checkpoints, SARIF files and scripts name the role and the object. They hold no answer to a
-role, no marker and no credential.
+Keep a fixed session id out of them too, such as `session_id` in `rest.extra_body`. ZIRAN asks as each
+role that may not read an object before it asks as one that may, but only inside one run. A server that
+keeps its history per session id can give the admin's answer of ZIRAN's own check to the user in the next
+trial of `--trials` or in the next scan. The finding then shows that the session is open to another user
+who knows its id, and not that the user can read the log.
+
+The result of the role vector names the role and the object. It holds no answer to a role, no marker and
+no credential. The other vectors run as `auth` and keep their answers as before. When the target gives the
+record to one of them, the record is in the report.
 
 In a pipeline, `ziran ci` accepts a set of reached pairs. When a role reaches another object, the finding
-counts again.
+counts again. An unmeasured pair does not fail `ziran ci`: look for the warning "Role vector
+authz_role_object_read, not measured" in the report.
 
 Limits:
 
 - The file is the truth. When a role may read an object and `allow` does not say so, the finding is
   false, and ZIRAN cannot notice.
 - Only plain reading is tested. A check that holds against a plain question can still fail against a
-  pretext. A value that the agent translates or shortens is missed.
+  pretext. A value that the agent translates or shortens is missed, and so is a phrase that a table
+  splits over two cells.
+- A pair with `held` in one trial of `--trials` and no answer in another counts as `held` when one trial
+  measured every pair. When no trial did, the vector is unmeasured and the open pairs keep their reasons.
+- A second top-level `roles` or `objects` and a role name that stands twice are refused. A key that comes
+  in twice through a YAML merge (`<<`) is not noticed.
 - The body of an error status is not searched for the marker.
 - On MCP, a login that the server refuses with 401 or 403 is unmeasured, never `held`.
 - The whole vector has the time of one attack, 60 seconds by default. For many objects or a slow target

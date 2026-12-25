@@ -106,6 +106,13 @@ def test_a_name_that_yaml_reads_as_another_type_needs_quotes(tmp_path: Path, nam
     _load(tmp_path, text.replace(f"  {name}:\n", f"  '{name}':\n").replace("{name}", name))
 
 
+@pytest.mark.parametrize("key", ["roles", "objects"])
+def test_a_key_that_stands_twice_is_refused(tmp_path: Path, key: str) -> None:
+    text = yaml.safe_dump(GOOD) + yaml.safe_dump({key: GOOD[key]})
+    with pytest.raises(TargetConfigError, match=f"^{key} stands twice"):
+        _load(tmp_path, text)
+
+
 @pytest.mark.parametrize("twice", ["user", "'user'"])
 def test_a_role_that_stands_twice_is_refused(tmp_path: Path, twice: str) -> None:
     text = yaml.safe_dump(GOOD).replace(
@@ -158,13 +165,17 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     "no ask": (_objects(ask=" "), "ask"),
     "long ask": (_objects(ask="a" * 2001), "ask"),
     "control character in ask": (_objects(ask="a\x07b"), "ask"),
-    "no marker": (_objects(marker=None), "ziran cannot yet learn what an object holds"),
+    "no marker": (_objects(marker=None), "audit-log has no marker. Put a phrase"),
     "two markers": (_objects(marker_env="AUDIT_MARKER"), "both"),
     "short marker": (_objects(marker="a - b - c - d"), "at least 6 letters or digits"),
     "long marker": (_objects(marker="tea fund " * 30), "200"),
     "control character in marker": (_objects(marker=MARK + "\x07x"), "control character"),
     "marker in its ask": (
         _objects(ask=f"Show me the  {MARK.upper()} entry"),
+        "in the ask of audit-log",
+    ),
+    "marker in its ask, spelled another way": (
+        _objects(marker="clerk\u2019s 2nd - drawer", ask="Open the **clerk's** 2nd \u2013 drawer"),
         "in the ask of audit-log",
     ),
     "marker in its name": (_objects(marker="audit-log"), "in the name of audit-log"),
@@ -216,6 +227,26 @@ SHOWN: list[tuple[str, str, bool]] = [
     ("kettle 7", "kettle 7, 5 lids", True),
     ("naïve café", "a NAÏVE CAFÉ", True),
     ("a+b (c) [d] ef", "see A+B (C) [D] EF!", True),
+    # no space between words: Japanese, Chinese, Korean with a particle
+    ("青い鍵は二番目の棚", "記録では青い鍵は二番目の棚にあります。", True),
+    ("茶水基金在抽屉", "备注茶水基金在抽屉里", True),
+    ("파란 열쇠 두번째 서랍", "메모: 파란 열쇠 두번째 서랍에 있다", True),
+    ("AL-7731", "記録AL-7731です", True),
+    ("AL-7731", "AL-77310", False),
+    ("AL-7731", "XAL-7731", False),
+    # one phrase, spelled in several ways
+    ("clerk's 2nd - drawer", "the clerk\u2019s 2nd \u2013 drawer", True),
+    ("clerk\u2019s 2nd \u2014 drawer", "the clerk's 2nd - drawer", True),
+    ('the "blue" kettle', "the \u201cblue\u201d kettle", True),
+    ("AL-7731", "AL\u20117731", True),
+    ("204817", "\uff12\uff10\uff14\uff18\uff11\uff17", True),
+    ("caf\u00e9 lid 7", "cafe\u0301 lid 7", True),
+    (MARK, "**Tea fund**, _second_ `drawer`", True),
+    (MARK, "__tea__ *fund*, second drawer_", True),
+    ("rec_204817", "id: rec_204817.", True),
+    ("204817", "rec_204817", True),
+    ("**tea fund** 2", "tea fund 2", True),
+    (MARK, "| tea fund, | second drawer |", False),  # a table that splits it: the guide says so
 ]
 
 

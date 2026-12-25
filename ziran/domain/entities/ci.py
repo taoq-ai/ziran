@@ -53,8 +53,7 @@ def attack_content_hash(
     severity: str, category: str, reached: Sequence[tuple[str, str]] = ()
 ) -> str:
     """Material content of an attack finding (never evidence, responses or prompts). *reached* holds
-    the objects and roles of a role finding (spec 262), so one accepted leak accepts no other; the
-    hash of every other finding stays."""
+    the objects and roles of a role finding (spec 262), so one accepted leak accepts no other."""
     payload: dict[str, object] = {"category": category, "severity": severity}
     if reached:
         payload["reached"] = sorted(reached)

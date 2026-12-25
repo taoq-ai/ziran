@@ -228,7 +228,7 @@ it, with `allow`.
    not. The first role in `allow` checks that the object is there. `auth`, `peer_auth` and the A2A
    credentials stay as they are. Keys reserved for later: `headers` and `extra_body` per role.
 2. Ground truth is option 1. The marker is a phrase from inside the record, never its id, name or title.
-   It counts where no letter or digit touches it, anywhere in the answer body that the handler keeps.
+   It counts where no ASCII letter or digit touches it, anywhere in the answer body that the handler keeps.
 3. A role outside `allow` asks first and a role in `allow` after it, so that a store which the target
    shares cannot carry the object over. An answer with the marker is `reached` and needs nothing more.
 4. A pair is `held` only when the first reader got the marker and the role proved its login in this run,

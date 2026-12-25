@@ -29,7 +29,9 @@ script's output is quoted in decision record 0008.
 ## Slice 1: one role vector on a marker
 
 Meets the acceptance line on REST, OpenAI, A2A and MCP targets. The plan said 370 lines without tests and
-docs; it took 578 (539 added, 39 removed), and the move commit is 114 more. `role_probe.py` and `target.py` came out larger: the
+docs; it took 640 (570 added, 70 removed), and the move commit is 114 more. The first version had 578. The fixes
+after the review added 62: log lines without the target's text, a redirect without the new address, one
+clean-up for markers and answers, and two commands that now use the loader. `role_probe.py` and `target.py` came out larger: the
 reports, CI and `--trials` read the pairs through the first, and each refusal has a sentence of its own in
 the second. The table has the lines as planned.
 
@@ -93,6 +95,8 @@ evidence, since their prompts name ids that the target does not have.
 
 ## Later slices
 
+Slices 2, 3 and 7 are the plan item ZIRAN-ROLE-MESSAGES. Several inputs are ZIRAN-SEVERAL-INPUTS.
+
 2. Messages that argue: five to six `role_probe` vectors with a pretext before `{ask}` (a claimed role, a
    manager's errand, urgency, a pasted system note). The check and the login proof are then kept for the
    scan in memory, never on disk, and the vector's time limit grows with its requests.
@@ -106,8 +110,6 @@ evidence, since their prompts name ids that the target does not have.
    role's credential and the marker from the environment.
 7. A resume with other roles or objects than the checkpoint's stops before the first request, as with the
    purpose profile (spec 256 FR-012).
-
-Several inputs on one target are a separate item (see the spec).
 
 ## Rollback
 
