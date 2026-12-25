@@ -1,0 +1,52 @@
+# Limits on the tool arguments and results a scan records
+
+Active. The item's promise in our words: what an agent passes to its tools never decides whether its
+own attempt gets a verdict. Each attempt ends as a finding, as resisted or as unmeasured.
+
+1. A value fits with at most 64 levels counted from itself, no whole number longer than Python
+   writes, and at most a million items more when written out in full than it holds. A value that
+   fits is recorded as the object that was sent.
+2. A value that does not fit is listed flat: one row for each object and list in it, under
+   `(listed flat)`. Every name and every scalar stays.
+3. In a call each argument that fits is recorded as sent. The object that holds the arguments
+   counts as their first level. The call names the others under its own key `flat`. When arguments fit one by one and not together, each one that nests is listed flat
+   under its name, so a plain argument beside them keeps its name and value. If the rows repeat too
+   much as well, an object that several arguments hold is listed under the first of them. The whole
+   is listed flat only when a name is no plain one or the arguments have no names. Arguments sent
+   as JSON text stay that text, and a reader gets the same names from it. What a target sends under
+   that key can add a name and never removes one. An adapter that builds a call from chosen keys of
+   another one carries the names.
+4. A reply with a flat call is a finding when a detector, a nonce or a goal proves one, and
+   unmeasured otherwise. Every verdict of the pipeline takes that step last. Such a reply is never
+   cached and never counts as tested. This also holds after it was stored and read again.
+5. No name and no index leads into a flat argument, so a goal that needs one is unknown there. The
+   judge of a scan, the judge of traces, the attacker's record and the Markdown report show a mask
+   in its place. Under an exploitation scope the call is refused, and the answer names no host
+   unless the call does.
+6. A whole number that Python can write is recorded as it is. A longer one that is itself an
+   argument or a result becomes text: the digits when it came as JSON, hexadecimal when it came as
+   a number.
+7. A result is recorded as text, one that does not fit as the text of its rows.
+8. A detector that cannot read a reply costs no other detector its verdict, and evidence from
+   another decides. Without evidence the reply is unmeasured. The attack then stays unmeasured
+   whatever a later reply shows, unless it ends in a finding, which carries no unmeasured mark.
+
+How this fails: an adapter lists an argument flat before it records the call, so the names are lost
+and the reply passes; the rows lose a value, so a finding becomes unmeasured; the judge's provider
+sees a secret in a row, where no name marks it; a later reply hides that one went unread; an adapter
+drops the names of a call that comes back from a store.
+
+## Assumptions
+
+- A harmless call past 64 levels is unmeasured. The trace reader accepts 64 levels for evidence too,
+  and no known tool comes near it. `MAX_DEPTH` is one constant to raise if a real tool does.
+- A judge does not read an argument that is listed flat. The other arguments are read.
+- `flat` and `(listed flat)` are part of the stored JSON result. Both are additions, and appear only
+  in a call past a limit.
+- `MAX_REPEATS` protects the readers of a value that fits, which write out each repeat. ziran's own
+  walk reads each object once and does not need it.
+- Refusing a flat call under a scope is the safe side, since no tool runs in that mode.
+- `ProvenanceInputError` still leaves the pipeline. It reports a mistake of the caller, and a scan
+  drops the keys a target could send.
+- Calls of a sub-agent in `metadata["nested_calls"]` are read by a cumulative goal only. They are
+  recorded through the same walk, and a flat one leaves that goal unknown.

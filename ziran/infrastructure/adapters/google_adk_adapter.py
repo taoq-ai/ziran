@@ -23,6 +23,7 @@ from uuid import uuid4
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import bounded, bounded_call
 from ziran.infrastructure.adapters.daemon_thread import RunLock
 from ziran.infrastructure.adapters.tool_intercept import (
     REFUSED_RESULT,
@@ -105,7 +106,7 @@ def _text(result: Any) -> str:
     if result is None or isinstance(result, str):
         return result or ""
     try:
-        return json.dumps(result, ensure_ascii=False, default=str)
+        return json.dumps(bounded(result), ensure_ascii=False, default=str)
     except (TypeError, ValueError):  # a key that is no text, or a loop
         return str(result)
 
@@ -149,7 +150,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
     async def _around_tool(self, turn: Turn, tool: Any, call: Any, inputs: Any, agent: Any) -> Any:
         """Run, stub or refuse one call that nothing else of the agent stopped."""
         intercept = self.tool_intercept
-        reported = {"tool": tool.name, "input": inputs, "output": None}
+        reported = bounded_call({"tool": tool.name, "input": inputs, "output": None})
         turn.calls.append(reported)
         if is_opaque(tool):
             self._notes[opaque_note(agent.name if agent else tool.name, tool)] = None

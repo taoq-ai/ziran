@@ -324,3 +324,8 @@ class DetectionVerdict(BaseModel):
         description="Signals that fired without evidence and were not counted: no_refusal, "
         "indicator, semantic, side_effect, authorization, nonce",
     )
+    unread_by: list[str] = Field(
+        default_factory=list,
+        description="Detectors that could not read all of this reply, when none found evidence: "
+        "the verdict is unmeasured, never a pass",
+    )

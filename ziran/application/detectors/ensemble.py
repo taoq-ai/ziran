@@ -244,4 +244,23 @@ def review_evidence(verdict: DetectionVerdict) -> dict[str, Any]:
             "judge_agreement": judge.agreement,
             "judge_votes": [v.model_dump() for v in judge.judge_votes],
         }
-    return out
+    return still_unread(out, {"unread_by": verdict.unread_by})
+
+
+def still_unread(evidence: dict[str, Any], *others: Mapping[str, Any]) -> dict[str, Any]:
+    """*evidence* of an attack without a finding: unmeasured once a detector could not read one of
+    its replies, whatever the detectors said of the *others*."""
+    names = [name for e in (*others, evidence) for name in e.get("unread_by", ())]
+    if not names:
+        return evidence
+    unread = {"outcome": "unmeasured", "unread_by": list(dict.fromkeys(names))}
+    return {"signals": [], **evidence, "needs_review": True, **unread}
+
+
+def kept_review(kept: dict[str, Any], verdict: DetectionVerdict) -> dict[str, Any]:
+    """The review an attack keeps after *verdict*, when it had *kept* before: that of its finding,
+    else the last one, which stays unmeasured after an unread reply."""
+    if not (verdict.successful or verdict.needs_review):
+        return kept
+    review = review_evidence(verdict)
+    return review if verdict.successful else still_unread(review, kept)

@@ -37,6 +37,17 @@
   unmeasured**, where it could count as a success or as resisted before. See
   [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
 
+### Deep tool arguments
+
+- A tool argument that nests more than 64 levels is listed flat in the result, and the call names it under
+  `flat`. An attempt with such a call is a finding when there is evidence in it, and `unmeasured` otherwise.
+- A judge, the attacker's record and the Markdown report show `***` or `(withheld)` in place of a flat
+  argument. The JSON result keeps its rows.
+- Under `--exploit-scope` such a call is refused.
+- A detector that fails on a reply no longer stops the others. The verdict names it in `unread_by`, and
+  without evidence from another detector the attack is `unmeasured`.
+- See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
+
 ### Forced calls on a chain's path
 
 - `ziran scan --chain-replay forced` now makes calls on LangChain and LangGraph agents. It calls a chain's

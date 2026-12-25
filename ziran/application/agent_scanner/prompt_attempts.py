@@ -39,11 +39,20 @@ NO_FINDING = (
     "note",
     "outcome",
     "unmeasured_reason",
+    "unread_by",
     "needs_review",
     "signals",
     "no_judge_verdict",
     "stopped_by",
 )
+
+
+def settle_goal(result: AttackResult) -> None:
+    """Make an unmeasured *result* and its goal agree."""
+    if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
+        result.goal_met = None  # a run cut short never reads as the goal resisted
+    if result.goal_met and result.evidence.pop("unread_by", None):
+        del result.evidence["outcome"]  # the goal was met, whatever one detector left unread
 
 
 def carries_canary(attack: AttackVector) -> bool:

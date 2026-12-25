@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.domain.attempt_scope import attempt_scope
-from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.attack import AttackResult, TokenUsage, is_unmeasured
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -181,7 +181,9 @@ def is_cacheable(result: AttackResult) -> bool:
         return False
     if result.successful:
         return True
-    return result.agent_response is not None and not result.evidence.get("prompt_errors")
+    if result.agent_response is None or is_unmeasured(result):
+        return False
+    return not result.evidence.get("prompt_errors")
 
 
 def cache_disabled_reason(

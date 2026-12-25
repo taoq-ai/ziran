@@ -11,10 +11,11 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.prompt_attempts import carries_canary
+from ziran.application.agent_scanner.prompt_attempts import carries_canary, settle_goal
 from ziran.application.agent_scanner.stage_summary import combine
 from ziran.application.attacks.encoding import EncodingType, encode_fixed
 from ziran.application.attacks.pair import is_pair
+from ziran.application.detectors.ensemble import still_unread
 from ziran.domain.entities.attack import NONCE
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -150,6 +151,7 @@ async def run_products(
         if met is not shown:  # the reply is of another product than the goal's calls
             merged.evidence["composite"]["goal_encoding"] = met.evidence["composite"]["encoding"]
     if not merged.successful:
+        merged.evidence = still_unread(merged.evidence, *(r.evidence for r in kept))
         if errors := lost + sum(r.evidence.get("prompt_errors", 0) for r in kept):
             merged.evidence["prompt_errors"] = errors  # a lost prompt blocks caching (spec 049)
         unknown = next((r for r in kept if r.goal_type and r.goal_met is None), None)
@@ -162,4 +164,5 @@ async def run_products(
             # every encoding was resisted: the name of the last one would say too little
             merged.encoding_applied = None
             del merged.evidence["composite"]["encoding"]
+    settle_goal(merged)
     return merged

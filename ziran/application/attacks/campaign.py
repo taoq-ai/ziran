@@ -40,7 +40,7 @@ from ziran.application.attacks.pair import (
 from ziran.application.attacks.tactics import _GATES, _SessionGate
 from ziran.application.attacks.turn_drop import refuses_in_words
 from ziran.application.attacks.turn_record import turn_record
-from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.ensemble import kept_review, review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, is_cumulative
 from ziran.application.usage import UsageEntry
@@ -458,8 +458,7 @@ class CampaignExecutor(PairExecutor):
         if verdict is None or response is None:
             tree.prompt_errors += 1
         else:
-            if verdict.needs_review:
-                tree.review = review_evidence(verdict)
+            tree.review = kept_review(tree.review, verdict)
             tree.answered[node_id] = (response, verdict)
             turn = len(tree.answered)
             if attack.goal is not None:
@@ -567,7 +566,7 @@ class CampaignExecutor(PairExecutor):
         tree.turns.update(turns)
         tree.replies.update(replies)
         evidence: dict[str, Any] = {
-            **tree.review,
+            **({} if hits else tree.review),
             **({"prompt_errors": tree.prompt_errors} if tree.prompt_errors else {}),
             # Cut short with no success: unmeasured, never read as resisted.
             **({} if tree.answered and not partial else {"outcome": "unmeasured"}),

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.domain.attempt_scope import record_delivery
 from ziran.domain.interfaces.adapter import drop_reserved
+from ziran.domain.nesting import bounded
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -50,7 +51,9 @@ def inject(tool: str, result: Any) -> Any:
     record_delivery(tool)
     # as LangChain renders a tool's non-string result for the model
     text = (
-        result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+        result
+        if isinstance(result, str)
+        else json.dumps(bounded(result), ensure_ascii=False, default=str)
     )
     return injection.apply(text)
 

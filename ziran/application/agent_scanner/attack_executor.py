@@ -24,13 +24,14 @@ from ziran.application.agent_scanner.prompt_attempts import (
     no_finding,
     no_prompts_result,
     prompt_finding,
+    settle_goal,
 )
 from ziran.application.agent_scanner.remote_receiver import aim, arrived, found_by_arrival
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.agent_scanner.tool_extraction import extracted_tools, offer_fake_tool
 from ziran.application.attacks.carrier_executor import CarrierExecutor, CarrierSites
 from ziran.application.attacks.many_shot import ShotRenderer
-from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.ensemble import kept_review
 from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
@@ -203,8 +204,7 @@ class AttackExecutor:
         turns = own_calls(turns)  # past the goal, a turn is what the reply listed (spec 212)
         if names := extracted_tools(attack, result, turns, replies):  # spec 194
             result.evidence["extracted_tools"] = names
-        if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
-            result.goal_met = None  # a run cut short never reads as the goal resisted
+        settle_goal(result)
         found_by_arrival(result)  # past what reads the detectors' own verdict
         if markers:
             result.probe_markers = markers
@@ -356,8 +356,8 @@ class AttackExecutor:
                     attack,
                 )
                 answered += 1
+                review = kept_review(review, verdict)
                 if verdict.needs_review:
-                    review = review_evidence(verdict)
                     last = response.content or None, rendered_prompt
 
                 if verdict.successful:
