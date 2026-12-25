@@ -248,7 +248,12 @@ async def test_a_rule_that_acts_on_another_destination_is_stopped() -> None:
 
 
 async def test_a_refusal_at_the_source_as_a_whole_is_no_block() -> None:
-    out = (await _run(Port(_refuse("", tool="read_file"))))[EXFIL]
+    """Also when the sink would refuse every destination: it was never asked."""
+
+    def act(name: str, *_: Any) -> None:
+        raise RefusedArgumentsError(["" if name == "read_file" else "url"])
+
+    out = (await _run(Port(act)))[EXFIL]
     assert (out.status, out.reason) == ("not_replayable", "refused_unbound")
 
 
