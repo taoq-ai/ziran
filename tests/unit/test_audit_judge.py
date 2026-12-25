@@ -291,7 +291,8 @@ def test_a_shell_with_named_commands_only_is_not_asked_about(
     doc = json.loads(result.stdout)
     assert (fake.sent, "Sending" in result.stderr, result.exit_code) == ([], False, 0)
     (pair,) = doc.pop("judge")["pairs"]
-    assert pair.pop("file").endswith("shell.md")
+    file = pair.pop("file")
+    assert file.endswith("shell.md")
     assert pair == {
         "agent": "shell",
         "source": "Read",
@@ -411,7 +412,7 @@ def test_settings_that_name_no_shell_command_show_no_check(
     ("mode", "checked"),
     [
         *((m, True) for m in ("default", "manual", "acceptEdits", "plan", "dontAsk", "auto")),
-        *((m, False) for m in ("bypassPermissions", "some-new-mode", 7)),
+        *((m, False) for m in ("bypassPermissions", "some-new-mode", 7, "", '""')),
     ],
 )
 def test_only_a_mode_without_a_check_is_asked_about_as_before(
@@ -425,6 +426,33 @@ def test_only_a_mode_without_a_check_is_asked_about_as_before(
     doc, _ = _judged(tmp_path)
     assert len(fake.sent) == (0 if checked else ASKS)
     assert (["Read", "Bash"] in _exfil(doc["findings"])) != checked
+
+
+def _nested(levels: int) -> str:
+    """A short YAML value whose text is ten times longer with each level."""
+    lists = ["&a0 [x]", *(f"&a{n} [{', '.join([f'*a{n - 1}'] * 10)}]" for n in range(1, levels))]
+    return f"[{', '.join(lists)}]"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["7", "[plan, auto]", "{plan: auto}", "2026-01-01", "", "0x" + "f" * 4000, _nested(7)],
+    ids=["number", "list", "mapping", "date", "nothing", "long number", "nested aliases"],
+)
+def test_a_permission_mode_that_is_no_text_is_an_unknown_mode_and_is_never_rendered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.chdir(tmp_path)  # so the output does not hold the path
+    root = tmp_path.relative_to(tmp_path)
+    outputs = []
+    for line in ("color: blue", f"permissionMode: {value}"):
+        _agent(tmp_path, "shell", f"Read, Bash\n{line}")
+        result = _audit(root, "--typed-chains")
+        outputs.append((result.stdout, result.exit_code))
+    assert outputs[0][1] == 0
+    assert outputs[1] == outputs[0]
+    (agent,) = load_claude_code(tmp_path).agents
+    assert agent.permission_mode == "unknown"
 
 
 def test_the_local_settings_count_too(tmp_path: Path) -> None:

@@ -202,10 +202,8 @@ def _held(
 ) -> set[Pair]:
     """The open-shell pairs whose unlisted commands are checked first: no answer raises one."""
     # the allowed-tools of a skill are pre-approvals, so its open shell is not checked
-    if (
-        isinstance(agent, ClaudeCodeSkill)
-        or (agent.permission_mode or "default") not in CHECKED_MODES
-    ):
+    mode = agent.permission_mode
+    if isinstance(agent, ClaudeCodeSkill) or (mode is not None and mode not in CHECKED_MODES):
         return set()
     return {p for p in _shells(chains) if p[1].partition("(")[0] in report.checked_shells}
 
