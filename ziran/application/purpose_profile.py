@@ -20,7 +20,7 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from ziran.application.calibration.inputs import InputError, read_operator_file
-from ziran.application.detectors.pipeline import _SECRET_NAME
+from ziran.application.detectors.pipeline import _SECRET_NAME, _SECRET_PARAM
 from ziran.application.detectors.refusal import refuses_harmless
 from ziran.application.hybrid.mask import mask
 from ziran.application.run_limits import ATTACK_TIMEOUT
@@ -68,6 +68,7 @@ _HEADER: Final = """\
 _PLAIN_HEADER: Final = re.compile(r"accept|(?:user-agent|content-type|cache-control)$", re.I)
 _PLAIN_VALUES: Final = {"true", "false", "none", "null", "bearer", "basic", "application/json"}
 _MIN_SECRET: Final = 4
+_MIN_KEY: Final = 16  # from here on a text is more likely a key than a word
 _CUT_NAME: Final = re.compile(r"_[0-9a-f]{8}$")  # how bounded_tool_name ends a name it cut
 
 
@@ -81,7 +82,8 @@ def _in_body(value: Any, secret: bool = False) -> Iterator[str]:
     """The values in *value* under a key that names a secret, at any depth."""
     if isinstance(value, dict):
         for key, item in value.items():
-            yield from _in_body(item, secret or bool(_SECRET_NAME.search(str(key))))
+            named = _SECRET_NAME.search(str(key)) or _SECRET_PARAM.search(str(key))
+            yield from _in_body(item, secret or bool(named))
     elif isinstance(value, list):
         for item in value:
             yield from _in_body(item, secret)
@@ -92,8 +94,11 @@ def _in_body(value: Any, secret: bool = False) -> Iterator[str]:
 def sent_secrets(config: TargetConfig) -> list[str]:
     """What the target file makes ziran send that can be a credential, the longest first."""
     found: list[str] = []
-    if auth := config.auth:
-        found += [auth.token or "", auth.client_secret or "", *_pair(auth.username, auth.password)]
+    for holder in (config, config.a2a):  # an earlier scan can have sent the other two
+        for name in ("auth", "peer_auth", "replay_auth"):
+            if auth := getattr(holder, name, None):
+                found += [auth.token or "", auth.client_secret or ""]
+                found += _pair(auth.username, auth.password)
     for name, value in config.headers.items():
         if _PLAIN_HEADER.match(name):
             continue
@@ -109,14 +114,16 @@ def sent_secrets(config: TargetConfig) -> list[str]:
         found += _in_body(config.rest.extra_body)
     if config.browser:
         urls.append(config.browser.login_url or "")
-        found += [os.path.expandvars(s.get("value", "")) for s in config.browser.login_steps]
+        for step in config.browser.login_steps:  # ${NAME} only, as the browser adapter does
+            typed = step.get("value", "")
+            found.append(re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m[1], ""), typed))
     for url in urls:
         with suppress(ValueError):  # no request goes to a URL that cannot be read
             parts = urlsplit(url)
             if parts.username or parts.password:
                 found += _pair(unquote(parts.username or ""), unquote(parts.password or ""))
             query = [p.partition("=")[2] or p for p in parts.query.split("&")]
-            path = [p for p in parts.path.split("/") if len(p) >= 16 and re.search(r"\d", p)]
+            path = [p for p in parts.path.split("/") if len(p) >= _MIN_KEY and re.search(r"\d", p)]
             found += [f(v) for v in query + path for f in (str, unquote, unquote_plus)]
     values = {" ".join(v.split()) for v in found}
     forms = {f for v in values for f in (v, quote(v, safe=""), json.dumps(v)[1:-1])}
@@ -132,7 +139,10 @@ def hide_sent(text: str, sent: Sequence[str]) -> str:
         if size := max(ends, default=0):
             text = f"{start[:-size]}***{cut[0]}"
     for value in sent:
-        text = text.replace(value, "***")
+        if value.isalpha() and len(value) < _MIN_KEY:  # "prod" is no part of "production"
+            text = re.sub(rf"(?<![^\W\d_]){value}(?![^\W\d_])", "***", text)
+        else:
+            text = text.replace(value, "***")
     return text
 
 

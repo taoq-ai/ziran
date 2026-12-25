@@ -22,6 +22,8 @@
   neither agent stay one finding each.
 - `ziran scan`, `ziran audit` and `ziran analyze-traces` warn when a guard names an agent they did not
   find. Findings and exit codes stay the same.
+- A guard with `agent: ""` is invalid: it is skipped, and the log names its line. Such a deny could hide
+  findings of tools that no agent lists. Leave `agent` out for a guard on every agent.
 - The approval guard that ziran makes from a tool's permission flag covers that tool only, and names the
   agent when one agent holds the tool. So a finding can get a new id without a guard of your own, and a
   suppression for the old id then no longer matches it.

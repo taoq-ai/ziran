@@ -20,11 +20,12 @@ from ziran.application.knowledge_graph.chain_analyzer import (
     _named_groups,
 )
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
-from ziran.application.knowledge_graph.guards import guard_matches
+from ziran.application.knowledge_graph.guards import guard_matches, unknown_agents
 from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of, scope_owners
 from ziran.domain.entities.ci import left_out
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import AgentNode, MultiAgentTopology
+from ziran.infrastructure.config.detectors import load_operator_guards
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -423,6 +424,49 @@ async def test_a_scan_names_the_agent_of_a_guard_once_until_it_is_found() -> Non
         _StructureAdapter(topology(ghost=[READ, SEND]), caps), graph, caps
     )
     assert not any("ghost" in w for w in graph.warnings)
+
+
+async def test_an_agent_without_a_name_gives_the_flag_no_owner() -> None:
+    graph = await imported(topology(**{"": [READ, SEND]}), SEND)
+    assert [(g.agent, g.tool) for g in graph.guards] == [(None, SEND)]
+
+
+def test_a_stored_guard_with_an_empty_agent_is_dropped_on_load() -> None:
+    graph = AttackKnowledgeGraph()
+    graph.add_guards([approval(SEND, "a"), approval(READ, "b")])
+    state = graph.export_state()
+    state["guards"][0]["agent"] = ""
+    loaded = AttackKnowledgeGraph()
+    loaded.import_state(state)
+    assert [g.agent for g in loaded.guards] == ["b"]
+    assert "A stored guard that is not valid was dropped" in loaded.warnings
+
+
+def test_the_warning_masks_a_secret_and_cuts_a_long_name() -> None:
+    secret = "ghp_" + "a1B2c3D4e5" * 4
+    masked, cut = unknown_agents([approval(SEND, secret), approval(SEND, "long name " * 500)], [])
+    assert secret not in masked and "***" in masked
+    assert "long name" in cut and len(cut) < 500
+
+
+@pytest.mark.parametrize("agent", ["", "  "])
+async def test_a_deny_for_a_blank_agent_hides_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, agent: str
+) -> None:
+    file = tmp_path / "detectors.yaml"
+    file.write_text(json.dumps({"guards": [{"kind": "deny", "tool": SEND, "agent": agent}]}))
+    graph = AttackKnowledgeGraph()
+    caps = [cap(READ), cap(SEND)]
+    for c in caps:
+        graph.add_capability(c.id, c)
+    with caplog.at_level("WARNING"):
+        graph.add_guards(load_operator_guards(file))
+    await import_adapter_structure(_StructureAdapter(None, caps), graph, caps)
+    found = ToolChainAnalyzer(graph).analyze_tiers()
+    assert [READ, SEND] in [c.tools for c in found.evidenced]
+    skipped = "invalid guard skipped (agent: String should have at least 1 character)"
+    assert (skipped in caplog.text) is (agent == "")
+    assert any(repr(agent) in w for w in graph.warnings) is (agent != "")
 
 
 GHOST = "gh[red]o\x1b[31mst"

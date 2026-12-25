@@ -45,7 +45,8 @@ Three messages, in this order, each sent once:
   to 2,000 characters. Loading a file applies the same cleaning. The reports escape it for their format.
   Before any other masking and before any cut, `discover` puts `***` for what the target file makes ziran
   send, in the answers, the tool names and its table of capabilities, also without `--profile`:
-  - the token (inline or from `env_var`) and the password of `auth`, and basic credentials in base64;
+  - the token (inline or from `env_var`) and the password of `auth`, `peer_auth` and `replay_auth`, and basic
+    credentials in base64;
   - each header value, whole, after its scheme and per cookie. `Accept*`, `User-Agent`, `Content-Type` and
     `Cache-Control` do not count;
   - user, password and query values of a URL, and a path part of 16 characters or more with a digit;
@@ -53,7 +54,8 @@ Three messages, in this order, each sent once:
 
   A user name counts alone only without a password. Values under 4 characters and `true`, `false`, `none`,
   `null`, `bearer`, `basic` and `application/json` stay. Each value also counts percent-encoded and escaped
-  for JSON. In a tool name that was cut at 100 characters, the start of a value is hidden too.
+  for JSON. A value of letters only and under 16 of them is hidden only as a whole word.
+  In a tool name that was cut at 100 characters, the start of a value is hidden too.
 - FR-006: An existing file is never overwritten: the user may have edited it. This, and a missing folder,
   is an error before the first request.
 - FR-007: `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
@@ -109,5 +111,6 @@ profile, so the cache key must have it too.
 - Of two equal keys in the file the last one counts, as in the other YAML files.
 - A credential that the target splits (over two answers too), encodes in another way or writes in another
   case is kept, as is a credential of the agent itself that no rule knows.
+- Part of a header value repeated alone is kept, apart from what follows the scheme and each cookie.
 - A header, cookie or query value that is an ordinary word is hidden in an honest answer too.
 - A name or text that no masking rule knows is kept. The user reads the file before it goes into a report.
