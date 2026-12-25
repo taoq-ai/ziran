@@ -268,6 +268,26 @@ def test_the_text_is_masked_and_holds_the_guards_but_no_path(
     assert str(tmp_path) not in text
 
 
+def test_a_skill_is_asked_about_and_a_python_agent_is_not(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    skill = tmp_path / "skills" / "triage"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        f"---\nname: triage\ndescription: d\nallowed-tools: Read, Bash\n---\n{LINE}\n"
+    )
+    (tmp_path / "agent.py").write_text(
+        "from langgraph.prebuilt import create_react_agent\n"
+        "def read_mail(): ...\ndef run_shell(command: str): ...\n"
+        "create_react_agent('m', [read_mail, run_shell], prompt='a python prompt')\n"
+    )
+    doc, _ = _judged(tmp_path)
+    assert [(p["agent"], p["state"]) for p in doc["judge"]["pairs"]] == [("triage", "confirmed")]
+    assert _exfil(doc["findings"]) == [["Read", "Bash"]]
+    assert "a python prompt" not in "".join(fake.sent)
+
+
 def test_an_agent_with_no_pair_is_never_sent(tmp_path: Path, judge: Callable[..., Fake]) -> None:
     fake = judge(lambda _: YES)
     _agent(tmp_path, "reader", "Read, Grep")
@@ -298,7 +318,10 @@ def test_the_json_names_the_model_and_the_prompt(
     assert pair["state"] == "confirmed"
 
 
-def test_the_text_report_counts_the_pairs(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+def test_the_text_report_counts_the_pairs(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "400")
     judge(lambda _: YES)
     _agent(tmp_path, "both", "Read, Bash, send_report")
     out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
@@ -308,6 +331,7 @@ def test_the_text_report_counts_the_pairs(tmp_path: Path, judge: Callable[..., F
         "0 unusable" in out
     )
     assert "only way out is an open shell: 1 became a finding, 0 stay possible" in out
+    assert f"Judge {MODEL} said yes: {LINE}" in out
 
 
 def test_sarif_holds_the_confirmed_pair(tmp_path: Path, judge: Callable[..., Fake]) -> None:
