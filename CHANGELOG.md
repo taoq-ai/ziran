@@ -8,7 +8,8 @@
   30 agents with the same seven tools and one such guard gave 53,153 findings and an incomplete
   analysis. They give 4,556 and a complete one. A finding that stands for several pairs of agents says
   so with a `*` in its scope, such as `*|w3`. That is a new id: a suppression saved for one pair or for
-  the finding without guards does not match it, and the finding shows again.
+  the finding without guards does not match it, and the finding shows again. Guarded pairs that share
+  neither agent stay one finding each.
 - `ziran scan`, `ziran audit` and `ziran analyze-traces` warn when a guard names an agent they did not
   find. Findings and exit codes stay the same.
 - The approval guard that ziran makes from a tool's permission flag covers that tool only, and names the

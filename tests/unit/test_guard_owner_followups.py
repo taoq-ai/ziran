@@ -137,6 +137,17 @@ def two_edges() -> AttackKnowledgeGraph:
     return graph
 
 
+def two_groups() -> AttackKnowledgeGraph:
+    """Two edges of one type whose groups both start at a. h's guard reads only the first."""
+    other, search = "send_email2", "search_database"
+    owned = {"h": [other], "a": [READ, search], "b": [other], "c": [other]}
+    owned |= {"d": [SEND], "e": [SEND]}
+    graph = agents(owned, [edge("a", x) for x in "hbcde"])
+    loop(graph, READ, SEND, search, other)
+    graph.add_guards([approval(READ, "a"), approval(other, "h")])
+    return graph
+
+
 def generated(seed: int) -> AttackKnowledgeGraph:
     """Agents that share tools and hand off, with one or two cycles and one to three guards."""
     draw = random.Random(seed)
@@ -158,7 +169,7 @@ def generated(seed: int) -> AttackKnowledgeGraph:
 def per_pair(graph: AttackKnowledgeGraph) -> list[DangerousChain]:
     """The rows when each owner pair is a row of its own, as before spec 254."""
 
-    def alone(groups: dict[Any, list[Any]]) -> list[tuple[list[Any], str]]:
+    def alone(groups: dict[Any, list[Any]], _: object) -> list[tuple[list[Any], str]]:
         return [([p], scope_of(p[0] or "", p[1] or "")) for g in groups.values() for p in g]
 
     with pytest.MonkeyPatch.context() as patch:
@@ -205,7 +216,7 @@ def identity(row: DangerousChain) -> tuple[str, str]:
     return found.fingerprint, found.content_hash
 
 
-GRAPHS = [two_edges, middle_guard, *(partial(generated, seed) for seed in range(60))]
+GRAPHS = [two_edges, middle_guard, two_groups, *(partial(generated, seed) for seed in range(60))]
 
 
 def test_every_owner_pair_keeps_a_row_without_a_foreign_guard() -> None:
@@ -249,11 +260,66 @@ def test_the_scope_of_a_group_is_its_own() -> None:
     free: frozenset[tuple[str, str | None]] = frozenset()
     first, second = frozenset({(READ, "a")}), frozenset({(READ, "a"), (NOTE, "h")})
     # pairs without a guard never take a scope that a guarded group can have
-    assert _named_groups({free: [("b", "w"), ("c", "w")]}) == [([("b", "w"), ("c", "w")], "*|*")]
+    assert _named_groups({free: [("b", "w"), ("c", "w")]}, {}) == [
+        ([("b", "w"), ("c", "w")], "*|*")
+    ]
     # guarded pairs that share no end, or whose scope is taken, stay alone
-    assert [s for _, s in _named_groups({first: [("a", "b"), ("b", "c")]})] == ["a|b", "b|c"]
+    assert [s for _, s in _named_groups({first: [("a", "b"), ("b", "c")]}, {})] == ["a|b", "b|c"]
     groups = {first: [("a", "b"), ("a", "c")], second: [("a", "d"), ("a", None)]}
-    assert [s for _, s in _named_groups(groups)] == ["a|*", "a|d", "a|"]
+    assert [s for _, s in _named_groups(groups, {})] == ["a|*", "a|d", "a|"]
+
+
+def test_edges_of_one_cycle_share_a_scope_only_with_the_same_guards() -> None:
+    graph = two_groups()
+    analyzer = ToolChainAnalyzer(graph)
+
+    def rows() -> list[DangerousChain]:
+        found = analyzer.analyze_tiers(include_cycles=True)
+        return [c for c in found.evidenced + found.possible if c.chain_type == "cycle"]
+
+    alone = {"a|h": ["a", "h"], "a|b": ["a"], "a|c": ["a"]}
+    assert scopes(rows()) == {"a|*": ["a", "h"], **alone}
+    # one group in both edges, with other sinks in each, and no scope kept from the analysis before
+    graph.guards = (approval(READ, "a"),)
+    assert scopes(rows()) == {"a|*": ["a"]}
+    assert {c.evidence["scope"] for c in per_pair(graph) if c.chain_type == "cycle"} == {
+        f"a|{x}" for x in "hbcde"
+    }
+    for one in per_pair(graph):
+        assert any(stands_for(row, one) for row in ToolChainAnalyzer(graph).analyze())
+
+
+def test_findings_of_another_type_or_other_tools_have_their_own_scopes(tmp_path: Path) -> None:
+    """Three findings whose groups start at a, with other guards in each, and each has its a|*."""
+    other, search, style = "send_email2", "search_database", "style_note"
+    pattern = {"source": NOTE, "target": style, "type": "restyle", "risk": "high"}
+    pattern |= {"category": "custom", "description": "d"}
+    file = tmp_path / "patterns.yaml"
+    file.write_text(json.dumps({"patterns": [pattern]}))
+    owned = {"h": [style], "a": [READ, search, NOTE], "b": [SEND, other], "c": [SEND, other]}
+    owned |= {"d": [style], "e": [style]}
+    graph = agents(owned, [edge("a", x) for x in "hbcde"])
+    loop(loop(graph, READ, SEND, NOTE, style), search, other)
+    graph.add_guards([approval(READ, "a"), approval(search, "a"), approval(style, "h")])
+    found = ToolChainAnalyzer(graph, custom_patterns_path=file).analyze_tiers()
+    rows = [c for c in found.evidenced + found.possible if c.chain_type == "cycle"]
+    assert sorted((c.vulnerability_type, len(c.tools), c.evidence["scope"]) for c in rows) == [
+        ("data_exfiltration", 2, "a|*"),
+        ("data_exfiltration", 4, "a|*"),
+        ("restyle", 4, "a|*"),
+        ("restyle", 4, "a|h"),
+    ]
+
+
+@pytest.mark.parametrize("limit", [9, 10])
+def test_the_limit_counts_rows_and_not_groups(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
+    """Two groups, one of ten pairs that stay alone: eleven rows, so ten added."""
+    graph = middle_guard()
+    monkeypatch.setattr(ToolChainAnalyzer, "_find_flow_chains", lambda *_: [])
+    monkeypatch.setattr(chain_analyzer, "MAX_ENDPOINTS", limit)
+    found, rows = analyse(graph)
+    assert found.status["complete"] is (limit == 10)
+    assert len(rows) == (11 if limit == 10 else 1)
 
 
 def test_an_agent_named_with_a_star_is_no_group() -> None:

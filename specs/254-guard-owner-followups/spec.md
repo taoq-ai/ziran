@@ -24,7 +24,7 @@ A cycle or a chain over graph edges names tools, and several agents can hold the
 
 An agent whose name is a star is written `%2A`, in the scope and in the chain key, so it is never read as a group.
 
-Two edges of one cycle can give rows with the same tools, type and scope, and only one of them is kept. A `*\|*` row never lists an agent's guard, so the pairs without a guard keep a row that shows none.
+Two edges of one cycle can give rows with the same tools, type and scope, and only one of them is kept. A `*\|*` row never lists an agent's guard, so the pairs without a guard keep a row that shows none. Any other scope with a star belongs to the first group that takes it, for all edges of one analysis: a later group with other guards is split into its pairs.
 
 A suppression saved for one pair, or for the finding without a scope, matches no group. The finding then shows again.
 

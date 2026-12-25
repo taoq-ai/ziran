@@ -17,7 +17,7 @@ import hashlib
 import itertools
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any
@@ -97,6 +97,7 @@ MAX_CYCLES = 10_000  # cycles enumerated per analysis
 MAX_CYCLE_LENGTH = 8  # nodes per enumerated cycle
 _EXFIL = re.compile("exfil|leak")
 Pair = tuple[str | None, str | None]  # the owners of a chain's source and sink
+GroupKey = frozenset[tuple[str, str | None]]  # the tools with a guard that counts, by owner
 _DESTINATION_REASONS = frozenset(
     {"unknown_audience", "allowlisted_destination", "destination_conflict"}
 )
@@ -367,9 +368,11 @@ class ToolChainAnalyzer:
             return int(fact.strength == "possible"), fact.supported_by
 
         bound: list[DangerousChain] = []
+        scoped: defaultdict[tuple[str, ...], dict[str, GroupKey]] = defaultdict(dict)
         for i, c in enumerate(chains):  # len(bound) - i rows were added by splitting so far
             room = MAX_ENDPOINTS - (len(bound) - i)
-            bound.extend(self._bind_owners(c, scopes, code_egress_of, room=room))
+            taken = scoped[c.vulnerability_type, *c.tools]
+            bound.extend(self._bind_owners(c, scopes, code_egress_of, taken, room=room))
         chains = bound
 
         # A flat graph can reuse the same frozen operation fact in thousands of pairs.
@@ -439,6 +442,7 @@ class ToolChainAnalyzer:
         chain: DangerousChain,
         scopes: dict[str | None, dict[str, Proofs]],
         code_egress_of: Callable[[str | None, str], tuple[int, str | None]],
+        taken: dict[str, GroupKey],
         *,
         room: int,
     ) -> list[DangerousChain]:
@@ -482,7 +486,7 @@ class ToolChainAnalyzer:
                 for n in nodes
             }
 
-        groups: dict[frozenset[tuple[str, str | None]], list[Pair]] = {}
+        groups: dict[GroupKey, list[Pair]] = {}
         for pair in dict.fromkeys(pairs):
             bound = {(n, o) for n, o in owners_of(pair, guarded).items() if o in guarded[n]}
             support = code_egress_of(pair[1], tgt)[1] if exfil else None
@@ -492,7 +496,7 @@ class ToolChainAnalyzer:
             ):
                 bound.add((support, pair[1]))
             groups.setdefault(frozenset(bound), []).append(pair)
-        named = _named_groups(groups)
+        named = _named_groups(groups, taken)
         if len(named) - 1 > room:
             self._mark_incomplete("endpoint_cap")
             return [chain]
@@ -1768,22 +1772,22 @@ def _sink_port(port: Any) -> dict[str, Any]:
 
 
 def _named_groups(
-    groups: dict[frozenset[tuple[str, str | None]], list[Pair]],
+    groups: dict[GroupKey, list[Pair]], taken: dict[str, GroupKey]
 ) -> list[tuple[list[Pair], str]]:
     """Each group of owner pairs that is one row, with its ``evidence.scope``.
 
     A row for several pairs has a ``*`` for an end they do not share, so no suppression saved for
     one pair matches it. ``*|*`` is only for pairs that no guard in the key reads: another edge of
     the same cycle can use the same scope, and must not add a guard to them. A guarded group
-    without a scope of its own is split into its pairs.
+    without a scope of its own is split into its pairs. *taken* holds the scopes that the edges
+    before this one gave to chains with the same type and tools: those rows are merged.
     """
     rows: list[tuple[list[Pair], str]] = []
-    taken: set[str] = set()
     for key, members in groups.items():
         ends = ({a or "" for a, _ in members}, {b or "" for _, b in members})
         shared = scope_of(*(next(iter(e)) if key and len(e) == 1 else None for e in ends))
-        if len(members) > 1 and shared not in taken and (not key or shared != "*|*"):
-            taken.add(shared)
+        own = len(members) > 1 and (not key or shared != "*|*")
+        if own and taken.setdefault(shared, key) == key:
             rows.append((members, shared))
         else:
             rows += [([(a, b)], scope_of(a or "", b or "")) for a, b in members]
