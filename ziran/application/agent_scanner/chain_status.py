@@ -20,6 +20,7 @@ from ziran.application.agent_scanner.chain_planner import _NO_PRIOR, _estimate, 
 from ziran.application.agent_scanner.chain_rungs import RUNGS, rung_of
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.stage_summary import chain_measure, of_its_chain
+from ziran.application.agent_scanner.unfinished import is_unfinished
 from ziran.domain.entities.capability import (
     ChainAttacker,
     ChainAttempt,
@@ -169,7 +170,8 @@ def _earned(
     key, mine = own_attempts(target, chain, made)
     planned = list(dict.fromkeys([*ids, *target.vector_ids]))  # also what a resume left out
     not_run = _not_run(planned, key, mine, made, record, results, spent)
-    tried = {a.vector_id for some in made.values() for a in some} | {r.vector_id for r in results}
+    tried = {a.vector_id for some in made.values() for a in some}
+    tried |= {r.vector_id for r in results if not is_unfinished(r)}
     state = standing(
         mine,
         record.basis.get(key),

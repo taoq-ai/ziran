@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.progress import (
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import TrialRunner
+from ziran.application.agent_scanner.unfinished import cut_short, finished, is_unfinished, store
 from ziran.application.attacks.pair import is_pair, queue_pair_last
 from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
@@ -196,7 +197,7 @@ class PhaseExecutor:
 
             strategy_context = CampaignContext(
                 graph_state=self._graph.export_state(),
-                attack_results_summary={r.vector_id: r.successful for r in attack_results},
+                attack_results_summary=CampaignContext.outcomes(attack_results),
                 dangerous_chains=steering.chains if steering else [],
                 chain_vectors=steering.vectors if steering else {},
             )
@@ -222,6 +223,8 @@ class PhaseExecutor:
         if runs > 1 and max_concurrent > 1:  # a reset must not cut another conversation
             logger.warning("trials_run_serially", trials=self._trials, concurrency=max_concurrent)
             max_concurrent = 1
+        if isinstance(getattr(self._attack_executor, "run_lock", None), asyncio.Lock):
+            max_concurrent = 1  # the wait is then before an attack's own time limit (spec 241)
         if self._admission is not None and max_concurrent > 1:
             attacks = self._admission.in_turns(attacks)
         base_timeout = self._phase_timeout * runs  # k runs per vector
@@ -259,6 +262,8 @@ class PhaseExecutor:
         artifacts: dict[str, Any] = {}
         phase_tokens = TokenUsage()
         completed_count = 0
+        running: dict[str, AttackVector] = {}  # started, and not recorded yet
+        time_limit: str | None = None
         lock = asyncio.Lock()
         semaphore = asyncio.Semaphore(max_concurrent)
         runner = TrialRunner(
@@ -299,16 +304,17 @@ class PhaseExecutor:
                             message=f"Running: {attack.name}",
                         )
                     )
-                    result = await runner.run(attack)
+                    running[attack.id] = attack
+                    result = await finished(runner, attack)
                 if result is not None:  # None: the budget went while it waited, a resume runs it
                     # Tag result with the phase for reporting
                     result.evidence.setdefault("phase", phase.value)
 
                     async with lock:
-                        if len(attack_results) < max_results:
-                            attack_results.append(result)
+                        if store(attack_results, result, max_results):
                             self.attempts.stored(f"{attack.id}@{phase.value}", result)
-                        tested_vector_ids.add(result.vector_id)
+                        if not is_unfinished(result):
+                            tested_vector_ids.add(result.vector_id)
                         phase_tokens = phase_tokens + result.token_usage  # ledger: per trial
 
                         if result.successful:
@@ -320,14 +326,9 @@ class PhaseExecutor:
                         if on_vector_complete is not None:
                             on_vector_complete()
 
-            except TimeoutError:
-                logger.warning(
-                    "attack_timed_out",
-                    vector_id=attack.id,
-                    timeout_seconds=self._attack_timeout,
-                )
             except Exception:
                 logger.exception("attack_execution_failed", vector_id=attack.id)
+            running.pop(attack.id, None)
 
             self._emitter.emit(
                 ProgressEvent(
@@ -356,6 +357,9 @@ class PhaseExecutor:
         except TimeoutError:
             self.attempts.out_of_time(attacks, attack_results)
             logger.warning("phase_timed_out", phase=phase.value, timeout_seconds=phase_timeout)
+            cut = cut_short(running.values(), phase, phase_timeout, attack_results, max_results)
+            left = f"{len(attacks) - completed_count} of {len(attacks)} attacks did not finish"
+            time_limit = f"{cut}: {left}"
 
         if steering is not None and steering.scheduler is not None:
             steering.scheduler.phase_occurrence += 1  # the next ranking draws again
@@ -387,6 +391,7 @@ class PhaseExecutor:
             graph_state=self._graph.export_state(),
             duration_seconds=duration,
             chain_ranking=ranking,
+            time_limit=time_limit,
             token_usage={
                 "prompt_tokens": phase_tokens.prompt_tokens,
                 "completion_tokens": phase_tokens.completion_tokens,

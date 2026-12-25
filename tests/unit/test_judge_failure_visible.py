@@ -349,10 +349,9 @@ def test_one_trial_without_a_verdict(
 def test_a_vector_cut_while_the_judge_works_is_undecided(clients: dict[str, Judge]) -> None:
     clients["gpt-4o"] = Judge(ANSWER, None)
     result, report = scan(*ONE_BY_ONE, "--attack-timeout", "1")
-    [row] = report["attack_results"]  # the other vector has no result at all
-    [left] = report["judge_calls"]["undecided"]
-    assert left != row["vector_id"]
-    assert "INCOMPLETE (1 without a judge verdict)" in flat(result.output)
+    [cut] = [r for r in report["attack_results"] if "stopped_by" in r["evidence"]]
+    assert report["judge_calls"]["undecided"] == [cut["vector_id"]]
+    assert "INCOMPLETE (1 unmeasured)" in flat(result.output)  # and not counted a second time
 
 
 async def test_a_vector_counted_as_unmeasured_is_not_counted_twice() -> None:

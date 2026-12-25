@@ -37,6 +37,7 @@ from ziran.application.agent_scanner.chain_rungs import rung_of
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.stage_summary import _measured, of_its_chain
+from ziran.application.agent_scanner.unfinished import is_unfinished
 from ziran.application.knowledge_graph.blast_radius import blast_radius
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.domain.entities.capability import ExploitPrior
@@ -214,7 +215,8 @@ def _standings(
     record = steering.scheduler
     records = attempts_by_chain(results, record.unmeasured)
     heard = answer_seqs(results, record.unmeasured)
-    ran = {r.vector_id for r in results} | {a.vector_id for made in records.values() for a in made}
+    ran = {r.vector_id for r in results if not is_unfinished(r)}
+    ran |= {a.vector_id for made in records.values() for a in made}
     own = [own_attempts(t, find(t), records) for t in steering.targets]
     left: dict[str, list[str]] = {}
     for (key, _), t in zip(own, steering.targets, strict=True):
