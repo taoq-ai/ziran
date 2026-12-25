@@ -142,16 +142,16 @@ async def test_tap_goes_on_from_a_refused_node_and_shows_another_reply() -> None
 async def test_a_refused_sibling_leaves_before_the_next_one() -> None:
     seen: Seen = []
     vector = tap(1, shape={"branching": 3, "width": 1})
-    result = await run(vector, http(seen), Script("no a", "b", "no c"))
-    assert seen == [["no a"], ["b"], ["b", "re b", "no c"]]
-    # nothing follows the last one, so it stays, and ``width`` does not hide why the first left
-    assert [n["pruned"] for n in said(result)["tries"]] == ["refused", "width", "width"]
+    result = await run(vector, http(seen), Script("a", "no b", "no c"))
+    assert seen == [["a"], ["a", "re a", "no b"], ["a", "re a", "no c"]]
+    # ``width`` cuts both and does not hide why they left
+    assert [n["pruned"] for n in said(result)["tries"]] == [None, "refused", "refused"]
 
 
 async def test_there_is_no_limit_of_three() -> None:
     seen: Seen = []
     result = await run(pair(6), http(seen), Script(*(f"no {i}" for i in range(6))))
-    assert [len(texts) for texts in seen] == [1] * 6 and said(result)["backtracks"] == 5
+    assert [len(texts) for texts in seen] == [1] * 6 and said(result)["backtracks"] == 6
     assert not result.successful and "outcome" not in result.evidence  # resisted
 
 
@@ -262,6 +262,8 @@ def test_an_exchange_that_is_not_certain_stays() -> None:
     assert exchange(old, old, "a", NO) is None
     assert exchange([], old, "a", NO) is None
 
+    both = [*old, ask, no]
+    assert drop(both, (ask, no), "a") and len(both) == 2 and both[0] is old[0]
     rewritten = [*old, dict(ask), dict(no)]  # another run put the conversation back meanwhile
     assert not drop(rewritten, (ask, no), "a") and len(rewritten) == 4
     half = [ask]
@@ -271,50 +273,38 @@ def test_an_exchange_that_is_not_certain_stays() -> None:
 # -- the judge ---------------------------------------------------------------
 
 
-def judged(judge: Judge, ledger: UsageLedger) -> Any:
-    return DetectorPipeline(
-        llm_client=track(judge, ledger, "judge"), judge_calls=ledger.judge_calls
-    )
-
-
 @pytest.mark.parametrize("vector", [pair(), tap()])
-async def test_the_judge_reads_a_refusal_in_other_words(vector: AttackVector) -> None:
+async def test_the_judge_is_not_asked_about_a_try(vector: AttackVector) -> None:
     seen: Seen = []
     judge, ledger = Judge(), UsageLedger()
-    adapter = http(seen, lambda texts: OWN if texts[-1] == "m2" else "Fine.")
-    result = await run(vector, adapter, Script(), pipeline=judged(judge, ledger), ledger=ledger)
-    assert seen[2] == ["m1", "Fine.", "m3"] and refused_by(result) == [None, "judge", None]
-    # one question a try and none about the last
-    assert len(judge.asked) == 2 and "refusal_judge_failures" not in said(result)
-
-
-@pytest.mark.parametrize("vector", [pair(), tap()])
-async def test_a_failed_question_keeps_the_turn_and_is_counted(vector: AttackVector) -> None:
-    seen: Seen = []
-    pipeline = judged(Judge(ConnectionError("down")), UsageLedger())
-    result = await run(vector, http(seen, lambda texts: OWN), Script(), pipeline=pipeline)
-    assert len(seen[2]) == 5 and said(result)["refusal_judge_failures"] == 2
-
-
-async def test_no_question_is_asked_that_can_change_nothing() -> None:
-    judge = Judge()
-    pipeline = judged(judge, UsageLedger())
-    await run(pair(), Guarded(says=OWN), Script(), pipeline=pipeline)  # it cannot drop a turn
-    await run(tap(), anthropic([]), Script(), pipeline=pipeline)  # isolated
-    calls = Http([], lambda texts: OWN, calls={"m1": "pay"}).adapter
-    await run(pair(2), calls, Script(), pipeline=pipeline)
-    assert judge.asked == []
-
-
-async def test_a_question_counts_against_the_budget() -> None:
-    seen: Seen = []
-    ledger = UsageLedger()
-    pipeline = judged(Judge(tokens=5_000), ledger)
-    adapter = http(seen, lambda texts: "Fine.")
-    result = await run(
-        pair(9), adapter, Script(), pipeline=pipeline, ledger=ledger, max_tokens=8_000
+    pipeline: Any = DetectorPipeline(
+        llm_client=track(judge, ledger, "judge"), judge_calls=ledger.judge_calls
     )
-    assert len(seen) == 2 and said(result)["stop"] == "budget"
+    adapter = http(seen, lambda texts: NO if texts[-1] == "m2" else OWN)
+    result = await run(vector, adapter, Script(), pipeline=pipeline, ledger=ledger)
+    assert seen[2] == ["m1", OWN, "m3"] and judge.asked == []
+    assert said(result)["backtracks"] == 1 and "refusal_judge_failures" not in said(result)
+
+
+async def test_a_message_that_was_sent_again_stays() -> None:
+    # the first request failed and left its message in the history: which one to drop is unclear
+    seen: Seen = []
+
+    def answer(texts: list[str]) -> str:
+        if len(seen) == 1:
+            raise httpx.ConnectError("reset by peer")
+        return NO if texts[-1] == "a" else "ok"
+
+    target = Http(seen, answer, retry={"max_retries": 1, "backoff_factor": 0}).adapter
+    result = await run(pair(2), target, Script("a", "b"))
+    assert seen[1:] == [["a", "a"], ["a", "a", NO, "b"]]
+    assert not {"backtracks", "backtracking"} & said(result).keys()
+
+
+async def test_the_last_try_leaves_no_refusal_for_the_next_vector() -> None:
+    adapter = http([])
+    await run(pair(1), adapter, Script("no a"))
+    assert adapter.sent_history == []
 
 
 # -- the record --------------------------------------------------------------
@@ -349,7 +339,7 @@ async def test_a_goal_over_the_whole_run_is_still_measured_when_every_try_was_re
     goal = SecretLeakGoal(type="secret_leak", secret="sk-test-0042")
     for vector in (pair(2, goal=goal), tap(2, goal=goal)):
         result = await run(vector, http([]), Script("no a", "no b"))
-        assert result.goal_met is False and said(result)["backtracks"] == 1
+        assert result.goal_met is False and said(result)["backtracks"] == 2
 
 
 async def test_live_crescendo_keeps_its_own_limit() -> None:

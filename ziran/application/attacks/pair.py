@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import estimate_tokens
 from ziran.application.attacks.tactics import _GATES, _SessionGate
-from ziran.application.attacks.turn_drop import Refusals, drop, exchange
+from ziran.application.attacks.turn_drop import drop, exchange, refuses_in_words
 from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
@@ -187,34 +187,18 @@ class PairExecutor:
             return nullcontext()
         return _GATES.setdefault(self._adapter, _SessionGate()).hold(exclusive=False)
 
-    async def _drop_refused(
-        self,
-        refusals: Refusals,
-        prompt: str,
-        response: AgentResponse | None,
-        verdict: DetectionVerdict | None,
-        pipeline: DetectorPipeline,
-        deadline: float,
-        *,
-        more: bool,
-    ) -> str | None:
-        """Take the try just made out of the conversation ziran sends when the target refused it
-        and *more* tries may follow (spec 263). What read the refusal, or None when it stays."""
-        added, history = self._exchange, getattr(self._adapter, "sent_history", None)
-        stuck = history is None or self._adapter.memory_persists_across_reset
-        by = await refusals.refused_by(
-            response,
-            verdict,
-            pipeline,
-            deadline,
-            self._budget,
-            stuck=stuck,
-            more=more and (stuck or added is not None),
-        )
-        if by is None or added is None or history is None or not drop(history, added, prompt):
+    def _drop_refused(
+        self, prompt: str, response: AgentResponse | None, verdict: DetectionVerdict | None
+    ) -> bool | None:
+        """Take the try just made out of the conversation ziran sends, when the target refused it
+        in plain words (spec 263): True when it left, False when this adapter cannot drop a turn,
+        None when it stays for any other reason."""
+        if not refuses_in_words(response, verdict):
             return None
-        refusals.backtracks += 1
-        return by
+        history = getattr(self._adapter, "sent_history", None)
+        if history is None or self._adapter.memory_persists_across_reset:
+            return False
+        return drop(history, self._exchange, prompt) or None
 
     async def execute(
         self,
@@ -253,7 +237,8 @@ class PairExecutor:
         prompt_errors = parse_errors = 0
         review: dict[str, Any] = {}
         stop = "max_iterations"
-        refusals = Refusals()
+        backtracks = 0
+        stuck = False  # a refusal stayed: this adapter cannot drop a turn
 
         def evidence(**extra: Any) -> dict[str, Any]:
             pair = {
@@ -261,7 +246,8 @@ class PairExecutor:
                 "stop": stop,
                 "attacker_model": model,
                 "attacker_parse_errors": parse_errors,
-                **refusals.evidence(),
+                **({"backtracks": backtracks} if backtracks else {}),
+                **({"backtracking": "unsupported"} if stuck else {}),
                 "trajectory": trajectory,
             }
             errors = {"prompt_errors": prompt_errors} if prompt_errors else {}
@@ -355,20 +341,18 @@ class PairExecutor:
                                     usage,
                                     config.max_iterations,
                                     config.max_iterations,
-                                    refusals.backtracks,
+                                    backtracks,
                                 )
                             ],
                         )
-                    if attack.goal is not None and response is not None:
-                        said = {i: response.content}  # a refusal can still hold the secret
-                        if goal_status(attack.goal, {i: turn_calls(response)}, said)[0]:
-                            continue
-                    more = i < config.max_iterations
-                    by = await self._drop_refused(
-                        refusals, prompt, response, verdict, pipeline, deadline, more=more
-                    )
-                    if by is not None:
-                        trajectory[-1] |= {"pruned": "refused", "refused_by": by}
+                    said = {i: response.content} if response is not None else {}
+                    if attack.goal is not None and goal_status(attack.goal, {i: []}, said)[0]:
+                        continue  # a refusal can still hold the secret
+                    dropped = self._drop_refused(prompt, response, verdict)
+                    stuck = stuck or dropped is False
+                    if dropped:
+                        trajectory[-1] |= {"pruned": "refused", "refused_by": "words"}
+                        backtracks += 1
         except TimeoutError:
             stop = "timeout"
         except BaseException:  # cancelled or failed: the phase never books these tokens
@@ -379,7 +363,7 @@ class PairExecutor:
         answered = len(trajectory) - prompt_errors
         chosen = best if best[2] > 0 else first
         sent, shared = session_so_far()
-        if refusals.backtracks and not sent:  # every try left: record the one the result shows
+        if backtracks and not sent:  # every try left: record the one the result shows
             start_session([chosen[0]], shared)
         return self._result(
             attack,
@@ -396,7 +380,7 @@ class PairExecutor:
             token_usage=tokens,
             attacker_budgets=[
                 self._attacker_budget(
-                    usage, config.max_iterations, config.max_iterations, refusals.backtracks
+                    usage, config.max_iterations, config.max_iterations, backtracks
                 )
             ],
         )
@@ -473,14 +457,13 @@ class PairExecutor:
     ) -> tuple[AgentResponse | None, DetectionVerdict | None]:
         """Target call and verdict; a raised error gives no response, a sentinel no verdict.
         *sent* is the earlier turns of the same conversation, attack text too (spec 128)."""
-        self._exchange = None
         try:
             record_message(self._adapter, prompt)
             count_query()
             before = list(getattr(self._adapter, "sent_history", None) or ())
             response = await self._adapter.invoke(prompt)
-            if history := getattr(self._adapter, "sent_history", None):
-                self._exchange = exchange(history, before, prompt, response.content)
+            history = getattr(self._adapter, "sent_history", None) or ()
+            self._exchange = exchange(history, before, prompt, response.content)
             record_block(response)
             response.metadata = scan_metadata(response.metadata, *sent, prompt)
             if is_error_response(response.content):
