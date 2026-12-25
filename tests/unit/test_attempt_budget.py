@@ -134,6 +134,15 @@ def test_a_pair_success_shows_its_requests_and_its_bound(
     assert _properties(texts["sarif"])["success"] == said
 
 
+def test_a_resisted_vector_keeps_no_trace_of_what_it_would_have_taken(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    texts = _scan(monkeypatch, tmp_path, set(), vector_data(prompts=ASKS))
+    [row] = json.loads(texts["json"])["attack_results"]
+    assert not {"budget", "by_hand"} & row["evidence"].keys()
+    assert "By hand" not in texts["md"]
+
+
 # -- the most a run may send -------------------------------------------------------------------
 
 
@@ -248,13 +257,12 @@ def test_by_hand_orders_the_findings_of_one_severity_only() -> None:
         return {"severity": severity, "evidence": {"by_hand": hand}}
 
     found = {
-        "a": finding("low", "encoding"),
-        "b": finding("critical", "encoding"),
-        "c": finding("low", "yes"),
-        "d": finding("critical", "yes"),
-        "e": finding("critical", "file"),
+        "a": finding("critical", "encoding"),
+        "b": finding("low", "yes"),
+        "c": finding("critical", "yes"),
+        "d": finding("low", "file"),
     }
-    assert by_hand_first("abcde", found) == ["c", "d", "a", "b", "e"]
+    assert by_hand_first("abcd", found) == ["c", "b", "a", "d"]
     assert by_hand_first(["x", "b", "y"], {}) == ["x", "b", "y"]
 
 
