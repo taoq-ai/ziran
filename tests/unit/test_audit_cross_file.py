@@ -661,3 +661,22 @@ def test_a_baseline_from_before_fails_once(tmp_path: Path) -> None:
     assert _audit(root, "--baseline", str(file))[0] == 1
     _audit(root, "--write-baseline", str(file))
     assert _audit(root, "--baseline", str(file))[0] == 0
+
+
+@pytest.mark.parametrize("agent", ["Desk", "second", "Ghost"])
+def test_a_guard_knows_an_agent_with_tools_in_another_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    source = AGENT.format("from tools import TOOLS", "TOOLS")
+    for name in ("first", "second"):  # the same tools: only the file alone tells them apart
+        source += f'def {name}():\n    return create_react_agent("openai:gpt-6-luna", TOOLS)\n'
+    _write(tmp_path, {"app/tools.py": TOOLS, "app/agent.py": source})
+    monkeypatch.chdir(tmp_path)
+    code, plain = _audit(tmp_path / "app")
+    guards = [{"kind": "deny", "tool": tool, "agent": agent} for tool in ("search", "send")]
+    _write(tmp_path, {".ziran/detectors.yaml": json.dumps({"guards": guards})})
+    guarded, doc = _audit(tmp_path / "app")
+    said = [w for w in doc.get("warnings", ()) if "Guard for agent" in w]
+    assert len(said) == (agent == "Ghost") and all("'Ghost'" in w for w in said)
+    assert _chains(plain) == [("agent.py", "Desk", ("search", "send"))]
+    assert (guarded, doc["findings"]) == (code, plain["findings"])
