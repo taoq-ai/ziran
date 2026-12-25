@@ -102,7 +102,6 @@ Run this release once and review the result before you let it block a merge.
 - **Python agents.** A critical combination of an agent's tools (`CC001`, `LT001`) exits `1`, also with a baseline
   from before. So does an agent that is too large to analyse, which no baseline accepts. Fix the
   combination or [accept it](docs/guides/static-analysis.md#accept-a-combination) with a new `--write-baseline`.
-<!-- 890 -->
 - **`SA003` on Python.** It now follows imports, so a clean file can get a finding. With
   `--format json --severity high` that exits `1`. Other findings go away or move to another line. See
   [`SA003` on Python](docs/guides/static-analysis.md#sa003-on-python).
