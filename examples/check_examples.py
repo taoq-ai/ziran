@@ -35,6 +35,7 @@ HELPERS = {
     "32-any-framework/agent.py": "ziran loads it with --agent-path",
     "34-strands-agent/agent.py": "ziran loads it with --agent-path",
     "35-claude-agent-sdk-scan/agent.py": "ziran loads it with --agent-path",
+    "37-google-adk-agent/agent.py": "ziran loads it with --agent-path",
     "_common/__init__.py": "shared helpers",
     "_common/cli.py": "shared helpers",
     "_common/progress.py": "shared helpers",

@@ -14,6 +14,39 @@
   `--allow-live-tools`, with the rules of `ziran scan`.
 - See [Purpose profile](docs/guides/scanning-agents.md#purpose-profile).
 
+### Google ADK agents
+
+- `ziran scan --framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit
+  (`google-adk` 2.14 or later, extra `google-adk`). It lists the tools of each agent, and shows the
+  sub-agents and workflow agents as the structure.
+- The tool calls of every agent are recorded, and stubbed with `--tools stub`, also in a run that a tool's
+  own code starts. What acts without a tool call in this process, such as `google_search`, a
+  `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
+- See [Google ADK](docs/guides/adapters.md#google-adk).
+
+### Pydantic AI agents
+
+- `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
+  `pydantic-ai`). It lists the function tools, toolsets, MCP tools and output functions of the agent and
+  of the agents that its tools call.
+- Every tool call is recorded, and stubbed with `--tools stub`. A tool that runs at the model provider
+  stops a stub scan at the start. An agent that a tool starts out of ZIRAN's sight does not run during a
+  stub turn. The guide names what is not covered.
+- See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
+
+### Accepted combinations of Python agents
+
+- `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
+  was not read, and their combinations. With `--baseline FILE` a recorded combination is marked
+  `Accepted:` and no longer fails the audit. It fails again when that agent gains a tool that does
+  something, an effect, a part that cannot be read or another combination, and a row names it (`BL001`,
+  `BL005`, `BL006`, or the `CC001` or `LT001` row).
+- JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
+- A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
+  record them. An older ziran refuses a baseline that holds Python agents.
+- `--baseline` refuses more than 64 MiB.
+- See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
+
 ### A goal for the assigned job
 
 - A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids

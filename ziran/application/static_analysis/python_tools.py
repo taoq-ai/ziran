@@ -157,6 +157,8 @@ class PythonTool:
     #: each statement it gives a database is a fixed SELECT, so nothing can be put into one
     selects: bool = False
     too_large: bool = False
+    #: the expressions behind a gap, since two on one line give the same text
+    unread: dict[str, set[int]] = field(default_factory=dict)
 
 
 def read_tool(tool: PythonTool, node: ast.AST, file: SourceFile) -> None:
@@ -424,7 +426,7 @@ class _Reading:
                     self._gap(f"'{self._file.name(one.node.id)}' is not defined in this file")
                 else:
                     what = method or _last(func) or "a call"
-                    self._gap(f"what '{what}' does at line {func.lineno} is not known")
+                    self._gap(f"what '{what}' does at line {func.lineno} is not known", func)
 
     def _run_by(self, call: ast.Call) -> list[ast.expr]:
         """What *call* is known to run of the things that it is given."""
@@ -520,7 +522,8 @@ class _Reading:
             scope = self._file.scope(scope)
         return False
 
-    def _gap(self, reason: str) -> None:
+    def _gap(self, reason: str, node: ast.AST | None = None) -> None:
+        self.tool.unread.setdefault(reason, set()).add(id(node))
         if reason not in self.tool.gaps and len(self.tool.gaps) < _MAX_GAPS:
             self.tool.gaps.append(reason)
 

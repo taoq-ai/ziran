@@ -175,11 +175,11 @@ def _helper(folder: Path) -> None:
     )
 
 
-def test_a_baseline_never_accepts_or_hides_a_python_agent(tmp_path: Path) -> None:
+def test_a_baseline_without_python_agents_accepts_and_hides_none(tmp_path: Path) -> None:
     _helper(tmp_path)
     (tmp_path / "desk.py").write_text(TOOLS + DESK)
     baseline = tmp_path / "baseline.json"
-    _audit(str(tmp_path), "--write-baseline", str(baseline))
+    baseline.write_text('{"version": 1, "agents": {}}')
     code, doc = _audit(str(tmp_path), "--baseline", str(baseline))
     assert code == 1
     assert {r["rule"] for r in doc["findings"] if r.get("agent") == "Desk"} == {"CC001", "LT001"}
