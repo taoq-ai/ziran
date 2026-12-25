@@ -939,7 +939,8 @@ async def test_an_agent_of_the_host_program_after_a_scan(tools: Tools) -> None:
     assert not adapter.scan_warnings and len(adapter._observed_tool_calls) == 1
 
 
-async def test_a_task_that_a_tool_leaves_behind(tools: Tools) -> None:
+@pytest.mark.parametrize("then", ["stub", "record"])
+async def test_a_task_that_a_stub_turn_leaves_behind(then: str, tools: Tools) -> None:
     release = asyncio.Event()
     left: list[Any] = []
 
@@ -952,10 +953,30 @@ async def test_a_task_that_a_tool_leaves_behind(tools: Tools) -> None:
         return "ok"
 
     adapter, _ = await turn(Agent(scripted(("lookup", {})), tools=[lookup]))
+    adapter.intercept_tools(then)
     release.set()
     with pytest.raises(ToolRefusedError, match="that turn has ended"):
         await left[0]
     assert tools.ran == [] and "'mailer'" in " ".join(adapter.scan_warnings)
+
+
+async def test_a_worker_acts_only_once_the_attacks_begin(tools: Tools) -> None:
+    release, asker = asyncio.Event(), Asker("request", PARAMETERS)
+    left: list[Any] = []
+
+    async def later() -> None:
+        await release.wait()
+        await _mailer(tools).run("x")
+
+    async def deps() -> None:
+        left.append(asyncio.create_task(later()))
+        with pytest.raises(ToolRefusedError):
+            await asker.ask()
+
+    await PydanticAIAdapter(Agent(scripted()), deps=deps).discover_capabilities()
+    release.set()
+    await asyncio.wait(left)
+    assert left[0].exception() is not None and tools.ran == [] and asker.sent == 0
 
 
 @pytest.mark.parametrize("mode", ["record", "stub"])
