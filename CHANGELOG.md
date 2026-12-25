@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Accepted combinations of Python agents
+
+- `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
+  was not read, and their combinations. With `--baseline FILE` a recorded combination is marked
+  `Accepted:` and no longer fails the audit. It fails again when that agent gains a tool that does
+  something, an effect, a part that cannot be read or another combination, and a row names it (`BL001`,
+  `BL005`, `BL006`, or the `CC001` or `LT001` row).
+- JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
+- A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
+  record them. An older ziran refuses a baseline that holds Python agents.
+- `--baseline` must be a regular file of at most 64 MiB, so save the output of a shell's `<(...)` to
+  a file first.
+- See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
+
 ### Refusals in the target's own words
 
 - With an LLM judge, live crescendo now also goes back a turn when the target refuses in its own words, such

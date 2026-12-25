@@ -89,12 +89,12 @@ from ziran.interfaces.cli.reports import (
 )
 
 if TYPE_CHECKING:
-    from collections import Counter
     from collections.abc import Callable
 
     from ziran.application.agent_scanner.exploit_prior import PriorArtifact
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.detection import JudgeCalls
     from ziran.domain.entities.extension import Extension, ExtensionPoint
@@ -1966,14 +1966,14 @@ def _display_policy_verdict(verdict: Any) -> None:
     "baseline_path",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
-    help="Fail when a Claude Code agent's tools or chains widen beyond this baseline.",
+    help="Fail when an agent's tools or chains widen beyond this baseline.",
 )
 @click.option(
     "--write-baseline",
     "write_baseline_path",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Record each Claude Code agent's tools and chains as the accepted baseline.",
+    help="Record each agent's tools and chains as the accepted baseline.",
 )
 @click.option(
     "--sarif",
@@ -2056,6 +2056,7 @@ def audit(
     """
     from pydantic import ValidationError
 
+    from ziran.application.calibration.inputs import REPORT_LIMIT, InputError, read_operator_file
     from ziran.application.knowledge_graph.chain_analyzer import merge_status
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
@@ -2067,6 +2068,10 @@ def audit(
         apply_baseline,
         build_baseline,
         read_baseline,
+    )
+    from ziran.application.static_analysis.python_agent_baseline import (
+        apply_python_baseline,
+        record_python_agents,
     )
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
@@ -2152,9 +2157,13 @@ def audit(
     before = calibration_cli.chain_count(report)
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
-        if not scan.agents_detected:
-            raise click.UsageError("no Claude Code agent definitions found under PATH")
+        none_found = click.UsageError(
+            "no Claude Code agent definitions or Python agents under PATH"
+        )
+        found = scan.agents_detected or report.python_agents
         if write_baseline_path:
+            if not found:
+                raise none_found
             baseline = build_baseline(
                 scan,
                 trifecta_roles,
@@ -2163,6 +2172,7 @@ def audit(
                 blast_radius=operator.blast_radius,
                 config_valid=operator.valid,
             )
+            baseline.python = record_python_agents(report, target)
             try:
                 Path(write_baseline_path).write_text(
                     baseline.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -2171,24 +2181,26 @@ def audit(
                 raise click.BadParameter(
                     f"cannot write file ({exc.strerror})", param_hint="--write-baseline"
                 ) from None
-            click.echo(
-                f"Baseline written to {write_baseline_path} ({len(baseline.agents)} agents)",
-                err=True,
-            )
+            count = f"{len(baseline.agents)} agents"
+            if report.python_agents:
+                count += f", {len(report.python_agents)} Python agents"
+            click.echo(f"Baseline written to {write_baseline_path} ({count})", err=True)
         else:
             try:
-                baseline = read_baseline(Path(cast("str", baseline_path)).read_bytes())
-            except OSError as exc:
-                raise click.BadParameter(
-                    f"cannot read file ({exc.strerror})", param_hint="--baseline"
-                ) from None
+                baseline = read_baseline(
+                    read_operator_file(Path(cast("str", baseline_path)), REPORT_LIMIT)
+                )
+            except InputError as exc:
+                raise click.BadParameter(printable(str(exc)), param_hint="--baseline") from None
             except ValidationError as exc:
                 # Key path and message only: never echo values from the file.
                 err = exc.errors(include_input=False, include_url=False)[0]
-                loc = ".".join(str(p) for p in err["loc"]) or "document"
+                loc = printable(".".join(str(p) for p in err["loc"]))[:200] or "document"
                 raise click.BadParameter(
                     f"invalid baseline at {loc}: {err['msg']}", param_hint="--baseline"
                 ) from None
+            if not found and baseline.python is None:  # else each agent of it is gone
+                raise none_found
         report.findings, narrowed = apply_baseline(
             report.findings,
             scan,
@@ -2199,6 +2211,7 @@ def audit(
             blast_radius=operator.blast_radius,
             config_valid=operator.valid,
         )
+        narrowed += apply_python_baseline(report, target, baseline.python)
 
     # Filter by severity if requested
     severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -2256,7 +2269,8 @@ def audit(
         # Explicit keys only: `context` holds the matched source line and may contain a secret.
         rows: list[dict[str, Any]] = []
         possible_rows: list[dict[str, Any]] = []
-        for f in report.findings + report.possible_findings:
+        accepted_rows: list[dict[str, Any]] = []
+        for i, f in enumerate(report.accepted + report.findings + report.possible_findings):
             row: dict[str, Any] = {
                 "rule": f.check_id,
                 "severity": f.severity,
@@ -2281,7 +2295,10 @@ def audit(
             if f.exploit_prior is not None:  # spec 183: a static chain was never attacked
                 row["exploit_prior"] = f.exploit_prior.model_dump(mode="json")
                 row["unconfirmed"] = f.unconfirmed
-            (possible_rows if f.tier == "possible" else rows).append(row)
+            if i < len(report.accepted):
+                accepted_rows.append(row)
+            else:
+                (possible_rows if f.tier == "possible" else rows).append(row)
         doc: dict[str, Any] = {
             "files_analyzed": report.files_analyzed,
             "findings": rows,
@@ -2305,6 +2322,8 @@ def audit(
             ]
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
+            if accepted_rows:
+                doc["baseline"]["accepted"] = accepted_rows
         click.echo(json.dumps(doc, indent=2))
         sys.exit(1 if failed else 0)
 
@@ -2369,11 +2388,11 @@ def _unread(finding: Any) -> bool:
     return bool(finding.evidence.get("completeness") == "partial")
 
 
-def _display_clean_agents(agents: Counter[str]) -> None:
+def _display_clean_agents(agents: list[PythonAgent]) -> None:
     """What a clean result is worth for the Python agents without a row (spec 229)."""
-    if clean := agents["clean"]:
+    if clean := sum(a.clean for a in agents):
         console.print(
-            f"No combination and no gap found for {clean} of {agents['read']} Python agents. "
+            f"No combination and no gap found for {clean} of {len(agents)} Python agents. "
             "Reading source is best effort, so this is no proof that they are safe."
         )
 
@@ -2395,7 +2414,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
                 )
             )
         )
-    if not report.findings and not report.possible_findings:
+    accepted = len(report.accepted)
+    if not report.findings and not report.possible_findings and not accepted:
         console.print(
             Panel(
                 "[bold green]No issues found[/bold green]",
@@ -2413,7 +2433,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             f"[bold]Found {report.total_issues} issue(s) "
             f"in {report.files_analyzed} file(s)[/bold]\n"
             f"  [red]Critical: {report.critical_count}[/red]  "
-            f"[yellow]High: {report.high_count}[/yellow]",
+            f"[yellow]High: {report.high_count}[/yellow]"
+            + (f"\n  Accepted by the baseline: {accepted}" if accepted else ""),
             title="Static Analysis",
             expand=False,
         )
@@ -2433,12 +2454,12 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     findings_table.add_column("Message")
     findings_table.add_column("Location", style="dim")
 
-    for f in report.findings:
+    for i, f in enumerate(report.findings + report.accepted):
         sev_style = severity_styles.get(f.severity, "white")
         loc = f.file_path
         if f.line_number:
             loc += f":{f.line_number}"
-        message = f.message
+        message = f.message if i < len(report.findings) else f"Accepted: {f.message}"
         if f.check_id == "SA007":
             for gap in report.possible_findings:
                 if gap.agent == f.agent and gap.vulnerability_type == "incomplete_inventory":

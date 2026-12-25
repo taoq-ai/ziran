@@ -67,6 +67,8 @@ class PythonAgent:
     when: dict[int, dict[When, None]] = field(default_factory=dict)
     choices: dict[int, str] = field(default_factory=dict)  # what an if or another choice is about
     unsure: set[int] = field(default_factory=set)  # those of which one side may never be taken
+    file: str = ""
+    clean: bool = False  # no combination and no gap
 
 
 def uses_sdk(tree: ast.Module) -> bool:
