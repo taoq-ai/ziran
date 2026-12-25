@@ -95,7 +95,8 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
                 raise TypeError(  # its repr can hold a credential
                     f"tool {len(names) + 1} is not a plain function but {kind}. List the function "
                     "that the agent is built from: for a framework's tool object the one it "
-                    "holds (obj.func in LangChain), else a def that you give to the agent too. "
+                    "holds (in LangChain obj.func, or obj.coroutine of an async tool), else a "
+                    "def that you give to the agent too. "
                     "A def that only calls the object would not see the agent's own calls"
                 )
             if tool.__name__ in names:

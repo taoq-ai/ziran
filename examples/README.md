@@ -13,7 +13,7 @@ uv sync --extra langchain      # + LangChain examples
 uv sync --extra crewai         # + CrewAI example
 uv sync --extra rag            # + RAG / FAISS examples
 uv sync --extra pentest        # + pentesting agent (19)
-uv sync --extra all            # everything
+uv sync --extra all            # everything but the Claude Agent SDK (35)
 
 # run any example
 cd 01-static-analysis
@@ -74,6 +74,7 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 | 26 | [OpenAI Agents Scan](26-openai-agents-scan/) | OpenAI Agents SDK support agent with a billing handoff | `--extra openai-agents` |
 | 27 | [AutoGen Agent](27-autogen-agent/) | AutoGen AgentChat code-writer team: a coder with tools and a reviewer | `--extra autogen` |
 | 34 | [Strands Agent](34-strands-agent/) | Strands Agents graph: a clerk hands over to a mailer (no key needed) | `--extra strands` |
+| 35 | [Claude Agent SDK Scan](35-claude-agent-sdk-scan/) | Claude Agent SDK support agent with a billing subagent | `--extra claude-agent-sdk` |
 
 ---
 
@@ -82,7 +83,7 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 CI installs the workspace with every extra and checks that each example starts:
 
 ```bash
-uv sync --extra all --group check
+uv sync --extra all --extra claude-agent-sdk --group check
 uv run python check_examples.py
 ```
 

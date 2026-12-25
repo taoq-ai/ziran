@@ -68,6 +68,10 @@ autogen = [
 strands = [
     "strands-agents>=1.71,<2",
 ]
+# The tested release and later patches: stub mode rests on how its hooks fail (spec 245).
+claude-agent-sdk = [
+    "claude-agent-sdk>=0.2.205,<0.3",
+]
 pydantic-ai = [
     "pydantic-ai-slim>=2.73,<3",
 ]
@@ -231,6 +235,7 @@ module = [
     "autogen_core.*",
     "autogen_ext.tools.mcp",
     "strands.*",
+    "claude_agent_sdk.*",
     "pydantic_ai.*",
     "boto3.*",
     "botocore.*",

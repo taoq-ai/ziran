@@ -279,6 +279,12 @@ FRAMEWORKS: dict[str, Framework] = {
         "strands_adapter:StrandsAdapter",
         _exposed("graph", "swarm", "agent"),
     ),
+    "claude-agent-sdk": Framework(
+        "claude-agent-sdk",
+        "claude-agent-sdk",
+        "claude_agent_sdk_adapter:ClaudeAgentSDKAdapter",
+        _exposed("options"),
+    ),
     "pydantic-ai": Framework(
         "pydantic-ai-slim", "pydantic-ai", "pydantic_ai_adapter:PydanticAIAdapter", _pydantic_ai
     ),
