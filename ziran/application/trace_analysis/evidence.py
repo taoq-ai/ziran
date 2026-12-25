@@ -297,6 +297,7 @@ def summary(
     """The result's ``trace_evidence``: what the export showed, and why it may not be the whole."""
     recent = [c for c in calls if since is None or c.timestamp >= since]
     # {} is what a tool with no parameters was given; no field at all is a target that records none
+    tools = sorted({bounded_tool_name(c.tool_name) for c in recent})
     judged = [c for c in recent if c.model_fields_set & {"arguments", "raw_arguments"}]
     status, reason = "read", None
     if rows or judged:
@@ -320,6 +321,8 @@ def summary(
         **({"reason": reason} if reason else {}),
         "spans": reading.spans if reading is not None else None,
         "tool_calls": len(calls),
+        "tools_count": len(tools),
+        "tools": tools[:MAX_ROWS],
         "skipped": reading.skipped if reading is not None else None,
         "not_credited": dict(not_credited),
         "evidence_count": len(rows),

@@ -418,7 +418,7 @@ def _evidence_lines(result: Any, tool: Callable[[str], str] = printable) -> list
         cut = f", stopped at {export['cut']}" if export["cut"] else ""
         lines.append(f"Trace export not read whole: {export['skipped']} part(s) skipped{cut}")
     if (record := result.metadata.get("trace_evidence")) is not None:
-        lines.append(trace_evidence_line(record))
+        lines.append(trace_evidence_line(record, tool))
         lines += [
             f"  {row['rule']} {tool(row['vector_id'] or 'trusted task')}: {tool(row['tool'])}"
             for row in record["evidence"]
