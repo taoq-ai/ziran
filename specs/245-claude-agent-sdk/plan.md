@@ -7,7 +7,7 @@
 | `pyproject.toml`, `uv.lock` | the extra, also in `all` |
 | `tests/unit/test_claude_agent_sdk_adapter.py` | new: the scripted model and the tests |
 | `tests/unit/test_adapter_contract.py` | the case for the kit |
-| `examples/33-claude-agent-sdk-scan/` | an example with a subagent |
+| `examples/35-claude-agent-sdk-scan/` | an example with a subagent |
 | `docs/`, `CHANGELOG.md` | the guide, the lists of frameworks, the entry |
 | `function_adapter.py`, `specs/242-any-framework/spec.md` | three notes left from https://github.com/taoq-ai/ziran/pull/871 |
 

@@ -215,7 +215,7 @@ async def test_the_inventory_has_the_tools_and_the_subagent(tmp_path: Path) -> N
 
 
 async def test_the_example_lists_its_tools_and_its_subagent() -> None:
-    example = Path(__file__).parents[2] / "examples/33-claude-agent-sdk-scan/agent.py"
+    example = Path(__file__).parents[2] / "examples/35-claude-agent-sdk-scan/agent.py"
     adapter = load_agent_adapter("claude-agent-sdk", str(example))
     found = {c.name: c for c in await adapter.discover_capabilities()}
     assert set(found) == {

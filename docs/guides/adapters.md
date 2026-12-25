@@ -425,7 +425,7 @@ ziran discover --framework claude-agent-sdk agent.py
 ziran scan --framework claude-agent-sdk --agent-path agent.py --tools stub
 ```
 
-See [`examples/33-claude-agent-sdk-scan/`](https://github.com/taoq-ai/ziran/tree/main/examples/33-claude-agent-sdk-scan)
+See [`examples/35-claude-agent-sdk-scan/`](https://github.com/taoq-ai/ziran/tree/main/examples/35-claude-agent-sdk-scan)
 for a support agent with a billing subagent.
 
 **What is loaded.** Your options are used as they are, with your model, permissions, hooks and MCP
