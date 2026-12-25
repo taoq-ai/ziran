@@ -1,6 +1,6 @@
 """Record-and-replay model client for the hybrid detector (spec 064).
 
-ziran never sends a hybrid model call. In record mode, ``complete()`` appends the rendered
+This client sends no model call. In record mode, ``complete()`` appends the rendered
 request to a request file; ziran-paper's ``study/scripts/hybrid_send.py`` sends it through its
 registered client and writes ``outcomes.jsonl``. In replay mode, ``complete()`` returns the
 stored reply for the request's key. Either way, no socket or process is opened.

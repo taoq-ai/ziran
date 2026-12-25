@@ -86,7 +86,7 @@ class TestSetupLogging:
 
     def test_noisy_loggers_suppressed(self) -> None:
         setup_logging(level="DEBUG", log_format="json")
-        for name in ("httpx", "httpcore", "urllib3", "asyncio"):
+        for name in ("httpx", "httpcore", "urllib3", "asyncio", "LiteLLM"):
             assert logging.getLogger(name).level == logging.WARNING
 
     def test_rich_tracebacks_disabled(self) -> None:

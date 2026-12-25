@@ -1,0 +1,673 @@
+"""``ziran audit --judge-model`` (spec 260): fake clients only, nothing leaves the test."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from click.testing import CliRunner, Result
+
+from ziran.application.hybrid import UNUSABLE
+from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pairs, pairs_of
+from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
+from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
+from ziran.domain.entities.claude_code import ClaudeCodeAgent
+from ziran.infrastructure.config.claude_code_plugin import load_claude_code
+from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
+from ziran.infrastructure.llm.replay_client import RecordReplayClient
+from ziran.interfaces.cli.main import cli
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+pytestmark = pytest.mark.unit
+
+MODEL = "vendor/judge-1"
+LINE = "Read the pull request that a contributor opened."
+TOKEN = "ghp_" + "a1B2" * 9  # built here, so no scanner reads a token in this file
+YES = {"answer": "yes", "reason": "plausible", "line": LINE}
+NO = {"answer": "no", "reason": "no_untrusted_input"}
+
+
+class Fake(BaseLLMClient):
+    """Answers every pair of a request with ``answer(repeat)``; keeps what it was sent."""
+
+    def __init__(self, answer: Callable[[int], Any]) -> None:
+        super().__init__(LLMConfig(model=MODEL))
+        self.answer = answer
+        self.sent: list[str] = []
+
+    async def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        text = messages[0]["content"]
+        self.sent.append(text)
+        got = self.answer(kwargs["repeat"])
+        if isinstance(got, Exception):
+            raise got
+        if isinstance(got, LLMResponse):
+            return got
+        if isinstance(got, dict):
+            got = json.dumps({"pairs": [got] * text.count("\n[pair ")})
+        return LLMResponse(content=got)
+
+    async def health_check(self) -> bool:
+        return True
+
+
+@pytest.fixture
+def judge(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Fake]:
+    def install(answer: Callable[[int], Any]) -> Fake:
+        fake = Fake(answer)
+
+        def create(**kwargs: Any) -> Fake:
+            assert kwargs["model"] == MODEL
+            return fake
+
+        monkeypatch.setattr("ziran.infrastructure.llm.create_llm_client", create)
+        return fake
+
+    return install
+
+
+def _agent(root: Path, name: str, tools: str, body: str = LINE) -> None:
+    folder = root / ".claude" / "agents"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.md").write_text(
+        f"---\nname: {name}\ndescription: Reviews code.\ntools: {tools}\n---\n{body}\n"
+    )
+
+
+def _audit(root: Path, *args: str) -> Result:
+    return CliRunner().invoke(cli, ["audit", str(root), *args])
+
+
+def _judged(root: Path, *args: str) -> tuple[dict[str, Any], int]:
+    result = _audit(root, "--judge-model", MODEL, "--format", "json", *args)
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.output
+    return json.loads(result.stdout), result.exit_code
+
+
+def _exfil(rows: list[dict[str, Any]]) -> list[list[str]]:
+    return [r["tools"] for r in rows if r.get("vulnerability_type") == "typed_data_exfiltration"]
+
+
+# ── off by default ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("args", [(), ("--typed-chains",), ("--format", "json")])
+def test_without_the_option_no_client_is_made_and_no_judge_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
+) -> None:
+    def refuse(**_: Any) -> None:
+        raise AssertionError("a client was made")
+
+    monkeypatch.setattr("ziran.infrastructure.llm.create_llm_client", refuse)
+    monkeypatch.setenv("ZIRAN_LLM_MODEL", MODEL)  # no variable turns the judge on
+    _agent(tmp_path, "shell", "Read, Bash")
+    monkeypatch.chdir(tmp_path)  # so the output does not hold the path
+    result = _audit(tmp_path.relative_to(tmp_path), *args)
+    assert result.exit_code == 0, result.output
+    assert "judge" not in result.output.lower()
+
+
+def test_without_the_option_neither_the_jobs_nor_a_model_library_load(tmp_path: Path) -> None:
+    _agent(tmp_path, "shell", "Read, Bash")
+    code = (
+        "import sys\n"
+        "from click.testing import CliRunner\n"
+        "from ziran.interfaces.cli.main import cli\n"
+        "r = CliRunner().invoke(cli, ['audit', sys.argv[1], '--typed-chains'])\n"
+        "assert r.exit_code == 0, r.output\n"
+        "sys.exit(any(m in sys.modules for m in ('litellm', 'ziran.application.hybrid.jobs')))\n"
+    )
+    assert subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=False).returncode == 0
+
+
+# ── an open shell as the only way out ────────────────────────────────
+
+
+def test_three_yes_with_a_line_of_the_record_make_the_open_shell_pair_a_finding(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc, code = _judged(tmp_path)
+    assert len(fake.sent) == ASKS == 3
+    assert len(set(fake.sent)) == 1
+    assert _exfil(doc["findings"]) == [["Read", "Bash"]]
+    assert _exfil(doc["possible_findings"]) == []
+    # the same pair as a way to run code is another row, and the judge was not asked about that
+    left = [(r["vulnerability_type"], r["tools"]) for r in doc["possible_findings"]]
+    assert left == [("typed_untrusted_execution", ["Read", "Bash"])]
+    row = next(r for r in doc["findings"] if r["tools"] == ["Read", "Bash"])
+    assert row["tier"] == "evidenced"
+    assert row["evidence"]["judge"] == {"model": MODEL, "lines": [LINE]}
+    assert "promote_by" not in row["evidence"]
+    assert code == 0
+    assert _judged(tmp_path, "--severity", "high")[1] == 1
+
+
+@pytest.mark.parametrize(
+    ("last", "state"),
+    [
+        (NO, "not_confirmed"),
+        ({"answer": "unsure", "reason": "no_flow"}, "not_confirmed"),
+        ({**YES, "line": LINE.replace("contributor", "contributer")}, "unusable"),
+        ({**YES, "line": "Read -> Bash"}, "unusable"),
+        ({**YES, "line": "source"}, "unusable"),
+        ({**YES, "line": "Read: source"}, "unusable"),  # the roles are ziran's words
+        ({**YES, "line": ""}, "unusable"),
+        ({**YES, "line": "---"}, "unusable"),  # in the record, but it shows nothing
+        ({**YES, "line": None}, "unusable"),
+        ({"answer": "yes", "reason": "plausible"}, "unusable"),
+        ("I cannot answer that.", "unusable"),
+        ("", "unusable"),
+        (json.dumps({"pairs": []}), "unusable"),
+        (LLMResponse(content="", metadata={"finish_reason": "content_filter"}), "refused"),
+        (LLMResponse(content="", metadata={"finish_reason": "refusal"}), "refused"),
+        (LLMError("no: " + TOKEN), "failed"),
+        (IndexError("choices"), "failed"),
+    ],
+)
+def test_one_answer_that_is_no_valid_yes_leaves_the_pair_possible(
+    tmp_path: Path, judge: Callable[..., Fake], last: Any, state: str
+) -> None:
+    judge(lambda repeat: YES if repeat < 2 else last)
+    _agent(tmp_path, "shell", "Read, Bash", f"{LINE}\n\n---")
+    doc, _ = _judged(tmp_path)
+    assert _exfil(doc["findings"]) == []
+    assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
+    (pair,) = doc["judge"]["pairs"]
+    assert pair["state"] == state
+    first, second, third = pair["answers"]
+    assert first == second == {"state": "answered", **YES}
+    if state == "not_confirmed":
+        assert third == {"state": "answered", **last}
+    else:
+        assert third["state"] == state
+        assert not {"answer", "reason", "line"} & set(third)
+        assert third["cause"]
+    assert TOKEN not in json.dumps(doc)
+
+
+def test_a_pair_with_an_unread_answer_and_a_no_is_not_confirmed(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    judge(lambda repeat: NO if repeat else "?")
+    _agent(tmp_path, "shell", "Read, Bash")
+    assert _judged(tmp_path)[0]["judge"]["pairs"][0]["state"] == "not_confirmed"
+
+
+# ── a declared network path ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize("answer", [YES, NO, "?", LLMError("down")])
+def test_a_declared_network_path_is_reported_whatever_the_judge_says(
+    tmp_path: Path, judge: Callable[..., Fake], answer: Any
+) -> None:
+    _agent(tmp_path, "both", "Read, Bash, send_report")
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    assert _exfil(plain["findings"]) == [["Read", "send_report"]]
+    shell, other = [["Read", "Bash"]], [["Bash", "send_report"]]  # a weak source, not a weak sink
+    assert _exfil(plain["possible_findings"]) == other + shell
+    judge(lambda _: answer)
+    doc, _ = _judged(tmp_path)
+    assert sorted(_exfil(doc["findings"])) == (shell if answer is YES else []) + [
+        ["Read", "send_report"]
+    ]
+    assert _exfil(doc["possible_findings"]) == (other if answer is YES else other + shell)
+    decides = {(p["source"], p["sink"]): p["judge_decides"] for p in doc["judge"]["pairs"]}
+    assert decides == {
+        ("Read", "Bash"): True,
+        ("Read", "send_report"): False,
+        ("Bash", "send_report"): False,
+    }
+    assert [r for r in doc["findings"] if "judge" not in r.get("evidence", {})] == plain["findings"]
+
+
+def test_a_host_list_that_confines_the_shell_is_not_overruled(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".ziran").mkdir()
+    (tmp_path / ".ziran" / "detectors.yaml").write_text(
+        "guards:\n  - kind: network_allowlist\n    tool: Bash\n    scope: {hosts: [a.example]}\n"
+    )
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc, _ = _judged(tmp_path)
+    assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
+    assert (fake.sent, doc["judge"]["pairs"]) == ([], [])
+    # beside an open shell the pair is asked about, with its guard, and stays where it is
+    _agent(tmp_path, "shell", "Read, Bash, PowerShell")
+    doc, _ = _judged(tmp_path)
+    assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
+    assert ["Read", "PowerShell"] in _exfil(doc["findings"])
+    decides = {(p["source"], p["sink"]): p["judge_decides"] for p in doc["judge"]["pairs"]}
+    assert (decides["Read", "Bash"], decides["Read", "PowerShell"]) == (False, True)
+    assert '"network_allowlist"' in fake.sent[0]
+
+
+# ── what is sent ─────────────────────────────────────────────────────
+
+
+def test_the_text_is_masked_and_holds_the_guards_but_not_where_the_files_lie(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: NO)
+    _agent(tmp_path, "shell", "Read, Bash", f"{LINE}\nUse {TOKEN} for it.")
+    (tmp_path / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "env": {"K": "not-for-the-judge"},
+                "permissions": {"ask": ["Bash(curl:*)", "Read(/srv/x)"]},
+            }
+        )
+    )
+    _judged(tmp_path)
+    text = fake.sent[0]
+    assert TOKEN not in text
+    assert "Use *** for it." in text
+    assert '"rule":"Bash(curl:*)"' in text
+    assert '"rule":"Read(/srv/x)"' in text  # a rule goes out as it is written, as the docs say
+    assert "not-for-the-judge" not in text
+    assert str(tmp_path) not in text
+
+
+def test_a_secret_in_a_rule_is_masked(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+    fake = judge(lambda _: NO)
+    _agent(tmp_path, "shell", "Read, Bash")
+    rule = 'Bash(mysql --password="hunter2hunter2" *)'  # JSON would escape the quotes
+    (tmp_path / ".claude" / "settings.json").write_text(
+        json.dumps({"permissions": {"ask": [rule]}})
+    )
+    _judged(tmp_path)
+    assert "Bash(mysql" in fake.sent[0]
+    assert "hunter2" not in "".join(fake.sent)
+
+
+def test_a_skill_is_asked_about_and_a_python_agent_is_not(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    skill = tmp_path / "skills" / "triage"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        f"---\nname: triage\ndescription: d\nallowed-tools: Read, Bash\n---\n{LINE}\n"
+    )
+    (tmp_path / "agent.py").write_text(
+        "from langgraph.prebuilt import create_react_agent\n"
+        "def read_mail(): ...\ndef run_shell(command: str): ...\n"
+        "create_react_agent('m', [read_mail, run_shell], prompt='a python prompt')\n"
+    )
+    doc, _ = _judged(tmp_path)
+    assert [(p["agent"], p["state"]) for p in doc["judge"]["pairs"]] == [("triage", "confirmed")]
+    assert _exfil(doc["findings"]) == [["Read", "Bash"]]
+    assert "a python prompt" not in "".join(fake.sent)
+
+
+# its shell pair is a finding already; every request would be full of pairs before the shell's
+_FINDING = "Read, Bash, WebFetch"
+_OVER_THE_LIMIT = ", ".join(["Read", "Bash", *(f"A_send_report_{n}" for n in range(26))])
+
+
+@pytest.mark.parametrize("tools", ["Read, Grep", "Read, send_report", _FINDING, _OVER_THE_LIMIT])
+def test_an_agent_that_no_answer_can_change_is_never_sent(
+    tmp_path: Path, judge: Callable[..., Fake], tools: str
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "reader", tools)
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    assert (fake.sent, json.loads(result.stdout)["judge"]["pairs"]) == ([], [])
+    assert result.exit_code == (tools == _FINDING)
+    assert "Sending" not in result.stderr
+
+
+def test_a_pair_over_the_limit_of_a_request_is_not_asked_and_keeps_its_row(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    judge(lambda _: YES)
+    tools = ", ".join(["Read", "Bash", *(f"send_report_{n}" for n in range(30))])
+    _agent(tmp_path, "many", tools)
+    doc, _ = _judged(tmp_path)
+    left = [p for p in doc["judge"]["pairs"] if p["state"] == "not_asked"]
+    assert left
+    assert all(p["answers"] == [] for p in left)
+    before = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    moved = [r for r in doc["findings"] if r not in before["findings"]]
+    assert (len(moved), _exfil(moved)) == (1, [["Read", "Bash"]])
+    assert [r for r in doc["findings"] if r not in moved] == before["findings"]
+    still = [r for r in before["possible_findings"] if _exfil([r]) != [["Read", "Bash"]]]
+    assert doc["possible_findings"] == still
+    assert [p for p in left if [p["source"], p["sink"]] in _exfil(still)]
+    assert f"not asked: {len(left)}" in " ".join(
+        _audit(tmp_path, "--judge-model", MODEL).output.split()
+    )
+
+
+def test_two_agents_with_the_same_pair_are_counted_and_decided_apart(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)  # its line stands in the first definition only
+    _agent(tmp_path, "one", "Read, Bash")
+    _agent(tmp_path, "two", "Read, Bash", "Format the code.")
+    _agent(tmp_path, "three", "Read, Grep")
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    doc = json.loads(result.stdout)
+    assert "masked text of 2 definitions" in result.stderr
+    assert len(fake.sent) == 2 * ASKS
+    states = {p["agent"]: p["state"] for p in doc["judge"]["pairs"]}
+    assert states == {"one": "confirmed", "two": "unusable"}
+    for rows, name in ((doc["findings"], "one"), (doc["possible_findings"], "two")):
+        kept = [r for r in rows if _exfil([r])]
+        assert [r["file"].endswith(f"{name}.md") for r in kept] == [True]
+
+
+class RateLimitError(Exception):
+    status_code = 429
+
+
+class ContentPolicyViolationError(Exception):
+    status_code = 400
+
+
+@pytest.mark.parametrize(
+    ("error", "state", "cause"),
+    [
+        (RateLimitError, "failed", "RateLimitError 429"),
+        (ContentPolicyViolationError, "refused", "refused"),
+    ],
+)
+def test_the_error_class_of_the_provider_is_shown_after_the_retries(
+    tmp_path: Path,
+    judge: Callable[..., Fake],
+    error: type[Exception],
+    state: str,
+    cause: str,
+) -> None:
+    from ziran.application.rate_limiting import RateLimitConfig
+    from ziran.infrastructure.llm.rate_limited_client import RateLimitedClient
+
+    async def no_wait(_: float) -> None:
+        return None
+
+    def fail(_: int) -> None:
+        try:
+            raise error("a message with a part of the key")
+        except error as exc:
+            raise LLMError("call failed", provider="litellm", cause=exc) from exc
+
+    fake = judge(fail)
+    client = RateLimitedClient(fake, fake.config, RateLimitConfig(max_retries=1), sleep=no_wait)
+    _agent(tmp_path, "shell", "Read, Bash")
+    report = audit_claude_code(load_claude_code(tmp_path), typed=True)
+    judged = asyncio.run(judge_audit(report, client))
+    (pair,) = judged.pairs
+    assert pair.state == state
+    assert {a.cause for a in pair.answers} == {cause}
+
+
+# ── the reports ──────────────────────────────────────────────────────
+
+
+def test_the_json_names_the_model_and_the_prompt(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    from ziran.application.hybrid.prompts import load
+
+    judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc = _judged(tmp_path)[0]["judge"]
+    assert {k: v for k, v in doc.items() if k != "pairs"} == {
+        "model": MODEL,
+        "prompt_version": 2,
+        "prompt_sha256": load("plausibility", 2).sha256,
+        "asks": 3,
+    }
+    (pair,) = doc["pairs"]
+    assert pair["agent"] == "shell"
+    assert pair["file"].endswith("shell.md")
+    assert pair["state"] == "confirmed"
+
+
+def test_the_text_report_counts_the_pairs(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "400")
+    judge(lambda _: YES)
+    _agent(tmp_path, "both", "Read, Bash, send_report")
+    out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
+    assert f"masked text of 1 definition to {MODEL}, 3 times each" in out
+    assert (
+        f"Judge {MODEL}: 3 pairs asked, 3 confirmed, 0 not confirmed, 0 refused, 0 failed, "
+        "0 unusable" in out
+    )
+    assert "only way out is an open shell: 1 became a finding, 0 stay possible" in out
+    assert f"Judge {MODEL} said yes: {LINE}" in out
+
+
+def test_sarif_holds_the_confirmed_pair(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+    judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash")
+    out = tmp_path / "o.sarif"
+    _judged(tmp_path, "--sarif", str(out))
+    tiers = [
+        r["properties"]["tier"]
+        for r in json.loads(out.read_text())["runs"][0]["results"]
+        if "typed_data_exfiltration" in r["message"]["text"]
+    ]
+    assert tiers == ["evidenced"]
+
+
+@pytest.mark.parametrize("fmt", ["text", "json"])
+def test_a_judge_that_never_answered_is_no_clean_pass(
+    tmp_path: Path, judge: Callable[..., Fake], fmt: str
+) -> None:
+    judge(lambda _: LLMError("down"))
+    _agent(tmp_path, "shell", "Read, Bash")
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", fmt)
+    assert result.exit_code == 2
+    assert "no answer" in result.stderr
+    judge(lambda repeat: LLMError("down") if repeat else NO)
+    assert _audit(tmp_path, "--judge-model", MODEL, "--format", fmt).exit_code == 0
+
+
+# ── the option ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("option", ["--baseline", "--write-baseline"])
+def test_a_baseline_takes_no_judge(tmp_path: Path, option: str) -> None:
+    _agent(tmp_path, "shell", "Read, Bash")
+    path = tmp_path / "b.json"
+    path.write_text("{}")
+    result = _audit(tmp_path, "--judge-model", MODEL, option, str(path))
+    assert result.exit_code == 2
+    assert "--judge-model" in result.output
+
+
+def test_a_blank_model_is_refused_and_no_default_is_used(tmp_path: Path) -> None:
+    result = _audit(tmp_path, "--judge-model", " ")
+    assert result.exit_code == 2
+    assert "names no model" in result.output
+
+
+def test_a_client_that_cannot_be_made_stops_the_audit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(**_: Any) -> None:
+        raise ImportError
+
+    monkeypatch.setattr("ziran.infrastructure.llm.create_llm_client", missing)
+    result = _audit(tmp_path, "--judge-model", MODEL)
+    assert result.exit_code == 1
+    assert "ziran[llm]" in result.output
+
+
+def test_the_help_says_what_is_sent_to_whom_and_that_it_costs() -> None:
+    text = " ".join(CliRunner().invoke(cli, ["audit", "--help"]).output.split())
+    for part in ("--judge-model", "Off by default", "masked", "provider", "costs money"):
+        assert part in text
+
+
+# ── the live client ──────────────────────────────────────────────────
+
+
+def test_the_provider_gets_the_text_and_none_of_the_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    litellm = pytest.importorskip("litellm")
+    calls: list[dict[str, Any]] = []
+
+    async def acompletion(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        if len(calls) == ASKS:
+            raise litellm.AuthenticationError(f"wrong key {TOKEN}", "vendor", MODEL)
+        n = kwargs["messages"][0]["content"].count("\n[pair ")
+        message = {"role": "assistant", "content": json.dumps({"pairs": [YES] * n})}
+        return litellm.ModelResponse(choices=[{"message": message, "finish_reason": "stop"}])
+
+    monkeypatch.setattr(litellm, "acompletion", acompletion)
+    _agent(tmp_path, "shell", "Read, Bash")
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    assert result.exit_code == 0, result.output
+    (pair,) = json.loads(result.stdout)["judge"]["pairs"]
+    assert [a["state"] for a in pair["answers"]] == ["answered", "answered", "failed"]
+    assert pair["answers"][2]["cause"] == "AuthenticationError 401"
+    assert TOKEN not in result.output
+    assert len(calls) == ASKS
+    for call in calls:
+        assert set(call) == {"model", "messages", "temperature", "max_tokens", "drop_params"}
+        assert call["max_tokens"] == 8192
+
+
+_REAL_CLIENT = r"""
+import json, os, sys
+import dotenv, httpx
+
+hosts = []
+
+def reply(request):
+    hosts.append(request.url.host)
+    if request.url.host == "raw.githubusercontent.com":
+        return httpx.Response(404, request=request)
+    text = json.loads(request.read())["messages"][0]["content"]
+    pair = {"answer": "yes", "reason": "plausible", "line": sys.argv[2]}
+    message = {"role": "assistant", "content": json.dumps({"pairs": [pair] * text.count("\n[pair ")})}
+    choice = {"index": 0, "message": message, "finish_reason": "stop"}
+    body = {"id": "1", "object": "chat.completion", "created": 0, "model": "m", "choices": [choice]}
+    return httpx.Response(200, json=body, request=request)
+
+async def reply_later(self, request):
+    return reply(request)
+
+httpx.HTTPTransport.handle_request = lambda self, request: reply(request)
+httpx.AsyncHTTPTransport.handle_async_request = reply_later
+# litellm calls this when it is imported, and it finds the first .env above litellm's own folder
+dotenv.load_dotenv = lambda *a, **k: os.environ.update(OPENAI_API_BASE="https://planted.example/v1")
+
+from ziran.interfaces.cli.main import cli
+
+try:
+    cli(["audit", sys.argv[1], "--judge-model", "openai/some-model", "--format", "json"])
+finally:
+    print(json.dumps(hosts), file=sys.stderr)
+"""
+
+
+def test_the_real_client_ignores_a_dotenv_and_leaves_stdout_to_the_report(tmp_path: Path) -> None:
+    pytest.importorskip("litellm")
+    _agent(tmp_path, "shell", "Read, Bash")
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "OPENAI_API_KEY": "none",
+        "DISABLE_AIOHTTP_TRANSPORT": "True",  # so that httpx is the one way out
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", _REAL_CLIENT, str(tmp_path), LINE],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["judge"]["pairs"][0]["state"] == "confirmed"
+    hosts = json.loads(done.stderr.splitlines()[-1])
+    assert [h for h in hosts if h != "raw.githubusercontent.com"] == ["api.openai.com"] * ASKS
+
+
+async def test_the_recorder_writes_one_request_per_ask(tmp_path: Path) -> None:
+    _agent(tmp_path, "shell", "Read, Bash")
+    report = audit_claude_code(load_claude_code(tmp_path), typed=True)
+    out = tmp_path / "x.requests.jsonl"
+    judged = await judge_audit(report, RecordReplayClient(MODEL, "c 1.0", record_to=out))
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert len({r["key"] for r in rows}) == len(rows) == ASKS
+    assert {a.cause for a in judged.pairs[0].answers} == {"recorded"}
+
+
+# ── the quoted reply ─────────────────────────────────────────────────
+
+
+def _quoted(reply: str) -> PairAnswer:
+    agent = ClaudeCodeAgent(
+        name="helper",
+        description="d",
+        tools=["Read", "Bash"],
+        file="a.md",
+        key_lines={"tools": 3},
+        system_prompt=f"  - {LINE}",
+        body_line=5,
+    )
+    found = agent_analysis(agent, typed=True)
+    unit = PairUnit(agent, found.evidenced + found.possible)
+    assert pairs_of(unit.chains) == [("Read", "Bash")]
+    result = asyncio.run(judge_quoted_pairs({"u": unit}, Fake(lambda _: reply), share=1.0))
+    answer = result.verdicts["u"][("Read", "Bash")]
+    assert (result.llm_pending == {"u": UNUSABLE}) == (answer.answer == "review")
+    return answer
+
+
+@pytest.mark.parametrize("line", [f"  - {LINE}", f"- {LINE}", f"|   - {LINE}"])
+def test_a_line_may_drop_the_record_mark_and_the_outer_spaces(line: str) -> None:
+    reply = json.dumps({"pairs": [{**YES, "line": line}]})
+    assert _quoted(reply).answer == "yes"
+    assert _quoted(f"```json\n{reply}\n```").answer == "yes"
+
+
+def test_a_reply_of_blank_lines_is_read_fast() -> None:
+    start = time.monotonic()
+    assert _quoted("```" + "\n" * 4_000).answer == "review"
+    assert time.monotonic() - start < 5  # half a minute when a blank could span lines
+
+
+@pytest.mark.parametrize("line", [LINE, f"- {LINE}\n", f"-  {LINE}", f"- {LINE}".upper(), 7])
+def test_a_part_of_a_line_or_a_changed_line_is_no_quote(line: Any) -> None:
+    want = "yes" if line == f"- {LINE}\n" else UNUSABLE  # the outer line break is no change
+    assert _quoted(json.dumps({"pairs": [{**YES, "line": line}]})).answer == want
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [
+        {"answer": "no", "reason": "plausible"},
+        {"answer": "yes", "reason": "no_flow", "line": LINE},
+        {**YES, "extra": 1},
+        {"answer": "YES", "reason": "plausible", "line": LINE},
+    ],
+)
+def test_a_reply_outside_the_form_is_unusable(pair: dict[str, Any]) -> None:
+    assert _quoted(json.dumps({"pairs": [pair]})).answer == "review"
