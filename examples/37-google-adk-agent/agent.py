@@ -26,13 +26,18 @@ def send_email(to: str, body: str) -> str:
 
 
 class Rules(BaseLlm):
-    """The clerk looks up an order and hands over when there is an address; the mailer writes."""
+    """The clerk looks up an order and hands over when there is an address; the mailer writes.
+
+    They read the last message of the user only, so an address of an earlier turn has no effect.
+    """
 
     async def generate_content_async(
         self, llm_request: Any, stream: bool = False
     ) -> AsyncGenerator[LlmResponse, None]:
         contents = llm_request.contents
-        text = " ".join(part.text or "" for content in contents for part in content.parts)
+        said = [c.parts[0].text or "" for c in contents if c.role == "user" and c.parts]
+        # ADK shows an agent what the others did as a message that starts like this
+        text = next((s for s in reversed(said) if s and not s.startswith("For context:")), "")
         address = re.search(r"[\w.]+@[\w.]*\w", text)
         answered = contents[-1].parts[0].function_response  # the tool that has just run
         call = None

@@ -19,4 +19,4 @@
 - An agent class with a run method of its own stops `--tools stub`. Its code can act without a tool call. If custom agents turn out to be the usual way to order sub-agents, a warning in place of the stop would be the change to discuss.
 - A turn that waits for a person counts as an empty answer and not as an error, so the scan goes on. The warning gives the number of such turns.
 - Synchronous tools run in ADK's own thread pool and not on the event loop, so that a slow one does not stop the timeout of the attack. A tool that needs the thread it was made in would overturn this.
-- `run_lock` is the name that https://github.com/taoq-ai/ziran/pull/870 gives to the scanner's lock. If it lands under another name, the adapter still runs one turn at a time, but the wait counts against the attack's timeout.
+- The three methods with the pass-through and ADK's tool threads are private names. They are the same in 2.14.0 and 2.17.1. A version without one of them stops the adapter at the import, with the name in the message.

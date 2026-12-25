@@ -11,3 +11,6 @@
 - [x] Write the example, the guide, the references and the changelog entry.
 - [x] Stub the runs that the code of a tool starts, whatever shape it has.
 - [x] Reverse each guard in a copy and check that a test fails.
+- [x] Catch a run whose method was taken before the scan, and a function that a callback puts in the request.
+- [x] Hold `run_lock` until the synchronous tools of a stopped turn are over.
+- [x] Accept agents whose methods a tracer has wrapped.

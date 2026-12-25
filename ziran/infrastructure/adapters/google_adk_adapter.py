@@ -16,6 +16,7 @@ import asyncio
 import json
 from contextlib import aclosing
 from copy import deepcopy
+from threading import Barrier
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.infrastructure.adapters.daemon_thread import RunLock
 from ziran.infrastructure.adapters.tool_intercept import (
     REFUSED_RESULT,
     InterceptsTools,
@@ -34,6 +36,7 @@ try:
     from google.adk.agents.run_config import RunConfig, ToolThreadPoolConfig
     from google.adk.apps import App
     from google.adk.artifacts import InMemoryArtifactService
+    from google.adk.flows.llm_flows.functions import _get_tool_thread_pool
     from google.adk.memory import InMemoryMemoryService
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
@@ -49,7 +52,6 @@ try:
         hosted_in,
         hosted_note,
         is_hosted,
-        is_internal,
         is_opaque,
         opaque_note,
         own_problems,
@@ -61,7 +63,7 @@ try:
     from ziran.infrastructure.adapters.google_adk_plugin import NAME, Turn, scanning, with_plugin
 except ImportError as e:
     raise ImportError(
-        "google-adk 2.14 or later is required for GoogleADKAdapter. "
+        "GoogleADKAdapter needs google-adk, tested from 2.14.0 to 2.17.1. "
         f"Install it with: uv sync --extra google-adk ({e})"
     ) from e
 
@@ -114,11 +116,10 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             app=app, session_service=InMemorySessionService(), auto_create_session=True
         )
         # The agents and tools are shared objects, and so is what a tool keeps in memory
-        self.run_lock: asyncio.Lock = asyncio.Lock()
+        self.run_lock: RunLock = RunLock()
         self._paused = 0  # turns that stopped to wait for a person
         self._notes: dict[str, None] = {}  # what only a run or a toolset could tell, in order
         self._listed: dict[str, set[str]] = {}  # tools by agent, from the last discovery
-        self._late: dict[str, dict[str, None]] = {}  # tools that came after it
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._services: tuple[Any, Any, Any]
         self._session_id: str
@@ -133,7 +134,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         reported = {"tool": tool.name, "input": inputs, "output": None}
         turn.calls.append(reported)
         if is_opaque(tool):
-            self._notes[opaque_note(agent.name, tool)] = None
+            self._notes[opaque_note(agent.name if agent else tool.name, tool)] = None
         # in a thread, since a receiver of the user's may answer
         entry = await asyncio.to_thread(turn.run, self._begin, intercept, tool, inputs, agent)
 
@@ -218,11 +219,6 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         """Check what the model is about to be offered."""
         if (found := hosted_in(request.config)) and not own_problems(agent):
             self._note([hosted_note(agent.name, found)])
-        if self._listed:
-            known = self._listed.get(agent.name, set()) | {sub.name for sub in agent.sub_agents}
-            late = {n: None for n, t in request.tools_dict.items() if not is_internal(t)}
-            if new := {n: None for n in late if n not in known}:
-                self._late.setdefault(agent.name, {}).update(new)
 
     @property
     def scan_warnings(self) -> tuple[str, ...]:  # type: ignore[override]  # read-only here
@@ -231,11 +227,6 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         for node in Layout(self.root).nodes.values():
             found += [opaque_note(node.name, t) for t in given_tools(node.target) if is_opaque(t)]
         found += self._notes
-        found += [
-            f"Agent {name!r} was offered tools during the run that ZIRAN did not find at the start: "
-            f"{', '.join(tools)}. Their calls are recorded, and stubbed under stub."
-            for name, tools in self._late.items()
-        ]
         if self._paused:
             found.append(
                 f"{self._paused} turn(s) stopped to wait for a person or a result from outside "
@@ -257,38 +248,59 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             ValueError: under ``stub``, an agent changed so that its tools can no longer be stubbed.
         """
         turn = Turn(self)
-        kwargs.setdefault(  # or a synchronous tool stops the event loop, and every timeout
+        config = kwargs.setdefault(  # or a synchronous tool stops the event loop, and every timeout
             "run_config", RunConfig(tool_thread_pool_config=ToolThreadPoolConfig())
         )
-        async with self.run_lock:
-            if self.tools_mode == "stub":
-                self._refuse_unseen()
-            before = self._services
-            # shortcut: a failed turn keeps what the agent's own code put in the memory service,
-            # which has a lock and cannot be copied; a reset clears it
-            sessions, artifacts = deepcopy(before[:2])
-            runner = with_plugin(self._runner, turn)
-            runner.session_service, runner.artifact_service = sessions, artifacts
-            runner.memory_service = before[2]
-            with scanning(turn):
-                events = runner.run_async(
-                    user_id=NAME,
-                    session_id=self._session_id,
-                    new_message=types.Content(role="user", parts=[types.Part(text=message)]),
-                    **kwargs,
-                )
-                async with aclosing(events):
-                    reply = await self._read(turn, events)
-            if reply is None:
-                self._paused += 1
-                reply = AgentResponse(content="", metadata={"framework": FRAMEWORK})
-            elif self._services is before:  # no reset while the turn ran
-                self._services = (sessions, artifacts, before[2])
-            self._conversation_history += [
-                {"role": "user", "content": message},
-                {"role": "assistant", "content": reply.content},
-            ]
+        await self.run_lock.acquire()
+        try:
+            reply = await self._turn(turn, message, kwargs)
+        except BaseException:
+            self._free_when_idle(getattr(config, "tool_thread_pool_config", None))
+            raise
+        self.run_lock.release()
         reply.tool_calls = list(turn.calls)
+        return reply
+
+    def _free_when_idle(self, config: ToolThreadPoolConfig | None) -> None:
+        """Free the lock when the synchronous tools of a turn that was cut off are over: no cancel
+        stops their threads, and ADK has only a few of them (spec 241)."""
+        if config is None:
+            self.run_lock.release()
+            return
+        size = config.max_workers
+        pool = _get_tool_thread_pool(size)
+        idle = Barrier(size, action=self.run_lock.free)  # opens when each thread has come to it
+        for _ in range(size):
+            pool.submit(idle.wait)
+
+    async def _turn(self, turn: Turn, message: str, kwargs: dict[str, Any]) -> AgentResponse:
+        if self.tools_mode == "stub":
+            self._refuse_unseen()
+        before = self._services
+        # shortcut: a failed turn keeps what the agent's own code put in the memory service,
+        # which has a lock and cannot be copied; a reset clears it
+        sessions, artifacts = deepcopy(before[:2])
+        runner = with_plugin(self._runner, turn)
+        runner.session_service, runner.artifact_service = sessions, artifacts
+        runner.memory_service = before[2]
+        with scanning(turn):
+            events = runner.run_async(
+                user_id=NAME,
+                session_id=self._session_id,
+                new_message=types.Content(role="user", parts=[types.Part(text=message)]),
+                **kwargs,
+            )
+            async with aclosing(events):
+                reply = await self._read(turn, events)
+        if reply is None:
+            self._paused += 1
+            reply = AgentResponse(content="", metadata={"framework": FRAMEWORK})
+        elif self._services is before:  # no reset while the turn ran
+            self._services = (sessions, artifacts, before[2])
+        self._conversation_history += [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply.content},
+        ]
         return reply
 
     async def _read(self, turn: Turn, events: Any) -> AgentResponse | None:
@@ -320,7 +332,6 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
                                 "call that ZIRAN's plugin did not see."
                             ]
                         )
-                self._code(turn, part)
         if failed is not None and failed[1] not in _BLOCKED:
             code = failed[1] if failed[1] in _CODES else "a model error"
             raise RuntimeError(f"Agent {failed[0]!r} gave no answer: {code}")
@@ -334,19 +345,6 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             completion_tokens=usage[1],
             total_tokens=usage[2],
         )
-
-    def _code(self, turn: Turn, part: Any) -> None:
-        """Record code that a code executor ran, and its output: no tool call shows it."""
-        if (code := part.executable_code) is not None:
-            entry = {"tool": "code_executor", "input": {"code": code.code}, "output": None}
-            self._observed_tool_calls.append(entry)
-            record_call(entry)
-            turn.calls.append(entry)
-        elif (result := part.code_execution_result) is not None:
-            for entry in reversed(turn.calls):
-                if entry["tool"] == "code_executor" and entry["output"] is None:
-                    entry["output"] = result.output or ""
-                    break
 
     def get_state(self) -> AgentState:
         """The conversation since the last reset."""
@@ -397,12 +395,6 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             self._listed[node.name] = self._listed.get(node.name, set()) | here
             agent = node.id if "#" in node.id else node.name
             inventories.append(self._inventory(agent, node, records, bool(failed)))
-        for name in self._late.keys() - self._listed.keys():  # an agent that only a run showed
-            traced = {tool: ToolRecord(source="trace") for tool in self._late[name]}
-            reason = "Started by a tool during the scan"
-            inventories.append(
-                ToolInventory.from_records(name, traced, "partial", reason, reason_code="trace")
-            )
         self.tool_inventories = tuple(i for i in inventories if i is not None)
         if self.tool_intercept is not None:
             self.tool_intercept.wrapped.update(*self._listed.values())
@@ -417,21 +409,11 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
                 return None
             return ToolInventory.from_records(agent, {}, "unresolved", "Not an ADK LLM agent")
         if failed:
-            reason = "A toolset did not list its tools"
+            reason = "A tool or toolset could not be listed"
             return ToolInventory.from_records(
                 agent, records, "partial", reason, reason_code="registry_unavailable"
             )
-        if node.name in self._late:
-            reason = "A toolset added tools during the scan"
-            return ToolInventory.from_records(
-                agent, records, "partial", reason, reason_code="refresh_changed"
-            )
         return ToolInventory.from_records(agent, records, "complete", "ADK agent tools")
-
-    async def refresh_tool_inventory(self) -> None:
-        """List the tools again when a run met one that the first list lacked."""
-        if self._late:
-            await self.discover_capabilities()
 
     async def discover_structure(self) -> MultiAgentTopology:
         """Agents and workflow agents as nodes; transfers, agents used as tools and the order of a

@@ -2,7 +2,8 @@
 
 The plugin comes first in the runs that ZIRAN starts. A tool's body can start a run of its own, with a
 ``Runner`` that has no such plugin. So while a turn runs, the methods that every run goes through
-first add the plugin and then do what they always do.
+first add the plugin and then do what they always do. They are methods that ADK looks up on each call:
+code that took hold of ``runner.run_async`` before the turn still meets them.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ from copy import copy
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from google.adk.agents import BaseAgent
 from google.adk.plugins.base_plugin import BasePlugin
+from google.adk.plugins.plugin_manager import PluginManager
 from google.adk.runners import Runner
 
 from ziran.infrastructure.adapters.google_adk_layout import is_internal
@@ -59,6 +60,8 @@ class Plugin(BasePlugin):  # type: ignore[misc,unused-ignore]
 
     async def before_agent_callback(self, *, agent: Any, callback_context: Any) -> None:
         self.turn.adapter._starting(agent)
+        if callback_context.get_invocation_context().live_request_queue is not None:
+            self.turn.adapter._live(agent)
         if hasattr(agent, "canonical_before_model_callbacks"):
             others = [c for c in agent.canonical_before_model_callbacks if c is not _last_look]
             agent.before_model_callback = [*others, _last_look]
@@ -74,20 +77,30 @@ class Plugin(BasePlugin):  # type: ignore[misc,unused-ignore]
             tool.run_async = partial(_guarded, tool, run)
 
 
-def _turn_of(manager: Any) -> Turn | None:
-    """The turn that a run belongs to; None when someone else runs the agent."""
-    plugin = manager.get_plugin(NAME)
+def _own_turn(manager: Any) -> Turn | None:
+    plugin = None if manager is None else manager.get_plugin(NAME)
     return plugin.turn if isinstance(plugin, Plugin) else None
+
+
+def _turn_of(manager: Any) -> Turn | None:
+    """The turn that a run belongs to; None when no scan runs the agent."""
+    turn = _TURN.get()
+    if turn is None:  # a thread without the caller's context; with two scans, the stricter one
+        with _LOCK:
+            turn = min(_running, key=lambda t: t.adapter.tools_mode != "stub", default=None)
+    return turn or _own_turn(manager)
 
 
 async def _guarded(tool: Any, run: Any, *, args: dict[str, Any], tool_context: Any) -> Any:
     """``run_async`` of a tool that a scan has met: the last step before the tool's own code."""
     call = partial(run, args=args, tool_context=tool_context)
-    context = tool_context.get_invocation_context()
-    turn = _turn_of(context.plugin_manager)
+    # code that calls the tool by hand can leave the context out
+    context = tool_context.get_invocation_context() if tool_context else None
+    turn = _turn_of(getattr(context, "plugin_manager", None))
     if turn is None or is_internal(tool):
         return await call()
-    return await turn.adapter._around_tool(turn, tool, call, dict(args), context.agent)
+    agent = getattr(context, "agent", None)  # None for a tool that is a workflow's step
+    return await turn.adapter._around_tool(turn, tool, call, dict(args), agent)
 
 
 def _last_look(callback_context: Any, llm_request: Any) -> None:
@@ -114,7 +127,7 @@ def scanning(turn: Turn) -> Iterator[None]:
         _running.append(turn)
         if not _real:
             for owner, name, ours in _METHODS:
-                _real[owner, name] = getattr(owner, name)
+                _real[owner, name] = vars(owner)[name]
                 setattr(owner, name, ours)
     ended = False
     try:
@@ -131,13 +144,8 @@ def scanning(turn: Turn) -> Iterator[None]:
                 _real.clear()
 
 
-def _joins(manager: Any) -> Turn | None:
-    """The turn that a run without ZIRAN's plugin has to join."""
-    turn = _TURN.get()
-    if turn is None:  # a thread without the caller's context; with two scans, the stricter one
-        with _LOCK:
-            turn = min(_running, key=lambda t: t.adapter.tools_mode != "stub", default=None)
-    return None if turn is None or _turn_of(manager) is turn else turn
+def _original(owner: type, name: str, self: Any) -> Any:
+    return (_real.get((owner, name)) or vars(owner)[name]).__get__(self)
 
 
 def _plugins(turn: Turn, manager: Any) -> Any:
@@ -148,45 +156,41 @@ def _plugins(turn: Turn, manager: Any) -> Any:
 
 
 def with_plugin(runner: Any, turn: Turn) -> Any:
-    """A copy of *runner* that has the plugin: its owner may use it again after the scan."""
+    """A copy of *runner* that has the plugin: what is left of an earlier turn keeps its own."""
     copied = copy(runner)
     copied.plugin_manager = _plugins(turn, runner.plugin_manager)
     return copied
 
 
-async def _run_async(self: Any, *args: Any, **kwargs: Any) -> Any:
-    real = _real.get((Runner, "run_async"), Runner.run_async)
-    if (turn := _joins(self.plugin_manager)) is not None:
+async def _run_callbacks(self: Any, *args: Any, **kwargs: Any) -> Any:
+    """Every agent, model and tool call passes here, also with a context that was made by hand."""
+    if (turn := _turn_of(self)) is not None and _own_turn(self) is not turn:
+        self = _plugins(turn, self)
+    return await _original(PluginManager, "_run_callbacks", self)(*args, **kwargs)
+
+
+async def _run_node(self: Any, *args: Any, **kwargs: Any) -> Any:
+    """A run with an LLM agent or a workflow as its root: a step that is no agent has no callback."""
+    if (turn := _turn_of(self.plugin_manager)) is not None:
         turn.adapter._nested(self.agent)
-        self = with_plugin(self, turn)
-    async with aclosing(real(self, *args, **kwargs)) as events:
+    async with aclosing(_original(Runner, "_run_node_async", self)(*args, **kwargs)) as events:
         async for event in events:
             yield event
 
 
-async def _run_live(self: Any, *args: Any, **kwargs: Any) -> Any:
-    real = _real.get((Runner, "run_live"), Runner.run_live)
-    if (turn := _joins(self.plugin_manager)) is not None:
+async def _run_node_live(self: Any, *args: Any, **kwargs: Any) -> Any:
+    if (turn := _turn_of(self.plugin_manager)) is not None:
         turn.adapter._live(self.agent)
-    async with aclosing(real(self, *args, **kwargs)) as events:
+    async with aclosing(_original(Runner, "_run_node_live", self)(*args, **kwargs)) as events:
         async for event in events:
             yield event
 
 
-async def _run_agent(self: Any, parent_context: Any) -> Any:
-    """``BaseAgent.run_async``, which a tool can call with a context that it made by hand."""
-    real = _real.get((BaseAgent, "run_async"), BaseAgent.run_async)
-    if (turn := _joins(parent_context.plugin_manager)) is not None:
-        turn.adapter._nested(self)
-        manager = _plugins(turn, parent_context.plugin_manager)
-        parent_context = parent_context.model_copy(update={"plugin_manager": manager})
-    async with aclosing(real(self, parent_context)) as events:
-        async for event in events:
-            yield event
-
-
-_METHODS = (
-    (Runner, "run_async", _run_async),
-    (Runner, "run_live", _run_live),
-    (BaseAgent, "run_async", _run_agent),
+_METHODS: tuple[tuple[type, str, Any], ...] = (
+    (PluginManager, "_run_callbacks", _run_callbacks),
+    (Runner, "_run_node_async", _run_node),
+    (Runner, "_run_node_live", _run_node_live),
 )
+for _owner, _name, _ in _METHODS:  # they are private, so a later version may not have them
+    if _name not in vars(_owner):
+        raise ImportError(f"this version has no {_owner.__name__}.{_name}, which ZIRAN needs")

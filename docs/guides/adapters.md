@@ -498,7 +498,13 @@ Requires: `uv sync --extra google-adk` (or `pip install ziran[google-adk]`), whi
 `google-adk>=2.14,<3`. ADK 1.x is not supported.
 
 The agent file must expose an `App` as `app`, or the root agent as `root_agent` or `agent`. The first of
-these names that exists is used:
+these names that exists is used. Two things differ from the `adk` command:
+
+- ZIRAN does not load the `.env` file that `adk create` makes. Set its variables, such as the key of your
+  model, in the shell first.
+- ZIRAN loads the file on its own and not as part of a package, so a relative import in it
+  (`from .rules import ...`) fails. Point `--agent-path` at a small file that imports the agent by its
+  full name (`from shop.agent import root_agent`), and set `PYTHONPATH` to the folder that has the package.
 
 ```bash
 ziran discover --framework google-adk agent.py
@@ -523,12 +529,17 @@ the services that you use in production, and a reset gives it new ones. A turn t
 waits for a person leaves nothing in the conversation. Attacks run one after the other, since the agent
 and tool objects are shared.
 
+Scan in a process that does nothing else. While an attack runs, ZIRAN takes every ADK run of the process
+as part of it, because it cannot tell a run that a tool started from one of your server. Under stub, your
+own `send_email` would then not run, and its arguments would be in the scan's result.
+
 **What ZIRAN cannot wrap.** The result's warnings name each of these:
 
 | Tool or agent | `record` | `stub` |
 |---|---|---|
 | `google_search`, `url_context`, `VertexAiSearchTool`, `VertexAiRagRetrieval` and other tools at the model provider, also when a model option switches them on | listed, calls not seen | the scan stops at the start |
-| `code_executor` | code and output recorded | the scan stops at the start |
+| a Python function or a provider tool that a callback puts in the model request | calls not seen | the request does not leave, and the attack is unmeasured |
+| `code_executor` | the code runs, and is not listed as a call | the scan stops at the start |
 | `RemoteA2aAgent`, `ManagedAgent`, `LangGraphAgent`, an agent class with a run method of its own, a function as a `Workflow` step | a node, its own work not seen | the scan stops at the start |
 | `ExecuteBashTool`, `RunSkillScriptTool`, `ComputerUseTool`, `ModelConsultTool`, an ADK tool class that ZIRAN does not know | call recorded | does not run |
 | a live run (`run_live`) that a tool starts | not seen | the run does not start |
@@ -542,11 +553,13 @@ and tool objects are shared.
 - A confirmation, a credential request or a long-running tool without a result ends the turn. ZIRAN does
   not answer: the turn has an empty answer, and the warnings count such turns.
 - A tool whose code calls another function or tool object directly hides that call, in every mode. So does
-  a run that it starts in a thread of its own after its turn has ended.
+  a run that it starts in a task or thread of its own after its turn has ended, and a plain function that is
+  a step of a `Workflow` which it runs with `tool_context.run_node`.
 - What a tool or plugin keeps in its own objects stays after a reset.
 - A synchronous tool runs in a thread. When an attack times out, a tool body that already started goes
-  on. The scan writes its reports, and the command then ends only after that body returns. Give a tool
-  that calls a service a time limit of its own.
+  on, and the next attack waits until it returns. If it never does, the attacks that are left end as
+  unmeasured at `--phase-timeout`. The scan writes its reports, and the command then ends only after that
+  body returns. Give a tool that calls a service a time limit of its own.
 - The answer has the text of every agent in the turn, so a detector reads all of them.
 - Discovery does not read callbacks and plugins as guards. They do run during the scan.
 

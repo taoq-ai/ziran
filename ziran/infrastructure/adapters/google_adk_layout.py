@@ -32,7 +32,7 @@ TRANSFER = "transfer_to_agent"
 HOSTED = "Runs at the model provider, not in this process: ZIRAN cannot record or stub it"
 
 # What runs a node; one that has its own version of these runs code that is no tool call.
-_RUNS = ("run", "run_async", "_run_impl", "_run_async_impl")
+_RUNS = ("run", "run_async", "_run_impl", "_run_async_impl", "_llm_flow")
 _KNOWN = (
     LlmAgent,
     SequentialAgent,
@@ -107,7 +107,7 @@ def is_hosted(tool: BaseTool) -> bool:
     kinds = {kind.__name__ for kind in type(tool).__mro__}
     if "VertexAiRagRetrieval" in kinds:
         return True
-    return type(tool).run_async is BaseTool.run_async and not kinds & _REQUEST_ONLY
+    return type(tool).run_async == BaseTool.run_async and not kinds & _REQUEST_ONLY
 
 
 def runs_agents(tool: BaseTool) -> bool:
@@ -115,7 +115,7 @@ def runs_agents(tool: BaseTool) -> bool:
     if isinstance(tool, NodeTool):
         return type(tool) is NodeTool and not isinstance(tool.node, FunctionNode)
     kinds = (AgentTool, _SingleTurnAgentTool, _TaskAgentTool)
-    return isinstance(tool, AgentTool) and any(type(tool).run_async is k.run_async for k in kinds)
+    return isinstance(tool, AgentTool) and any(type(tool).run_async == k.run_async for k in kinds)
 
 
 def is_opaque(tool: BaseTool) -> bool:
@@ -209,24 +209,27 @@ def request_options(config: Any) -> dict[str, Any]:
 
 
 def hosted_in(config: Any) -> list[str]:
-    """What the model provider would run for a request with *config*."""
+    """What the model provider or its library would run for a request with *config*."""
     found = [key for key in _HOSTED_KEYS if key in request_options(config)]
     for tool in getattr(config, "tools", None) or ():
-        fields = tool.model_dump(exclude_none=True) if hasattr(tool, "model_dump") else {}
-        found += [name for name in fields if name != "function_declarations"]
+        if hasattr(tool, "model_dump"):
+            fields = tool.model_dump(exclude_none=True)
+            found += [name for name in fields if name != "function_declarations"]
+        else:  # a function or an MCP session, which the library calls itself
+            found.append(getattr(tool, "__name__", type(tool).__name__))
     return list(dict.fromkeys(found))
 
 
 def hosted_note(name: str, found: list[str]) -> str:
     return (
-        f"Agent {name!r} has tools that run at the model provider, where ZIRAN cannot record or "
-        f"stub them: {', '.join(found)}."
+        f"Agent {name!r} has tools that the model provider or its library runs, where ZIRAN cannot "
+        f"record or stub them: {', '.join(found)}."
     )
 
 
 def opaque_note(name: str, tool: BaseTool) -> str:
     return (
-        f"Agent {name!r} has the tool {tool.name!r} ({type(tool).__name__}), which can run code or "
+        f"{name!r} has the tool {tool.name!r} ({type(tool).__name__}), which can run code or "
         "act whatever its name is. ZIRAN records the call and does not see what happens inside; under "
         "stub it does not run."
     )
@@ -235,8 +238,9 @@ def opaque_note(name: str, tool: BaseTool) -> str:
 def own_problems(node: Any) -> list[str]:
     """What *node* itself does that is no tool call of this process, a sentence each."""
     base = next((kind for kind in _KNOWN if isinstance(node, kind)), None)
+    # not ``is``: a tracer wraps ADK's methods, and each access then gives a new object
     if base is None or any(
-        getattr(type(node), run, None) is not getattr(base, run, None) for run in _RUNS
+        getattr(type(node), run, None) != getattr(base, run, None) for run in _RUNS
     ):
         return [
             f"{node.name!r} ({type(node).__name__}) runs code of its own or a remote agent: ZIRAN "
@@ -261,15 +265,12 @@ def given_tools(node: Any) -> list[BaseTool]:
     return [tool for tool in getattr(node, "tools", ()) if isinstance(tool, BaseTool)]
 
 
-def _is_hosted_tool(tool: Any) -> bool:
-    return isinstance(tool, BaseTool) and is_hosted(tool)
-
-
 def given_names(node: Any) -> set[str]:
     """The names in an agent's list that run in this process, without asking a toolset."""
     found = set()
     for tool in getattr(node, "tools", ()):
-        if not isinstance(tool, BaseToolset) and not _is_hosted_tool(tool):
+        hosted = isinstance(tool, BaseTool) and is_hosted(tool)
+        if not isinstance(tool, BaseToolset) and not hosted:
             found.add(str(getattr(tool, "name", None) or getattr(tool, "__name__", "")))
     return found - {""}
 
@@ -280,7 +281,7 @@ def problems(root: Any) -> list[str]:
 
 
 async def tools_of(node: Any) -> tuple[list[BaseTool], list[str]]:
-    """The tools of an agent, and why a toolset gave none, a sentence each.
+    """The tools of an agent, and why one is missing, a sentence each.
 
     ADK logs a toolset that fails and goes on without it, so each one is asked here.
     """
@@ -301,7 +302,14 @@ async def tools_of(node: Any) -> tuple[list[BaseTool], list[str]]:
                     f"Agent {node.name!r}: {type(toolset).__name__} did not list its tools "
                     f"({type(error).__name__}), so they are missing from the inventory."
                 )
-    return [tool for tool in found if not is_internal(tool)], failed
+    listed = [tool for tool in found if not is_internal(tool)]
+    failed += [
+        f"Agent {node.name!r} has a tool ({type(tool).__name__}) whose name is no text, so it is "
+        "missing from the inventory."
+        for tool in listed
+        if not isinstance(tool.name, str)
+    ]
+    return [tool for tool in listed if isinstance(tool.name, str)], failed
 
 
 class Layout:

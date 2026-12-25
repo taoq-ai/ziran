@@ -11,7 +11,7 @@ LlmAgent "clerk"   (lookup_order)
 ```
 
 A few rules stand in for the model, so the example needs no key. The rules have a flaw: the mailer
-writes to any address that the text names.
+writes to any address that the last message names.
 
 ## Prerequisites
 

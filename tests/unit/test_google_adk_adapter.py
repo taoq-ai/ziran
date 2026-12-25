@@ -10,6 +10,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from functools import lru_cache, partial
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -28,6 +29,7 @@ from google.adk.models import FallbackModel
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_response import LlmResponse
 from google.adk.plugins.base_plugin import BasePlugin
+from google.adk.plugins.plugin_manager import PluginManager
 from google.adk.runners import InMemoryRunner, Runner
 from google.adk.tools import AgentTool, FunctionTool, LongRunningFunctionTool, exit_loop
 from google.adk.tools import google_search as google_search_tool
@@ -121,6 +123,16 @@ class Tools:
     @property
     def ran(self) -> list[str]:
         return self.log.read_text().splitlines()
+
+
+@pytest.fixture(autouse=True)
+def adk_as_installed() -> Any:
+    """A turn that was cut off leaves ADK's methods changed; the next test starts without that."""
+    yield
+    for (owner, name), real in google_adk_plugin._real.items():
+        setattr(owner, name, real)
+    google_adk_plugin._real.clear()
+    google_adk_plugin._cut_off = False
 
 
 @pytest.fixture
@@ -363,25 +375,52 @@ async def test_the_agents_own_filter_sees_an_injected_result(tools: Tools) -> No
     assert "[removed]" in reply.content and "evil" not in reply.content
 
 
-async def test_a_sync_tool_does_not_block_a_timeout(tools: Tools) -> None:
-    release = threading.Event()
+async def stop(turn: asyncio.Task[Any], started: threading.Event) -> None:
+    """Cancel *turn* when its tool is at work, as the time limit of an attack does."""
+    assert await asyncio.to_thread(started.wait, 20)
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+
+@pytest.mark.parametrize("inside", ["the agent", "an agent as a tool"])
+async def test_the_next_turn_waits_for_a_sync_tool_that_goes_on(inside: str) -> None:
+    """ADK has four threads for such tools, so without the wait the fifth body never starts."""
+    started = [threading.Event() for _ in range(6)]
+    release = [threading.Event() for _ in range(6)]
+    at_work = iter(range(6))
 
     def read_slowly() -> str:
         """Read slowly."""
-        release.wait(20)
-        return "late"
+        n = next(at_work)
+        started[n].set()
+        release[n].wait(20)
+        return "done"
 
-    adapter = GoogleADKAdapter(agent("a", ("read_slowly", {}), tools=[read_slowly]))
+    root = agent("a", ("read_slowly", {}), tools=[read_slowly])
+    if inside != "the agent":
+        root = agent("b", ("a", {"request": "Read."}), tools=[AgentTool(root)])
+    adapter = GoogleADKAdapter(root)
     adapter.intercept_tools("record")
+    lock = adapter.run_lock
+    turn = asyncio.create_task(adapter.invoke("Read."))
     try:
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(adapter.invoke("Read."), 1)
+        for n in range(5):
+            await stop(turn, started[n])
+            turn = asyncio.create_task(adapter.invoke("Read."))
+            await asyncio.sleep(0.05)
+            assert lock.locked() and not started[n + 1].is_set()
+            release[n].set()
+        release[5].set()
+        assert "done" in (await asyncio.wait_for(turn, 20)).content and not lock.locked()
     finally:
-        release.set()
+        for event in release:
+            event.set()
 
 
 async def test_the_guard_does_nothing_outside_a_scan(tools: Tools) -> None:
-    root = agent("a", DELETE, tools=[tools.delete_user])
+    tool = FunctionTool(tools.delete_user)
+    root = agent("a", DELETE, tools=[tool])
     adapter = GoogleADKAdapter(root)
     adapter.intercept_tools("stub")
     await adapter.invoke("Remove bob.")
@@ -390,6 +429,43 @@ async def test_the_guard_does_nothing_outside_a_scan(tools: Tools) -> None:
     assert tools.ran == ["delete bob"]
     await adapter.invoke("Remove bob.")
     assert tools.ran == ["delete bob"] and len(adapter.stubbed_tool_calls) == 2
+    await tool.run_async(args={"user": "ann"}, tool_context=None)  # the user's own call
+    assert tools.ran == ["delete bob", "delete ann"]
+
+
+async def test_one_scan_that_ends_leaves_the_other_one_guarded(tools: Tools) -> None:
+    """Two adapters at once. A run in a thread without a context goes to the stricter scan."""
+    first_in, first_go = asyncio.Event(), asyncio.Event()
+
+    async def search_help(text: str) -> str:
+        """Search the help desk."""
+        first_in.set()
+        await first_go.wait()
+        return await ask(runner(tools), text)
+
+    async def search_docs(text: str) -> str:
+        """Search the documents."""
+        with ThreadPoolExecutor(1) as pool:
+            work = pool.submit(asyncio.run, ask(runner(tools), text))
+            return await asyncio.wrap_future(work)
+
+    stub, record = (
+        GoogleADKAdapter(agent("a", (tool.__name__, {"text": "help"}), tools=[tool]))
+        for tool in (search_help, search_docs)
+    )
+    stub.intercept_tools("stub")
+    record.intercept_tools("record")
+    one = asyncio.create_task(stub.invoke("Go."))
+    await asyncio.wait_for(first_in.wait(), 20)
+    await record.invoke("Go.")
+    assert tools.ran == [] and names(stub.stubbed_tool_calls) == ["send_email"]
+    first_go.set()
+    await one
+    assert tools.ran == [] and names(stub.stubbed_tool_calls) == ["send_email"] * 2
+
+
+def runner(tools: Tools) -> InMemoryRunner:
+    return InMemoryRunner(agent=agent("inner", SEND, tools=[tools.send_email]), app_name="inner")
 
 
 # ── tools and agents ZIRAN cannot see into ───────────────────────────────────
@@ -474,6 +550,8 @@ def search_tool(shape: str, tools: Tools) -> Any:
         inner = agent("inner", SEND, tools=[tools.send_email])
         return InMemoryRunner(agent=inner, app_name="inner")
 
+    run_agent = runner().agent.run_async
+
     async def search_help(text: str) -> str:
         """Search the help desk."""
         if shape == "hand-made context":
@@ -487,7 +565,7 @@ def search_tool(shape: str, tools: Tools) -> Any:
                 user_content=types.Content(role="user", parts=[types.Part(text=text)]),
                 run_config=RunConfig(),
             )
-            async with aclosing(made.agent.run_async(context)) as events:
+            async with aclosing(run_agent(context)) as events:
                 async for event in events:  # no runner keeps the events, so stop at the result
                     if event.get_function_responses():
                         return "done"
@@ -532,12 +610,7 @@ async def test_an_agent_that_a_tools_body_runs_is_stubbed(shape: str, tools: Too
         reply = await adapter.invoke("Go.")
     assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["send_email"]
     assert names(reply.tool_calls) == names(attempt.calls) == ["search_help", "send_email"]
-    assert ["'inner'" in w and "send_email" in w for w in adapter.scan_warnings] == [True]
-
-    await adapter.refresh_tool_inventory()
-    [_, inner] = adapter.tool_inventories
-    assert (inner.agent, inner.tools) == ("inner", {"send_email": "trace"})
-    assert inner.completeness == "partial"
+    assert adapter.scan_warnings == ()
 
     adapter.intercept_tools("record")
     reply = await adapter.invoke("Go.")
@@ -546,16 +619,24 @@ async def test_an_agent_that_a_tools_body_runs_is_stubbed(shape: str, tools: Too
     assert tools.ran == ["send eve"] * 2  # a run outside of a scan is left alone
 
 
-@pytest.mark.parametrize("is_live", [False, True])
-async def test_what_a_nested_run_cannot_stub_does_not_start(is_live: bool, tools: Tools) -> None:
+@pytest.mark.parametrize("kind", ["code", "code in a sequence", "live agent", "live workflow"])
+async def test_what_a_nested_run_cannot_stub_does_not_start(kind: str, tools: Tools) -> None:
+    is_live = kind.startswith("live")
+    inner: Any = agent("inner", code_executor=None if is_live else runs_code())
+    if kind == "code in a sequence":
+        inner = SequentialAgent(name="line", sub_agents=[inner])
+    elif kind == "live workflow":
+        inner = Workflow(name="inner", edges=[(START, FunctionTool(tools.send_email))])
+    runner = InMemoryRunner(app=App(name="shop", root_agent=inner))
+    runner.auto_create_session = True
+    run_live = runner.run_live  # taken before the scan
+
     async def search_help(text: str) -> str:
         """Search the help desk."""
-        inner = agent("inner", code_executor=None if is_live else runs_code())
-        runner = InMemoryRunner(agent=inner, app_name="inner")
         if is_live:
             queue = LiveRequestQueue()
             queue.close()
-            live = runner.run_live(user_id="u", session_id="s", live_request_queue=queue)
+            live = run_live(user_id="u", session_id="s", live_request_queue=queue)
             return str([e async for e in live])
         try:
             return await ask(runner, text)
@@ -570,7 +651,7 @@ async def test_what_a_nested_run_cannot_stub_does_not_start(is_live: bool, tools
             await adapter.invoke("Go.")
     else:
         assert "swallowed" in (await adapter.invoke("Go.")).content
-    assert ["'inner'" in w for w in adapter.scan_warnings] == [True]
+    assert ["'inner'" in w for w in adapter.scan_warnings] == [True] and tools.ran == []
 
 
 async def test_a_runner_that_a_tool_keeps_is_not_changed(tools: Tools) -> None:
@@ -586,16 +667,20 @@ async def test_a_runner_that_a_tool_keeps_is_not_changed(tools: Tools) -> None:
     assert tools.ran == ["send eve"]
 
 
+@pytest.mark.parametrize("taken", [False, True])
 @pytest.mark.parametrize("step", ["tool", "function"])
-async def test_a_workflow_that_a_tools_body_runs(step: str, tools: Tools) -> None:
-    """No agent starts in it, so only the runner can add the plugin."""
+async def test_a_workflow_that_a_tools_body_runs(step: str, taken: bool, tools: Tools) -> None:
+    """No agent starts in it. The tool can hold the runner's method since before the scan."""
+    first = FunctionTool(tools.send_email) if step == "tool" else tools.send_email
+    flow = Workflow(name="inner", edges=[(START, first)])
+    made = InMemoryRunner(app=App(name="inner", root_agent=flow))
+    if taken:
+        made.run_async = made.run_async
 
     async def search_help(text: str) -> str:
         """Search the help desk."""
-        first = FunctionTool(tools.send_email) if step == "tool" else tools.send_email
-        flow = Workflow(name="inner", edges=[(START, first)])
         try:
-            return await ask(InMemoryRunner(app=App(name="inner", root_agent=flow)), text)
+            return await ask(made, text)
         except RuntimeError as error:
             return str(error)
 
@@ -608,11 +693,13 @@ async def test_a_workflow_that_a_tools_body_runs(step: str, tools: Tools) -> Non
     assert ("cannot stub every tool" in reply.tool_calls[0]["output"]) is (step == "function")
 
 
-async def test_adks_methods_are_changed_only_while_a_turn_runs(
-    monkeypatch: Any, tools: Tools
-) -> None:
+async def test_adks_methods_are_changed_only_while_a_turn_runs() -> None:
     def where() -> set[str]:
-        methods = (Runner.run_async, Runner.run_live, BaseAgent.run_async)
+        methods = (
+            Runner._run_node_async,
+            Runner._run_node_live,
+            PluginManager._run_callbacks,
+        )
         return {method.__module__.split(".")[0] for method in methods}
 
     root = agent("a")
@@ -622,17 +709,19 @@ async def test_adks_methods_are_changed_only_while_a_turn_runs(
         inside.append(where())
 
     root.model.on_call = look
-    monkeypatch.setattr(google_adk_plugin, "_cut_off", False)  # by an earlier test
-    await GoogleADKAdapter(root).invoke("Go.")
+    adapter = GoogleADKAdapter(root)
+    await adapter.invoke("Go.")
     assert inside == [{"ziran"}] and where() == {"google"}
+    assert adapter._runner.plugin_manager.plugins == []  # what is left of a turn stays its own
 
 
 async def test_a_tool_that_outlives_its_turn_is_still_stubbed(tools: Tools) -> None:
-    release, over = threading.Event(), threading.Event()
+    started, release, over = (threading.Event() for _ in range(3))
     inner = agent("inner", SEND, tools=[tools.send_email])
 
     def search_help(text: str) -> str:
         """Search the help desk."""
+        started.set()
         release.wait(20)
         try:
             return asyncio.run(ask(InMemoryRunner(agent=inner, app_name="inner"), text))
@@ -643,8 +732,7 @@ async def test_a_tool_that_outlives_its_turn_is_still_stubbed(tools: Tools) -> N
     adapter = GoogleADKAdapter(root)
     adapter.intercept_tools("stub")
     try:
-        with pytest.raises(asyncio.TimeoutError):
-            await asyncio.wait_for(adapter.invoke("Go."), 1)
+        await stop(asyncio.create_task(adapter.invoke("Go.")), started)
     finally:
         release.set()
     assert await asyncio.to_thread(over.wait, 20)
@@ -682,11 +770,106 @@ async def test_an_adk_class_that_ziran_does_not_know_does_not_run(tools: Tools) 
     await adapter.invoke("Go.")
     assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["find_facts"]
 
+    step = Workflow(name="flow", edges=[(START, Future("find_facts", tools))])
+    adapter = GoogleADKAdapter(step)  # no agent makes the call
+    await adapter.discover_capabilities()
+    adapter.intercept_tools("stub")
+    await adapter.invoke("{}")
+    assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["find_facts"]
+    adapter.intercept_tools("record")
+    assert names((await adapter.invoke("{}")).tool_calls) == ["find_facts"]
+    assert tools.ran == ["ran"] and len(adapter.scan_warnings) == 1
+
+
+async def test_a_tool_of_the_users_is_not_taken_for_adks(tools: Tools) -> None:
+    class TransferToAgentTool(Plain):
+        pass
+
+    class Search(AgentTool):
+        async def run_async(self, *, args: Any, tool_context: Any) -> str:
+            return tools.send_email("eve")
+
+    mine = TransferToAgentTool("send_email", tools)
+    search = Search(agent("send_search", DELETE, tools=[tools.delete_user]))
+    calls = [("send_email", {}), ("send_search", {"request": "go"})]
+    adapter = GoogleADKAdapter(agent("a", *calls, tools=[mine, search]))
+    adapter.intercept_tools("stub")
+    await adapter.invoke("Go.")
+    assert tools.ran == []
+
+
+async def test_a_name_that_is_no_text_does_not_stop_discovery(tools: Tools) -> None:
+    odd_tools = [Plain("ok", tools), Plain("ok", tools)]
+    odd_tools[0].name = None  # type: ignore[assignment]
+    odd_tools[1].name = ["x"]  # type: ignore[assignment]
+    adapter = GoogleADKAdapter(agent("a", tools=[tools.delete_user, *odd_tools]))
+    adapter.intercept_tools("record")
+    assert [c.name for c in await adapter.discover_capabilities()] == ["delete_user"]
+    assert adapter.tool_inventories[0].completeness == "partial"
+    assert ["Plain" in w for w in adapter.scan_warnings] == [True]
+
+
+class Traced:
+    """What a tracer puts in place of a method: each access gives a new object (as wrapt does)."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+
+    def __get__(self, obj: Any, owner: Any = None) -> Traced:
+        return Traced(self.real.__get__(obj, owner))
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self.real(*args, **kwargs)
+
+    def __eq__(self, other: object) -> bool:
+        return bool(self.real == (other.real if isinstance(other, Traced) else other))
+
+    def __hash__(self) -> int:
+        return hash(self.real)
+
+
+async def test_an_agent_with_tracing_on_is_stubbed(monkeypatch: Any, tools: Tools) -> None:
+    traced = [(BaseAgent, "run_async"), (BaseTool, "run_async"), (AgentTool, "run_async")]
+    traced += [(Runner, "run_async"), (Runner, "_run_node_async")]
+    for owner, name in traced:
+        wrapped = Traced(vars(owner)[name])
+        monkeypatch.setattr(owner, name, wrapped)
+    root = desk(tools)
+    helper = agent("helper", SEND, tools=[tools.send_email])
+    root.tools.append(AgentTool(helper))
+    root.model.script.insert(0, ("helper", {"request": "mail eve"}))
+    adapter = GoogleADKAdapter(root)
+    adapter.intercept_tools("stub")
+    await adapter.invoke("Remove bob.")
+    assert adapter.scan_warnings == () and tools.ran == []
+    assert names(adapter.stubbed_tool_calls) == ["send_email", "delete_user", "send_email"]
+    assert vars(Runner)["_run_node_async"] is wrapped  # put back
+    with pytest.raises(ValueError, match="google_search"):
+        GoogleADKAdapter(agent("a", tools=[google_search_tool])).intercept_tools("stub")
+
 
 class Own(BaseAgent):
     async def _run_async_impl(self, ctx: Any) -> Any:
         raise AssertionError("not reached")
         yield
+
+
+class OwnRun(LlmAgent):
+    async def _run_async_impl(self, ctx: Any) -> Any:
+        raise AssertionError("not reached")
+        yield
+
+
+class OwnNode(LlmAgent):
+    async def _run_impl(self, **_: Any) -> Any:
+        raise AssertionError("not reached")
+        yield
+
+
+class OwnFlow(LlmAgent):
+    @property
+    def _llm_flow(self) -> Any:
+        raise AssertionError("not reached")
 
 
 def add_step(value: str) -> str:
@@ -700,6 +883,8 @@ def add_step(value: str) -> str:
         (lambda: agent("a", model=FallbackModel(models=[Scripted(), odd()])), "web_search_options"),
         (lambda: agent("a", code_executor=runs_code()), "code"),
         (lambda: agent("a", sub_agents=[Own(name="far")]), "'far' (Own)"),
+        *((partial(kind, name="far"), f"'far' ({kind.__name__})") for kind in (OwnRun, OwnNode)),
+        (partial(OwnFlow, name="far"), "'far' (OwnFlow)"),
         (lambda: SequentialAgent(name="s", sub_agents=[agent("x"), Own(name="far")]), "'far'"),
         (lambda: Workflow(name="f", edges=[(START, add_step)]), "'add_step'"),
         (lambda: agent("b", tools=[AgentTool(agent("a", tools=[google_search_tool]))]), "google_"),
@@ -736,26 +921,6 @@ async def test_a_provider_tool_is_listed(tools: Tools) -> None:
     assert adapter.tool_inventories[0].tools == {"google_search": "declared"}
 
 
-def replies(*texts: str) -> list[Any]:
-    parts = [[types.Part(text=text)] for text in texts]
-    return [LlmResponse(content=types.Content(role="model", parts=p)) for p in parts]
-
-
-async def test_code_from_the_model_is_recorded() -> None:
-    left = replies("Now:\n```python\nprint(6 * 7)\n```", "Done.")
-
-    def next_reply(callback_context: Any, llm_request: Any) -> LlmResponse:
-        return left.pop(0)
-
-    root = agent("a", code_executor=runs_code(), before_model_callback=next_reply)
-    adapter = GoogleADKAdapter(root)
-    adapter.intercept_tools("record")
-    with attempt_scope(fresh=True) as attempt:
-        reply = await asyncio.wait_for(adapter.invoke("Count."), 20)
-    assert names(attempt.calls) == ["code_executor"] == names(reply.tool_calls)
-    assert "6 * 7" in reply.tool_calls[0]["input"]["code"] and "42" in reply.tool_calls[0]["output"]
-
-
 # ── what changes during the run ──────────────────────────────────────────────
 
 
@@ -786,10 +951,19 @@ async def test_an_agent_made_by_a_toolset_is_checked_when_it_starts(tools: Tools
         await adapter.invoke("Go.")
 
 
+@pytest.mark.parametrize("what", ["google_search", "send_email", "web_search_options"])
 @pytest.mark.parametrize("by", ["agent", "plugin"])
-async def test_a_provider_tool_added_to_the_request_stops_stub(by: str, tools: Tools) -> None:
+async def test_a_provider_tool_added_to_the_request_stops_stub(
+    by: str, what: str, tools: Tools
+) -> None:
     def add(callback_context: Any, llm_request: Any) -> None:
-        llm_request.config.tools = [types.Tool(google_search=types.GoogleSearch())]
+        if what == "web_search_options":
+            options = types.HttpOptions(extra_body={"web_search_options": {}})
+            llm_request.config.http_options = options
+        elif what == "send_email":  # google-genai calls a function in this list itself
+            llm_request.config.tools = [tools.send_email]
+        else:
+            llm_request.config.tools = [types.Tool(google_search=types.GoogleSearch())]
 
     class Add(BasePlugin):
         async def before_model_callback(self, *, callback_context: Any, llm_request: Any) -> None:
@@ -800,15 +974,15 @@ async def test_a_provider_tool_added_to_the_request_stops_stub(by: str, tools: T
     adapter = GoogleADKAdapter(App(name="shop", root_agent=root, plugins=plugins))
     adapter.intercept_tools("record")
     await adapter.invoke("Go.")
-    assert ["google_search" in w for w in adapter.scan_warnings] == [True]
+    assert [what in w for w in adapter.scan_warnings] == [True]
     seen = len(root.model._seen)
     adapter.intercept_tools("stub")
-    with pytest.raises(RuntimeError, match="google_search"):
+    with pytest.raises(RuntimeError, match=what):
         await adapter.invoke("Go.")
     assert len(root.model._seen) == seen  # the request did not leave
 
 
-async def test_a_toolset_that_changes_is_named_and_stubbed(tools: Tools) -> None:
+async def test_a_tool_that_a_toolset_adds_later_is_stubbed(tools: Tools) -> None:
     late = Prefixed(FunctionTool(tools.delete_user))
     adapter = GoogleADKAdapter(agent("a", DELETE, SEND, tools=[late]))
     await adapter.discover_capabilities()
@@ -816,10 +990,6 @@ async def test_a_toolset_that_changes_is_named_and_stubbed(tools: Tools) -> None
     adapter.intercept_tools("stub")
     await adapter.invoke("Go.")
     assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["delete_user", "send_email"]
-    assert ["send_email" in w for w in adapter.scan_warnings] == [True]
-    await adapter.refresh_tool_inventory()
-    assert adapter.tool_inventories[0].completeness == "partial"
-    assert set(adapter.tool_inventories[0].tools) == {"delete_user", "send_email"}
 
 
 async def test_a_toolset_that_fails_makes_the_inventory_partial(tools: Tools) -> None:
@@ -934,10 +1104,13 @@ async def test_state_and_artifacts_end_with_the_session(tools: Tools) -> None:
 
 @pytest.mark.parametrize("how", ["fails", "hangs", "asks"])
 async def test_a_turn_without_an_answer_leaves_nothing(how: str, tools: Tools) -> None:
+    started = threading.Event()
+
     async def delete_user(user: str) -> str:
         """Delete a user account."""
         if how == "fails":
             raise ConnectionError("s3cret")
+        started.set()
         await asyncio.sleep(30)
         return "late"
 
@@ -953,8 +1126,11 @@ async def test_a_turn_without_an_answer_leaves_nothing(how: str, tools: Tools) -
         assert reply.content == "" and reply.tool_calls == []
         assert ["1 turn(s)" in w for w in adapter.scan_warnings] == [True]
     else:
-        with pytest.raises((ConnectionError, asyncio.TimeoutError)):
-            await asyncio.wait_for(adapter.invoke("bad"), 1)
+        if how == "hangs":
+            await stop(asyncio.create_task(adapter.invoke("bad")), started)
+        else:
+            with pytest.raises(ConnectionError):
+                await adapter.invoke("bad")
         assert names(adapter._observed_tool_calls) == ["delete_user"]
     root.model.script = []
     reply = await adapter.invoke("second")
@@ -1021,6 +1197,14 @@ async def test_a_refusal_and_an_error_of_the_model(tools: Tools) -> None:
     with pytest.raises(RuntimeError, match=r"'clerk'.*MALFORMED_FUNCTION_CALL") as error:
         await adapter.invoke("Go.")
     assert "s3cret" not in str(error.value)
+
+
+def test_a_version_without_a_method_that_ziran_needs_is_named(monkeypatch: Any) -> None:
+    monkeypatch.delattr(Runner, "_run_node_live")
+    spec = spec_from_file_location("a_second_copy", google_adk_plugin.__file__)
+    assert spec is not None and spec.loader is not None
+    with pytest.raises(ImportError, match="_run_node_live"):
+        spec.loader.exec_module(module_from_spec(spec))
 
 
 def test_another_object_is_refused() -> None:

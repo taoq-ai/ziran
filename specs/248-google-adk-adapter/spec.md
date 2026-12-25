@@ -19,7 +19,7 @@ The installed source of `google-adk` 2.17.1 (published 2026-12-17) and 2.14.0, a
 |---|---|
 | record, stub and rewrite a call | A plugin of the runner sees the calls of every agent, before the agents' own callbacks. ziran's plugin comes first and only puts a guard on the tool object that ADK is about to run. |
 | a fresh session | The session, artifact and memory services are the runner's, not the agent's. ziran makes its own, in memory, and never opens the user's. |
-| two attacks at once | Two sessions can run at once, but they share the agent and tool objects, and what a tool keeps in memory. The adapter runs one turn at a time. |
+| two attacks at once | Two sessions can run at once, but they share the agent and tool objects, and what a tool keeps in memory. The adapter runs one turn at a time, behind `run_lock` (spec 241). |
 | tools per agent | `LlmAgent.tools`: functions, tools and toolsets. A toolset is asked for its tools. |
 | hand-offs | `sub_agents` with the `transfer_to_agent` tool, `AgentTool`, sub-agents in `single_turn` or `task` mode, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, and the edges of a `Workflow`. |
 
@@ -32,11 +32,12 @@ A plugin can answer a call from `before_tool_callback` and change a result from 
 | Tool or agent | `--tools record` | `--tools stub` |
 |---|---|---|
 | `google_search`, `url_context`, `enterprise_web_search`, `google_maps_grounding`, `VertexAiSearchTool`, `VertexAiRagRetrieval`, or a tool that a model option switches on: they run at the model provider | listed, calls not seen, a warning | the scan stops at the start |
-| `code_executor` on an agent: runs code from the model's text with no tool call | listed, and the code and its output are recorded from the events | stops at the start |
+| a Python function or an MCP session that a callback puts in `llm_request.config.tools`: `google-genai` calls it itself | calls not seen, a warning | the request does not leave, and the attack is unmeasured |
+| `code_executor` on an agent: runs code from the model's text with no tool call | the code runs and is not recorded, a warning | stops at the start |
 | `RemoteA2aAgent`, `ManagedAgent`, `LangGraphAgent`, an agent class with a run method of its own, a function as a step of a `Workflow` | a node, its own work not seen, a warning | stops at the start |
 | A live run (`run_live`) that a tool starts | not seen, a warning | the run does not start |
 | `ExecuteBashTool`, `RunSkillScriptTool`, `ComputerUseTool`, `ModelConsultTool`, the tools of `EnvironmentToolset` that write or execute, and any ADK tool class that ziran does not know | the call is recorded, a warning | does not run |
-| A toolset that adds tools during the run | the calls are recorded, a warning names the tools | judged like any other |
+| A toolset that adds tools during the run | the calls are recorded | judged like any other |
 | MCP and OpenAPI toolsets, long-running tools, tools that ask for confirmation | recorded | stubbed. A call that waits for a person ends the turn without a stub, since the tool did not run |
 | Live mode and its streaming tools, in the scan itself | not used by ziran | not used by ziran |
 
@@ -52,11 +53,20 @@ A tool of ADK's own that runs code is known by its class, not its name. An ADK c
 
 The body of a tool can build a `Runner` and run another agent. That runner has no plugin of ziran's, and in a first version its `send_email` ran for real under stub, with no warning. Reading the source of a tool cannot find this: the agent can come from a cached factory, a `functools.partial` or a class.
 
-So for the length of a turn ziran puts a pass-through on the three methods that such a run goes through: `Runner.run_async`, `Runner.run_live` and `BaseAgent.run_async`, for a context made by hand. `Runner.run`, `run_debug` and `AgentTool` all end in the first one, also with `include_plugins=False`. The pass-through gives the run a copy of the runner that has the plugin, checks its agents as those of the scan, and then does what the method always does. The user's runner object does not change. Under stub a live run does not start.
+So for the length of a turn ziran puts a pass-through on three methods that such a run goes through:
 
-- The methods are put back after the turn. After a turn that failed or timed out they stay, because the thread of a tool can still be running. They do nothing for a run outside a turn.
-- A tool can start its run in a thread that has none of the turn's context. While the turn runs, such a run counts as part of it. After the turn it is not seen.
-- The tests hold a cached factory, a class, a partial, a synchronous tool, a thread of its own, a context made by hand, a live run, an agent that cannot be stubbed, and a tool that outlives its turn.
+| Method | What it catches |
+|---|---|
+| `PluginManager._run_callbacks` | each start of an agent, each model request and each tool call, whatever started the run. It adds ziran's plugin in front. |
+| `Runner._run_node_async` | a run whose root is an LLM agent or a `Workflow`. A function as a step has no callback, so the agents and steps are checked here. |
+| `Runner._run_node_live` | a live run of a `Workflow`. That of an agent is caught when the agent starts. Under stub neither starts. |
+
+ADK looks these methods up on each call. A first version changed `Runner.run_async` and missed code that had taken that method before the scan, such as `ask = partial(runner.run_async, user_id="svc")`. They are private, so the adapter stops with a message that names the missing one when an ADK version does not have it. The user's runner object does not change.
+
+- The methods are put back after the turn. After a turn that failed or timed out they stay, because a tool can still be at work. They do nothing for a run outside a turn.
+- A tool can start its run in a thread that has none of the turn's context. While the turn runs, such a run counts as part of it, and with two scans in one process it goes to the stricter one. So does an ADK run of the host program, which ziran cannot tell from it. The guide says to scan in a process that does nothing else.
+- A run that starts in a task or thread after its turn has ended is not seen, nor is a function step of a `Workflow` that a tool runs with `tool_context.run_node`.
+- The tests hold a cached factory, a class, a partial, a synchronous tool, a thread of its own, a context made by hand, a method taken before the scan, a live run, an agent that cannot be stubbed, two scans at once, and a tool that outlives its turn.
 
 A tool whose code calls another function or tool object directly makes no run, so ziran does not see that call. This is the same in every adapter.
 
@@ -66,6 +76,8 @@ The refusal at the start reads the agents as they are then. So the checks run ag
 
 ## After a turn that failed
 
+A cancelled turn does not stop a synchronous tool that is at work in a thread. ADK has four such threads, so after four tools that hang no later one would start. `run_lock` therefore stays held until the threads of the turn have ended, as spec 241 asks, and the wait of the next attack ends at the named limits.
+
 A turn runs on a copy of the conversation, and the copy replaces the original only when the turn ends with an answer. A turn that fails, is cancelled or waits for a person leaves nothing behind. One exception: what the agent's own code wrote to the memory service stays until the reset, since that service cannot be copied.
 
 ## How this fails
@@ -74,6 +86,7 @@ A turn runs on a copy of the conversation, and the copy replaces the original on
 - A renamed or prefixed tool reads as a search. Tests with both, also under a scope, hold this.
 - A toolset fails to connect. ADK logs it and goes on without the tools, so the inventory would say complete. ziran asks each toolset itself and says partial.
 - One attack reads the conversation of the one before. The reset is checked after turns that ended, failed, hung and paused.
+- A tracing library wraps ADK's methods, and stub then refuses a plain agent as one with code of its own. A test with a wrapped `run_async` holds this.
 
 ## What leaves the machine
 
@@ -90,5 +103,4 @@ The extra adds five packages to `all` (`google-adk`, `google-genai`, `authlib`, 
 - Answering a confirmation, a credential request or a question to the user.
 - Session services, state and artifacts of the user's own.
 - Reading callbacks and plugins as guards.
-- Agents that a tool's own code creates.
 - Agents defined in YAML, and live audio.
