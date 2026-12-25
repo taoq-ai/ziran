@@ -2100,10 +2100,11 @@ def _display_policy_verdict(verdict: Any) -> None:
     "--judge-model",
     default=None,
     metavar="MODEL",
-    help="Ask this model about the tool pairs of each agent and skill. Off by default. It sends the "
+    help="Ask this model about each agent and skill with a pair whose only way out is an open "
+    "shell. Off by default. It sends the "
     "name, description, tools and instructions of each such definition and the permission rules "
     "that apply to them, with recognised secrets masked, to the model's provider, 3 times. This "
-    "costs money. Adds --typed-chains. A pair whose only way out is an open shell becomes a "
+    "costs money. Adds --typed-chains. Such a pair becomes a "
     "finding when all 3 answers are yes. MODEL is a LiteLLM id, and needs the llm extra and the "
     "provider's key in the environment.",
 )
@@ -2283,10 +2284,14 @@ def audit(
 
     judged: JudgeReport | None = None
     if judge_client is not None:
-        from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
+        from ziran.application.static_analysis.audit_judge import (
+            ASKS,
+            judge_audit,
+            undecided_agents,
+        )
 
         report.typed_agents = cc.typed_agents if scan.detected else []
-        if asked := len(report.typed_agents):
+        if asked := len(undecided_agents(report)):
             what = "definition" if asked == 1 else "definitions"
             click.echo(
                 f"Sending the masked text of {asked} {what} to {judge_client.config.model}, "

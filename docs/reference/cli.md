@@ -522,7 +522,7 @@ ziran audit PATH [OPTIONS]
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
 | `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. Rows for Python agents do not use the artifact: they always show the neutral prior with `no_artifact`. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
 | `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
-| `--judge-model MODEL` | Ask this model about the tool pairs of each Claude Code agent and skill, and make a pair whose only way out is an open shell a finding when it says yes three times. Off by default. It sends masked text of each definition to the model's provider and costs money. Adds `--typed-chains`; not allowed with `--baseline` or `--write-baseline`. See [A model for the open shell](#a-model-for-the-open-shell) |
+| `--judge-model MODEL` | Ask this model about each Claude Code agent and skill with a pair whose only way out is an open shell, and make that pair a finding when it says yes three times. Off by default. It sends masked text of each such definition to the model's provider and costs money. Adds `--typed-chains`; not allowed with `--baseline` or `--write-baseline`. See [A model for the open shell](#a-model-for-the-open-shell) |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -588,8 +588,9 @@ export MODEL=...               # the id that LiteLLM has for the model
 ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
 ```
 
-What is sent: for each agent and skill with a typed tool pair, its name, description, tools and instructions,
-the permission rules, hooks and other guards that apply to those tools, and the pairs with their roles. With
+What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
+the permission rules, hooks and other guards that apply to those tools, and all its pairs with their roles. No
+other definition is sent, because no answer could change its rows. With
 `--user-settings` this can include rules of your own settings file. File paths are left out.
 Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
 text goes to the provider of the model you name, three times for each definition, and the provider charges for

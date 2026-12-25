@@ -6,7 +6,7 @@ Read across the spec, the plan, the tasks and the code of the branch.
 | --- | --- | --- | --- |
 | FR-001 | none | covered | `test_without_the_option_no_client_is_made_and_no_judge_is_named`, `test_a_blank_model_is_refused_and_no_default_is_used` |
 | FR-002 | none | covered | `test_a_baseline_takes_no_judge` |
-| FR-003 | none | covered for agents, skills, Python agents and a definition without a pair | `test_a_skill_is_asked_about_and_a_python_agent_is_not`, `test_an_agent_with_no_pair_is_never_sent` |
+| FR-003 | none | covered for agents, skills, Python agents and definitions no answer can change | `test_a_skill_is_asked_about_and_a_python_agent_is_not`, `test_an_agent_that_no_answer_can_change_is_never_sent` |
 | FR-003 | LOW | no test sends pairs between two agents, since they are never collected | `audit_claude_code` fills `typed_agents` from single definitions only |
 | FR-004 | none | covered | `test_a_declared_network_path_is_reported_whatever_the_judge_says`, `test_a_host_list_that_confines_the_shell_is_not_overruled` |
 | FR-005 | none | covered | `test_shipped_prompts_have_the_registered_bytes` |

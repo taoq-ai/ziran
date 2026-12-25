@@ -16,7 +16,7 @@ In our words: many agents can read things and also have a shell with no limits. 
 
 - FR-001: `--judge-model MODEL` is the only way to turn the judge on. No variable, config file or default names a model. A blank name exits 2.
 - FR-002: The option adds typed chains. Like those, it is refused with `--baseline` and `--write-baseline`.
-- FR-003: The judge is asked about the typed pairs of each Claude Code agent and skill, one request a definition, three times. A definition without such a pair is not sent. Pairs between two agents, pairs of a session and pairs of Python agents are not asked about.
+- FR-003: The judge is asked about each Claude Code agent and skill with a pair that its answers can decide (FR-004), one request a definition, three times. No other definition is sent. Pairs between two agents, pairs of a session and pairs of Python agents are not asked about.
 - FR-004: The answers decide a pair when it is a `typed_data_exfiltration` pair of the possible tier, its sink is a shell with no scope (`Bash`, `Bash(*)`, `PowerShell`, another client's shell name) and no guard confines that shell. No other row moves.
 - FR-005: The strict prompt is version 2 of the plausibility prompt. Version 1 keeps its bytes and its job.
 - FR-006: A yes needs a whole line of the AGENT part of the record that was sent. Spaces at its ends and the `| ` mark may differ, nothing else. A yes without one is unusable.
@@ -34,7 +34,7 @@ In our words: many agents can read things and also have a shell with no limits. 
 
 ## Clarifications
 
-- Which pairs are sent? All typed pairs of a definition, also those the answers do not decide, so that the report shows what the judge thinks of them.
+- Which pairs are sent? All typed pairs of a definition that has at least one pair the answers decide. A definition with no such pair stays on the machine: its answers would cost money and change nothing.
 - Does a web or MCP tool beside the shell count as a declared network path? Yes, as it does today. The judge changes no rule on which pairs exist or in which tier they start.
 - Can the judge overrule a list of allowed hosts? No. Such a shell is not open, so FR-004 leaves it out.
 

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from ziran.application.hybrid.jobs import Pair, PairAnswer
     from ziran.application.static_analysis.analyzer import AnalysisReport
     from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.claude_code import ClaudeCodeAgent
 
 ASKS = 3
 # room for a quoted line with each of 25 pairs; some models allow no more
@@ -160,11 +161,18 @@ def _state(answers: list[JudgeAnswer]) -> PairState:
     return "refused" if "refused" in states else "failed" if "failed" in states else "unusable"
 
 
+def undecided_agents(
+    report: AnalysisReport,
+) -> list[tuple[ClaudeCodeAgent, list[DangerousChain]]]:
+    """The agents and skills with a pair that an answer can decide. No other text is sent."""
+    return [(a, chains) for a, chains in report.typed_agents if any(map(_only_open_shell, chains))]
+
+
 async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeReport:
-    """Ask about each typed pair of ``report``'s agents, and move the confirmed ones up in it."""
+    """Ask about the agents that hold a pair an answer can decide, and move the confirmed pairs up."""
     units = {
         str(i): PairUnit(agent, chains, approvals=_guards(chains))
-        for i, (agent, chains) in enumerate(report.typed_agents)
+        for i, (agent, chains) in enumerate(undecided_agents(report))
     }
     judge = _Judge(client)
     runs = await asyncio.gather(

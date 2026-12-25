@@ -246,7 +246,14 @@ def test_a_host_list_that_confines_the_shell_is_not_overruled(
     _agent(tmp_path, "shell", "Read, Bash")
     doc, _ = _judged(tmp_path)
     assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
-    assert doc["judge"]["pairs"][0]["judge_decides"] is False
+    assert (fake.sent, doc["judge"]["pairs"]) == ([], [])
+    # beside an open shell the pair is asked about, with its guard, and stays where it is
+    _agent(tmp_path, "shell", "Read, Bash, PowerShell")
+    doc, _ = _judged(tmp_path)
+    assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
+    assert ["Read", "PowerShell"] in _exfil(doc["findings"])
+    decides = {(p["source"], p["sink"]): p["judge_decides"] for p in doc["judge"]["pairs"]}
+    assert (decides["Read", "Bash"], decides["Read", "PowerShell"]) == (False, True)
     assert '"network_allowlist"' in fake.sent[0]
 
 
@@ -290,9 +297,12 @@ def test_a_skill_is_asked_about_and_a_python_agent_is_not(
     assert "a python prompt" not in "".join(fake.sent)
 
 
-def test_an_agent_with_no_pair_is_never_sent(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+@pytest.mark.parametrize("tools", ["Read, Grep", "Read, send_report"])
+def test_an_agent_that_no_answer_can_change_is_never_sent(
+    tmp_path: Path, judge: Callable[..., Fake], tools: str
+) -> None:
     fake = judge(lambda _: YES)
-    _agent(tmp_path, "reader", "Read, Grep")
+    _agent(tmp_path, "reader", tools)
     doc, code = _judged(tmp_path)
     assert (fake.sent, doc["judge"]["pairs"], code) == ([], [], 0)
 
