@@ -466,6 +466,52 @@ def test_the_local_settings_count_too(tmp_path: Path) -> None:
     assert _checked(tmp_path) == set()  # who has no local file runs without a check
 
 
+_LISTED = json.dumps({"permissions": {"allow": ["Bash(ls)"]}})
+
+
+@pytest.mark.parametrize("file", ["settings.json", "settings.local.json"])
+@pytest.mark.parametrize(
+    ("text", "checked"),
+    [
+        (_LISTED, True),
+        (json.dumps(json.loads(_LISTED), indent=2), True),
+        (json.dumps(json.loads(_LISTED), indent="\t"), False),
+        ("\ufeff" + _LISTED, False),
+        (_LISTED[:-1] + ', "x": "\x7f"}', False),
+        (_LISTED[:-1] + f', "{"k" * 1100}": 1}}', False),
+        (_LISTED[:-1] + f', "x": {"[" * 3000}{"]" * 3000}}}', False),
+        (_LISTED[:-1], False),
+        ("", False),
+        (f"[{_LISTED}]", False),
+    ],
+    ids=["line", "blanks", "tabs", "mark", "control", "key", "deep", "cut", "empty", "list"],
+)
+def test_a_settings_file_that_ziran_cannot_read_leaves_the_shell_open(
+    tmp_path: Path, file: str, text: str, checked: bool
+) -> None:
+    for name in ("settings.json", "settings.local.json"):
+        _settings(tmp_path, NAMED, file=name)
+    (tmp_path / ".claude" / file).write_text(text, encoding="utf-8")
+    assert _checked(tmp_path) == ({"Bash"} if checked else set())
+
+
+def test_a_settings_file_behind_a_link_leaves_the_shell_open(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    root = tmp_path / "project"
+    _agent(root, "shell", "Read, Bash")
+    _settings(root, NAMED)
+    (tmp_path / "shared.json").write_text(_LISTED)
+    assert _judged(root)[0]["judge"]["pairs"][0]["state"] == "not_asked"
+    (root / ".claude" / "settings.local.json").symlink_to(tmp_path / "shared.json")
+    assert _judged(root)[0]["judge"]["pairs"][0]["state"] == "confirmed"
+    assert len(fake.sent) == ASKS
+    (root / ".claude").rename(tmp_path / "linked")  # and the whole folder
+    (root / ".claude").symlink_to(tmp_path / "linked", target_is_directory=True)
+    assert _checked(root) == set()
+
+
 def test_your_own_settings_count_with_their_option(
     tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
 ) -> None:

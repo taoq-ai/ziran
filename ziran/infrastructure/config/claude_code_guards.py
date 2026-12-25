@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -67,15 +68,22 @@ def _string(node: Node | None) -> str:
     return ""
 
 
-def _settings(path: Path) -> dict[str, Node]:
+def _read_settings(path: Path) -> dict[str, Node] | None:
+    """The settings of one file, or None when ziran cannot read them."""
     try:
         # Validate as JSON, then use marks for provenance. Never render parser errors.
         text = path.read_text(encoding="utf-8")
         json.loads(text)
-        fields = _mapping(yaml.compose(text, Loader=yaml.SafeLoader))
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
-        return {}
-    return {k: v for k, v in fields.items() if k in {"permissions", "sandbox", "hooks"}}
+        return None
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    return {k: v for k, v in _mapping(node).items() if k in {"permissions", "sandbox", "hooks"}}
+
+
+def _settings(path: Path) -> dict[str, Node]:
+    return _read_settings(path) or {}
 
 
 def _hooks(matcher: str, file: str, line: int | None = None) -> list[Guard]:
@@ -318,7 +326,8 @@ def _names_mcp_tool(rest: str, servers: Container[str], lengths: Container[int])
     return False
 
 
-def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+def _settings_paths(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+    """Where the settings of the audited definitions can lie. `settings_files` leaves links out."""
     plugin_root = claude_code_plugin_root(scan)
     files = []
     # A plugin's project settings do not govern installations of that plugin.
@@ -331,7 +340,12 @@ def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
             plugin_root.resolve()
         ):
             files.insert(0, user_file)
-    return [p for p in files if not (p.is_symlink() or p.parent.is_symlink())]
+    return files
+
+
+def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+    paths = _settings_paths(scan, user_settings)
+    return [p for p in paths if not (p.is_symlink() or p.parent.is_symlink())]
 
 
 def extract_claude_code_parent_tools(
@@ -396,8 +410,13 @@ def extract_claude_code_checked_shells(
     """
     allowed: dict[str, list[str]] = {"Bash": [], "PowerShell": []}
     sandbox: dict[str, Node] = {}
-    for path in settings_files(scan, user_settings):
-        fields = _settings(path)
+    files = settings_files(scan, user_settings)
+    for path in _settings_paths(scan, user_settings):
+        if not os.path.lexists(path):
+            continue
+        fields = _read_settings(path) if path in files else None
+        if fields is None:  # Claude Code may read the file, and it can allow anything
+            return frozenset()
         permissions = _mapping(fields.get("permissions"))
         # any file: another user of the project has no settings.local.json that changes the mode.
         # current versions ignore bypassPermissions in a project's settings, older ones do not
