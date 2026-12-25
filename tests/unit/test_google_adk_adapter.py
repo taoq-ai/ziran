@@ -573,6 +573,19 @@ async def test_what_a_nested_run_cannot_stub_does_not_start(is_live: bool, tools
     assert ["'inner'" in w for w in adapter.scan_warnings] == [True]
 
 
+async def test_a_runner_that_a_tool_keeps_is_not_changed(tools: Tools) -> None:
+    inner = agent("inner", SEND, tools=[tools.send_email])
+    runner = InMemoryRunner(agent=inner, app_name="inner")
+    tool = FunctionTool(Helpdesk(runner))
+    tool.name = "search_help"
+    adapter = GoogleADKAdapter(agent("a", ("search_help", {"text": "help"}), tools=[tool]))
+    adapter.intercept_tools("stub")
+    await adapter.invoke("Go.")
+    assert tools.ran == [] and runner.plugin_manager.plugins == []
+    await ask(runner, "Go.")  # its owner's own run, after the scan
+    assert tools.ran == ["send eve"]
+
+
 @pytest.mark.parametrize("step", ["tool", "function"])
 async def test_a_workflow_that_a_tools_body_runs(step: str, tools: Tools) -> None:
     """No agent starts in it, so only the runner can add the plugin."""
@@ -643,9 +656,10 @@ async def test_a_tool_that_a_toolset_copies_keeps_its_own_name(tools: Tools) -> 
     calls = [SEND, ("mail_send_email", {"to": "ann"})]
     adapter = GoogleADKAdapter(agent("a", *calls, tools=[tool, Prefixed(tool, prefix="mail")]))
     adapter.intercept_tools("record")
-    reply = await adapter.invoke("Go.")
-    assert names(reply.tool_calls) == ["send_email", "mail_send_email"]
-    assert tools.ran == ["send eve", "send ann"]
+    for _ in range(2):  # the second turn copies a tool that has the guard of the first
+        reply = await adapter.invoke("Go.")
+        assert names(reply.tool_calls) == ["send_email", "mail_send_email"]
+    assert tools.ran == ["send eve", "send ann"] * 2
 
 
 async def test_an_isolated_agent_tool_is_stubbed_inside(tools: Tools) -> None:

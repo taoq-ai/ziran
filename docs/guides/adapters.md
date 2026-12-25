@@ -544,8 +544,8 @@ and tool objects are shared.
   a run that it starts in a thread of its own after its turn has ended.
 - What a tool or plugin keeps in its own objects stays after a reset.
 - A synchronous tool runs in a thread. When an attack times out, a tool body that already started goes
-  on, and the scan writes its reports only after that body returns. Give a tool that calls a service a
-  time limit of its own.
+  on. The scan writes its reports, and the command then ends only after that body returns. Give a tool
+  that calls a service a time limit of its own.
 - The answer has the text of every agent in the turn, so a detector reads all of them.
 - Discovery does not read callbacks and plugins as guards. They do run during the scan.
 
