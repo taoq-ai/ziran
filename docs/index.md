@@ -23,7 +23,7 @@ ZIRAN discovers these composition-level risks through knowledge graph analysis, 
     - :people_holding_hands: **Multi-Agent Coordination** -- Discover topologies and test cross-agent trust boundaries in supervisor, router, and peer-to-peer systems
     - :brain: **Adaptive Campaigns** -- Three execution strategies (fixed, rule-based adaptive, LLM-driven) that adjust attack plans based on findings
     - :zap: **Streaming Support** -- Real-time attack monitoring via SSE and WebSocket protocols
-    - :globe_with_meridians: **Remote Agent Scanning** -- Test any published agent over HTTPS (REST, OpenAI, MCP, A2A)
+    - :globe_with_meridians: **Remote Agent Scanning** -- Test any published agent over HTTPS (REST, OpenAI, MCP, A2A), [TypeScript agents](guides/typescript-agents.md) included
     - :world_map: **Knowledge Graph** -- Every capability, relationship, and attack path tracked in a live graph
     - :bar_chart: **CI/CD Quality Gate** -- Block deployments that fail security thresholds, with SARIF output
     - :mag: **Static Analysis** -- Scan agent source code for vulnerabilities without running the agent
