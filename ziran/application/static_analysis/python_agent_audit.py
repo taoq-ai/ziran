@@ -59,8 +59,68 @@ def python_agent_findings(
 ) -> list[StaticFinding]:
     """The rows for the agents in *tree*; those of the possible tier are the unread agents.
 
-    *agents* gets the agents that were read. Their tools can stand in other files of *folder*.
+    *agents* gets the agents that were read. Their tools can stand in other files of *folder*,
+    which only ever add to what the file shows alone.
     """
+    read: list[PythonAgent] = []
+    rows = _read(tree, path, read, folder)
+    if any(agent.followed for agent in read):
+        own: list[PythonAgent] = []
+        rows = _with_own(rows, read, _read(tree, path, own, None), own)
+    if agents is not None:
+        agents += read
+    return rows
+
+
+def _with_own(
+    rows: list[StaticFinding],
+    read: list[PythonAgent],
+    own_rows: list[StaticFinding],
+    own: list[PythonAgent],
+) -> list[StaticFinding]:
+    """*rows*, with each one that the file gives alone. Its own limits alone fail the audit."""
+
+    def what(row: StaticFinding) -> tuple[object, ...]:
+        kind = row.vulnerability_type  # an agent has one trifecta row, whatever tools it names
+        limit = row.evidence.get("reason_code")
+        return kind, row.severity, limit, () if kind == TRIFECTA else row.tools
+
+    def place(agent: PythonAgent) -> tuple[int, str]:
+        return agent.line, agent.name
+
+    alone = {place(agent): agent for agent in own}
+    large = {place(agent) for agent in own if agent.too_large}
+    agents = {place(agent): agent for agent in read}
+    for agent in read:
+        same = alone.get(place(agent))
+        if agent.too_large and same:  # it ended before the tools that stand in the file
+            names = {tool.name for tool in agent.tools}
+            agent.tools += [tool for tool in same.tools if tool.name not in names]
+        agent.too_large = place(agent) in large
+    kept = []
+    for row in rows:
+        if row.tier == "possible" and row.python_agent and not row.python_agent.too_large:
+            row = replace(row, evidence={"completeness": "partial"})
+        kept.append(row)
+    for row in own_rows:
+        assert row.python_agent
+        found = agents.get(place(row.python_agent))
+        there = [r for r in kept if found is None or r.python_agent is found]
+        if row.tier == "possible" and not row.python_agent.too_large:
+            continue  # what other files explain is no gap
+        if what(row) in map(what, there):
+            continue
+        if found is None:  # left out as the same as another one, which it is not
+            found = agents[place(row.python_agent)] = row.python_agent
+            read.append(found)
+        kept.append(replace(row, python_agent=found))
+        found.clean = False
+    return kept
+
+
+def _read(
+    tree: ast.Module, path: Path, agents: list[PythonAgent], folder: Folder | None
+) -> list[StaticFinding]:
     rows: list[StaticFinding] = []
     cost = 0
     for agent in find_agents(tree, path.stem, folder, path):
@@ -102,8 +162,7 @@ def python_agent_findings(
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
         rows[before:] = [replace(row, python_agent=agent) for row in rows[before:]]
         agent.file, agent.clean = str(path), len(rows) == before
-        if agents is not None:
-            agents.append(agent)
+        agents.append(agent)
     return rows
 
 

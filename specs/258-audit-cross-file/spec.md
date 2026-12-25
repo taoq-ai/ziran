@@ -15,11 +15,11 @@ In our words: most LangGraph and CrewAI projects keep their tools in `tools.py` 
 - FR-002: A relative import is looked up from the folder of its file. An absolute one is looked up in the audited folder, its `src/`, and each folder between the audited folder and the file. `sys.path`, installed packages and `PYTHONPATH` play no part, and nothing is imported or run.
 - FR-003: A module that fits no file, or two, is not followed.
 - FR-004: Only a regular file is opened whose path, with all links followed, is in the audited folder and in no folder that the audit skips. `ziran audit one_file.py` follows nothing.
-- FR-005: An absolute import that the tables of spec 229 know to do something, such as `requests` or `langchain_community.tools.ShellTool`, keeps that meaning, whatever file has its name. So does `import types` for all of Python's library and the SDKs. `agents.<module>.<name>` is followed, since many projects call their own folder `agents`.
-- FR-006: What is not followed stays the gap that it was.
+- FR-005: An absolute import of a library that the reader of tools knows (Python's own, the SDKs, and those in its tables) keeps its meaning, in both forms of `import`, whatever file has its name. When a file has the name that is used, that is a gap too. `agents.<module>.<name>` is followed, since many projects call their own folder `agents`.
+- FR-006: What is not followed stays the gap that it was. Other files only add: each row that the file of an agent gives alone is reported, and the file is read alone once more to make sure of it.
 - FR-007: The row stays at the file and line of the agent. An effect, and a tool with a gap, name the file when it is another one.
 - FR-008: Each followed file has the limits of spec 229 for size and nesting, and is parsed once for all agents of a run, besides its own audit. A name is followed through 20 files. The files that the agents of one file pull in share one limit, and so do all files of a run.
-- FR-009: A limit of FR-008 is a gap. When code in other files makes an agent take too many steps, or has too long a name, that is a gap too, and does not fail the audit, as it did not before. An agent that hits such a limit in its own file still fails it, and so does one with more tools than one analysis takes, wherever they stand.
+- FR-009: A limit of FR-008 is a gap that names the limit. What is too large only because of other files is a gap too, and does not fail the audit, as it did not before. An agent that is too large in its own file still fails it.
 - FR-010: The rows, severities and exit codes of agents whose tools are all in their file stay as they are.
 
 ## How this fails
@@ -37,7 +37,8 @@ In our words: most LangGraph and CrewAI projects keep their tools in `tools.py` 
 ## Limits
 
 - `from tools import *` is not followed.
-- What a third file puts into a list, as `registry.TOOLS.append(send)` does, is not seen.
+- What a third file puts into a list or a module, as `registry.TOOLS.append(send)` or `state.client = Client()` do, is not seen. Neither is `tools.TOOLS.append(send)` for an agent that uses `from tools import TOOLS`.
+- An absolute import in a file more than 30 folders deep is a gap.
 - When the audited folder is the package itself (`ziran audit src/my_agent`), `from my_agent.tools import x` leaves the folder. `from .tools import x` does not.
 - The scripts of a skill follow nothing.
 - A module named like one of Python's library, such as `calendar`, that is not in the folder is taken for that library, as before.

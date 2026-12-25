@@ -68,6 +68,7 @@ class PythonAgent:
     when: dict[int, dict[When, None]] = field(default_factory=dict)
     choices: dict[int, str] = field(default_factory=dict)  # what an if or another choice is about
     unsure: set[int] = field(default_factory=set)  # those of which one side may never be taken
+    followed: bool = False  # other files were opened for the agents of its file
     file: str = ""
     clean: bool = False  # no combination and no gap
     unread: dict[str, set[int]] = field(default_factory=dict)  # as that of a tool
@@ -101,16 +102,10 @@ def find_agents(
     in one function only. With a *folder* the file at *path* is followed into the others there.
     """
     file = SourceFile(tree, folder, path)
-    calls = [(call, a) for call in file.calls if (a := file.agent(call, fallback))]
+    found = [a for call in file.calls if (a := file.agent(call, fallback))]
+    for agent in found:
+        agent.followed = file.followed
     file.close()
-    if file.followed and any(a.too_large for _, a in calls):
-        # a limit fails the audit, but not for what stands in other files: that is only a gap
-        alone = SourceFile(tree)
-        for call, agent in calls:
-            if agent.too_large:
-                again = alone.agent(call, fallback)
-                agent.too_large = again is not None and again.too_large
-    found = [a for _, a in calls]
     kept: dict[object, PythonAgent] = {}
     for agent in sorted(found, key=lambda a: not a.named):
         same = frozenset(map(id, agent.tools)), tuple(agent.gaps), agent.scope if agent.gaps else 0
@@ -174,14 +169,18 @@ class SourceFile(ImportedNames):
             self._around = self.around(call)
             self._own = self._when = self.sides(call, self._around)
             # prompt.partial(tools="...") writes a text, functools.partial(Agent, ...) does not
-            if last in _TEXT_CALLS and not self.path(func):
+            if last in _TEXT_CALLS and not self.written(func):
                 return None
+            base, parts = self.names(func)
+            for one in [] if base else self.find(func, parts):
+                if one.kind == "import" and (why := self.doubt(one, parts)):
+                    agent.gaps.append(why)
             cut = self.cut
             self._name_agent(agent, call, keywords)
             self.cut = cut  # a role can be a long text, and hides nothing
             if not given and (last[:1].islower() or last in _TOOLS_FIRST):
                 given = [a for a in call.args if self._is_list(a)][:1]
-                sure = last in _TOOLS_FIRST or SDK.fullmatch(self.path(func).partition(".")[0])
+                sure = last in _TOOLS_FIRST or SDK.fullmatch(self.written(func).partition(".")[0])
                 if sure and not given:
                     given = call.args[last not in _TOOLS_FIRST :][:1]
             for argument in given:
@@ -189,7 +188,7 @@ class SourceFile(ImportedNames):
             if (
                 makes
                 and not (_PLAIN_MAKER.fullmatch(last) or "toolkit" in keywords)
-                and SDK.fullmatch(self.path(func).partition(".")[0])
+                and SDK.fullmatch(self.written(func).partition(".")[0])
             ):
                 agent.gaps.append(f"'{last}' adds tools of its own")
             if "apps" in keywords:

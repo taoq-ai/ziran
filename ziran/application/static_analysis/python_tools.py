@@ -281,6 +281,9 @@ class _Reading:
             case ast.Subscript(slice=key) if self._file.path(node.value) == "os.environ":
                 if isinstance(node.ctx, ast.Load):
                     self._environment(node, key)
+                    parts = self._file.names(node.value)[1]
+                    for bound in self._file.find(node.value, parts):
+                        self._doubt(bound, parts)
             case ast.AnnAssign():
                 self._stack += [node.value] if node.value else []
             case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.Lambda():
@@ -333,6 +336,7 @@ class _Reading:
                 self._later.append((parts[0], group))
         for one in bound:
             if one.kind == "import":
+                self._doubt(one, parts)
                 self._import(whole, self._file.full(one, parts), call)
             elif one.kind == "parameter":  # def find(db: sqlite3.Connection)
                 typed = getattr(one.node, "annotation", None)
@@ -351,6 +355,10 @@ class _Reading:
                 self.keeps_state |= not self._inside(one.node)
         if call and all(b.kind != "import" for b in bound):
             self._called(call.func, call)
+
+    def _doubt(self, bound: Bound, parts: list[str]) -> None:
+        if why := self._file.doubt(bound, parts):
+            self._gap(why)
 
     def _statement(self, attributes: list[str], call: ast.Call | None) -> None:
         text = (string(call.args[0], _MAX_TEXT) if call and call.args else None) or ""

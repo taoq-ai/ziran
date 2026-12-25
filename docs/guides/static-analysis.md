@@ -141,13 +141,15 @@ followed, and the agent is named as not read in full:
 - a module that fits two files, such as a `tools.py` beside the agent and one in the audited folder,
 - `from tools import *`,
 - a file over 256 KiB or that is not valid Python 3, a name that more than 20 files hand on, or more files
-  than ZIRAN reads for one agent file or one run.
+  than ZIRAN reads for one agent file or one run (the message says so),
+- an absolute import in a file more than 30 folders deep.
 
 So audit the project's folder: `ziran audit agent.py` follows nothing. With `ziran audit src/my_agent`, the
 import `from my_agent.tools import x` leaves the folder. The scripts of a skill follow nothing either.
 
 A library that ZIRAN knows keeps its meaning when a file of the folder has its name, so a `requests.py` hides
-no request.
+no request. When the file has the name that is used, such as `post`, the agent is also named as not read in
+full. Other files only add to an agent: each combination that its own file shows is reported.
 
 ### What is not read
 
@@ -159,7 +161,7 @@ no request.
 | Agents made in a loop with other tools in each turn | The same message |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
-| Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. When it is the code in other files that takes too many steps or has too long a name, you see the message and the exit code does not change. |
+| Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. When only other files make it too much, you see the message and the exit code does not change. |
 | An agent in [test code](#sa003-on-python) | `low` |
 | `--baseline` | A combination in the baseline is marked `Accepted:` and does not fail the audit. See [below](#accept-a-combination). |
 | A symbolic link to a `.py` file | It is followed and read |
@@ -176,7 +178,10 @@ What is not found:
   `llm.bind(functions=[...])`, or a function, of the file or imported, that appends to a list that
   already holds tools,
 - a tool that a third file adds to a list, such as `registry.TOOLS.append(send)` in a file that is neither the
-  agent's nor the one that defines the list,
+  agent's nor the one that defines the list, or that the agent's file adds with `tools.TOOLS.append(send)` while
+  it uses the list by `from tools import TOOLS`,
+- an object that a third file puts into a module, such as `state.client = httpx.Client()` in a `main.py` that
+  the agent does not import,
 - a web search tool, or `curl` started as a program, beside a tool that reads a file,
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.

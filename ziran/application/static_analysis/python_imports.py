@@ -8,18 +8,24 @@ file alone: a name from outside, which is a gap.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.static_analysis.python_names import MAX_SOURCE, parse_python
 from ziran.application.static_analysis.python_scopes import MAX_NAME, MAX_PATH, Bound, Names
-from ziran.application.static_analysis.python_tools import SDK, _effect, _is_library
+from ziran.application.static_analysis.python_tools import _effect, _is_library
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+# Libraries that the tables of python_tools know, but not by this name alone.
+_KNOWN = re.compile(
+    "aiofiles|pandas|polars|langchain(?:_core|_community)?|langgraph|crewai(?:_tools)?|deepagents|agents"
+)
+_MAX_FOLDERS = 30  # above a file, for an absolute import
 _MAX_CHAIN = 20  # files that hand on one name
 _MAX_NODES = 1_000_000  # of the syntax trees kept for one folder, some 10 MB of usual code
 _MAX_NODES_OF_AGENT = 300_000  # of the files that the agents of one file pull in
@@ -32,6 +38,7 @@ class Folder:
     def __init__(self, root: Path, skip: Iterable[str]) -> None:
         self.given, self._root, self._skip = root, root.resolve(), frozenset(skip)
         self._files: dict[Path, Names | None] = {}
+        self._found: dict[tuple[Path, int, str], Path | None] = {}
         self._nodes = _MAX_NODES
         self.work = _MAX_WORK
 
@@ -40,8 +47,18 @@ class Folder:
 
         All three are named from the audited folder on.
         """
+        key = file, level, module
+        if key not in self._found:
+            above = len(file.parts)  # a look at the disk in each, slower with a longer path
+            self.work -= above * (20 + above // 10)
+            self._found[key] = self._look(file, level, module)
+        return self._found[key]
+
+    def _look(self, file: Path, level: int, module: str) -> Path | None:
         above = [file.parent, *file.parent.parents]
         bases = above[level - 1 : level] if level else [*above, Path("src")]
+        if len(bases) > _MAX_FOLDERS:
+            return None
         parts = module.split(".") if module else []
         places = list(dict.fromkeys(base.joinpath(*parts) for base in bases))
         files = [p.with_name(f"{p.name}.py") for p in places if parts]
@@ -61,9 +78,12 @@ class Folder:
             return False
         return self._skip.isdisjoint((*place.parts, *real.parts))
 
+    def is_full(self, place: Path) -> bool:
+        return self._nodes <= 0 and place not in self._files
+
     def open(self, place: Path) -> Names | None:
         if place not in self._files:
-            self._files[place] = self._read(place) if self._nodes > 0 else None
+            self._files[place] = self._read(place)
         return self._files[place]
 
     def _read(self, place: Path) -> Names | None:
@@ -93,6 +113,8 @@ class ImportedNames(Names):
         self._shown: dict[int, str] = {}  # the other files, as a message may name them
         self._opened: dict[Path, Names | None] = {place: self}
         self._known: dict[tuple[int, str], list[Bound]] = {}  # what each import leads to
+        self._refused: set[tuple[int, str]] = set()  # the imports that a limit kept from it
+        self._refusals = 0
         self._chain = 0
         self._room = _MAX_NODES_OF_AGENT
 
@@ -134,11 +156,14 @@ class ImportedNames(Names):
         key = id(bound.node), bound.path
         if key not in self._known:
             if self._chain >= _MAX_CHAIN:
+                self._refused.add(key)
                 return [bound]
-            self._known[key] = [bound]  # where a circle ends
+            self._known[key], before = [bound], self._refusals  # where a circle ends
             self._chain += 1
             try:
                 self._known[key] = self._target(bound) or [bound]
+                if self._known[key] == [bound] and self._refusals > before:
+                    self._refused.add(key)
             finally:
                 self._chain -= 1
         return self._known[key]
@@ -146,19 +171,13 @@ class ImportedNames(Names):
     def _target(self, bound: Bound) -> list[Bound]:
         node, path = bound.node, bound.path
         file = self._places[id(self._tree(node))]
-        if len(path) > MAX_PATH:
+        # a library that is known stays what it is, so that no file can hide it
+        if len(path) > MAX_PATH or _is_known(node, path):
             return []
         if isinstance(node, ast.Import):
-            # what a table knows is not looked up, so that no file can hide it
-            if SDK.fullmatch(path.partition(".")[0]) or _is_library(path) or _effect(path):
-                return []
             module = self._module_at(file, 0, path)
             return [Bound("definition", module)] if module else []
         if not isinstance(node, ast.ImportFrom):
-            return []
-        # agents is the OpenAI SDK, and also what many call their own folder
-        own = path.startswith("agents.") and path.count(".") > 1
-        if not node.level and _effect(path) and not own:
             return []
         name = path.rpartition(".")[2]
         module = self._module_at(file, node.level, node.module or "")
@@ -167,17 +186,46 @@ class ImportedNames(Names):
         module = self._module_at(file, node.level, f"{node.module or ''}.{name}".strip("."))
         return [Bound("definition", module)] if module else []
 
+    def doubt(self, bound: Bound, parts: list[str]) -> str | None:
+        """Why the import *bound*, used as *parts*, may be more than its name says."""
+        node, path, after = bound.node, bound.path, parts[1 + bound.passed :]
+        if (id(node), path) in self._refused:
+            return "it is imported from more files than one audit follows"
+        if not self._folder or not _is_known(node, path):
+            return None
+        module, name = path, after[0] if after else ""
+        if isinstance(node, ast.ImportFrom):
+            module, _, name = path.rpartition(".")
+        tree = self._module_at(self._places[id(self._tree(node))], 0, module)
+        if tree is None or not self._places[id(tree)].suffix:  # a folder is no module yet
+            return None
+        if name and all(b.path == f"{module}.{name}" for b in self._held(tree, name)):
+            return None
+        return f"'{(name or module)[:50]}' is also a name in a file of the folder"
+
+    def written(self, node: ast.AST) -> str:
+        """``path`` by the import alone, without a look at the file it leads to."""
+        folder, self._folder = self._folder, None
+        try:
+            return self.path(node)
+        finally:
+            self._folder = folder
+
     def _module_at(self, file: Path, level: int, module: str) -> ast.Module | None:
         """The tree of the file that *module* is for *file*; an empty one for a folder."""
-        if not self._folder or self._folder.work <= 0:
+        if not self._folder:
             return None
-        above = len(file.parts)  # a look at the disk in each folder, slower with a longer path
-        self._folder.work -= above * (20 + above // 10)
+        if self._folder.work <= 0:
+            self._refusals += 1
+            return None
         place = self._folder.find(file, level, module)
         if place is None:
             return None
         if place not in self._opened:
-            self._opened[place] = names = self._folder.open(place) if self._room > 0 else None
+            if self._room <= 0 or self._folder.is_full(place):
+                self._refusals += 1
+                return None
+            self._opened[place] = names = self._folder.open(place)
             if names:  # its nodes are known as those of this file
                 self._places[id(names._module)] = place
                 self._shown[id(names._module)] = mask(printable(place.as_posix()))[-MAX_NAME:]
@@ -203,7 +251,7 @@ class ImportedNames(Names):
         init = place if place.suffix else place / "__init__.py"
         if not held and init.name == "__init__.py" and (module := self._module_at(init, 1, name)):
             held = [Bound("definition", module)]
-        if not held or name in self.patched:
+        if not held or any(name in one.patched for one in self._opened.values() if one):
             known = init.parent.name if init.name == "__init__.py" else init.stem
             held = [*held, Bound("import", owner, f".{known}.{name}")]
         return held
@@ -232,6 +280,16 @@ class ImportedNames(Names):
         here = self._tree(node) is self._module
         files = [self] if here else [one for one in self._opened.values() if one]
         return any(name in one.patched for one in files)
+
+
+def _is_known(node: ast.AST, path: str) -> bool:
+    """Whether *node* imports from a library that the reader of tools knows, by its first name."""
+    if not isinstance(node, ast.Import | ast.ImportFrom) or getattr(node, "level", None):
+        return False
+    if path.startswith("agents.") and path.count(".") > 1:
+        return False  # the OpenAI SDK, but many call their own folder agents too
+    root = path.partition(".")[0]
+    return bool(_KNOWN.fullmatch(root) or _is_library(root) or _effect(root) or _effect(path))
 
 
 def _is_module(bound: Bound) -> bool:

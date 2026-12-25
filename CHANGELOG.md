@@ -11,7 +11,9 @@
 - So an audit that passed can now exit `1`, when an agent has a critical combination of imported tools.
 - A baseline that was recorded before has a gap where the audit now sees tools, so an unchanged agent can
   fail once. Review the rows and record again with `--write-baseline`.
-- Files outside the audited folder are not opened. `ziran audit agent.py`, on one file, follows nothing.
+- An import opens no file outside the audited folder. `ziran audit agent.py`, on one file, follows nothing.
+- Other files only add to what an agent's own file shows. A file named like a library that ZIRAN knows, such as
+  `os.py`, does not replace that library, and gives a gap when the agent uses a name that it has.
 - See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
 
 ### Purpose profile

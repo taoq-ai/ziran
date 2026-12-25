@@ -11,6 +11,9 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.unit.audit_agent_cases import COMBINED
+from tests.unit.audit_agent_cases import TOOLS as TOOLS_229
+from tests.unit.audit_agent_values import VALUES
 from ziran.application.static_analysis import python_imports
 from ziran.interfaces.cli.main import cli
 
@@ -345,7 +348,8 @@ def test_a_file_named_like_a_library_does_not_hide_it(tmp_path: Path, agent: str
     one, two = _audit(alone)[1], _audit(beside)[1]
     messages = [[r["message"] for r in d["findings"] if r.get("agent")] for d in (one, two)]
     assert messages[0] == messages[1] != []
-    assert _gaps(one) == _gaps(two)
+    assert _gaps(one) == ""
+    assert _gaps(two).count("is also a name in a file of the folder") == 3
 
 
 def test_agents_with_their_tools_in_one_file_keep_their_rows(tmp_path: Path) -> None:
@@ -358,6 +362,171 @@ def test_agents_with_their_tools_in_one_file_keep_their_rows(tmp_path: Path) -> 
     code, doc = _audit(tmp_path)
     assert (code, len(_chains(doc))) == (1, 1)
     assert "'Own'" not in _gaps(doc)
+
+
+# ── What a file alone shows stays ────────────────────────────────────
+
+SENDS = SEND + 'create_react_agent("m", [own, send], name="Desk")\n'
+LIBRARIES = [
+    ("os", "from os import environ", "return environ[x]", "environ = {}"),
+    ("os", "from os import getenv", "return getenv(x)", "def getenv(x): pass"),
+    ("io", "from io import open", "return open(x).read()", "def open(x): pass"),
+    ("codecs", "from codecs import open", "return open(x).read()", "def open(x): pass"),
+    ("tokenize", "from tokenize import open", "return open(x).read()", "def open(x): pass"),
+    ("pathlib", "from pathlib import Path", "return Path(x).read_text()", "class Path: pass"),
+    ("dotenv", "from dotenv import dotenv_values", "return dotenv_values(x)",
+     "def dotenv_values(x): pass"),
+    ("aiofiles", "from aiofiles import open", "return open(x).read()", "def open(x): pass"),
+    ("aiofiles", "import aiofiles", "return aiofiles.open(x)", "def open(x): pass"),
+    ("pandas", "from pandas import read_csv", "return read_csv(x)", "def read_csv(x): pass"),
+    ("pandas", "import pandas as pd", "return pd.read_csv(x)", "def read_csv(x): pass"),
+    ("polars", "import polars", "return polars.read_csv(x)", "def read_csv(x): pass"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("place", ["{}.py", "src/{}.py", "{}/__init__.py"])
+@pytest.mark.parametrize(("module", "line", "code", "fake"), LIBRARIES)
+def test_a_file_named_like_a_library_adds_a_gap(
+    tmp_path: Path, place: str, module: str, line: str, code: str, fake: str
+) -> None:
+    source = SDK + f"{line}\ndef own(x: str):\n    {code}\n" + SENDS
+    _write(tmp_path, {"agent.py": source})
+    alone = _audit(tmp_path)[1]
+    _write(tmp_path, {place.format(module): fake + "\n"})
+    code_now, doc = _audit(tmp_path)
+    assert code_now == 1
+    assert [r["message"] for r in alone["findings"] if r["rule"] == "CC001"] == [
+        r["message"] for r in doc["findings"] if r["rule"] == "CC001"
+    ]
+    assert "is also a name in a file of the folder" in _gaps(doc)
+
+
+def test_a_folder_named_like_a_library_changes_nothing(tmp_path: Path) -> None:
+    code = "import pandas as pd\ndef own(x: str):\n    return pd.read_csv(x)\n"
+    _write(tmp_path, {"agent.py": SDK + code + SENDS, "pandas/notes.txt": ""})
+    exit_code, doc = _audit(tmp_path)
+    assert (exit_code, len(_chains(doc)), doc["possible_findings"]) == (1, 1, [])
+
+
+@pytest.mark.parametrize("name", ["create_react_agent", "create_supervisor"])
+def test_a_file_named_like_an_sdk_hides_no_agent(tmp_path: Path, name: str) -> None:
+    source = f"from langgraph.prebuilt import {name}\n" + SEARCH + SEND
+    source += f'{name}("m", tools=[search, send], name="Desk")\n'
+    _write(tmp_path, {"agent.py": source})
+    before = _audit(tmp_path)[1]
+    _write(tmp_path, {"langgraph/prebuilt.py": f"def {name}(*a, **k): pass\n"})
+    code, doc = _audit(tmp_path)
+    assert (code, _chains(doc)) == (1, _chains(before))
+    assert "is also a name in a file of the folder" in _gaps(doc)
+
+
+def test_a_maker_from_a_file_named_like_an_sdk_keeps_its_gap(tmp_path: Path) -> None:
+    source = "from langchain_extra import create_deep_agent\n"
+    source += 'create_deep_agent("m", tools=[], name="Desk")\n'
+    _write(tmp_path, {"agent.py": source, "langchain_extra.py": "def create_deep_agent(*a): pass"})
+    assert "'create_deep_agent' adds tools of its own" in _gaps(_is_a_gap(tmp_path))
+
+
+@pytest.mark.parametrize("line", ["from calendar import book", "import calendar"])
+def test_a_local_file_with_a_library_name_is_not_silent(tmp_path: Path, line: str) -> None:
+    use = "book(x)" if "from" in line else "calendar.book(x)"
+    source = AGENT.format(f"{line}\ndef run(x):\n    return {use}", "[run]")
+    _write(tmp_path, {"agent.py": source, "calendar.py": "def book(x): pass\n"})
+    _is_a_gap(tmp_path)
+
+
+def test_a_library_name_that_the_file_does_not_have_is_no_gap(tmp_path: Path) -> None:
+    source = AGENT.format("import logging\ndef run(x):\n    logging.getLogger(x)", "[run]")
+    _write(tmp_path, {"agent.py": source, "logging.py": "def other(): pass\n"})
+    assert _audit(tmp_path)[1] == {"files_analyzed": 2, "findings": [], "possible_findings": []}
+
+
+@pytest.mark.parametrize("tools", ["huge, search, send", "search, huge, send", "own, search, send"])
+def test_a_costly_import_takes_no_row_away(tmp_path: Path, tools: str) -> None:
+    local = SEARCH + SEND + "from helpers import huge\ndef own(x):\n    return huge(x)\n"
+    _write(tmp_path, {"helpers.py": HUGE, "agent.py": AGENT.format(local, f"[{tools}]")})
+    code, doc = _audit(tmp_path)
+    assert (code, _chains(doc)) == (1, [("agent.py", "Desk", ("search", "send"))])
+    assert "'Desk' was not read in full" in _gaps(doc)
+
+
+@pytest.mark.parametrize("neighbour", ["library", "costly", "folder", "sdk"])
+def test_no_neighbour_takes_a_row_away(tmp_path: Path, neighbour: str) -> None:
+    """Each row of a file alone is there with any file beside it."""
+    files = {
+        "library": {
+            f"{n}.py": "def open(*a): pass\ndef post(*a): pass\nenviron = getenv = Path = open\n"
+            for n in ("os", "io", "pathlib", "requests", "httpx", "sqlite3", "smtplib", "json")
+        },
+        "costly": {"helpers.py": HUGE},
+        "folder": {f"{n}/notes.txt": "" for n in ("os", "requests", "langgraph", "agents")},
+        "sdk": {
+            "agents/__init__.py": "class Agent: pass\ndef function_tool(f): pass\n",
+            "langgraph/prebuilt.py": "def create_react_agent(*a): pass\nclass ToolNode: pass\n",
+            "langchain_core/tools.py": "class BaseTool: pass\nTool = StructuredTool = tool = 1\n",
+            "crewai/__init__.py": "class Agent: pass\nclass Crew: pass\n",
+        },
+    }[neighbour]
+    costly = "from helpers import huge\n" if neighbour == "costly" else ""
+    sources = [TOOLS_229 + costly + line for line in COMBINED]
+    sources += [TOOLS_229 + costly + VALUES[name][0] for name in list(VALUES)[::12]]
+    if costly:  # the costly tool stands first
+        sources = [s.replace("tools=[", "tools=[huge, ") for s in sources[:12]]
+
+    def rows(doc: dict[str, Any]) -> set[tuple[str, ...]]:
+        return {
+            (r["rule"], r["file"], str(r["line"]), r["agent"], r["severity"],
+             r["vulnerability_type"], *(r["tools"] if r["rule"] == "CC001" else ()))
+            for r in doc["findings"] if r["rule"] in ("CC001", "LT001")
+        }  # fmt: skip
+
+    _write(tmp_path, {f"a{i}.py": source for i, source in enumerate(sources)})
+    alone = rows(_audit(tmp_path)[1])
+    _write(tmp_path, files)
+    assert alone and not alone - rows(_audit(tmp_path)[1])
+
+
+def test_a_module_that_a_third_file_of_the_agent_sets_is_a_gap(tmp_path: Path) -> None:
+    kit = "import state\nimport httpx\nstate.client = httpx.Client()\n"
+    kit += "def save(x):\n    state.client.put(x)\n"
+    source = AGENT.format(SEARCH + "from tools import save", "[search, save]")
+    _write(tmp_path, {"state.py": "client = None\n", "tools.py": kit, "agent.py": source})
+    _is_a_gap(tmp_path)
+
+
+def test_a_name_that_two_modules_pass_on_keeps_its_effect(tmp_path: Path) -> None:
+    code = SEND + "import helpers\ndef run(x):\n    return helpers.os.getenv(x)"
+    source = AGENT.format(code, "[run, send]")
+    _write(tmp_path, {"helpers.py": "import os\n", "agent.py": source})
+    rows = _audit(tmp_path)[1]["findings"]
+    assert [r["tools"] for r in rows if r["rule"] == "CC001"] == [["run", "send"]]
+
+
+def test_a_relative_import_looks_in_one_folder(tmp_path: Path) -> None:
+    source = AGENT.format("from .tools import TOOLS", "TOOLS")
+    _write(tmp_path, {"tools.py": TOOLS, "app/agent.py": source})
+    _is_a_gap(tmp_path)
+
+
+def test_a_skipped_folder_that_leads_elsewhere_is_not_opened(tmp_path: Path) -> None:
+    source = AGENT.format("from dist import TOOLS", "TOOLS")
+    _write(tmp_path, {"kit/__init__.py": TOOLS, "agent.py": source})
+    (tmp_path / "dist").symlink_to(tmp_path / "kit")
+    _is_a_gap(tmp_path)
+
+
+def test_the_name_of_a_folder_is_escaped(tmp_path: Path) -> None:
+    source = AGENT.format("from .tools import TOOLS", "TOOLS")
+    _write(tmp_path, {"a\x1b[31m\n/tools.py": TOOLS, "a\x1b[31m\n/agent.py": source})
+    messages = "".join(r["message"] for r in _audit(tmp_path)[1]["findings"])
+    assert "tools.py" in messages and "\x1b" not in messages and "\n" not in messages
+
+
+def test_many_nested_folders_end_soon(tmp_path: Path) -> None:
+    deep = "/".join("a" * 60)
+    source = AGENT.format("from tools import TOOLS", "TOOLS")
+    _write(tmp_path, {"tools.py": TOOLS, f"{deep}/agent.py": source})
+    _is_a_gap(tmp_path)
 
 
 # ── Limits ───────────────────────────────────────────────────────────
@@ -393,7 +562,7 @@ def test_a_limit_gives_a_gap(
     source = AGENT.format("from tools import TOOLS", "TOOLS")
     _write(tmp_path, {"tools.py": TOOLS, "agent.py": source})
     monkeypatch.setattr(python_imports, limit, value)
-    _is_a_gap(tmp_path)
+    assert "it is imported from more files than one audit follows" in _gaps(_is_a_gap(tmp_path))
 
 
 HUGE = "def huge(x):\n    return [" + "x, " * 80_000 + "]\n"
