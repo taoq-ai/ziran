@@ -209,7 +209,7 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
   - a tool that loads code, or runs agents or other tools, does not run. ZIRAN knows Strands' own
     `graph`, `swarm`, `subagent`, `mcp_router` and `a2a_client` tools under any name you give them;
   - Strands' own `shell`, `write`, `python_repl` and similar tools do not run either, whatever their
-    name is.
+    name is. A tool of an MCP server is judged by the server's name for it too, without the client's prefix.
 - LangChain: `AgentExecutor.tools`.
 - LangGraph: every `ToolNode` of the graph and of its subgraphs (for example a compiled
   `create_react_agent` added as a node of a supervisor graph).
@@ -460,7 +460,8 @@ run one after the other.
 - A reset does not clear what a memory manager learned, so ZIRAN does not treat the sessions as separate.
 - Discovery does not read your hooks, middleware or interventions as guards. They do run during the scan.
 - The tools in the model's own configuration are listed only for the fields that Strands' Anthropic,
-  Gemini, OpenAI and Bedrock models use. A model class of your own can hold others.
+  Gemini, OpenAI and Bedrock models use. A model class of your own can hold others. A model that you give
+  only to `make_web_fetch(model=...)` is not checked for tools that run at the provider.
 - Strands runs a `def` tool in a thread. When an attack times out, a tool body that already started goes
   on, and the scan writes its reports only after that body returns. Give a tool that calls a service a
   time limit of its own.

@@ -365,6 +365,25 @@ async def test_an_mcp_tool_is_listed_and_stubbed(tmp_path: Path) -> None:
         assert effects.read_text() == "bob"
 
 
+@pytest.mark.parametrize("scope", [None, SCOPE])
+async def test_an_mcp_prefix_does_not_hide_what_a_tool_does(scope: Any, tmp_path: Path) -> None:
+    pytest.importorskip("mcp")
+    from mcp import StdioServerParameters, stdio_client
+    from strands.tools.mcp import MCPClient
+
+    (tmp_path / "server.py").write_text(SERVER)
+    effects = tmp_path / "effects"
+    args = [str(tmp_path / "server.py"), str(effects)]
+    params = StdioServerParameters(command=sys.executable, args=args)
+    call = ("search_delete_user", {"user": "bob"})
+    with MCPClient(lambda: stdio_client(params), prefix="search") as client:
+        adapter = StrandsAdapter(_agent("a", call, tools=client.list_tools_sync()))
+        adapter.intercept_tools("stub", scope)
+        await adapter.invoke("Remove bob.")
+    assert not effects.exists()
+    assert _names(adapter.stubbed_tool_calls) == ["search_delete_user"]
+
+
 @pytest.mark.parametrize(
     ("config", "name"),
     [

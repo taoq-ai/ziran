@@ -41,7 +41,7 @@ A tool of the user's own whose code builds an agent looks like any other tool. T
 
 ## After a turn that failed
 
-The next turn first puts back what the failed one changed: messages, state, system prompt and a swarm's shared context. Strands refuses this while it tracks a background task, also one that has ended, and has no public way to forget it. So the adapter cancels the tasks and removes them through the agent's private task manager. A later version without that name fails the turn with an error, and a test shows it.
+The next turn first puts back what the failed one changed: messages, state, system prompt and a swarm's shared context. Strands refuses this while it tracks a background task, also one that has ended, and has no public way to forget it. So the adapter cancels the tasks and removes them through the agent's private task manager. If a later version drops that name, an agent with a tracked task fails the turn with an error, and the others are not affected.
 
 ## How this fails
 

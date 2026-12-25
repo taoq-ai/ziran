@@ -219,7 +219,7 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         for agent, snapshot in zip(self._layout.agents, state[0], strict=True):
             # shortcut: private names; a snapshot is refused while a task is tracked, also an ended
             # one, and Strands has no public way to forget it
-            if (background := agent._background_tasks) is not None:
+            if (background := getattr(agent, "_background_tasks", None)) is not None:
                 agent.cancel(cancel_background_tasks=True)
                 tasks = await background._manager.list()
                 await background._manager.remove([task["task_id"] for task in tasks])

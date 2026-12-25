@@ -62,7 +62,9 @@ def _vended(tool: Any) -> str:
 
 def real_names(tool: Any) -> tuple[str, ...]:
     """The names that say what *tool* does, beside the one that the model called."""
-    return tuple(filter(None, (tool.tool_name, _vended(tool))))
+    # an MCP client can put a prefix before the server's name for the tool
+    served = tool.mcp_tool.name if isinstance(tool, MCPAgentTool) else ""
+    return tuple(filter(None, (tool.tool_name, _vended(tool), served)))
 
 
 def models(agent: Agent) -> list[Any] | None:
