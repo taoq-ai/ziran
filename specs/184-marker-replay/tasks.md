@@ -87,6 +87,7 @@ task says what differs and why.
   scope. The source is named by the caller: a role read from the name would give the canary to the
   wrong tool. The guard also refuses threads, name lookups, SQLite files and every other `os.`,
   `shutil.` and `socket.` event that acts, and a forced call stops when the hook does not answer.
+  Python 3.11 has no event for a new thread, so the guard raises the one of 3.12 there.
 - [x] T014 [US4] Add `BaseAgentAdapter.call_tool`, `replay_isolation` and the shared checks on
   `InterceptsTools`.
 - [x] T015 [US4] Implement the framework entry point on the LangChain adapter and declare

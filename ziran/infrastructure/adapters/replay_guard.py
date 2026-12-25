@@ -8,8 +8,10 @@ already open, and work handed to a thread that already runs raise no event here.
 
 from __future__ import annotations
 
+import _thread
 import os
 import sys
+import threading
 from pathlib import PurePath
 from typing import Any, Final
 
@@ -43,6 +45,19 @@ def _guard(event: str, args: tuple[Any, ...]) -> None:
     raise ReplayIsolationError(f"a chain replay may not act: {event}")
 
 
+def _audit_threads() -> None:
+    """Python 3.11 raises no event for a new thread: raise the one that 3.12 has."""
+    start = _thread.start_new_thread
+
+    def audited(*args: Any, **kwargs: Any) -> int:
+        sys.audit("_thread.start_new_thread", *args)
+        return start(*args, **kwargs)
+
+    names = ((_thread, "start_new_thread"), (_thread, "start_new"))
+    for module, name in (*names, (threading, "_start_new_thread")):
+        setattr(module, name, audited)
+
+
 def arm(replay: Replay) -> None:
     """Make sure the guard answers in *replay*, which must be the current one.
 
@@ -53,5 +68,7 @@ def arm(replay: Replay) -> None:
     if not replay.guarded:
         sys.addaudithook(_guard)
         sys.audit(_PING)
-    if not replay.guarded:
-        raise NoForcedCallError("the replay guard is not active")
+        if not replay.guarded:
+            raise NoForcedCallError("the replay guard is not active")
+        if sys.version_info < (3, 12):
+            _audit_threads()
