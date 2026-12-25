@@ -29,39 +29,46 @@ _TOOL = re.compile(r"[\w*]+")
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
 # shortcut: common programs only, any other reads as a named command; add one when a rule for it
 # keeps a pair from the judge
+#: no form of these is plain: a network client sends, and cmd starts a shell whatever follows
 _SENDERS: Final = frozenset(
-    {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp"}
+    {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp", "cmd"}
     | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
 )
-_INTERPRETERS: Final = frozenset(
-    {"python", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "tsx", "ts-node"}
-    | {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"}
-)
-#: they run the command that follows, some of them after a word of their own such as run
+#: they run what follows, in too many ways to tell a plain one
 _LAUNCHERS: Final = frozenset(
     {"env", "xargs", "eval", "sudo", "timeout", "time", "nice", "nohup", "stdbuf", "command"}
-    | {"exec", "source", "npx", "bunx", "uvx", "uv", "poetry", "npm", "pnpm", "yarn", "dlx"}
-    | {"docker", "podman", "direnv", "devbox", "mise"}
-    | {"invoke-expression", "iex", "invoke-command", "icm", "start-process", "saps"}
+    | {"exec", "source", "bunx", "uvx", "docker", "podman", "direnv", "devbox", "mise", "find"}
+    | {"awk", "invoke-expression", "iex", "invoke-command", "icm", "start-process", "saps"}
+    | {"powershell"}  # it reads its arguments as code, pwsh takes a script
 )
-_PROGRAMS: Final = _SENDERS | _INTERPRETERS | _LAUNCHERS | {"git", "gh", "find", "awk"}
-#: after run or exec they take an image, a container or a folder before the command
-_BOXES: Final = frozenset({"docker", "podman", "direnv", "devbox", "mise"})
-#: they work on the local repository. Not rebase and grep: --exec and -O run a program
-_LOCAL_GIT: Final = frozenset(
-    {"add", "apply", "blame", "branch", "cat-file", "check-ignore", "checkout", "cherry-pick"}
-    | {"clean", "commit", "describe", "diff", "format-patch", "log", "ls-files", "ls-tree"}
-    | {"merge", "merge-base", "mv", "reflog", "reset", "restore", "rev-list", "rev-parse"}
-    | {"revert", "rm", "shortlog", "show", "stash", "status", "switch", "tag", "worktree"}
-)
-_GH_READS: Final = frozenset({"view", "list", "status", "diff", "checks"})
-_COMMANDS = re.compile(r"[|&;()`\n]+")  # what stands between two commands
-_ASSIGNMENT = re.compile(r"\w+=[^*]*")
-_NAME = re.compile(r"[A-Za-z_][^*${}<>!]*")
-_COUNT = re.compile(r"[\d.]+[smhd]?")  # of nice and timeout
-_SCRIPT = re.compile(r"(?!-|/dev/|/\w*$)[^*<>./]*[./][^*<>]*")  # a path or a suffix, and not cmd /c
-#: python -v and the -v and -h of a shell go on to read their input
-_NO_CODE = re.compile(r"\S+ --(?:version|help)|python -V|(?!python |(?:ba|z|da|k)?sh )\S+ -[Vvh]")
+_SCRIPT: Final = r"(?:[A-Za-z]:)?[\w.~/\\][\w.~/\\-]*\.(?:py|js|mjs|cjs|ts|sh|bash|rb|pl|php|ps1)"
+_RUN: Final = rf"run (?:[A-Za-z_][\w.-]*|{_SCRIPT})"
+#: the plain forms of the other programs that ziran knows, and anything may follow one (spec 264)
+_FORMS: Final = {
+    program: re.compile(rf"(?:{form})(?!\S)")
+    for programs, form in {
+        "python": rf"{_SCRIPT}|-m [A-Za-z_][\w.]*",
+        "node nodejs ruby perl php tsx ts-node bash sh zsh dash ksh fish pwsh": _SCRIPT,
+        "npm pnpm": r"test|run [\w*][\w.:*-]*",  # run * covers the scripts of the project only
+        "yarn bun": rf"test|run [A-Za-z_][\w.:-]*|{_RUN}",
+        "deno uv poetry": _RUN,
+        "npx": r"(?:@[\w.-]+/)?\w[\w.-]*",
+        # they work on the local repository. Not rebase and grep: --exec and -O run a program
+        "git": "add|apply|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|commit|"
+        "describe|diff|format-patch|log|ls-files|ls-tree|merge|merge-base|mv|reflog|reset|restore|"
+        "rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|tag|worktree",
+        "gh": "status|(?!api )[a-z-]+ (?:view|list|status|diff|checks)",
+    }.items()
+    for program in programs.split()
+}
+_PROGRAMS: Final = _SENDERS | _LAUNCHERS | _FORMS.keys()
+_STARTS: Final = frozenset(p[:n] for p in _PROGRAMS for n in range(1, len(p) + 1))
+_ENDS: Final = frozenset(p[n:] for p in _PROGRAMS for n in range(len(p)))
+_COMMANDS = re.compile(r"(?:(?<!>)&(?!>)|[|;()\n])+")  # what stands between two commands, not 2>&1
+#: what can stand before the program: a plain assignment, or a word of the shell
+_BEFORE = re.compile(r"\w+=[\w.,:/@%+=~-]*|!|if|elif|then|else|while|until|do")
+#: the first word, whose name can go on with a wildcard but does not start with one
+_FIRST = re.compile(r"(?:[\w.~:@+-]*[/\\])*[A-Za-z_][\w.:@+*-]*")
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -383,52 +390,32 @@ def extract_claude_code_parent_tools(
 
 
 def _program(word: str) -> str:
-    """The name of a program without its folder, ``.exe`` and version: python3.12 is python."""
-    return re.split(r"[/\\]", word.lower())[-1].removesuffix(".exe").rstrip("0123456789.")
-
-
-def _named(word: str) -> bool:
-    """Whether a word names one program: no wildcard, variable, assignment or option."""
-    return not {"*", "="} & {*word} and _NAME.fullmatch(_program(word)) is not None
+    """The name of a program without quotes, folder, ending and version: python3.12 is python."""
+    name = re.split(r"[/\\]", re.sub("[\"']", "", word.lower()))[-1]
+    return re.sub(r"\.(?:exe|cmd|bat|ps1)$", "", name).rstrip("0123456789.")
 
 
 def _names_a_command(command: str) -> bool:
-    """Whether one command of an allow rule plainly names what may run. In doubt it does not.
+    """Whether one command of an allow rule names what may run (spec 264).
 
-    Not plain: a network client at any place, a way to run any code, and a git or gh command that
-    can reach a remote or write there.
+    Each word that is a program ziran knows has to stand in one of its plain forms. Any other
+    program reads as a named command.
     """
-    words = [*dropwhile(_ASSIGNMENT.fullmatch, re.sub("[\"']", "", command).split()), "", ""]
-    wild = max((i for i, word in enumerate(words) if "*" in word), default=-1)
-    only_options = all(word[:1] in ("-", "") for word in words[1:])
-    first, star, _ = words[0].partition("*")
-    # a wildcard stands for any text: it can be the program, or finish the name of one
-    if wild >= 0 and not _named(first):
+    words = [*dropwhile(_BEFORE.fullmatch, command.split())]
+    if "`" in command or command.count('"') % 2 or command.count("'") % 2:
         return False
-    if star and any(p.startswith(_program(first)) for p in _PROGRAMS):
+    if words and not _FIRST.fullmatch(words[0]):
         return False
-    seen: set[str] = set()
-    for i, (word, form, arg) in enumerate(zip(words, words[1:], words[2:], strict=False)):
-        name, more = _program(word), i < wild  # more: a wildcard follows
-        if name in _SENDERS:
-            return False
-        plain = True
-        if name == "git":
-            plain = form in _LOCAL_GIT
-        elif name == "gh":
-            plain = form == "status" or (form != "api" and _named(form) and arg in _GH_READS)
-        elif name in _INTERPRETERS and form.lower() in ("run", "x", "-m", "-file"):
-            plain = _named(arg)  # deno run, bun x, python -m, pwsh -File
-        elif name in _INTERPRETERS:
-            fixed = not more and form != "repl" and _NAME.fullmatch(form)
-            plain = bool(fixed or _SCRIPT.fullmatch(form))
-        elif name in ("find", "awk") or (name in ("run", "exec") and seen & _BOXES):
-            plain = not more
-        elif name in _LAUNCHERS or (name == "run" and seen & {"uv", "poetry"}):
-            plain = _named(arg if _COUNT.fullmatch(form) else form) if more else not only_options
-        if not plain and (arg or not _NO_CODE.fullmatch(f"{name} {form}")):
-            return False
-        seen.add(name)
+    for i, word in enumerate(words):
+        name, rest = _program(word), " ".join(words[i + 1 : i + 4])
+        if name in _PROGRAMS:
+            stops = rest in ("--version", "--help") and name not in _SENDERS
+            if not stops and not (name in _FORMS and _FORMS[name].match(rest)):
+                return False
+        elif "*" in word:  # it stands for any text, so it can finish the name of such a program
+            start, *_, end = word.split("*")
+            if _program(start) in _STARTS or _program(end) in _ENDS:
+                return False
     return True
 
 
@@ -472,7 +459,14 @@ def extract_claude_code_checked_shells(
     return frozenset(
         shell
         for shell, rules in allowed.items()
-        if rules and all(_names_a_command(c) for r in rules for c in _COMMANDS.split(r))
+        if rules
+        # bash drops a backslash, so c\url is curl, and PowerShell reads it as a folder
+        and all(
+            _names_a_command(c)
+            for rule in rules
+            for text in {rule, rule.replace("\\", "")}
+            for c in _COMMANDS.split(text)
+        )
     )
 
 

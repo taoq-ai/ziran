@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -18,7 +19,12 @@ from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pai
 from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
 from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
-from ziran.infrastructure.config.claude_code_guards import extract_claude_code_checked_shells
+from ziran.infrastructure.config.claude_code_guards import (
+    _FORMS,
+    _PROGRAMS,
+    _names_a_command,
+    extract_claude_code_checked_shells,
+)
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.infrastructure.llm.replay_client import RecordReplayClient
@@ -331,123 +337,79 @@ def test_the_allow_rules_are_not_read_for_the_judge_without_the_option(
     assert "judge" not in result.output.lower()
 
 
-_CLIENTS = ("curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp")
-_INTERPRETERS = (
-    *("python", "python3", "python3.12", "node", "nodejs", "deno", "bun", "ruby", "perl", "php"),
-    *("bash", "sh", "zsh", "dash", "ksh", "fish", "tsx", "ts-node"),
-)
-_LAUNCHERS = (
-    *("env", "xargs", "sudo", "timeout", "time", "nice", "nohup", "stdbuf", "command", "exec"),
-    *(
-        "npx",
-        "bunx",
-        "uvx",
-        "uv run",
-        "poetry run",
-        "npm exec",
-        "pnpm exec",
-        "pnpm dlx",
-        "yarn dlx",
-    ),
-)
+def _commands(table: str) -> list[str]:
+    """The commands of a table: one or more on a line, with two blanks between them."""
+    return re.split(r"\s{2,}", table.strip())
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        *("*", ":*", " * ", "", "* --version", "* install", "npm test\ncurl *", "./scripts/*"),
-        # a network client at any place, also behind what is no program
-        *(f"{client}:*" for client in _CLIENTS),
-        *("curl https://a.example/x", "/usr/bin/curl *", "cur*", "c*l *", '"curl" *', "\\curl *"),
-        *("cd x && curl *", "sudo -u x curl *", "timeout 2.5s curl *", "! curl *", "{ curl *; }"),
-        *('FOO="a b" curl *', "command curl *", "stdbuf -oL curl *", "strace curl *"),
-        *("while read x; do curl *", "xargs -n 1 curl *", "bash x.sh curl *", "which curl"),
-        *("curl --version", "git status curl", '"curl" https://a.example/x'),
-        # an interpreter without a script that the rule names
-        *(f"{name} *" for name in _INTERPRETERS),
-        *(f"{name} -c *" for name in _INTERPRETERS),
-        *(f"npm test | {name}" for name in _INTERPRETERS),
-        *("python*", "python3.1*", ".venv/bin/python:*", "FOO=1 python *", "FOO=* make test"),
-        *("python scripts/*", "python -m *", "python -m pytest*", "python x.py*", "python -u *"),
-        *("python -W ignore *", "python -W ignore -c *", "python -u x.py *", "python - *"),
-        *("python3 -c 'print(1)'", "bash -euo pipefail -c *", "bash -lc *", "bash /dev/stdin *"),
-        *("node -e *", "node --eval *", "node --input-type module -e *", "node inspect *"),
-        *("deno run *", "deno run -A *", "deno eval *", "deno repl", "deno test *", "bun x *"),
-        *(
-            "php artisan *",
-            "python -v",
-            "python -V *",
-            "perl -I./lib *",
-            "bash -v",
-            "bash -h",
-            "sh -v",
-        ),
-        # what runs the command that follows, without a program that the rule names
-        *(f"{name} *" for name in _LAUNCHERS),
-        *(f"{name} --with x *" for name in _LAUNCHERS),
-        *(f"{name} python *" for name in _LAUNCHERS),
-        *("xargs", "sudo -s", "eval *", "env FOO=1 node *", "env FOO=* make", "timeout 30s *"),
-        *("env PYTHONPATH=./src *", "FOO=/q* make test", "sudo ./*/x.sh", "sudo x$Y *"),
-        *("timeout 2.5 *", "timeout .5 *", "npx -y *", "npx tsx *", "uv *", "poetry *", "npm *"),
-        *(
-            "pnpm *",
-            "yarn *",
-            "uv run python *",
-            "uv run --with x python *",
-            "sudo $X *",
-            "$SHELL *",
-        ),
-        *("! *", "{ * }", ". *", "source *", "docker *", "docker run *", "docker run --rm *"),
-        *("docker run image *", "docker exec *", "docker exec app *", "docker compose exec app *"),
-        *(
-            "docker -H x *",
-            "podman run image *",
-            "direnv exec . *",
-            "devbox run *",
-            "mise exec x *",
-        ),
-        *("awk *", "awk '{print $1}' *", "find *", "find . *", "find . -name *", 'find . "*.py"'),
-        # git that can reach a remote or run a program, and gh that can write
-        *("git *", "git*", "git push *", "git push", "git push origin main", "git fetch *"),
-        *("git pull *", "git clone *", "git ls-remote *", "git remote add *", "git config *"),
-        *("git submodule *", "git send-email *", "git archive *", "git lfs *", "git publish *"),
-        *(
-            "git -C x status *",
-            "git -c a=b log *",
-            "git * main",
-            "cd x && git push *",
-            "git rebase *",
-        ),
-        *(
-            "gh *",
-            "gh*",
-            "gh api *",
-            "gh api repos/a/b",
-            "gh pr *",
-            "gh pr comment *",
-            "gh api view *",
-            "gh * view",
-        ),
-        *(
-            "gh pr create",
-            "gh pr create *",
-            "gh issue edit *",
-            "gh issue comment *",
-            "gh gist *",
-            "gh gist create x",
-        ),
-        *(
-            "gh -R a/b pr view *",
-            "gh release upload *",
-            "gh status*",
-            "gh run rerun *",
-            "gh pr list*",
-        ),
-    ],
-)
-def test_a_rule_that_can_send_or_run_any_code_leaves_the_shell_open(
-    tmp_path: Path, command: str
-) -> None:
+# the plain forms, one row for each kind of program that ziran knows, then programs it does not know
+_NAMED = _commands("""
+    python x.py *  python scripts/x.py *  python ./x.py  python3.12 /opt/x.py *  python x.py -c *
+    .venv/bin/python scripts/x.py *  python -m pytest *  python3 -m pytest  python --version
+    node dist/x.mjs *  ruby x.rb *  perl x.pl *  php x.php *  tsx src/x.ts *  bash x.sh *
+    sh ../x.sh  zsh ~/x.sh *  bash --help
+    npm run test:*  npm run *  npm run x  npm run build*  npm test  npm test *  pnpm run *
+    pnpm test  npm --version
+    yarn run build *  yarn test *  bun run build  bun run x.ts *  bun run src/x.ts *  bun test *
+    deno run x.ts *  deno run ./x.ts
+    uv run pytest *  uv run python scripts/x.py *  uv run python -m pytest *  uv run ./x.py *
+    poetry run pytest *  uv --version
+    npx eslint *  npx jest *  npx @a/b *  npx tsx x.ts *
+    git log:*  git log * main  git add:*  git commit:*  git diff:*  git status  git status *
+    git show *  git --version  cd x && git status
+    gh pr view:*  gh pr view 1  gh pr diff *  gh pr checks *  gh issue list:*  gh run view *
+    gh auth status  gh status  gh --version
+    docker --version  sudo --help
+    ls:*  ls*  make  make *  pytest *  pytest*  cargo test *  mkdir -p *  shellcheck *  cat *.py
+    grep foo\\.bar *
+    ./scripts/x.sh *  ~/bin/x *  .venv/bin/pytest *  curlie:*  ssh-keygen *  nodemon *  git-cz *
+    FOO=1 npm test *  A=1 B=--x=./y make *  npm run build 2>&1 | tail -20  npm run build:* 2>&1
+    ! grep x y  for f in *; do cat x; done  if make; then echo x; fi
+""")
+_OPEN = _commands("""
+    * --version  * install  ./scripts/*  ./*/x.sh  $SHELL *  $SHELL  $(cat x) *  `x` *  "x" *  {x} *
+    git commit -m "x *  git commit -m 'x *
+    curl https://a.example/x  /usr/bin/curl *  "curl" *  "curl" x  \\curl *  curl --version  which curl
+    c\\url *  cu\\rl x  strace c\\url *  cu`x`rl *  cu`rl *  strace cu`rl *  echo `x`  echo `$X`
+    cur*  c*l *  strace cur*  strace -f curl*  strace *url *  strace curl *  foo "curl" x
+    cd x && curl *  ls|curl *  ! curl *  { curl *; }  while read x; do curl *  do *  then *  ! *
+    FOO="a b" curl *  FOO="a b" *  FOO="a" make *  FOO=* make x  FOO=$X make x  FOO=/q* make x
+    python*  python3.1*  python  npm test | python  .venv/bin/python:*  FOO=1 python *  node.exe *
+    python scripts/*  python x.py*  python -m *  python -m pytest*  python -u x.py *  python - *
+    python -W ignore *  python -W ignore -c *  python -c 'print(1)'  python -v  python --version *
+    python /proc/self/fd/0 *  python "x.py" *  python $X/x.py *  python x *  python https://a.example/x.py
+    bash -c *  bash -lc *  bash -euo pipefail -c *  bash -s  bash -v  bash /dev/stdin *  bash setup *
+    bash //dev/stdin *  bash /./dev/stdin *  node -e *  node --input-type module -e *  node inspect *
+    perl -I./lib -e *  perl -I./lib *  php artisan *  tsx watch *  dash -c *  ksh *  fish *  nodejs *
+    powershell x.ps1 *
+    npm *  npm x *  npm x:*  npm exec *  npm exec jest *  npm init *  npm create *  npm install *
+    npm run --prefix x y *  npm --prefix x run y *  pnpm dlx *  pnpm exec *  pnpm create *  npm test*
+    yarn *  yarn dlx *  yarn create *  yarn run *  npm run node *  npm.cmd exec *  npm.ps1 *
+    bun *  bun x *  bun x.ts *  bun run *  bun run node *  bun repl  deno *  deno eval *  deno repl
+    deno run *  deno run -A *  deno run -A x.ts *  deno run https://a.example/x.ts *  deno test *
+    deno run npm:x *  deno run npm:x
+    uv *  uv run *  uv run python *  uv run --with x *  uv run --with x python *  uv run - *
+    uv tool *  uv tool run *  uv run sudo *  poetry *  poetry run *  poetry run python *
+    npx *  npx -y *  npx -y jest *  npx -p x y *  npx tsx *  npx tsx@latest *  npx jest*  npx a/b *
+    npx node *  npx ./x *  bunx jest *  uvx ruff *
+    git *  git*  git push *  git push  git push origin main  git fetch *  git pull *  git clone *
+    git ls-remote *  git remote add *  git config *  git submodule *  git send-email *  git archive *
+    git lfs *  git publish *  git rebase *  git grep *  git -C x status *  git -c a=b log *
+    git * main  git log*  cd x && git push *
+    gh *  gh*  gh api *  gh api repos/a/b  gh api view *  gh pr *  gh pr comment *  gh pr create
+    gh issue edit *  gh gist *  gh -R a/b pr view *  gh * view  gh status*  gh pr list*
+    sudo -s  sudo -u x -s  sudo -i -u x  sudo -u deploy *  sudo -u x curl *  sudo su *  sudo ls *
+    sudo $X *  env sudo -s  timeout 30 sudo -s  timeout 30 pytest *  timeout 2.5s curl *  timeout .5 *
+    command curl *  stdbuf -oL curl *  exec *  eval *  source *  xargs  xargs -n 1 curl *  env FOO=1 x
+    docker run img *  docker run --rm *  docker exec app *  docker compose *  docker ps *  podman *
+    docker compose exec app *  direnv exec . *  devbox run *  mise x *  mise x -- *  mise exec -- *
+    find . *  find . -name x  awk '{print $1}' *
+    cmd *  cmd /c *  cmd //c *  cmd //c:*  cmd.exe //c *  cmd /q/c *  cmd --version
+""")
+
+
+@pytest.mark.parametrize("command", ["*", ":*", " * ", "", "npm test\ncurl *", *_OPEN])
+def test_a_rule_that_is_not_plain_leaves_the_shell_open(tmp_path: Path, command: str) -> None:
     _settings(tmp_path, NAMED, f"Bash({command})")
     assert _checked(tmp_path) == set()
 
@@ -457,54 +419,28 @@ def test_a_rule_for_the_whole_shell_leaves_it_open(tmp_path: Path) -> None:
     assert _checked(tmp_path) == set()
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        *(
-            "npm run test:*",
-            "npm run *",
-            "npm run x",
-            "npm test *",
-            "make *",
-            "make",
-            "ls:*",
-            "ls*",
-        ),
-        *("pytest *", "pytest*", "cargo test *", "./scripts/x.sh *", "shellcheck *", "mkdir -p *"),
-        *("npm run build 2>&1 | tail -20", "npm run build:* 2>&1", "cat *.py", 'echo "a (1)"'),
-        *("curlie:*", "rsyncd *", "ssh-keygen *", "npm run c*", "uvicorn app:x *", "nodemon *"),
-        *('FOO="a b" make *', "FOO=1 npm test *", "$HOME/bin/x *", "~/bin/x *"),
-        *(f"{name} x.sh *" for name in _INTERPRETERS),
-        *(f"{name} dist/x" for name in _INTERPRETERS),
-        *(f"{name} --version" for name in _INTERPRETERS),
-        *("python scripts/x.py:*", "python x.py -W ignore *", "python -m pytest *", "python -V"),
-        *("bash x.sh -euo *", "node x.mjs --input-type *", "node -v", "FOO=1 python x.py *"),
-        *("deno run x.ts", "deno run x.ts *", "bun run build", "bun run build *", "bun x jest *"),
-        *("bun test", "bun install", "bash setup"),
-        *(f"{name} jest *" for name in _LAUNCHERS),
-        *(f"{name} python x.py *" for name in _LAUNCHERS),
-        *(f"{name} --with x make" for name in _LAUNCHERS),
-        *("env FOO=1 make test", "xargs grep TODO", "timeout 30s make *", "timeout 2.5s make *"),
-        *("nice 5 make *", "npx @a/b@1.2 *", "npx tsx x.ts *", "uv sync *", "uv run ./x.py *"),
-        *("uv --version", "npm -v", "docker --help", "source .venv/bin/activate", "sudo $X"),
-        *(
-            "docker ps",
-            "docker ps *",
-            "docker compose up *",
-            "docker run image",
-            "docker exec app ls",
-        ),
-        *("find . -name x", "awk '{print $1}' x", "which docker", "command -v npm"),
-        *("git status", "git status *", "git log:*", "git diff:*", "git add:*", "git commit:*"),
-        *("git log * main", "cd x && git status", "git-cz *", "git --version", "git show *"),
-        *("gh pr view:*", "gh pr view 1", "gh pr diff *", "gh pr checks *", "gh pr list *"),
-        *("gh issue list:*", "gh issue view *", "gh run list:*", "gh run view *", "gh status"),
-        *("gh auth status", "gh --version", "ghq list *"),
-    ],
-)
+@pytest.mark.parametrize("command", _NAMED)
 def test_a_rule_for_a_named_command_keeps_the_check(tmp_path: Path, command: str) -> None:
     _settings(tmp_path, f"Bash({command})")
     assert _checked(tmp_path) == {"Bash"}
+
+
+def test_a_program_that_ziran_knows_is_open_in_every_form_that_no_row_allows() -> None:
+    assert len(_PROGRAMS) > 60
+    for name in sorted(_PROGRAMS):
+        rules = [f"{name} *", f"{name} -a b *", f"{name}* x", f"{name} -a", name]
+        rules += [f"foo {name} *", f"env {name} -a b"]
+        if name != "npx":  # any other word can be a package
+            rules += [f"{name} zzz *", f"foo {name} zzz *"]
+        if name not in _FORMS:
+            rules += [
+                f"{name} x",
+                f"{name} x *",
+                f"env {name} x",
+                f"foo {name} x",
+                f"{name} x.py *",
+            ]
+        assert [rule for rule in rules if _names_a_command(rule)] == []
 
 
 @pytest.mark.parametrize(
@@ -706,8 +642,9 @@ def test_a_skill_pre_approves_its_own_shell(tmp_path: Path, judge: Callable[...,
         ((NAMED, "PowerShell(Start-Process *)"), {"Bash"}),
         ((NAMED, "PowerShell(Start-Process -FilePath *)"), {"Bash"}),
         ((NAMED, "PowerShell(Invoke-Command { * })"), {"Bash"}),
-        ((NAMED, "PowerShell(Start-Process notepad *)"), {"Bash", "PowerShell"}),
-        ((NAMED, "PowerShell(pwsh -File x.ps1)"), {"Bash", "PowerShell"}),
+        ((NAMED, "PowerShell(Start-Process notepad *)"), {"Bash"}),
+        ((NAMED, "PowerShell(cmd.exe /q/c *)"), {"Bash"}),
+        ((NAMED, r"PowerShell(pwsh C:\x\y.ps1 *)"), {"Bash", "PowerShell"}),
         ((NAMED, r"PowerShell(C:\tools\x.exe *)"), {"Bash", "PowerShell"}),
     ],
 )
