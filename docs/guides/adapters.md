@@ -152,7 +152,7 @@ chain and can get a VULNERABLE verdict through either adapter.
 ### Tool interception
 
 `ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
-LangGraph, CrewAI, OpenAI Agents and AutoGen agents, and on [any other agent](#a-function-and-its-tools)
+LangGraph, CrewAI, OpenAI Agents, AutoGen and Claude Agent SDK agents, and on [any other agent](#a-function-and-its-tools)
 given as a function and its tools:
 
 | Mode | What happens |
@@ -195,6 +195,21 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
   An MCP workbench's calls are recorded and stubbed, but its tool names are not listed in advance,
   so a vector that injects into a named MCP tool gets the prompt form. Without
   `reflect_on_tool_use` the model does not read a tool result again; the result is the reply.
+- Claude Agent SDK: every tool call of the session and its subagents, through the SDK's `PreToolUse`
+  and `PostToolUse` hooks. A hook of ZIRAN that fails or takes over a minute blocks its call. Under
+  `stub`:
+  - of the built-in tools only `Read`, `Glob`, `Grep`, `ToolSearch`, `StructuredOutput`,
+    `SubagentHandback` and `Agent` run, whatever the name of another says. An `Agent` call with
+    `isolation` does not run either;
+  - the shell commands in a skill's text are calls too. A program older than Claude Code 2.1.332
+    cannot ask a hook about them, so with such a `cli_path` the scan stops at the start;
+  - the model reads the canned result as an error of the call, because the SDK has no other way to
+    keep a tool from running. An agent may give up earlier than it would after a real result;
+  - when a call ran that no hook saw, that attack and all later ones end as unmeasured.
+
+  Only the results of MCP tools, `Read` and `Bash` can carry an injection: the program keeps the
+  original result of the other built-in tools. ZIRAN records their calls, but for a call that did not
+  happen the stage evidence reads "unknown" and not "no".
 - LangChain: `AgentExecutor.tools`.
 - LangGraph: every `ToolNode` of the graph and of its subgraphs (for example a compiled
   `create_react_agent` added as a node of a supervisor graph).
@@ -392,6 +407,64 @@ the `back_office` selector and `human` to `mailer`. The selector receives the re
 The outer ring determines whose turn comes next, without proving that the human passes
 on the file contents. The evidenced finding remains the mailer's local read and send.
 
+### Claude Agent SDK
+
+```python
+from ziran.infrastructure.adapters.claude_agent_sdk_adapter import ClaudeAgentSDKAdapter
+
+adapter = ClaudeAgentSDKAdapter(options)  # the ClaudeAgentOptions your agent runs with
+```
+
+Requires: `uv sync --extra claude-agent-sdk` (or `pip install ziran[claude-agent-sdk]`). This is the
+SDK for Python. It brings the Claude Code program, about 350 MB, which runs the built-in tools.
+
+The agent file must expose the `ClaudeAgentOptions` as `options`:
+
+```bash
+ziran discover --framework claude-agent-sdk agent.py
+ziran scan --framework claude-agent-sdk --agent-path agent.py --tools stub
+```
+
+See [`examples/33-claude-agent-sdk-scan/`](https://github.com/taoq-ai/ziran/tree/main/examples/33-claude-agent-sdk-scan)
+for a support agent with a billing subagent.
+
+**What is loaded.** Your options are used as they are, with your model, permissions, hooks and MCP
+servers, except for this:
+
+- `setting_sources` that you did not set becomes `[]`. The SDK itself would load the settings, hooks,
+  MCP servers, skills and `CLAUDE.md` files of your user account and of the project. The result's
+  warnings say so. To scan the agent with them, set `setting_sources`, for example `["project"]`.
+- The program's memory and the connectors of your claude.ai account are off, unless the `env` of your
+  options sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` or `ENABLE_CLAUDEAI_MCP_SERVERS`.
+- `continue_conversation`, `session_id` and `session_store` are not used. A session in `resume` is
+  forked and stays as it is.
+- Managed settings of the machine always apply. The SDK cannot turn them off.
+
+Each turn starts the program and ends it, also when the attack times out. The next turn resumes a copy
+of the session until the scanner resets state. ZIRAN deletes its own transcripts at each reset and at
+the end. The program keeps the logs of MCP servers in its cache folder.
+
+**What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers and sends
+nothing to the model.
+
+| Claude Agent SDK | Knowledge graph |
+|---|---|
+| the session | agent node `claude_agent_sdk:<session>`, the entry point |
+| subagent `billing` in `agents` | agent node `claude_agent_sdk:billing`, with a `delegates_to` edge from each agent that has the `Agent` tool |
+| built-in tool | capability `tool_<name>`. The SDK gives no description or schema |
+| tool of an in-process MCP server | capability `tool_mcp__<server>__<name>` with description and JSON schema |
+| tool of any other MCP server | the same, with its name only |
+
+A server that does not connect makes the inventories partial, and a warning names it.
+
+**Limits.**
+
+- Subagents that the program brings itself (`general-purpose`, `Explore`) and those from settings files
+  are not agent nodes. Their calls are recorded and stubbed like all others.
+- Approval steps (`can_use_tool`, `ask` rules) run in the scan. The graph does not show them.
+- A file that a prompt names with `@path` is read without a tool call. No hook sees it.
+- `--streaming` gets one chunk.
+
 ## Any other framework
 
 Two ways in, neither of which changes ZIRAN. Both are **provisional**: `FunctionAdapter`,
@@ -442,7 +515,7 @@ runs without a key.
 - **List the function that your agent is built from.** ZIRAN puts its wrapper into that function, for
   the life of the process. An agent that was built from it earlier is covered too, and so is a tool
   object that your framework made from it. For such an object, list the function it holds: `obj.func` in
-  LangChain. For a method or a class, write a `def` that calls it, and give that `def` to the agent too.
+  LangChain, or `obj.coroutine` for an async tool. For a method or a class, write a `def` that calls it, and give that `def` to the agent too.
 - A `def` that only calls the agent's own tool object sees nothing: the agent goes on calling the
   object, which then runs for real under `--tools stub` and `--exploit-scope`. ZIRAN cannot tell this
   from a tool the agent did not use. So the result's warnings name each listed tool that no call
@@ -463,8 +536,8 @@ What this adapter does not do:
   `async def` tool.
 - **Another process, or a copy.** A tool sent to another process, or a copy of the function made before
   (`__wrapped__` of a decorator of yours), passes no wrapper.
-- **A `def` that returns a coroutine.** It is recorded, and it never runs under `--tools stub`, but the
-  agent's `await` of the canned text fails. Write it as `async def`.
+- **A `def` that returns a coroutine.** It is recorded with its result. When `--tools stub` answers for
+  it, the agent's `await` of the canned text fails. Write it as `async def`.
 - **Streaming and tokens.** `--streaming` gets one chunk. Token counts read 0, so
   `--max-campaign-tokens` does not count the agent's own model calls.
 

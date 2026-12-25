@@ -16,13 +16,13 @@ The item in our words: `ziran scan` knows eight frameworks, and an agent of any 
 
 **How a tool stays guarded.** The function gets the tools as an argument, as the brief asks. That alone does not help an agent that was built earlier, or a function that closes over its tools: they would run for real in stub mode. ziran cannot find every such path by reading the code. So the wrapper goes into the tool function itself: Python lets a function's `__code__` be replaced, and every reference to the function then runs the wrapper. The original body lives on in a new function object that only the wrapper holds. A function also keeps its closure, so the new code is compiled with as many free variables: code that only claims them crashes the interpreter when a debugger or an error tracker reads the locals of a failed tool. The other adapters change the user's tool objects in place too.
 
-This works for plain Python functions only. Anything else (a method, a class, a builtin, a generator) is refused when the adapter is built, with the advice to write a `def`. So each call of a listed function passes the wrapper.
+This works for plain Python functions only. Anything else (a method, a class, a builtin, a generator) is refused when the adapter is built, with the advice to list the function the object holds, or else a `def` that the agent gets too. So each call of a listed function passes the wrapper.
 
 **The scan says what it did not see.** The wrapper sees calls of the listed function and nothing else. When the agent holds another object of the same tool, for example a LangChain tool while the user lists a `def` around it, the object runs for real, in stub mode and under a scope too. ziran cannot tell that from a tool the agent did not use. So after a scan the warnings name each listed tool that no call reached and give both readings, and the error for a tool object tells the user to list the function the object holds.
 
 | Considered | Why not |
 |---|---|
-| Wrapped copies as the argument only | A function that uses the originals runs them for real, and nothing says so. |
+| Wrapped copies as the argument only | A function that uses the originals runs them for real, and only the warning about tools no call reached hints at it. |
 | Search closures and globals for the originals, and stop | Misses attributes and registries, and stops sound agents. |
 | A profile hook that refuses the original's frame | Python removes the hook when it raises, so the second call would run. |
 

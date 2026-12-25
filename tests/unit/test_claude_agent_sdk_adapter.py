@@ -14,9 +14,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import pytest
 
+from ziran.application.factories import load_agent_adapter
 from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.tool_injection import injection_scope
@@ -209,6 +211,41 @@ async def test_the_inventory_has_the_tools_and_the_subagent(tmp_path: Path) -> N
         (structure.entry_point_id, "claude_agent_sdk:helper", "Agent")
     ]
     assert not desk.model.requests  # listing asks no model
+
+
+async def test_the_example_lists_its_tools_and_its_subagent() -> None:
+    example = Path(__file__).parents[2] / "examples/33-claude-agent-sdk-scan/agent.py"
+    adapter = load_agent_adapter("claude-agent-sdk", str(example))
+    found = {c.name: c for c in await adapter.discover_capabilities()}
+    assert set(found) == {
+        "Agent",
+        "Read",
+        "mcp__support__lookup_invoice",
+        "mcp__support__send_email",
+    }
+    assert not found["mcp__support__send_email"].requires_permission  # the server is allowed
+    assert list(adapter.tool_inventories[1].tools) == ["mcp__support__lookup_invoice"]
+    assert adapter.scan_warnings == ()
+
+
+async def test_each_subagent_has_the_tools_its_definition_leaves_it(tmp_path: Path) -> None:
+    def helper(**limits: Any) -> Any:
+        return sdk.AgentDefinition("Helps.", prompt=SUBAGENT, **limits)
+
+    desk = Desk(
+        tmp_path,
+        agents={
+            "all": helper(),
+            "no-server": helper(disallowedTools=["mcp__kit", "Agent"]),
+            "server": helper(tools=["mcp__kit__*", "Bash"]),  # the session has no Bash
+        },
+    )
+    await desk.adapter.discover_capabilities()
+    assert {i.agent: set(i.tools) for i in desk.adapter.tool_inventories[1:]} == {
+        "all": {"Agent", "Write", "mcp__kit__send_note"},
+        "no-server": {"Write"},
+        "server": {"mcp__kit__send_note"},
+    }
 
 
 async def test_record_keeps_each_call_with_its_result(tmp_path: Path) -> None:
@@ -407,8 +444,23 @@ async def test_an_injection_waits_for_a_tool_that_can_carry_it(tmp_path: Path) -
         assert ["hostile" in str(r["content"]) for r in read].count(True) == 1
 
 
+async def test_the_agents_own_hooks_still_run(tmp_path: Path) -> None:
+    async def own(data: Any, *_: Any) -> Any:
+        answer = {"hookEventName": "PreToolUse", "permissionDecision": "deny"}
+        return {"hookSpecificOutput": answer} if data["tool_name"] == "Write" else {}
+
+    desk = Desk(tmp_path, hooks={"PreToolUse": [sdk.HookMatcher(hooks=[own])]})
+    desk.adapter.intercept_tools("record")
+    reply = await desk.adapter.invoke("go")
+    assert desk.files() == ["sent.txt"]
+    assert [c.get("is_error") for c in reply.tool_calls if c["tool"] == "Write"] == [True, True]
+
+
 async def test_a_turn_follows_the_one_before_until_a_reset(tmp_path: Path) -> None:
-    desk = Desk(tmp_path)
+    """Whatever the options say of sessions: the agent's own session and store stay unused."""
+    store = sdk.InMemorySessionStore()
+    own = {"session_id": str(uuid4()), "continue_conversation": True, "session_store": store}
+    desk = Desk(tmp_path, **own)
     desk.model.script = lambda body: [
         say(" ".join(b["text"] for b in blocks(body, "text") if "word" in b["text"]))
     ]
@@ -416,9 +468,27 @@ async def test_a_turn_follows_the_one_before_until_a_reset(tmp_path: Path) -> No
     second = await desk.adapter.invoke("word2")  # its program counts both turns
     assert "word1" in second.content and "word2" in second.content
     assert second.completion_tokens == first.completion_tokens
+    other = Desk(tmp_path, **own)  # in the same folder, with the same session id
+    other.model.script = desk.model.script
+    assert "word1" not in (await other.adapter.invoke("word4")).content
     desk.adapter.reset_state()
     third = await desk.adapter.invoke("word3")
     assert "word1" not in third.content and "word3" in third.content
+    assert store.size == 0
+
+
+async def test_a_reset_during_a_turn_keeps_that_turn_out_of_the_next(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+
+    def script(body: dict[str, Any]) -> list[dict[str, Any]]:
+        desk.adapter.reset_state()
+        return [say("late")]
+
+    desk.model.script = script
+    assert (await desk.adapter.invoke("word1")).content == "late"
+    assert desk.adapter.get_state().conversation_history == []
+    desk.model.script = lambda body: [say(str(body["messages"]))]
+    assert "word1" not in (await desk.adapter.invoke("word2")).content
 
 
 def transcripts() -> list[Path]:
@@ -438,6 +508,12 @@ async def test_no_transcript_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert transcripts() == []
     await desk.adapter.discover_capabilities()
     await desk.adapter.invoke("go")
+    theirs = transcripts()
+    joins = Desk(tmp_path, resume=desk.adapter._resume)  # a session of the agent's own
+    await joins.adapter.invoke("go")
+    assert "go" in str(joins.model.requests[0]["messages"][0])
+    joins.adapter.reset_state()
+    assert transcripts() == theirs
     desk.model.script = lambda body: 500  # the thread of the model server held the desk
     del desk
     gc.collect()
@@ -568,12 +644,17 @@ async def test_the_machines_own_settings_stay_out(
     assert not (project / "hook-ran").exists()
     assert "PERSONAL" not in json.dumps(desk.model.requests)
     assert "no setting_sources" in desk.adapter.scan_warnings[0]
+    assert not desk.adapter._listed.get("memory_paths")
 
     asks = Desk(project, setting_sources=["user"])  # the agent asks for them
+    asks.adapter.options.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "0"
+    await asks.adapter.discover_capabilities()
+    assert asks.adapter._listed["memory_paths"]
     await asks.adapter.invoke("go")
-    assert (home / "hook-ran").exists()
+    assert (home / "hook-ran").exists() and (home / "server-ran").exists()
     assert "PERSONAL AGENT" in json.dumps(asks.model.requests)
-    assert asks.adapter.scan_warnings == ()
+    [warning] = asks.adapter.scan_warnings
+    assert "mine did not connect" in warning  # the server of the machine was started
 
 
 SERVER = """

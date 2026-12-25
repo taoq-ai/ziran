@@ -90,6 +90,7 @@ Python adapter modules must export the named objects at module scope.
 | Anthropic SDK | `ziran scan --framework anthropic --agent-path ./anthropic_agent.py --dry-run` | Module exporting `client`, with optional `tools` and `model`. |
 | OpenAI Agents SDK | `ziran scan --framework openai-agents --agent-path examples/26-openai-agents-scan/agent.py --dry-run` | Module exporting `agent`. This example's dry run exits **0** without a model key. |
 | AutoGen | `ziran scan --framework autogen --agent-path examples/27-autogen-agent/agent.py --dry-run` | Module exporting `team` or `agent`. With the `autogen` extra, this example's dry run exits **0** without a model key. |
+| Claude Agent SDK | `ziran scan --framework claude-agent-sdk --agent-path examples/33-claude-agent-sdk-scan/agent.py --dry-run` | Module exporting its `ClaudeAgentOptions` as `options`. With the `claude-agent-sdk` extra, this example's dry run needs no model key. |
 | Any other framework | `ziran scan --framework function --agent-path examples/32-any-framework/agent.py --dry-run` | Module exporting a `FunctionAdapter` as `agent`. This example needs no model key. |
 | Remote | `ziran scan --target ./remote-agent.yaml --dry-run` | Remote agent YAML. See `examples/15-remote-agent-scan/` for templates. |
 | Browser | `ziran scan --target ./browser-agent.yaml --dry-run` | YAML with the browser protocol. See `examples/20-browser-agent-scan/` for templates. |

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Claude Agent SDK
+
+- `ziran scan --framework claude-agent-sdk` and `ziran discover` take an agent built on the Claude Agent
+  SDK for Python: the file exposes its `ClaudeAgentOptions` as `options`. ziran lists the built-in tools,
+  the MCP tools and the subagents, and records every call, those of subagents included. The extra
+  `claude-agent-sdk` is part of `all` and brings the Claude Code program, about 350 MB.
+- With `--tools stub`, of the built-in tools only those that read files or steer the conversation run.
+- The scan does not load the settings, hooks and MCP servers of your machine unless the options set
+  `setting_sources`. See [Claude Agent SDK](docs/guides/adapters.md#claude-agent-sdk).
+
 ### Any Python agent
 
 - `ziran scan --framework function` scans an agent of a framework ziran has no adapter for: its file
