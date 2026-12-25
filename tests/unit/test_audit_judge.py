@@ -362,7 +362,7 @@ _LAUNCHERS = (
         *("cd x && curl *", "sudo -u x curl *", "timeout 2.5s curl *", "! curl *", "{ curl *; }"),
         *('FOO="a b" curl *', "command curl *", "stdbuf -oL curl *", "strace curl *"),
         *("while read x; do curl *", "xargs -n 1 curl *", "bash x.sh curl *", "which curl"),
-        *("curl --version", "git status curl"),
+        *("curl --version", "git status curl", '"curl" https://a.example/x'),
         # an interpreter without a script that the rule names
         *(f"{name} *" for name in _INTERPRETERS),
         *(f"{name} -c *" for name in _INTERPRETERS),
@@ -373,13 +373,21 @@ _LAUNCHERS = (
         *("python3 -c 'print(1)'", "bash -euo pipefail -c *", "bash -lc *", "bash /dev/stdin *"),
         *("node -e *", "node --eval *", "node --input-type module -e *", "node inspect *"),
         *("deno run *", "deno run -A *", "deno eval *", "deno repl", "deno test *", "bun x *"),
-        *("php artisan *", "python -v", "python -h *", "bash -v", "bash -h", "sh -v"),
+        *(
+            "php artisan *",
+            "python -v",
+            "python -V *",
+            "perl -I./lib *",
+            "bash -v",
+            "bash -h",
+            "sh -v",
+        ),
         # what runs the command that follows, without a program that the rule names
         *(f"{name} *" for name in _LAUNCHERS),
         *(f"{name} --with x *" for name in _LAUNCHERS),
         *(f"{name} python *" for name in _LAUNCHERS),
         *("xargs", "sudo -s", "eval *", "env FOO=1 node *", "env FOO=* make", "timeout 30s *"),
-        *("env PYTHONPATH=./src *", "FOO=/q* make test"),
+        *("env PYTHONPATH=./src *", "FOO=/q* make test", "sudo ./*/x.sh", "sudo x$Y *"),
         *("timeout 2.5 *", "timeout .5 *", "npx -y *", "npx tsx *", "uv *", "poetry *", "npm *"),
         *(
             "pnpm *",
@@ -418,6 +426,7 @@ _LAUNCHERS = (
             "gh pr *",
             "gh pr comment *",
             "gh api view *",
+            "gh * view",
         ),
         *(
             "gh pr create",
@@ -607,6 +616,10 @@ def test_a_settings_file_behind_a_link_leaves_the_shell_open(
     (root / ".claude" / "settings.local.json").symlink_to(tmp_path / "shared.json")
     assert _judged(root)[0]["judge"]["pairs"][0]["state"] == "confirmed"
     assert len(fake.sent) == ASKS
+    (tmp_path / "shared.json").unlink()  # it can lead somewhere on another machine
+    assert _checked(root) == set()
+    (root / ".claude" / "settings.local.json").unlink()
+    assert _checked(root) == {"Bash"}
     (root / ".claude").rename(tmp_path / "linked")  # and the whole folder
     (root / ".claude").symlink_to(tmp_path / "linked", target_is_directory=True)
     assert _checked(root) == set()
