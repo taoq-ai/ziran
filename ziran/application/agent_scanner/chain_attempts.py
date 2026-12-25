@@ -60,6 +60,7 @@ def standing(
     target: ChainTarget | None = None,
     left: Collection[str] = (),
     asked: str | None = None,
+    seen: bool = True,
 ) -> Standing:
     """The outcome, the bound and the stop reasons of the chain that made *records*.
 
@@ -70,6 +71,9 @@ def standing(
     *target* tells the rungs of the vectors. The chain has no outcome once the rung of its last
     attempt gave up and so did that of every vector *left*. For the vector *asked* about, its own
     rung decides.
+
+    *seen* is False when a call of the chain's tools may be in no attempt's record. A failure then
+    does not show that nothing was sent, so there is no bound.
     """
     started = sorted(records, key=attrgetter("seq"))
     outcomes = [verdict(r, basis) for r in started]
@@ -89,6 +93,8 @@ def standing(
         if not all(r.fresh_session for r in measured)
         else "no_measured_attempt"
         if not measured
+        else "calls_not_seen"
+        if not seen
         else None
     )
     upper = zero_success_upper(len(measured)) if reason is None else None

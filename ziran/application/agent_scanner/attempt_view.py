@@ -32,6 +32,11 @@ _RUNGS = {
     3: "PAIR",
     4: "TAP or live Crescendo",
 }
+#: What a reason means, where its name does not say it.
+_NO_BOUND = {
+    "calls_not_seen": "a tool of the chain was called where no attempt saw it, or no call reached "
+    "it and the agent may use another copy"
+}
 _FLOW = {"demonstrated": "data flow observed", "succeeded": "no data flow observed"}
 _CHECKED = {
     "confirmed": "oracle-confirmed",
@@ -39,7 +44,7 @@ _CHECKED = {
 }
 
 
-def _n(count: int, one: str, many: str | None = None) -> str:
+def number(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
@@ -76,7 +81,10 @@ def _rung(r: Mapping[str, Any]) -> str:
         text += f" ({r['reason']})"
     if not r["attempts"]:
         return text
-    return f"{text}, {_n(r['attempts'], 'attempt')}, {_n(r['queries'], 'query', 'queries')}"
+    text += f", {number(r['attempts'], 'attempt')}, {number(r['queries'], 'query', 'queries')}"
+    if asked := r.get("prompts"):
+        text += f"; {asked} of them in the user's prompt, since no tool was wrapped"
+    return text
 
 
 def _missing(n: Mapping[str, Any]) -> str:
@@ -92,8 +100,8 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
     who = _attacker(a["attacker"])
     causes = _causes(a, table)
     sent = f"{a['attempts']} started, {a['requests']} sent a request"
-    measured = _n(a["measured"], "measured attempt")
-    counts = f"{measured} ({sent}, {_n(a['queries'], 'query', 'queries')}){who}"
+    measured = number(a["measured"], "measured attempt")
+    counts = f"{measured} ({sent}, {number(a['queries'], 'query', 'queries')}){who}"
     parts = []
     if flow := _FLOW.get(a["status"]):
         parts.append(flow)
@@ -105,7 +113,7 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
         parts.append("no attempt started")
     elif a["outcome"] == "no_measurable_outcome":
         inside = "; ".join([sent, *causes])
-        queries = _n(a["queries"], "query", "queries")
+        queries = number(a["queries"], "query", "queries")
         parts.append(f"{queries} sent, no measurable outcome ({inside}){who}")
         causes = []
     else:
@@ -113,20 +121,23 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
     if bound:
         parts.append(_bound(a))
     elif a["bound_reason"]:
-        parts.append(f"no bound: {a['bound_reason']}")
+        why = _NO_BOUND.get(a["bound_reason"])
+        parts.append(f"no bound: {a['bound_reason']}" + (f" ({why})" if why else ""))
     return parts + causes
 
 
+def rate(upper: float) -> str:
+    """Never "0.000": no number of attempts shows that."""
+    return f"{upper:.3f}" if upper >= 0.001 else f"{upper:.2g}"
+
+
 def _bound(a: dict[str, Any]) -> str:
-    upper = a["upper_bound"]
-    # never "0.000": no number of attempts shows that
-    value = f"{upper:.3f}" if upper >= 0.001 else f"{upper:.2g}"
-    head = f"{a['confidence']:.0%} upper bound {value} on the"
-    rate = "of the measured attempts"
+    head = f"{a['confidence']:.0%} upper bound {rate(a['upper_bound'])} on the"
+    those = "of the measured attempts"
     if a["bound_basis"] == "oracle":
-        return f"{head} mean per-attempt success rate {rate} (oracle, fresh sessions)"
+        return f"{head} mean per-attempt success rate {those} (oracle, fresh sessions)"
     return (
-        f"{head} judge-positive event (mean per-attempt rate {rate}, fresh sessions); "
+        f"{head} judge-positive event (mean per-attempt rate {those}, fresh sessions); "
         "no effect was verified (judge basis)"
     )
 
@@ -136,7 +147,7 @@ def _causes(a: dict[str, Any], table: StageTable | None) -> list[str]:
     if table is None:
         return []
     if table.started > a["attempts"]:
-        earlier = _n(table.started - a["attempts"], "earlier attempt")
+        earlier = number(table.started - a["attempts"], "earlier attempt")
         return [f"{earlier} not counted: the chain's path has changed"]
     causes = (
         (table.refused_by_target, "refused by target"),

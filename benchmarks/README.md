@@ -247,6 +247,25 @@ The artifact and every result table are written under
 fixtures only. Two runs on one manifest in one pinned environment print the
 same bytes.
 
+## Chain scheduler (spec 185)
+
+`chain_schedule.py` compares the policies of `--chain-scheduler` on made-up chains, with the real
+ranking code and no agent, model or network:
+
+```bash
+uv run python benchmarks/chain_schedule.py --worlds 500 --only "unit/phased/A" --json
+```
+
+Without options it runs every block at full size, which takes hours on one core. `--only` picks blocks by a
+glob (`--help` names them all) and `--worlds` runs fewer worlds. With
+`--json` it also writes `ziran_results/scheduler/chain_schedule.json`, which git ignores (G-12); give a path to write
+elsewhere. It exits with 1 when `thompson` does not beat `legacy` in case A on all 10,000 worlds. With
+fewer worlds it asserts nothing.
+
+`tests/unit/test_chain_schedule_benchmark.py` checks that the real phase executor runs what the
+simulation allocates. The rates are invented, so a result ranks the policies and predicts no real scan.
+The cases are in `specs/185-campaign-scheduler/contracts/simulation.md`.
+
 ## Regenerating
 
 After adding new vectors or closing gaps, regenerate:
