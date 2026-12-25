@@ -321,23 +321,19 @@ def evaluate_chains(
 
 
 def steering_chains(
-    graph: AttackKnowledgeGraph, config: Mapping[str, Any]
+    graph: AttackKnowledgeGraph,
+    config: Mapping[str, Any],
+    forced: Mapping[str, ReplayOutcome] | None = None,
 ) -> tuple[list[DangerousChain], dict[str, ReplayOutcome]]:
     """The chains a campaign plans for (evidenced; possible with ``include_possible``) and,
-    unless ``chain_replay`` is ``off``, their guard evaluation, keyed by chain key."""
+    unless ``chain_replay`` is ``off``, their guard evaluation, keyed by chain key. An outcome in
+    *forced* (``forced_replay``) stands in its place."""
     analysis = ToolChainAnalyzer(graph).analyze_tiers()
     chains = [*analysis.evidenced, *(analysis.possible if config.get("include_possible") else ())]
-    mode = config.get("chain_replay", "guards")
-    if mode == "off":
+    if config.get("chain_replay", "guards") == "off":
         return chains, {}
     outcomes = evaluate_chains(chains, graph.guards, config.get("exploit_scope"))
-    if mode == "forced":
-        # shortcut: no adapter declares replay_isolation yet, so forced calls never run; the
-        # outcome says so. Upgrade with force_chains (spec 184 tasks T011 to T019).
-        outcomes = {
-            k: o.model_copy(update={"forced_unavailable": True}) for k, o in outcomes.items()
-        }
-    return chains, outcomes
+    return chains, {**outcomes, **(forced or {})}
 
 
 def refresh_stored(stored: list[ChainTarget], fresh: list[ChainTarget]) -> list[ChainTarget]:

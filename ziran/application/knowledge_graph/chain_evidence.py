@@ -26,7 +26,7 @@ SETTLING_ACTIONS = {
     "add_operator_guard": True,
     "add_network_tool_evidence": False,
     "declare_role": False,
-    "replay_path": False,
+    "replay_path": True,
 }
 Proofs = dict[str, tuple[RoleEvidence, ...]]
 Row = TypeVar("Row", DangerousChain, dict[str, Any])
