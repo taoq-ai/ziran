@@ -599,9 +599,14 @@ partial, and a warning names it.
 - In an attack the hooks of the settings you load and of the `plugins` in your options run, under
   `--tools stub` too. Plugins bring theirs also when `setting_sources` is unset. An MCP tool that such a
   hook calls (`type: mcp_tool`) runs for real, and ZIRAN does not record it. The result's warnings say when
-  a hook ran, not of which type.
-- The SDK puts `mcp_servers`, and settings given as JSON, on the command line of the program, which other
-  users of the machine can read. With `sandbox` set it puts the text of a settings file there too.
+  a hook ran, except one on `SessionEnd`, but not of which type. It can also be a hook from the machine's
+  managed settings.
+- The SDK puts `mcp_servers`, `system_prompt`, the output schema, the values in `extra_args`, and settings
+  given as JSON on the command line of the program, which other users of the machine can read. With
+  `sandbox` set it puts the text of a settings file there too.
+- With `--chain-scheduler mean` or `thompson`, a chain gets [no bound](../concepts/red-teaming.md#what-the-bound-covers)
+  once a call of its tools can have run unseen: after a shell command that really ran, a subagent in the
+  cloud, a hook of your settings, or a prompt that names a file with `@path`.
 - `--streaming` gets one chunk.
 
 ### Pydantic AI
@@ -949,6 +954,11 @@ To record and stub the tools, implement `intercept_tools` too. Without it, a sca
 mode runs the tools for real and its result says `live`, and `--tools stub` stops with exit code `1`
 before anything is sent. `FunctionAdapter` and the built-in adapters use `InterceptsTools` and
 `ToolIntercept` from `ziran.infrastructure.adapters.tool_intercept`.
+
+An `intercept_tools` of your own should also give `unseen_tools`: the names of wrapped tools of which a call
+may have been missed, because one came outside an attempt or the agent may hold another copy. A
+[chain scheduler](../concepts/red-teaming.md#what-the-bound-covers) then gives no bound for a chain with such a
+tool. The default is empty, which claims that every call was seen. `InterceptsTools` gives the property for you.
 
 If your adapter cannot see part of what the agent does, say so in `scan_warnings`, a tuple or list of
 sentences. It is read once, when the scan ends, and every report shows it.

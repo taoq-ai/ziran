@@ -167,23 +167,27 @@ has one whole scan for each cause that keeps a rung from running.
   `chain_status.py` took the last one before. Tests first, in
   `tests/unit/test_attempt_reports.py`. After T019.
 
-## Out of this PR: part 3b of ZIRAN-CAMPAIGN-SCHEDULER
+## Phase 5: CLI, benchmark, docs and gates
 
-### Phase 5: CLI, benchmark, docs and gates
-
-- [ ] T020 (part 3b) CLI tests: the four flags, the rejected combinations before the adapter loads,
+- [x] T020 CLI tests: the four flags, the rejected combinations before the adapter loads,
   the plan preview numbers and its assumption lines (12 attempts gives 0.221; 0.05 needs 59), the
-  incomplete-analysis note.
-- [ ] T021 (part 3b) Add the flags and the preview to `ziran/interfaces/cli/main.py`.
-- [ ] T022 (part 3b) Write the benchmark's smoke test first (20 worlds, both decision modes, the
+  incomplete-analysis note. They are in
+  `tests/integration/test_chain_scheduler_cli.py` and
+  `tests/unit/application/test_chain_preview.py`.
+- [x] T021 Add the flags and the preview to `ziran/interfaces/cli/main.py`.
+  They are in `scheduler_options.py` and `chain_preview.py`, for the size of the callers.
+- [x] T022 Write the benchmark's smoke test first (20 worlds, both decision modes, the
   production-equivalence fixture against the real `phase_executor`), then add
   `benchmarks/chain_schedule.py`.
-- [ ] T023 (part 3b) Record the owner's approval of the revised simulation criteria and stop criteria
+  The unit simulation moved there from its test.
+- [x] T023 Record the owner's approval of the revised simulation criteria and stop criteria
   (owner decisions 4, 10 and 17) in the pull request before the benchmark is cited for a
   default.
-- [ ] T024 (part 3b) Document the scheduler, the rungs, the stop reasons, what the bound covers and
+- [x] T024 Document the scheduler, the rungs, the stop reasons, what the bound covers and
   how to read a "survived" line in the red-teaming concept page and the CLI reference; note the
   opt-in wire change in the changelog and add this spec's section to
   `docs/migration/chain-tiers.md`.
-- [ ] T025 (part 3b) Run `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran`
+  Custom adapters: `unseen_tools` in `docs/guides/adapters.md`.
+- [x] T025 Run `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran`
   on 3.11 to 3.13.
+  Locally in parts on 3.12; the whole matrix is CI's.

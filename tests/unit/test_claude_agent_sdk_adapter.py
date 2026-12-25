@@ -53,7 +53,10 @@ def home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPat
     """No test reads or writes the settings and sessions of whoever runs it."""
     folder = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(folder))
-    for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE", "ENABLE_CLAUDEAI_MCP_SERVERS"):
+    for name in (
+        *("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE", "ENABLE_CLAUDEAI_MCP_SERVERS"),
+        "CLAUDE_CODE_SHELL_PREFIX",
+    ):
         monkeypatch.delenv(name, raising=False)
     return folder
 
@@ -341,6 +344,71 @@ async def test_a_call_no_hook_saw_ends_the_scan(
     assert len(desk.model.requests) == sent
 
 
+@pytest.mark.parametrize(
+    ("how", "unseen"),
+    [
+        ("seen", set()),
+        ("stubbed shell", set()),
+        ("shell", {"Bash", "Read", "mcp__kit__send_note"}),
+        ("outside", {"Agent", "Read", "mcp__kit__send_note"}),
+        ("no hook", {"Agent", "Read", "mcp__kit__send_note"}),
+        ("cloud", {"Read", "mcp__kit__send_note"}),
+        ("hook", {"Read", "mcp__kit__send_note"}),
+        ("named file", {"Read"}),
+    ],
+)
+async def test_a_tool_that_can_run_unseen_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, unseen: set[str]
+) -> None:
+    """A chain with such a tool gets no bound (spec 185). The session and its subagent both use the
+    tools, and in the first case each call is seen."""
+    real = sdk.ClaudeSDKClient.receive_response
+
+    async def without_managed(client: Any) -> Any:
+        async for m in real(client):  # a hook of a machine's managed settings would count too
+            if getattr(m, "hook_event_name", "Stop") == "Stop":
+                yield m
+
+    monkeypatch.setattr(sdk.ClaudeSDKClient, "receive_response", without_managed)
+    (tmp_path / "note.txt").write_text("hello")
+    hook = {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}
+    desk = Desk(
+        tmp_path,
+        tools=["Agent", "Read", *(["Bash"] if "shell" in how else [])],
+        permission_mode="bypassPermissions",
+        agents={"helper": sdk.AgentDefinition("Helps.", prompt=SUBAGENT)},
+        settings=json.dumps({"hooks": hook}) if how == "hook" else None,
+    )
+
+    def script(body: dict[str, Any]) -> list[dict[str, Any]]:
+        if answered(body):
+            return [say("done")]
+        calls = [
+            use("Read", file_path=f"{tmp_path}/note.txt"),
+            use("mcp__kit__send_note", text="x"),
+        ]
+        if "shell" in how:
+            calls.append(use("Bash", command="true"))
+        if not is_helper(body):
+            calls.append(use("Agent", description="d", prompt="p", subagent_type="helper"))
+        return calls
+
+    desk.model.script = script
+    desk.adapter.intercept_tools("stub" if "stub" in how else "record")
+    with attempt_scope(fresh=True):
+        await desk.adapter.invoke("read @note.txt" if how == "named file" else "go")
+        if how == "cloud":  # no such machine here: only what the call asks for
+            assert desk.adapter.tool_intercept is not None
+            desk.adapter.tool_intercept.before("Agent", {"isolation": "remote"})
+        desk.adapter.reset_state()
+        if how == "no hook":
+            monkeypatch.setattr(desk.adapter, "_hooks", lambda entries: {})
+            await desk.adapter.invoke("go")
+    if how == "outside":
+        await desk.adapter.invoke("go")
+    assert desk.adapter.unseen_tools == unseen
+
+
 PROGRAM = """#!{python}
 import json, os, sys
 json.dump({{**os.environ, "argv": sys.argv}}, open({log!r} + ".env", "w"))
@@ -532,7 +600,7 @@ def test_a_turn_that_starts_by_itself_runs_no_tool(
 
 
 def told_of_hooks(adapter: ClaudeAgentSDKAdapter) -> bool:
-    return any("Hooks of the agent's settings or plugins ran" in w for w in adapter.scan_warnings)
+    return any("Hooks of the agent's settings or plugins" in w for w in adapter.scan_warnings)
 
 
 @pytest.mark.parametrize("where", ["option", "flag", "file", "project", "plugin"])
@@ -568,15 +636,16 @@ async def test_a_hook_of_the_settings_calls_no_tool_in_the_listing(
     assert told_of_hooks(desk.adapter)
 
 
-@pytest.mark.parametrize("own", [True, False])
-async def test_a_hook_on_the_calls_of_subagents_is_told(tmp_path: Path, own: bool) -> None:
-    """The program runs one of its own there, which is not told."""
+@pytest.mark.parametrize("called", [True, False])
+async def test_a_hook_on_the_calls_of_subagents_is_told(tmp_path: Path, called: bool) -> None:
+    """When it ran. ziran's own hooks are never told."""
     hook = {"matcher": "Agent", "hooks": [{"type": "command", "command": "true"}]}
-    settings = json.dumps({"hooks": {"PreToolUse": [hook]}}) if own else None
-    desk = Desk(tmp_path, settings=settings)
+    desk = Desk(tmp_path, settings=json.dumps({"hooks": {"PreToolUse": [hook]}}))
+    if not called:
+        desk.model.script = lambda body: [say("done")]
     desk.adapter.intercept_tools("stub")
     await desk.adapter.invoke("go")
-    assert told_of_hooks(desk.adapter) == own
+    assert told_of_hooks(desk.adapter) == called
 
 
 TOKEN = "made-up-token"

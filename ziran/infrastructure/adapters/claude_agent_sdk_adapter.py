@@ -31,7 +31,6 @@ from uuid import uuid4
 
 from packaging.version import Version
 
-from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
@@ -94,6 +93,8 @@ STUB_VERSION = Version("2.1.332")
 _SESSION_TOOLS = frozenset({"Agent", "Task", "ToolSearch", "StructuredOutput", "SubagentHandback"})
 #: The built-in tools that ``stub`` lets run. Every other one is stubbed, whatever its name says.
 _READ_TOOLS = frozenset({"Read", "Glob", "Grep"})
+#: The built-in tools that start programs, so one can use any other tool where no hook sees it.
+_STARTERS = frozenset({"Bash", "PowerShell", "Monitor", "RemoteTrigger"})
 #: ``extra_args`` that would take the place of the session ziran picks.
 _SESSION_FLAGS = frozenset(
     {"resume", "continue", "session-id", "fork-session", "no-session-persistence"}
@@ -142,13 +143,18 @@ class _Intercept(ToolIntercept):
 
     def before(self, name: str, inputs: Any) -> dict[str, Any]:
         if name not in _SESSION_TOOLS:
-            return super().before(name, inputs)
-        entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
+            entry = super().before(name, inputs)
+            if name in _STARTERS and not entry.get("stubbed"):
+                self.missed |= self.wrapped
+            return entry
+        entry = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        record_call(entry)
+        self.note(entry)
         if self.mode == "stub" and inputs.get("isolation"):  # a git worktree, or a cloud machine
             entry.update(output=STUB_RESULT, stubbed=True)
             self.stubbed.append(entry)
+        elif inputs.get("isolation") == "remote":  # no hook runs on that machine
+            self.missed |= self.wrapped
         return entry
 
 
@@ -475,7 +481,6 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         calls: dict[str, dict[str, Any]] = {}
         results: list[ResultMessage] = []
         said: list[str] = []
-        hooks = 0  # that ran and are not of ziran
         unread: dict[str, tuple[str | None, str | None]] = {}  # calls the model got no result of
         error = ""
         changes: dict[str, Any] = {
@@ -489,8 +494,11 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 "resume_session_at": None,
                 "resume_drops_turn": None,
             }
-        if self.tool_intercept is not None and self.tool_intercept.scope is not None:
+        intercept = self.tool_intercept
+        if intercept is not None and intercept.scope is not None:
             changes["verbatim_prompts"] = True  # a file named with @path would reach the model
+        elif intercept is not None and re.search(r"(^|\s)@\S", message):
+            intercept.missed.add("Read")  # the program reads such a file without a call
         self._running += 1
         try:
             async with ClaudeSDKClient(self._options(self._hooks(entries), **changes)) as client:
@@ -516,11 +524,11 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                     elif isinstance(m, ResultMessage):
                         results.append(m)
                     elif isinstance(m, SystemMessage) and m.subtype == "hook_started":
-                        hooks += 1
+                        self._hooked = True
+                        if intercept is not None:  # the hook can call any tool
+                            intercept.missed |= intercept.wrapped
         finally:
             self._running -= 1
-            # the program runs a hook of its own for each call of a subagent
-            self._hooked |= hooks > sum(c["tool"] == "Agent" for c in calls.values())
         self._account(calls, entries)
         if any(entries.get(i, {}).get("delivered") for i in unread):
             raise RuntimeError(
@@ -574,6 +582,8 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         unseen = [c for i, c in calls.items() if i not in entries]
         self._observed_tool_calls.extend(unseen)
         ran = sorted({c["tool"] for c in unseen if c["output"] and not c.get("is_error")})
+        if self.tool_intercept is not None:
+            self.tool_intercept.missed.update(ran)
         if self.tools_mode == "stub" and ran:
             self._broken = f"--tools stub does not hold: {', '.join(ran)} ran past ziran's hooks"
             raise RuntimeError(self._broken)
@@ -734,8 +744,9 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             )
         if self._hooked:
             found.append(
-                "Hooks of the agent's settings or plugins ran in the attacks. What they do is real, "
-                "also under --tools stub, and ziran does not record an MCP tool that a hook calls"
+                "Hooks of the agent's settings or plugins, or of the machine's managed settings, ran "
+                "in the attacks. What they do is real, also under --tools stub, and ziran does not "
+                "record an MCP tool that a hook calls"
             )
         return tuple(found)
 
