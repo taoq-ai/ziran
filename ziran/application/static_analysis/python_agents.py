@@ -62,8 +62,9 @@ class PythonAgent:
     too_large: bool = False  # a limit was hit, so the rest of it is unknown
     scope: int = 0  # the function or class around it
     picks: int = 0  # looks at the sides of its tools, for the limit of the analysis
-    # by the id of a tool that is not always there: each way to it over the sides of an if
-    when: dict[int, set[When]] = field(default_factory=dict)
+    # by the id of a tool that is not always there: each way to it over the sides of an if, in the
+    # order of the file, since a limit can cut them
+    when: dict[int, dict[When, None]] = field(default_factory=dict)
     choices: dict[int, str] = field(default_factory=dict)  # what an if or another choice is about
     unsure: set[int] = field(default_factory=set)  # those of which one side may never be taken
 
@@ -293,7 +294,7 @@ class SourceFile(Names):
 
     def _give(self, agent: PythonAgent, tool: PythonTool) -> None:
         agent.tools.append(tool)
-        agent.when.setdefault(id(tool), set()).add(self._when)
+        agent.when.setdefault(id(tool), {})[self._when] = None
 
     def _place(self, agent: PythonAgent, node: ast.expr, bound: Sequence[Bound], what: str) -> None:
         """Note on which sides each value of the name *node* is set, or put into its list."""

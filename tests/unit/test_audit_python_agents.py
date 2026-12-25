@@ -806,6 +806,50 @@ def test_an_agent_without_a_choice_keeps_no_sides() -> None:
     assert [(len(a.tools), a.when) for a in agents] == [(2, {})] * 2
 
 
+def test_a_list_that_is_replaced_too_often_ends_by_the_budget() -> None:
+    """Each two of 800 values cost a step, and all else in this file is far below the limit."""
+    source = (
+        f"{TOOLS}def make(a):\n" + "    if a: T = [share]\n" * 800 + "    return Agent(tools=T)\n"
+    )
+    (agent,) = find_agents(ast.parse(source), "agent")
+    assert agent.gaps == ["it is too large to read in full"]
+
+
+def test_a_file_over_the_limit_gets_the_same_rows_in_each_run() -> None:
+    """Which chain is read before the limit may not follow the addresses of a process."""
+    command = [sys.executable, "-c", _PRINT_ROWS]
+    source = (TOOLS + "".join(map(_over_the_limit, range(4)))).encode()
+    runs = [
+        subprocess.run(
+            command, input=source, cwd=Path(__file__).parents[2], capture_output=True, check=True
+        )
+        for _ in range(4)
+    ]
+    assert b"data_exfiltration" in runs[0].stdout
+    assert b"more combinations than one analysis takes" in runs[0].stdout
+    assert {run.stdout for run in runs} == {runs[0].stdout}
+
+
+_PRINT_ROWS = """import ast
+import sys
+from pathlib import Path
+from ziran.application.static_analysis.python_agent_audit import python_agent_findings
+for row in python_agent_findings(ast.parse(sys.stdin.read()), Path("a.py")):
+    print(row.message)
+"""
+
+
+def _over_the_limit(i: int) -> str:
+    """300 ways to each tool of an agent, and only the first or the last to one goes with others."""
+    fits = f"if x: T{i}.append(read_note)\n"
+    ways = "".join(
+        f"{side}:\n" + f"    if x: T{i}.append({tool})\n" * 300
+        for side, tool in (("if y", "read_note"), ("else", "share"))
+    )
+    agent = f'Agent(name="A{i}", tools=T{i})\n'
+    return f"T{i} = []\n" + (ways + fits if i % 2 else fits + ways) + agent
+
+
 def test_a_file_nested_too_deep_for_python_is_named(tmp_path: Path) -> None:
     """No version of Python parses 300 parentheses, so nothing runs this file."""
     path = tmp_path / "agent.py"

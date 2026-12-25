@@ -1612,6 +1612,27 @@ def make(local):
             pass
     return Agent(name="Desk", tools=tools)
 
+# a list that is made and replaced on one side only -> 'tools' has more than one value
+def make(a, b):
+    tools = []
+    if a:
+        tools = [read_note]
+        if b:
+            tools = []
+    else:
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# a default that only the else replaces -> 'tools' has more than one value
+def make(a):
+    tools = [read_note]
+    if a:
+        pass
+    else:
+        tools = []
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
 # a list that a break keeps from being replaced -> row
 for mode in sys.argv:
     if mode:
