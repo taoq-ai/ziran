@@ -69,6 +69,11 @@ class PythonAgent:
     unsure: set[int] = field(default_factory=set)  # those of which one side may never be taken
     file: str = ""
     clean: bool = False  # no combination and no gap
+    unread: dict[str, set[int]] = field(default_factory=dict)  # as that of a tool
+
+    def gap(self, reason: str, node: ast.AST) -> None:
+        self.gaps.append(reason)
+        self.unread.setdefault(reason, set()).add(id(node))
 
 
 def uses_sdk(tree: ast.Module) -> bool:
@@ -243,7 +248,7 @@ class SourceFile(Names):
         self.spend()
         line = getattr(node, "lineno", agent.line)
         if depth > _MAX_DEPTH:
-            agent.gaps.append(f"the tools at line {line} are nested too deep")
+            agent.gap(f"the tools at line {line} are nested too deep", node)
             return
         when = before = self._when
         if AGAIN not in before:
@@ -289,7 +294,7 @@ class SourceFile(Names):
             case ast.Call():
                 self._collect_call(agent, node, depth)
             case _:
-                agent.gaps.append(f"the tools at line {line} are not a plain list")
+                agent.gap(f"the tools at line {line} are not a plain list", node)
         for value in below:
             self._collect(agent, value, depth + 1)
         self._when = before
@@ -350,7 +355,7 @@ class SourceFile(Names):
         lists = [b for b in bound if b.kind == "value" and not _is_empty(b.node)]
         if len(lists) > 1:  # if ADMIN: tools = [...]
             if any(b.loop for b in lists):
-                agent.gaps.append(f"'{name}' has more than one value")
+                agent.gap(f"'{name}' has more than one value", node)
             else:
                 self._one_of(agent, node, [[b.node] for b in lists], f"'{name}'", depth)
             bound = [b for b in bound if b.kind != "value"]
@@ -358,14 +363,14 @@ class SourceFile(Names):
                 return
         for one in bound:
             if one.loop in self._around:  # one agent for each turn of a loop
-                agent.gaps.append(f"'{name}' is another one in each turn of a loop")
+                agent.gap(f"'{name}' is another one in each turn of a loop", node)
             elif one.kind == "parameter":
-                agent.gaps.append(f"'{name}' comes from the caller")
+                agent.gap(f"'{name}' comes from the caller", node)
             elif one.kind in ("value", "added"):
                 if not _is_empty(one.node):
                     self._collect(agent, one.node, depth + 1)
                 elif len(bound) == 1:
-                    agent.gaps.append(f"'{name}' starts empty and is filled elsewhere")
+                    agent.gap(f"'{name}' starts empty and is filled elsewhere", node)
             elif isinstance(one.node, Function) and _is_property(one.node):
                 self._collect_returned(agent, node, one.node, name, depth)
             else:
@@ -397,7 +402,7 @@ class SourceFile(Names):
             return
         for value in node.args:  # with_approval([search, share])
             if self._is_list(value):
-                agent.gaps.append(f"'{name}' may change its tools")
+                agent.gap(f"'{name}' may change its tools", node)
                 self._collect(agent, value, depth + 1)
                 return
         if isinstance(base, ast.Call) and name[:1].islower():  # Kit(db).get_tools()
@@ -416,7 +421,7 @@ class SourceFile(Names):
             if isinstance(value, ast.Name) and any(
                 b.kind == "parameter" for b in self.find(value, [value.id])
             ):
-                agent.gaps.append(f"'{self.name(value.id)}' comes from the caller")
+                agent.gap(f"'{self.name(value.id)}' comes from the caller", value)
 
     def _collect_returned(
         self, agent: PythonAgent, node: ast.expr, function: ast.AST, name: str, depth: int
@@ -429,7 +434,7 @@ class SourceFile(Names):
         for value in yielded:
             self._collect(agent, value, depth + 1)
         if not returned + yielded:
-            agent.gaps.append(f"'{name}' returns no tools that can be read")
+            agent.gap(f"'{name}' returns no tools that can be read", node)
 
     def _one_of(
         self,

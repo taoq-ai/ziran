@@ -2070,7 +2070,7 @@ def audit(
     """
     from pydantic import ValidationError
 
-    from ziran.application.calibration.inputs import REPORT_LIMIT, InputError, read_operator_file
+    from ziran.application.calibration.inputs import REPORT_LIMIT
     from ziran.application.knowledge_graph.chain_analyzer import merge_status
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
@@ -2201,11 +2201,15 @@ def audit(
             click.echo(f"Baseline written to {write_baseline_path} ({count})", err=True)
         else:
             try:
-                baseline = read_baseline(
-                    read_operator_file(Path(cast("str", baseline_path)), REPORT_LIMIT)
-                )
-            except InputError as exc:
-                raise click.BadParameter(printable(str(exc)), param_hint="--baseline") from None
+                with Path(cast("str", baseline_path)).open("rb") as stream:  # it can be a pipe
+                    raw = stream.read(REPORT_LIMIT + 1)
+                if len(raw) > REPORT_LIMIT:
+                    raise click.BadParameter("larger than 64 MiB", param_hint="--baseline")
+                baseline = read_baseline(raw)
+            except OSError as exc:
+                raise click.BadParameter(
+                    f"cannot read file ({exc.strerror})", param_hint="--baseline"
+                ) from None
             except ValidationError as exc:
                 # Key path and message only: never echo values from the file.
                 err = exc.errors(include_input=False, include_url=False)[0]

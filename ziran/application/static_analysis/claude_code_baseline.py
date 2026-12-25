@@ -118,7 +118,7 @@ class AuditBaselineV2(_PythonAgents):
 Baseline = AuditBaseline | AuditBaselineV2
 
 
-def read_baseline(raw: str) -> Baseline:
+def read_baseline(raw: bytes) -> Baseline:
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):

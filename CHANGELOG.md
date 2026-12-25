@@ -12,8 +12,7 @@
 - JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
 - A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
   record them. An older ziran refuses a baseline that holds Python agents.
-- `--baseline` must be a regular file of at most 64 MiB, so save the output of a shell's `<(...)` to
-  a file first.
+- `--baseline` refuses more than 64 MiB.
 - See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
 
 ### A goal for the assigned job

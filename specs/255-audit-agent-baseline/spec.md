@@ -13,7 +13,7 @@ In our words: since a critical combination of a Python agent ends the audit with
 
 - FR-001: The same two options and the same file hold both kinds of agents. The key `python` is optional in version 1 and 2.
 - FR-002: An agent is known by its file, relative to the scanned folder, and its name. Agents of one name in a file are compared in their order. A renamed or moved agent is new.
-- FR-003: The file has the tools with their effects, what was not read, and the combinations with their severity. It has every agent, also one without a combination. A line number is left out, because it moves with the code above it.
+- FR-003: The file has the tools with their effects, what was not read, and the combinations with their severity. It has every agent, also one without a combination. A line number is left out, because it moves with the code above it. An unread expression in the list of tools counts each time, and so does a call in a tool that only its line identifies. So a second one is new, wherever the lines break.
 - FR-004: A recorded combination is accepted unless its severity rose. A trifecta is compared by its type alone: an agent has one such row, and the order of the tools picks the ones it names.
 - FR-005: A gained tool with an effect (`BL001`), effect (`BL005`) or gap (`BL006`) is a row as severe as the agent's worst combination. A new combination and those of a new agent keep their own row, which says that it is not in the baseline.
 - FR-006: Only what fails without a baseline can fail with one. So an agent without a combination gets no such row.

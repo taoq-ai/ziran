@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from ziran.application.static_analysis.python_agents import PythonAgent
+    from ziran.application.static_analysis.python_tools import PythonTool
 
 _RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _LINE = re.compile(
@@ -51,6 +52,13 @@ def _place(file: str, root: Path) -> str:
     return _name(path.relative_to(folder).as_posix() if path.is_relative_to(folder) else path.name)
 
 
+def _gaps(one: PythonAgent | PythonTool) -> list[str]:
+    """What was not read, once for each expression, wherever the lines break."""
+    return [gap for gap, nodes in one.unread.items() for _ in nodes] + [
+        gap for gap in dict.fromkeys(one.gaps) if gap not in one.unread
+    ]
+
+
 def _key(chain: BaselineChain) -> tuple[str, tuple[str, ...]]:
     """An agent has one trifecta row, and the order of its tools picks the ones it names."""
     kind = chain.vulnerability_type
@@ -67,10 +75,10 @@ def _read(
             rows[id(f.python_agent)].append(f)
     for agent in report.python_agents:
         tools: dict[str, list[str]] = defaultdict(list)
-        gaps = list(dict.fromkeys(agent.gaps))
+        gaps = _gaps(agent)
         for tool in agent.tools:
             tools[_name(tool.name)] += tool.effects
-            gaps += [f"{tool.name}: {gap}" for gap in tool.gaps]
+            gaps += [f"{tool.name}: {gap}" for gap in _gaps(tool)]
         named = {safe_id(t.name): _name(t.name) for t in agent.tools}
         chains = [
             BaselineChain(

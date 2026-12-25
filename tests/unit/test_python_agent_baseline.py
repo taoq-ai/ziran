@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -202,6 +203,49 @@ def test_a_second_tool_of_one_name_is_not_hidden_by_the_first(project: Project) 
     code, doc = project.check()
     assert code == 1
     assert [r["rule"] for r in _rows(doc, ("BL",))] == ["BL005"]
+
+
+def test_the_first_tool_of_one_name_is_not_hidden_by_the_second(project: Project) -> None:
+    source = SOURCE.replace(LISTED, 'tools=[read_note, share, Tool("share", upper, "d")]')
+    project.write(source)
+    project.record()
+    gains = '    open("x", "w").write(text)\n    return requests.post('
+    project.write(source.replace("    return requests.post(", gains))
+    code, doc = project.check()
+    assert code == 1
+    assert "'share' gains the effect write_file" in str(_rows(doc, ("BL",)))
+
+
+# parts that cannot be read, in the list of tools and in the code of a tool
+LIST = SOURCE.replace(LISTED, "tools=[read_note, share, *(f(x) for x in A)]")
+JOB = "queue.Queue().get().go(1)"
+CALL = SOURCE.replace("return text.upper()", f"return {JOB}").replace("share]", "share, upper]")
+CALL = "import queue\n" + CALL
+
+
+@pytest.mark.parametrize("gap", [", ", ",\n    "], ids=["same_line", "next_line"])
+@pytest.mark.parametrize(
+    ("source", "part"),
+    [(LIST, "*(f(x) for x in A)"), (CALL, JOB)],
+    ids=["list", "tool"],
+)
+def test_a_second_unread_part_fails_wherever_the_line_breaks(
+    project: Project, source: str, part: str, gap: str
+) -> None:
+    second = part.replace("A", "B").replace("1", "2")
+    more = f"({part}{gap}{second})" if part == JOB else f"{part}{gap}{second}"
+    project.write(source)
+    assert "at line" not in str(project.record()["python"]["desk.py"][0]["gaps"])
+    project.write(source.replace(part, more))
+    code, doc = project.check()
+    assert code == 1
+    assert [r["rule"] for r in _rows(doc, ("BL",))] == ["BL006"]
+    # and once recorded, only the line breaks change
+    project.record()
+    project.write(source.replace(part, more.replace(gap, ", " if "\n" in gap else ",\n    ")))
+    code, doc = project.check()
+    assert code == 0
+    assert _narrowed(doc) == set()
 
 
 def test_a_new_combination_of_the_same_tools_fails(project: Project) -> None:
@@ -502,7 +546,18 @@ def test_a_device_is_no_baseline(project: Project) -> None:
     project.file.symlink_to("/dev/zero")
     code, text = project.text("--baseline", str(project.file))
     assert code == 2
-    assert "Not a regular file" in text
+    assert "larger than 64 MiB" in text
+
+
+def test_a_baseline_can_come_from_a_pipe(project: Project) -> None:
+    project.record()
+    read, write = os.pipe()
+    os.write(write, project.file.read_bytes())
+    os.close(write)
+    try:
+        assert project.text("--baseline", f"/dev/fd/{read}")[0] == 0
+    finally:
+        os.close(read)
 
 
 def test_recording_says_what_it_accepts(project: Project) -> None:

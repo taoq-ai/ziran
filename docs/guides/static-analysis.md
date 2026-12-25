@@ -206,8 +206,9 @@ ziran audit src/ --baseline ziran-baseline.json          # check (in CI)
 
 The accepted rows start with `Accepted:` and do not count for the exit code. The audit fails again when that
 agent gets a new tool that does something, a new effect of a tool it has, a part ZIRAN cannot read, or
-another combination. A row names what is new. Moving code or changing the order of the tools fails
-nothing. An agent that is renamed or moved to another file is a new one: record it again.
+another combination. A row names what is new. Moving or
+reformatting code fails nothing, and neither does another order of the tools, unless more than ten of them do
+the same: then the audit can fail until you record again. An agent that is renamed or moved to another file is a new one: record it again.
 
 Scan the same folder each time, since a file is known by its path in that folder. The baseline says which
 parts of an agent were not read (`gaps`), and the audit cannot tell when the code behind them changes. An

@@ -505,7 +505,7 @@ ziran audit PATH [OPTIONS]
 |--------|-------------|
 | `--severity` | Minimum severity filter: `critical`, `high`, `medium`, `low` |
 | `--format` | Output format: `text` (default) or `json` |
-| `--baseline FILE` | Fail when an agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)). A regular file of at most 64 MiB |
+| `--baseline FILE` | Fail when an agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)). At most 64 MiB |
 | `--write-baseline FILE` | Record each agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
@@ -814,8 +814,9 @@ is given, the document gains a `baseline` key (without the flags there is none):
 no new members). Text mode prints a "Baseline narrowed" panel.
 Record the narrower baseline again so a removed tool cannot return without failing the check.
 
-Exit codes follow the rules above, applied after the baseline step. Every `BL00x` row is
-`critical`, so any widening exits `1` under every `--severity`; narrowings never change the exit
+Exit codes follow the rules above, applied after the baseline step. Every `BL00x` row of a
+Claude Code agent is `critical`, so any widening of one exits `1` under every `--severity`. The rows of
+[Python agents](#python-agents-in-a-baseline) have a severity of their own. Narrowings never change the exit
 code. Exit `2` also covers: both flags given, a baseline file that is missing, unreadable, not
 JSON or not matching the format (the error names the key path, never the value), a write failure,
 and either flag on a `PATH` without Claude Code agent definitions or Python agents. A baseline that
@@ -848,7 +849,8 @@ of the file in that folder:
 }
 ```
 
-`tools` has what each tool does, and `gaps` what was not read. The file holds no other text of the source.
+`tools` has what each tool does, and `gaps` what was not read. Two unread expressions in the list of
+tools are two entries, also when they read the same. The file holds no other text of the source.
 A name that looks like a secret is `***`. Agents of one name in a file are compared in the order they
 stand there. A renamed or moved agent is a new one.
 
