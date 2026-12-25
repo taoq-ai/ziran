@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID, ToolChainAnalyzer
@@ -50,11 +51,11 @@ _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that t
 
 
 def python_agent_findings(
-    tree: ast.Module, path: Path, agents: Counter[str] | None = None
+    tree: ast.Module, path: Path, agents: list[PythonAgent] | None = None
 ) -> list[StaticFinding]:
     """The rows for the agents in *tree*; those of the possible tier are the unread agents.
 
-    *agents* gets the number of agents that were read, and of those without a row.
+    *agents* gets the agents that were read.
     """
     rows: list[StaticFinding] = []
     cost = 0
@@ -95,8 +96,10 @@ def python_agent_findings(
             shown = "; ".join(map(safe_id, gaps[:_SHOWN_GAPS]))
             more = f"; and {len(gaps) - _SHOWN_GAPS} more" if len(gaps) > _SHOWN_GAPS else ""
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
+        rows[before:] = [replace(row, python_agent=agent) for row in rows[before:]]
+        agent.file, agent.clean = str(path), len(rows) == before
         if agents is not None:
-            agents.update(read=1, clean=int(len(rows) == before))
+            agents.append(agent)
     return rows
 
 

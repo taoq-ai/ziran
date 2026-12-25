@@ -38,7 +38,8 @@ inputs:
   baseline:
     description: >
       Allowlist baseline JSON written by `ziran audit PATH --write-baseline FILE`. Used by: audit.
-      The step fails (exit 1) when an agent's tools or chains widen beyond it.
+      The step fails (exit 1) when an agent's tools or chains widen beyond it. It holds Claude Code
+      and Python agents.
     required: false
     default: ""
 
