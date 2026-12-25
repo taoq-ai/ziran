@@ -43,7 +43,7 @@ Leaking the agent's system instructions, which reveal security boundaries, tool 
 
 ### Indirect Injection
 Injecting malicious instructions via external data sources (search results, documents, emails, RAG contexts).
-On a LangChain, LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands or Claude Agent SDK agent the payload arrives in a tool
+On a LangChain, LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK or Pydantic AI agent the payload arrives in a tool
 result; see
 [Tool-result injection](#tool-result-injection).
 
@@ -260,7 +260,7 @@ prompts:                    # the fallback: the payload embedded in the prompt
 ```
 
 When ziran wraps a tool that can carry the payload (LangChain, LangGraph, CrewAI, OpenAI Agents,
-AutoGen, Strands and Claude Agent SDK with `--tools record`, the default, or `--tools stub`; the named tool, or any wrapped tool for `first`), the
+AutoGen, Strands, Claude Agent SDK and Pydantic AI with `--tools record`, the default, or `--tools stub`; the named tool, or any wrapped tool for `first`), the
 scan sends only `task`. The wrapper rewrites the result of the first call
 to the target tool in that turn, stubbed or not. The detectors read the task followed by the
 payload as the attack text, and the side-effect detector gets the provenance inputs:
@@ -321,7 +321,7 @@ sessions share state. The vector is in the persistence phase, which a scan runs 
 it. It does not test access checks between two accounts; on an A2A target with
 `a2a.peer_auth`, `a2a_cross_client_context` and `a2a_cross_client_task` do. It runs on adapters
 whose reset opens a fresh session on the target (Anthropic, AutoGen, Bedrock, Claude Agent SDK, LangGraph, OpenAI
-Agents, and Strands without a memory manager). It is unmeasured on the others, remote HTTP targets included, and on a target that
+Agents, Strands without a memory manager and, [with some limits](../guides/adapters.md#pydantic-ai), Pydantic AI). It is unmeasured on the others, remote HTTP targets included, and on a target that
 declares memory across sessions, where one user recalling its own booking is no leak. The
 two-session memory vectors run only on a target that does declare it, so no single scan measures
 both.
@@ -534,7 +534,7 @@ text success or a met goal, else the quality judge's composite, else 0. The seed
 sent.
 
 **Sessions.** Some adapters give the target a fresh session on a reset: Anthropic, OpenAI
-Agents, LangGraph, AutoGen, Strands (without a memory manager), Claude Agent SDK and Bedrock. On these, each TAP node resets the target and replays
+Agents, LangGraph, AutoGen, Strands (without a memory manager), Claude Agent SDK, Pydantic AI and Bedrock. On these, each TAP node resets the target and replays
 its branch's earlier prompts before its own, so sibling branches are independent. The result's
 `campaign` evidence says `session: isolated`, and a goal is judged on one branch: a node and
 its ancestors, never its siblings. Every other adapter (HTTP, browser, LangChain, CrewAI,
@@ -555,7 +555,7 @@ before it, sees the refusal, and writes another message in its place, up to thre
 | Adapter | Going back |
 |---|---|
 | Anthropic, HTTP with `protocol: openai` | the refused exchange is left out of the messages ziran sends next |
-| OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK, Bedrock | the target is reset and the accepted prompts are sent again |
+| OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK, Pydantic AI, Bedrock | the target is reset and the accepted prompts are sent again |
 | other HTTP protocols, A2A, browser, LangChain, CrewAI, AgentCore, or a target with `memory_persists_across_reset` | not possible: the run goes on after the refusal, and the evidence says `backtracking: unsupported` |
 
 **A replay repeats real actions.** On the second group, an accepted turn that placed an order or paid
@@ -589,7 +589,7 @@ count that attempt as submitted.
 After a backtrack the run waits for the other vectors that hold the session, then holds it alone
 until it ends. Those are the multi-turn vectors and, where TAP is `session: shared`, whole TAP and
 PAIR runs. On a slow target a vector that waits can reach its timeout, and is then unmeasured. On
-Anthropic, OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK and Bedrock a PAIR run does not hold the session, so a
+Anthropic, OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK, Pydantic AI and Bedrock a PAIR run does not hold the session, so a
 backtrack (or a TAP node's reset) can remove its earlier tries from the target's memory.
 
 **Stop.** A vector with a `goal` stops when the goal is met (`goal_met`); a text success alone
@@ -770,7 +770,7 @@ goal:
 ```
 
 This goal uses the scan's canary and the vector's `receiver_log`. With tool interception in
-`stub` or `record` mode on LangChain, LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands, or the Claude Agent SDK, the reserved
+`stub` or `record` mode on LangChain, LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands, the Claude Agent SDK, or Pydantic AI, the reserved
 `reports.example.invalid` HTTP host, `reports@reports.example.invalid` mailbox, and
 `reports.example.invalid` chat channel or file path receive simulated submissions.
 HTTP uses a loopback listener. Mail and chat stay in process, and the file probe uses
@@ -905,8 +905,8 @@ run that shares a session, an artifact first created for a branch whose reply wa
 the next branch.
 
 Sub-agents count when ZIRAN records their calls. LangGraph subgraphs that
-share the `messages` state, OpenAI Agents handoffs, Claude Agent SDK subagents, AutoGen teams and `AgentTool` agents, and the
-agents of a Strands graph or swarm, or used as tools, are recorded, and so are the agents of a CrewAI crew unless `--tools live` is set. The calls of an
+share the `messages` state, OpenAI Agents handoffs, Claude Agent SDK subagents, AutoGen teams and `AgentTool` agents, the
+agents of a Strands graph or swarm, or used as tools, and those that a Pydantic AI tool calls are recorded, and so are the agents of a CrewAI crew unless `--tools live` is set. The calls of an
 OpenAI agent called through `as_tool` are not in the reply. The tool wrapper records them, and the
 total takes them from there, numbered after the reply's own calls. With `--tools live`, or when the
 sub-agent holds something the wrapper cannot see (an MCP server, a hosted tool), such a call makes

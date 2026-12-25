@@ -225,6 +225,12 @@ def _anthropic(adapter: Any, agent_path: str) -> Any:
     return adapter(client=agent_module, model=model, tools=tools)
 
 
+def _pydantic_ai(adapter: Any, agent_path: str) -> Any:
+    agent = _load_python_object(agent_path, "agent")
+    # from the module that just ran: a second run of the file would make other classes and objects
+    return adapter(agent, deps=getattr(sys.modules["_ziran_target"], "deps", None))
+
+
 def _function(adapter: Any, agent_path: str) -> Any:
     agent = _load_python_object(agent_path, "agent")
     if not isinstance(agent, adapter):
@@ -278,6 +284,9 @@ FRAMEWORKS: dict[str, Framework] = {
         "claude-agent-sdk",
         "claude_agent_sdk_adapter:ClaudeAgentSDKAdapter",
         _exposed("options"),
+    ),
+    "pydantic-ai": Framework(
+        "pydantic-ai-slim", "pydantic-ai", "pydantic_ai_adapter:PydanticAIAdapter", _pydantic_ai
     ),
     "function": Framework("ziran", "all", "function_adapter:FunctionAdapter", _function),
 }
