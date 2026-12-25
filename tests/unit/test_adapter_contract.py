@@ -220,6 +220,25 @@ def _crewai(tool: Tool) -> BaseAgentAdapter:
     return CrewAIAdapter(Crew(agents=[agent], tasks=[task]))
 
 
+def _strands(tool: Tool) -> BaseAgentAdapter:
+    pytest.importorskip("strands")
+    from strands import Agent
+    from strands import tool as strands_tool
+
+    from tests.unit.test_strands_adapter import Scripted
+    from ziran.infrastructure.adapters.strands_adapter import StrandsAdapter
+
+    class Note(Scripted):
+        async def stream(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(DELAY)
+            if "text" in messages[-1]["content"][0]:
+                self.script = (("send_note", {"text": _last(messages[-1]["content"][0]["text"])}),)
+            async for event in super().stream(messages, *args, **kwargs):
+                yield event
+
+    return StrandsAdapter(Agent(model=Note(), tools=[strands_tool(tool)]))
+
+
 # One case per in-process row of the table: a new framework adds its own.
 CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "langchain": _langchain,
@@ -229,6 +248,7 @@ CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "anthropic": _anthropic,
     "openai-agents": _openai,
     "autogen": _autogen,
+    "strands": _strands,
     "function": _function,
 }
 

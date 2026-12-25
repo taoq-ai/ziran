@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Strands agents
+
+- `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
+  1.71 or later, extra `strands`). It lists the tools of each agent and the hand-offs between agents.
+- The tool calls of every agent are recorded, and stubbed with `--tools stub`. Tools that run at the
+  model provider and remote agents are named in the result's warnings, and stop a stub scan at the start.
+  A tool that runs other agents or tools out of ziran's sight is named too, and does not run under stub.
+- See [Strands Agents](docs/guides/adapters.md#strands-agents).
+
 ### TypeScript agents
 
 - A new guide, [TypeScript agents](docs/guides/typescript-agents.md), and example 33 scan a Vercel AI SDK
