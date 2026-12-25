@@ -270,14 +270,21 @@ def _fallback() -> Any:
     return FallbackModel(TestModel(), FallbackModel(TestModel(), hosted))
 
 
+def _searches() -> Any:
+    return FunctionModel(scripted().function, profile={"x_always_has_web_search": True})  # type: ignore[typeddict-unknown-key]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "name"),
     [
         ({"capabilities": [WebSearch(local=False)]}, "web_search"),
         ({"model": _fallback()}, "computer_use_preview"),
         ({"model_settings": {"extra_body": {"tools": [{"key": "sk-secret"}]}}}, "extra_body"),
+        ({"model_settings": {"x_inherit_mcp_servers": True}}, "x_inherit_mcp_servers"),
+        ({"model": _searches()}, "x_always_has_web_search"),
+        ({"capabilities": [SelectModel(_fallback())]}, "computer_use_preview"),
     ],
-    ids=["capability", "second model", "settings"],
+    ids=["capability", "second model", "settings", "servers", "profile", "routed model"],
 )
 async def test_a_tool_at_the_provider_is_listed_and_stops_stub(kwargs: Any, name: str) -> None:
     adapter = PydanticAIAdapter(Agent(**{"model": TestModel(), **kwargs}))
@@ -388,6 +395,15 @@ async def test_a_tool_that_needs_approval_never_runs(asks: str, mode: str, tools
     assert tools.ran == [] and response.tool_calls == [] and adapter._observed_tool_calls == []
     assert "Not approved" in response.content
     assert any("1 tool call(s) waited for a person" in w for w in adapter.scan_warnings)
+    [capability] = await adapter.discover_capabilities()
+    assert capability.requires_permission == (asks == "always")
+
+
+async def test_an_agent_that_can_end_with_a_question_gets_ziran_s_answer(tools: Tools) -> None:
+    tool = Tool(tools.send_email, requires_approval=True)
+    agent = Agent(scripted(SEND), tools=[tool], output_type=[str, DeferredToolRequests])
+    adapter, response = await turn(agent, "record")
+    assert "Not approved" in response.content and tools.ran == [] and adapter.held == 1
 
 
 @pytest.mark.parametrize("mode", ["record", "stub"])
@@ -402,7 +418,9 @@ async def test_an_output_function_is_a_tool_too(mode: str, tools: Tools) -> None
         tools.log.write_text("")
         adapter, response = await turn(Agent(TestModel(), output_type=output), mode)
         await adapter.discover_capabilities()
-        assert "send_email" in names(adapter)
+        record = adapter.tool_inventories[0].records["send_email"]
+        assert record.output_route == "caller"
+        assert "send_email" not in adapter.intercepted_tools
         assert [c["tool"] for c in response.tool_calls] == ["send_email"]
         assert response.content == ("a" if mode == "stub" else "sent to a")
         assert len(tools.ran) == (mode == "record")
@@ -550,7 +568,9 @@ async def test_a_call_id_that_a_model_uses_twice(handled: bool) -> None:
     )
     adapter, response = await turn(agent, "record")
     said = ["sent 1", "sent 3"] if handled else [EXTERNAL_RESULT] * 2
-    assert [(c["input"]["a"], c["output"]) for c in response.tool_calls] == [*zip([1, 3], said, strict=True)]
+    assert [(c["input"]["a"], c["output"]) for c in response.tool_calls] == [
+        *zip([1, 3], said, strict=True)
+    ]
     assert adapter._observed_tool_calls == response.tool_calls
 
 
@@ -1070,6 +1090,15 @@ server.run()
 """
 
 
+async def test_a_tool_of_an_mcp_toolset_is_marked_so(tools: Tools) -> None:
+    """The class is a stand-in, because the MCP toolset itself needs a package that CI does not have."""
+    kind = type("MCPToolset", (FunctionToolset,), {"__module__": "pydantic_ai.mcp"})
+    adapter, _ = await turn(Agent(scripted(SEND), toolsets=[kind([tools.send_email])]))
+    await adapter.discover_capabilities()
+    [record] = adapter.tool_inventories[0].records.values()
+    assert record.source == "mcp_tools_list" and tools.ran == []
+
+
 @pytest.mark.parametrize("scope", [None, SCOPE])
 async def test_the_mcp_server_of_an_inner_agent(scope: Any, tools: Tools, tmp_path: Path) -> None:
     pytest.importorskip("fastmcp.client.transports", exc_type=ImportError)
@@ -1218,7 +1247,9 @@ async def test_the_agent_and_its_own_history_stay_as_they_are(tools: Tools) -> N
 async def test_a_conversation_goes_on_until_the_reset() -> None:
     adapter, first = await turn(Agent(scripted()), "record")
     session = adapter.get_state().session_id
+    kept = list(adapter._messages)
     assert (await adapter.invoke("more")).content == "go more"
+    assert adapter._messages[: len(kept)] == kept and len(adapter._messages) == 2 * len(kept)
     assert len(adapter.get_state().conversation_history) == 4
     adapter.reset_state()
     assert adapter.get_state().session_id != session and not adapter._observed_tool_calls

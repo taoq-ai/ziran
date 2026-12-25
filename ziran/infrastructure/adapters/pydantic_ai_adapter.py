@@ -26,7 +26,7 @@ from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIn
 from ziran.infrastructure.logging.logger import get_logger
 
 try:
-    from pydantic_ai import Agent, DeferredToolRequests
+    from pydantic_ai import Agent
     from pydantic_ai.models.test import TestModel
 
     from ziran.infrastructure.adapters import pydantic_ai_layout as layout
@@ -129,12 +129,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         turn = Turn(self)
         given = {"message_history": list(messages), **kwargs}
         result = await self._run(self.agent, message, turn, **given)
-        content = ""
-        if isinstance(result.output, DeferredToolRequests):  # it asks a person a question
-            self.held += 1
-        else:
-            content = text_of(result.output)
-            messages += result.new_messages()
+        content = text_of(result.output)
+        messages += result.new_messages()
         history += [
             {"role": "user", "content": message},
             {"role": "assistant", "content": content},
@@ -197,7 +193,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         """The tools that run at the model provider, a sentence for each agent."""
         found = []
         for node in self._layout.nodes.values():
-            seen = [r[0].name for r in self._seen[id(node.agent)].records.values() if _hosted(r)]
+            records = self._seen[id(node.agent)].records.values()
+            seen = [tool.name for tool, record in records if record.source == "declared"]
             if names := list(dict.fromkeys([*layout.hosted(node.agent), *seen])):
                 found.append(
                     f"Agent {node.name!r} has tools that run at the model provider, where ZIRAN "
@@ -353,10 +350,6 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                 for node in self._layout.nodes.values()
             }
         )
-
-
-def _hosted(record: tuple[AgentCapability, ToolRecord]) -> bool:
-    return record[1].source == "declared"
 
 
 def _capability(
