@@ -82,6 +82,7 @@ class Names:
         self._block: dict[int, int] = {}
         self._outer: dict[int, int] = {}  # the block around a block
         self._loops: set[int] = set()  # blocks that run again
+        self._across: dict[int, int] = {}  # the other side of an if
         self._fork: dict[int, int] = {}  # the if or match of a block; 0: it can run again
         self._bound: defaultdict[tuple[int, str], list[Bound]] = defaultdict(list)
         self._variable: dict[int, str] = {}  # that each value goes to
@@ -103,6 +104,7 @@ class Names:
             inner = node if isinstance(node, _Scope) else scope
             if isinstance(node, ast.If):
                 self._fork |= {id(node.body): id(node), id(node.orelse): id(node)}
+                self._across |= {id(node.body): id(node.orelse), id(node.orelse): id(node.body)}
             elif isinstance(node, ast.Match):
                 self._fork |= {id(case.body): id(node) for case in node.cases}
             elif isinstance(node, _Loop | Function):

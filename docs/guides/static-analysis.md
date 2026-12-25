@@ -125,7 +125,7 @@ outside this file (desk.py:12)
 | Case | What you see |
 |------|--------------|
 | A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
-| A tool on one side of an `if`, a `match` or a ternary and a second tool on another side: each side sets `tools`, appends to it, or fills the same key of a dict | The same message, and only when the two would be a combination. An agent that picks one of two search tools gets no message. Two separate `if`s can both run, so their tools count together. A tool from before the `if` counts with each side. |
+| A tool on one side of an `if`, a `match` or a ternary and a second tool on another side: each side sets `tools`, appends to it, or fills the same key of a dict | The same message, and only when the two would be a combination. An agent that picks one of two search tools gets no message. Two separate `if`s can both run, so their tools count together. A tool from before the `if` counts with each side that keeps it. A function that calls itself, or a `break` before the side sets `tools`, can give this message where the tools do come together. |
 | Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. `ROLES[Role.USER]` is what stands under that member. What is appended under one key of a dict counts in full when the key is a text or a number, else you see the message. |
 | Agents made in a loop with other tools in each turn | The same message |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
@@ -150,9 +150,15 @@ What is not found:
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
 
-ZIRAN can also add up too much, and report tools that the agent never has together, for
-`ROLES.setdefault("reader", []).append(...)`, a list filtered by the names of the tools, a `return`
-inside an `if` before the rest of the function adds tools, and a key of a dict that is set a second time.
+ZIRAN can also add up too much, and report tools that the agent never has together. Known shapes include:
+
+- `ROLES.setdefault("reader", []).append(...)`, and `ROLES.update(...)` once for each role,
+- a key of a dict that is set a second time,
+- a list that is appended to and then replaced on one side of an `if`, and a list that a `case` or an
+  `if` inside an `if` replaces and then appends to,
+- a list filtered by the names of the tools, and a loop that sorts the tools into two lists by `if` and
+  `else`,
+- a `return` inside an `if` before the rest of the function adds tools.
 
 A clean result is no proof that an agent is safe. ZIRAN names each gap it recognises, and reading source
 is best effort. When agents have no combination and no gap, the text output says so:

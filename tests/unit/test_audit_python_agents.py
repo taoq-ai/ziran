@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import time
 import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -25,11 +26,9 @@ from ziran.application.static_analysis.analyzer import (
     StaticAnalyzer,
     StaticFinding,
 )
+from ziran.application.static_analysis.python_agents import find_agents
 from ziran.application.static_analysis.python_names import decode_python, parse_python
 from ziran.interfaces.cli.main import cli
-
-if TYPE_CHECKING:
-    import ast
 
 pytestmark = pytest.mark.unit
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "audit_agents"
@@ -618,6 +617,13 @@ HOSTILE = {
     "ways of one": "T = []\nmatch x:\n"
     + "".join(f"    case {i}: T.append({'share' if i % 2 else 'read_note'})\n" for i in range(5000))
     + 'Agent(name="B", tools=T)\n',
+    "long ways": "T = []\nif x: 0\n"
+    + "elif x: 0\n" * 900
+    + "else:\n    if y:\n"
+    + "        if x: T.append(read_note)\n" * 140
+    + "    else:\n"
+    + "        if x: T.append(share)\n" * 140
+    + 'Agent(name="B", tools=T)\n' * 8,
     "long variable": f"{NAME} = 1\nAgent(name='B', tools=[{NAME}])\n",
     "long parameter": f"def g({NAME}):\n    T = [{NAME}]\n" + "    Agent(tools=T)\n" * 2000,
     "blank statement": f"def big(x):\n    conn.execute('select{BLANK[:4900]};x')\n"
@@ -657,7 +663,14 @@ def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) 
     assert report.chain_analysis["complete"] == (name == "additions")
     # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets
     parsed = parse_python(source.encode()).tree is not None
-    if parsed and name not in ("named agents", "one list", "names", "same name", "ways"):
+    if parsed and name not in (
+        "named agents",
+        "one list",
+        "names",
+        "same name",
+        "ways",
+        "long ways",
+    ):
         assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
 
 
@@ -785,6 +798,12 @@ def test_the_middle_of_a_long_import_is_searched_too(tmp_path: Path) -> None:
 def test_a_long_chain_in_a_text_is_no_import(tmp_path: Path) -> None:
     text = f"x = 'import a{'.b' * 700}'\n"
     assert _answers(tmp_path, f"{text}Agent(name='Desk', tools=[share])") == []
+
+
+def test_an_agent_without_a_choice_keeps_no_sides() -> None:
+    """Else a file with many agents of many tools takes 1 GB."""
+    agents = find_agents(ast.parse(TOOLS + DESK * 2), "agent")
+    assert [(len(a.tools), a.when) for a in agents] == [(2, {})] * 2
 
 
 def test_a_file_nested_too_deep_for_python_is_named(tmp_path: Path) -> None:

@@ -220,7 +220,7 @@ def _at_once(
             for node, when in (
                 (n, w) for n in leg for w in agent.when.get(id(nodes[n][0]), _ALWAYS)
             ):
-                agent.picks += 1
+                agent.picks += 1 + len(sides) + len(when)  # sides take time too
                 if agent.picks > _MAX_PICKS:
                     return
                 taken = Counter(choice for choice, _ in sides | when)

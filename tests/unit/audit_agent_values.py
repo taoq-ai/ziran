@@ -1562,6 +1562,76 @@ def make(role):
             tools.append(share)
     return Agent(name="Desk", tools=tools)
 
+# if else that each make a list and append -> 'tools' has more than one value
+def make(mode):
+    if mode == "local":
+        tools = []
+        tools.append(read_note)
+    else:
+        tools = []
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# a default that one side replaces and adds to -> 'tools' has more than one value
+@tool
+def read_log(path: str):
+    return open(path).read()
+def make(local):
+    tools = [share]
+    if local:
+        tools = [read_note]
+        tools.append(read_log)
+    return Agent(name="Desk", tools=tools)
+
+# a default that is replaced after the agent is made -> row
+class Desk:
+    def __init__(self, local):
+        self.tools = [read_note, share]
+        if local:
+            self.agent = Agent(name="Desk", tools=self.tools)
+            self.tools = []
+
+# a default that is replaced when that works -> row
+def make(local):
+    tools = [read_note, share]
+    if local:
+        try:
+            tools = [load(local)]
+        except OSError:
+            pass
+        return Agent(name="Desk", tools=tools)
+
+# a default that one side adds to and may replace -> row
+def make(local):
+    tools = [read_note]
+    if local:
+        tools.append(share)
+        try:
+            tools = [load(local)]
+        except OSError:
+            pass
+    return Agent(name="Desk", tools=tools)
+
+# a list that a break keeps from being replaced -> row
+for mode in sys.argv:
+    if mode:
+        tools = [read_note, share]
+        if mode == "all":
+            break
+        tools = []
+Agent(name="Desk", tools=tools)
+
+# a list made in a branch of a loop -> row
+def make(modes):
+    for mode in modes:
+        if mode == "new":
+            tools = []
+        elif mode == "reader":
+            tools.append(read_note)
+        else:
+            tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
 # an agent in each branch -> clean
 def make(role):
     tools = []

@@ -7,6 +7,7 @@ imported or run. A list of tools that is not understood is a gap, never "no tool
 from __future__ import annotations
 
 import ast
+import itertools
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -301,13 +302,23 @@ class SourceFile(Names):
         # where the list is made: one of a ``global`` in a function can only be a later one
         first = min(made, key=lambda b: b.block == _NOWHERE, default=None)
         once = self.around(first.node) if first else here
-        if not first or self._block[id(first.node)] not in here:  # it can be from the turn before
+        # a global, a field, or a list made in a loop: it can be from the run before
+        again = not first or first.block == _NOWHERE or once & self._loops
+        if again and (not first or self._block[id(first.node)] not in here):
             once = {b for b in once if b not in here or self._fork.get(b) != 0}
         for one in bound:
             if one.kind in ("value", "added"):
                 self._sides[id(one.node)] = sides = self.sides(one.node, once)
                 for fork, _ in sides:
                     agent.choices.setdefault(fork, what)
+        for old, new in itertools.combinations(sorted(made, key=lambda b: b.at), 2):
+            self.spend()
+            side = self._block[id(new.node)]
+            if side in self._across and side not in here:
+                sides = self._sides[id(old.node)]
+                if self._sides[id(new.node)] - sides == {(self._fork[side], side)}:
+                    other = self._fork[side], self._across[side]
+                    self._sides[id(old.node)] = sides | {other}  # it is replaced on this side
 
     def _schema_name(self, node: ast.Dict) -> str | None:
         """The name in ``{"type": "function", "function": {"name": "x"}}``."""
