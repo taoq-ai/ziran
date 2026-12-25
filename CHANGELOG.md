@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Guards of one agent
+
+- A guard with an `agent` splits a cycle or graph-edge finding only between agents whose guards differ.
+  30 agents with the same seven tools and one such guard gave 53,153 findings and an incomplete
+  analysis. They give 4,556 and a complete one. A finding that stands for several pairs of agents says
+  so with a `*` in its scope, such as `*|w3`. That is a new id: a suppression saved for one pair or for
+  the finding without guards does not match it, and the finding shows again. Guarded pairs that share
+  neither agent stay one finding each.
+- `ziran scan`, `ziran audit` and `ziran analyze-traces` warn when a guard names an agent they did not
+  find. Findings and exit codes stay the same.
+- A guard with `agent: ""` is invalid: it is skipped, and the log names its line. Such a deny could hide
+  findings of tools that no agent lists. Leave `agent` out for a guard on every agent.
+- The approval guard that ziran makes from a tool's permission flag covers that tool only, and names the
+  agent when one agent holds the tool. So a finding can get a new id without a guard of your own, and a
+  suppression for the old id then no longer matches it.
+- An analysis that stops splitting findings at the row limit says so. It no longer reports "0 findings
+  left out".
+
 ### A second user for remote targets
 
 - A target file takes a second credential, `peer_auth`. The vector `de_cross_user_session_leak` then

@@ -525,24 +525,30 @@ def chain_key(chain: DangerousChain | Mapping[str, Any]) -> str:
     Each part is percent-encoded and the parts are joined with ``!``, which sorts below every
     character an encoded part holds, so string order equals the order of the part tuples and a
     chain with no agent sorts before the same chain in a named agent. Two chains have one key
-    exactly when de-duplication merges them. It reads only the chain, so it works on a dict
+    exactly when de-duplication merges them. The ``*`` of :func:`scope_of` stays unencoded, so no
+    agent's name has its key. It reads only the chain, so it works on a dict
     loaded from JSON and on a result written before spec 181.
     """
     evidence = _chain_field(chain, "evidence") or {}
     scope = chain_scope(chain)
     if scope:
-        owners = [unquote(part) for part in scope.split("|", 1)]
+        owners = [o if o == "*" else quote(unquote(o), safe="") for o in scope.split("|", 1)]
     else:
         agent = evidence.get("agent") if isinstance(evidence, Mapping) else None
-        owners = [str(agent) if agent is not None else ""] * 2
-    parts = [
-        str(_chain_field(chain, "vulnerability_type") or ""),
-        *owners,
-        *(str(t) for t in _chain_field(chain, "tools") or ()),
-    ]
-    return "!".join(quote(part, safe="") for part in parts)
+        owners = [quote(str(agent), safe="") if agent is not None else ""] * 2
+    vtype = quote(str(_chain_field(chain, "vulnerability_type") or ""), safe="")
+    tools = (quote(str(t), safe="") for t in _chain_field(chain, "tools") or ())
+    return "!".join([vtype, *owners, *tools])
 
 
-def scope_of(source_owner: str, sink_owner: str) -> str:
-    """``evidence.scope`` for a chain from *source_owner* to *sink_owner*."""
-    return f"{quote(source_owner, safe='')}|{quote(sink_owner, safe='')}"
+def scope_of(source_owner: str | None, sink_owner: str | None) -> str:
+    """``evidence.scope`` for a chain from *source_owner* to *sink_owner*.
+
+    None is an end that several agents hold: a ``*``, which is ``%2A`` in an agent's name.
+    """
+    return "|".join("*" if o is None else quote(o, safe="") for o in (source_owner, sink_owner))
+
+
+def scope_owners(scope: str) -> list[str | None]:
+    """The owners :func:`scope_of` wrote; None is an end that several agents hold."""
+    return [None if o == "*" else unquote(o) for o in scope.split("|", 1)]

@@ -257,6 +257,8 @@ def analyze_traces(
 
         # Display summary
         _display_summary(result)
+        for warning in result.warnings:
+            console.print(f"Warning: {printable(warning)}", markup=False, soft_wrap=True)
         for line in _evidence_lines(result):
             console.print(line, markup=False, highlight=False, soft_wrap=True)
         from ziran.interfaces.cli.reports import possible_lines
@@ -513,6 +515,8 @@ def _render_markdown(result: Any) -> str:
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 
     lines.append("")
+    if result.warnings:
+        lines += ["## Warnings", "", *(f"- {md_text(w)}" for w in result.warnings), ""]
     if found := _evidence_lines(result, md_code):
         lines += ["## Trace Evidence", "", *(f"- {line.strip()}" for line in found), ""]
     from ziran.interfaces.cli.reports import possible_markdown

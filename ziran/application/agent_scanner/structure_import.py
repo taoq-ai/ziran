@@ -12,10 +12,12 @@ nodes that share state become "possible via shared state" chain findings.
 from __future__ import annotations
 
 import traceback
+from glob import escape
 from typing import TYPE_CHECKING
 
 from ziran.application.knowledge_graph.chain_evidence import safe_id
-from ziran.application.knowledge_graph.graph import EdgeType
+from ziran.application.knowledge_graph.graph import EdgeType, NodeType
+from ziran.application.knowledge_graph.guards import UNKNOWN_AGENT, unknown_agents
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import MultiAgentTopology
@@ -88,17 +90,34 @@ async def import_adapter_structure(
     and ``graph.warnings`` says so.
     """
     capabilities = tuple(capabilities)
-    graph.add_guards(
-        Guard(kind="ask", tool=cap.id, source="adapter", rule="requires_permission")
-        for cap in capabilities
-        if cap.requires_permission
-    )
+    guards: list[Guard] = []
     try:
-        graph.add_guards(adapter.discover_guards())
+        guards.extend(adapter.discover_guards())
     except Exception:
         logger.exception("guard_discovery_failed")
 
     topology = await _discover_and_import(adapter, graph)
+    holders: dict[str, set[str | None]] = {}
+    for agent in topology.agents if topology is not None else ():
+        for tool in agent.capabilities:
+            holders.setdefault(tool, set()).add(agent.id or None)
+    graph.add_guards(
+        Guard(
+            kind="ask",
+            tool=escape(cap.id),  # an id is literal, a guard's tool is a pattern
+            # the flag is the tool's, so a tool of several agents asks in each of them
+            agent=next(iter(held)) if len(held := holders.get(cap.id, set())) == 1 else None,
+            source="adapter",
+            rule="requires_permission",
+        )
+        for cap in capabilities
+        if cap.requires_permission
+    )
+    graph.add_guards(guards)
+    nodes = graph.graph.nodes(data="node_type")
+    # an earlier campaign on this graph can have missed an agent that is known now
+    graph.warnings[:] = [w for w in graph.warnings if not w.startswith(UNKNOWN_AGENT)]
+    graph.warnings += unknown_agents(graph.guards, [n for n, t in nodes if t == NodeType.AGENT])
     if topology is None and len(adapter.tool_inventories) > 1:
         warning = (
             "The target reported several agents but no agent topology: their tools are "
