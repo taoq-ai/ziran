@@ -6,7 +6,8 @@
 
 - `ziran discover --profile FILE` asks the agent what it is for, who uses it and what it does not do: three
   harmless messages in a new session. It writes the answers and the names of the discovered tools to a YAML
-  file for you to read and correct. A question without an answer is named with its reason.
+  file for you to read and correct. A question without an answer is named with its reason. Credentials of the
+  target file that the agent repeats as they were sent show as `***`.
 - `ziran scan --profile FILE` records that file in the result and shows it in the reports and in SARIF. With
   `--strategy llm-adaptive` it helps to order the attacks. It leaves none out, and the judge does not read it.
   Under a query, token or time limit, the attacks it puts last may not run.

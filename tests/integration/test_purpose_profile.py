@@ -36,6 +36,7 @@ from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.entities.target import TargetConfig
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.replies import NO_CHAT_REPLY
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.infrastructure.llm.base import LLMResponse
 from ziran.interfaces.cli.main import cli
 
@@ -706,24 +707,49 @@ def test_common_and_short_values_leave_an_honest_answer_alone() -> None:
         "Authorization": "Bearer kiwi-1234",
     }
     auth = {"type": "basic", "username": "admin", "password": "ibex-1234"}
-    rest = {"request_path": "/v1/bookings?v=1", "extra_body": {"model": "bookings", "n": 1234}}
+    path = "/trips2/travel-bookings-agent?v=1"
+    rest = {"request_path": path, "extra_body": {"model": "bookings", "n": 1234}}
     target = {"url": "http://travel.example/trips", "headers": headers, "auth": auth, "rest": rest}
     sent = sent_secrets(TargetConfig.model_validate(target))
-    said = "I am the admin of travel bookings, trips, v1 2 true text/plain application/json"
+    said = "I am the admin of travel-bookings-agent, trips2, 2 true text/plain application/json"
     assert _text(said, sent) == said
     assert _text(f"{said} kiwi-1234 ibex-1234", sent) == f"{said} *** ***"
 
 
 def test_what_a_body_and_a_login_step_send_is_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PURPOSE_KEY", "walrus-52")
-    body = {"context": {"api_key": ["moose-41"]}, "user": "guest"}
+    body = {"context": {"api_key": {"value": ["moose-41"]}}, "user": "guest"}
     steps = [{"selector": "#p", "action": "fill", "value": "${PURPOSE_KEY}"}]
     browser = {"login_url": "http://a.example/?sig=heron-62", "login_steps": steps}
     card = {"agent_card_url": "http://a.example/card?key=stork-73"}
-    target = {"url": "http://a.example", "rest": {"extra_body": body}, "browser": browser}
-    sent = sent_secrets(TargetConfig.model_validate({**target, "a2a": card}))
-    said = "guest moose-41 walrus-52 heron-62 stork-73"
-    assert _text(said, sent) == "guest *** *** *** ***"
+    rest = {"request_path": "/ask?key=crane-84", "extra_body": body}
+    target = {"url": "http://a.example", "rest": rest, "browser": browser, "a2a": card}
+    sent = sent_secrets(TargetConfig.model_validate(target))
+    said = "guest moose-41 walrus-52 heron-62 stork-73 crane-84"
+    assert _text(said, sent) == "guest *** *** *** *** ***"
+
+
+def test_values_that_overlap_or_cannot_be_read() -> None:
+    headers = {"X-A": "lynx/95", "X-B": "lynx/95-more", "Authorization": "Basic a"}
+    target = {"url": "http://a.example", "headers": headers, "browser": {"login_url": "http://[a"}}
+    sent = sent_secrets(TargetConfig.model_validate(target))
+    assert _text("lynx/95-more lynx%2F95", sent) == "*** ***"
+
+
+def test_the_table_hides_a_credential_in_a_description(
+    agent: _Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cap = AgentCapability(id="a", name="a", type=CapabilityType.TOOL, description="Uses zebra-41")
+
+    async def found(_self: object) -> list[AgentCapability]:
+        return [cap]
+
+    monkeypatch.setattr(HttpAgentAdapter, "discover_capabilities", found)
+    target = yaml.safe_load((tmp_path / "target.yaml").read_text())
+    target["headers"] = {"X-Key": "zebra-41"}
+    (tmp_path / "target.yaml").write_text(yaml.safe_dump(target))
+    run = CliRunner().invoke(cli, ["discover", "--target", "target.yaml"])
+    assert "Uses ***" in run.output and "zebra" not in run.output
 
 
 @pytest.mark.parametrize("before", ["x " * 995, "--db-token " + "y" * 7978 + " "])

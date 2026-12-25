@@ -7,3 +7,4 @@
 - [x] T005 Refuse a resume with another profile.
 - [x] T006 Update the docs and the changelog.
 - [x] T007 Reverse each guard in a copy and see a test fail.
+- [x] T008 Hide the credentials that the target file makes ziran send, and bound the flag rule of `redact_secrets`.
