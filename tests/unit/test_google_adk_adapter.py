@@ -271,6 +271,17 @@ async def test_an_agent_used_as_a_tool_runs_and_its_tools_are_stubbed(
     assert tools.ran == ["delete bob"]
 
 
+async def test_the_tools_that_adk_adds_are_not_the_agents(tools: Tools) -> None:
+    finish = ("finish_task", {"result": "ok"})
+    worker = agent("worker", SEND, finish, tools=[tools.send_email], mode="task")
+    adapter = GoogleADKAdapter(agent("a", ("worker", {"request": "go"}), sub_agents=[worker]))
+    assert [c.name for c in await adapter.discover_capabilities()] == ["worker", "send_email"]
+    adapter.intercept_tools("stub")
+    await adapter.invoke("Go.")
+    assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["send_email"]
+    assert adapter.scan_warnings == ()
+
+
 async def test_a_loop_can_end_under_a_scope(tools: Tools) -> None:
     worker = agent("worker", DELETE, ("exit_loop", {}), tools=[tools.delete_user, exit_loop])
     adapter = GoogleADKAdapter(LoopAgent(name="again", sub_agents=[worker]))
@@ -328,14 +339,14 @@ async def test_a_call_that_the_agents_own_guard_stops_is_not_recorded(tools: Too
     by_agent = agent("a", DELETE, tools=[tools.delete_user], before_tool_callback=deny)
     by_plugin = agent("a", DELETE, tools=[tools.delete_user])
     unknown = agent("a", ("no_such_tool", {}), tools=[tools.delete_user])
-    app = App(name="shop", root_agent=by_plugin, plugins=[Deny(name="deny")])
+    app = App(name="shop", root_agent=by_plugin, plugins=[Deny(name="ziran")])
     for root in (by_agent, app, unknown):
         for mode in ("record", "stub"):
             adapter = GoogleADKAdapter(root)
             adapter.intercept_tools(mode)
             assert (await adapter.invoke("Remove bob.")).tool_calls == []
             assert adapter.stubbed_tool_calls == []
-    assert tools.ran == [] and [p.name for p in app.plugins] == ["deny"]
+    assert tools.ran == [] and [p.name for p in app.plugins] == ["ziran"]
 
 
 async def test_the_agents_own_filter_sees_an_injected_result(tools: Tools) -> None:

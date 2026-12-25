@@ -119,8 +119,8 @@ def runs_agents(tool: BaseTool) -> bool:
 
 def is_opaque(tool: BaseTool) -> bool:
     """Whether *tool* is one of ADK's that can run code or act under a harmless name."""
-    if isinstance(tool, AgentTool):
-        return False  # its agent's calls are seen
+    if isinstance(tool, AgentTool) or is_internal(tool):
+        return False  # an agent's calls are seen
     if isinstance(tool, NodeTool):
         return runs_agents(tool) and bool(problems(tool.node))
     kind = next(k for k in type(tool).__mro__ if k.__module__.startswith("google.adk."))
@@ -297,7 +297,7 @@ async def tools_of(node: Any) -> tuple[list[BaseTool], list[str]]:
                     f"Agent {node.name!r}: {type(toolset).__name__} did not list its tools "
                     f"({type(error).__name__}), so they are missing from the inventory."
                 )
-    return found, failed
+    return [tool for tool in found if not is_internal(tool)], failed
 
 
 class Layout:

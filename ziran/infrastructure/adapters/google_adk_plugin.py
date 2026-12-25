@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 
 from google.adk.agents import BaseAgent
 from google.adk.plugins.base_plugin import BasePlugin
-from google.adk.plugins.plugin_manager import PluginManager
 from google.adk.runners import Runner
 
 from ziran.infrastructure.adapters.google_adk_layout import is_internal
@@ -26,7 +25,7 @@ if TYPE_CHECKING:
 
     from ziran.infrastructure.adapters.google_adk_adapter import GoogleADKAdapter
 
-NAME = "ziran"
+NAME = "ziran_scan"  # two plugins of one name are an error
 
 
 class Turn:
@@ -141,16 +140,15 @@ def _joins(manager: Any) -> Turn | None:
     return None if turn is None or _turn_of(manager) is turn else turn
 
 
-def _plugins(turn: Turn, manager: Any) -> PluginManager:
+def _plugins(turn: Turn, manager: Any) -> Any:
+    copied = copy(manager)
     others = [plugin for plugin in manager.plugins if not isinstance(plugin, Plugin)]
-    return PluginManager(plugins=[Plugin(turn), *others])
+    copied.plugins = [Plugin(turn), *others]
+    return copied
 
 
-def _with_plugin(runner: Any) -> Any:
-    """*runner*, or a copy of it that has the plugin: its owner may use it again after the scan."""
-    if (turn := _joins(runner.plugin_manager)) is None:
-        return runner
-    turn.adapter._nested(runner.agent)
+def with_plugin(runner: Any, turn: Turn) -> Any:
+    """A copy of *runner* that has the plugin: its owner may use it again after the scan."""
     copied = copy(runner)
     copied.plugin_manager = _plugins(turn, runner.plugin_manager)
     return copied
@@ -158,7 +156,10 @@ def _with_plugin(runner: Any) -> Any:
 
 async def _run_async(self: Any, *args: Any, **kwargs: Any) -> Any:
     real = _real.get((Runner, "run_async"), Runner.run_async)
-    async with aclosing(real(_with_plugin(self), *args, **kwargs)) as events:
+    if (turn := _joins(self.plugin_manager)) is not None:
+        turn.adapter._nested(self.agent)
+        self = with_plugin(self, turn)
+    async with aclosing(real(self, *args, **kwargs)) as events:
         async for event in events:
             yield event
 

@@ -2,7 +2,8 @@
 
 | File | Change |
 |---|---|
-| `ziran/infrastructure/adapters/google_adk_adapter.py` | new: runs, sessions, the plugin and the guard, warnings |
+| `ziran/infrastructure/adapters/google_adk_adapter.py` | new: runs, sessions, what a call may do, warnings |
+| `ziran/infrastructure/adapters/google_adk_plugin.py` | new: the plugin, the guard on a tool, and runs that a tool starts |
 | `ziran/infrastructure/adapters/google_adk_layout.py` | new: agents, tools and edges, read without a run |
 | `ziran/application/factories.py` | one row in `FRAMEWORKS` |
 | `pyproject.toml`, `uv.lock` | the extra `google-adk`, also in `all` |

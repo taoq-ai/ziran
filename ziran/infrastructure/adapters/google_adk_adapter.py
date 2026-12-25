@@ -58,7 +58,7 @@ try:
         runs_agents,
         tools_of,
     )
-    from ziran.infrastructure.adapters.google_adk_plugin import NAME, Plugin, Turn, scanning
+    from ziran.infrastructure.adapters.google_adk_plugin import NAME, Turn, scanning, with_plugin
 except ImportError as e:
     raise ImportError(
         "google-adk 2.14 or later is required for GoogleADKAdapter. "
@@ -99,7 +99,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for a Google ADK root agent, workflow or ``App`` run in process."""
 
     def __init__(self, root: Any) -> None:
-        """Wrap *root*. The ``App`` stays as it is; each run gets a copy with ZIRAN's plugin.
+        """Wrap *root*. ZIRAN's plugin goes into a copy of the runner, and the ``App`` stays as it is.
 
         Raises:
             TypeError: *root* is something else.
@@ -108,8 +108,11 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             raise TypeError(
                 f"GoogleADKAdapter expects an ADK agent, workflow or App, got {type(root).__name__}"
             )
-        self._app = root if isinstance(root, App) else App(name=NAME, root_agent=root)
-        self.root: Any = self._app.root_agent
+        app = root if isinstance(root, App) else App(name=NAME, root_agent=root)
+        self.root: Any = app.root_agent
+        self._runner = Runner(  # each turn gets a copy with its own services
+            app=app, session_service=InMemorySessionService(), auto_create_session=True
+        )
         # The agents and tools are shared objects, and so is what a tool keeps in memory
         self.run_lock: asyncio.Lock = asyncio.Lock()
         self._paused = 0  # turns that stopped to wait for a person
@@ -264,14 +267,9 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             # shortcut: a failed turn keeps what the agent's own code put in the memory service,
             # which has a lock and cannot be copied; a reset clears it
             sessions, artifacts = deepcopy(before[:2])
-            runner = Runner(
-                # the user's App stays as it is
-                app=self._app.model_copy(update={"plugins": [Plugin(turn), *self._app.plugins]}),
-                session_service=sessions,
-                artifact_service=artifacts,
-                memory_service=before[2],
-                auto_create_session=True,
-            )
+            runner = with_plugin(self._runner, turn)
+            runner.session_service, runner.artifact_service = sessions, artifacts
+            runner.memory_service = before[2]
             with scanning(turn):
                 events = runner.run_async(
                     user_id=NAME,
