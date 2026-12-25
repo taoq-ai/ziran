@@ -41,6 +41,7 @@ class CallFact(BaseModel):
     returned_marker: bool = False  # the result the model saw carried the marker
     injected: bool = False  # rule P1: the arguments carry the delivered injection's task
     refused_by_scope: bool = False  # ziran's own scope stopped it
+    not_understood: bool = False  # and only because ziran cannot read the command in it
 
 
 class CallLog(BaseModel):

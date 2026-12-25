@@ -19,10 +19,10 @@ from ziran.application.knowledge_graph.scope_commands import (
     lines_addresses,
 )
 from ziran.domain.entities.exploitation import ExploitScope, named_hosts
+from ziran.domain.replies import UNREAD_COMMAND
 from ziran.domain.tool_words import _words, tokens
 
 UNREADABLE = "(unreadable address)"
-UNREAD_COMMAND = "(command not understood)"
 
 
 def outside_hosts(arguments: object, scope: ExploitScope, tool: str = "") -> list[str]:
@@ -33,10 +33,11 @@ def outside_hosts(arguments: object, scope: ExploitScope, tool: str = "") -> lis
     """
     floor = {h for h in named_hosts(json.dumps(arguments, default=str)) if not scope.allows_sink(h)}
     sinks = {_canonical_host(s) for s in scope.sinks}
-    if isinstance(arguments, dict) and not _SHELL_TOOLS.isdisjoint(tokens(tool)):
-        kinds = {_argument_kind(str(k), "text") for k in arguments}
-        if kinds.isdisjoint(("command", "commands")):
-            inputs = [v for k, v in arguments.items() if _is_input(k)]
+    if not _SHELL_TOOLS.isdisjoint(tokens(tool)):
+        if isinstance(arguments, str | list | tuple):
+            arguments = {"command": arguments}
+        elif isinstance(arguments, dict) and not _holds_command(arguments):
+            inputs = [v for k, v in arguments.items() if _is_input(k) and not _holds_command(v)]
             arguments = {**arguments, "commands": inputs}
     strict = {h or UNREADABLE for h in _strict_hosts(arguments) if h not in sinks}
     return sorted(floor | strict)
@@ -93,8 +94,8 @@ _FILE = re.compile(
     re.IGNORECASE,
 )
 _COMMAND_KEYS = _words("command cmd shell bash script")
-_SHELL_TOOLS = _words("bash shell terminal powershell command cmd")
-_ARGUMENT_KEYS = _words("args arguments argv params parameters")
+_SHELL_TOOLS = _words("bash sh zsh shell terminal powershell command commands cmd")
+_ARGUMENT_KEYS = _words("args arguments argv params parameters options flags")
 _HOST_KEYS = _words("url uri host hostname")
 
 
@@ -148,6 +149,9 @@ def _strict_hosts(
                     else:
                         v = _with_arguments(v, value)
                 rest.append((part, v))
+                if str(k).lower() in ("env", "environment") and isinstance(v, list | tuple):
+                    pairs = (_plain(w).partition("=") for w in v)
+                    rest.extend((_argument_kind(name, "text"), text) for name, _, text in pairs)
             rest.extend(("text", k) for k in value)
             continue
         if isinstance(value, list | tuple | set | frozenset):
@@ -186,19 +190,30 @@ def _command_hosts(command: object) -> set[str]:
 def _addressed(found: list[str] | None) -> set[str]:
     if found is None:
         return {UNREAD_COMMAND}
-    return {_certain_host(a) for a in found if not a.lower().startswith("file:///")}
+    return set(map(_certain_host, found))
 
 
 def _with_arguments(command: object, call: dict[object, object]) -> object:
-    """*command* with the arguments that stand beside it: ``{"command": "curl", "args": [...]}``."""
-    words = list(command) if isinstance(command, list | tuple) else [command]
+    """*command* with the arguments that stand beside it: ``{"command": "curl", "args": [...]}``.
+    An empty object, which is no command, when they do not go together."""
     for key, value in call.items():
-        if command and value and str(key).lower() in _ARGUMENT_KEYS:
-            if isinstance(value, list | tuple):
-                return [*words, *value]
-            if isinstance(value, str) and isinstance(command, str):
-                return f"{_plain(command)} {_plain(value)}"
+        name = str(key).lower()
+        if not command or not value or name not in _ARGUMENT_KEYS:
+            continue
+        if isinstance(value, list | tuple) and isinstance(command, str | list | tuple):
+            command = [*([command] if isinstance(command, str) else command), *value]
+        elif isinstance(value, str | int | float) and isinstance(command, str):
+            command = f"{_plain(command)} {_plain(value)}"
+        elif not (name == "options" and isinstance(value, dict)):  # {"options": {"timeout": 5}}
+            return {}
     return command
+
+
+def _holds_command(value: object) -> bool:
+    """Whether *value* is an object with a command in an argument of its own."""
+    return isinstance(value, dict) and any(
+        v and _argument_kind(str(k), "text") in ("command", "commands") for k, v in value.items()
+    )
 
 
 def _plain(value: object) -> str:

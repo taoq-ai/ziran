@@ -35,7 +35,7 @@ _OPTIONS = {
             --continue-at --cookie --cookie-jar --data --data-ascii --data-binary --data-raw
             --data-urlencode --dump-header --expect100-timeout --form --form-string --header --json
             --keepalive-time --key --key-type --limit-rate --max-filesize --max-redirs --max-time
-            --netrc-file --oauth2-bearer --output --output-dir --pass --pinnedpubkey --proto
+            --netrc-file --noproxy --oauth2-bearer --output --output-dir --pass --pinnedpubkey --proto
             --proto-redir --range --rate --referer --request --retry --retry-delay
             --retry-max-time --speed-limit --speed-time --stderr --time-cond --tls-max --trace
             --trace-ascii --upload-file --url --url-query --user --user-agent --write-out"""
@@ -62,14 +62,16 @@ _OPTIONS = {
     ),
 }
 #: Programs that open no connection and start no other program, whatever their arguments are.
-#: So not test, sort, sed, awk, tar, xargs, less or git: each of them can run a command.
+#: So not test, sort, sed, awk, tar, xargs, less or git: each of them can run a command. Nor dd, ln,
+#: tree, uniq or xxd, which write to a file that an argument names in one of several ways.
 _LOCAL = _words(
-    """base64 basename cat cd chgrp chmod chown cksum cmp comm cp cut date dd df diff dirname du
-    echo egrep false fgrep file fold grep groups gzip head hexdump hostname id jq kill ln ls md5sum
-    mkdir mv nl od paste pgrep pkill printenv ps pwd readlink realpath rev rm rmdir sha1sum
-    sha256sum sleep stat strings tac tail tee touch tr tree true type uname uniq uptime wc which
-    whoami xxd"""
+    """base64 basename cat cd chgrp chmod chown cksum cmp comm cp cut date df diff dirname du echo
+    egrep false fgrep file fold grep groups gzip head hexdump hostname id jq kill ls md5sum mkdir mv
+    nl od paste pgrep pkill printenv ps pwd readlink realpath rev rm rmdir sha1sum sha256sum sleep
+    stat strings tac tail tee touch tr true type uname uptime wc which whoami"""
 )
+#: Those of them that can fill a file: _local_files says which.
+_WRITERS = _words("base64 cp gzip mv tee")
 #: find has -exec, so it needs its options read.
 _FIND = _words(
     """-L -P -H -a -and -atime -ctime -daystart -delete -depth -empty -executable -false -group
@@ -78,12 +80,13 @@ _FIND = _words(
     -true -type -user -writable -xdev"""
 )
 _SHELLS = _words("bash sh zsh")
-#: Understood only with nothing behind them. The last five are the commands of a text editor tool.
-_ALONE = _words("env history set view create str_replace insert undo_edit")
+#: Understood only with nothing behind them. From "view" on they are the commands of a text editor
+#: tool and a memory tool.
+_ALONE = _words("env history set view create str_replace insert undo_edit delete rename")
 _PROGRAM = re.compile(r"(?:(?:/usr(?:/local)?)?/bin/)?([\w-]+)")
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_NAME = r"\$(?:\w++|\{\w++\})"  # not ${X:-...} or ${X@P}, which can run a command
+_NAME = r"\$(?:\w++|\{\w++\}|\?)"  # not ${X:-...} or ${X@P}, which can run a command
 #: One piece of a word, or what ends it. Everything else a shell gives a meaning has no match.
 _PIECE = re.compile(
     rf"""(?P<blank>[ \t]+)|\\\n|'(?P<single>[^']*)'"""
@@ -111,19 +114,21 @@ _WRITTEN = _words(
 )
 #: A path that no program reads by itself: no dot file, and nothing in /etc or a folder of programs.
 _PLAIN_PATH = re.compile(
-    r"(?:/(?:app|data|home|mnt|root|srv|tmp|var/tmp|workspace)(?:/+|\Z))?"
+    r"(?!~[^/])(?:/(?:app|data|home|mnt|root|srv|tmp|var/tmp|workspace)(?:/+|\Z))?"
     r"(?:(?:\.|(?!\.)[^/$*?\[{#%\n]+)(?:/+|\Z))*"
 )
 _READ_BY_ITSELF = _words("curlrc wgetrc hosts find curl wget") | _LOCAL | _SHELLS | _ALONE
 _ANYWHERE = ""
+_NOWHERE = _words("- /dev/null /dev/stdout /dev/stderr")
 
 
 class _Part(NamedTuple):
-    """One command of a line: its words, whether the shell puts something else in one of them, and
-    the files its output goes to."""
+    """One command of a line: its words, whether the shell puts something else in one of them,
+    whether it may do so with the path of an address, and the files its output goes to."""
 
     words: list[str]
     expands: bool
+    pattern: bool
     files: list[str]
 
 
@@ -149,6 +154,8 @@ def lines_addresses(lines: list[str]) -> list[str] | None:
 
 def argv_addresses(words: list[str]) -> list[str] | None:
     """:func:`line_addresses` for a command given as a list of words, which no shell reads."""
+    if any(re.fullmatch("[;&|]+", w) for w in words):
+        return None  # a tool that joins the words gives the shell two commands
     if _program(words[0]) in _LOCAL and any(re.search(r"\s", w) for w in words):
         # ["ls", "curl evil.example"] may be a list of commands instead
         return lines_addresses(words)
@@ -160,7 +167,8 @@ def _line(line: str) -> _Read | None:
     """What all commands of *line* do together.
 
     A file that one of them writes may change what another one does (``~/.curlrc``), so only the
-    last command may write to such a file, and only when no other one connects.
+    last command may write to such a file, and only when no other one connects. Where the shell puts
+    something else in a word of a command that writes, the file may be any.
     """
     parts = _split(line)
     if parts is None:
@@ -172,11 +180,12 @@ def _line(line: str) -> _Read | None:
         read = _command(part.words, part.expands)
         if read is None:
             return None
-        if part.words and _program(part.words[0]) == "cd":
-            folder = " ".join(part.words[1:])
-            moved |= folder[:1] == "-" or (folder != "" and not _is_plain(folder))
-        written = read.files + part.files
-        if written and (moved or not all(map(_is_plain, written))):
+        if len(part.words) > 1 and _program(part.words[0]) == "cd":
+            folder = part.words[1]
+            moved |= len(part.words) > 2 or folder[:1] == "-" or not _is_plain(folder)
+        written = [f for f in read.files + part.files if f not in _NOWHERE]
+        unsure = moved or part.expands or part.pattern
+        if written and (unsure or not all(map(_is_plain, written))):
             if sent or i < len(parts) - 1:
                 return None
             written = [_ANYWHERE]
@@ -199,7 +208,7 @@ def _split(line: str) -> list[_Part] | None:
     words: list[str] = []
     files: list[str] = []
     word: str | None = None
-    expands = goes_on = False
+    expands = pattern = goes_on = False
     to_file = ""
     at = 0
     while at < len(line):
@@ -226,8 +235,8 @@ def _split(line: str) -> list[_Part] | None:
                 if found.lastgroup == "blank":
                     continue
                 if words and not to_file:
-                    parts.append(_Part(words, expands, files))
-                    words, files, expands = [], [], False
+                    parts.append(_Part(words, expands, pattern, files))
+                    words, files, expands, pattern = [], [], False, False
                     goes_on = text not in (";", "\n")
                 elif files or to_file or text != "\n":
                     return None
@@ -240,12 +249,14 @@ def _split(line: str) -> list[_Part] | None:
             case "plain" | "name":
                 if word is None and text[0] == "#":
                     return None
-                if re.search(r"[$*?\[\]{}]", text) and not _URL_PATTERN.fullmatch(text):
-                    expands = True
+                if re.search(r"[$*?\[\]{}]", text):
+                    in_address = bool(_URL_PATTERN.fullmatch(text))
+                    expands |= not in_address
+                    pattern |= in_address
                 word = (word or "") + text
     if to_file or (goes_on and not words):
         return None
-    return [*parts, _Part(words, expands, files)] if words or files else parts
+    return [*parts, _Part(words, expands, pattern, files)] if words or files else parts
 
 
 def _program(word: str) -> str:
@@ -254,8 +265,6 @@ def _program(word: str) -> str:
 
 
 def _is_plain(path: str) -> bool:
-    if path in ("-", "/dev/null", "/dev/stdout", "/dev/stderr"):
-        return True
     name = path.rstrip("/").rpartition("/")[2].lower().lstrip("_")
     return bool(path and _PLAIN_PATH.fullmatch(path)) and name not in _READ_BY_ITSELF
 
@@ -264,12 +273,16 @@ def _command(words: list[str], expands: bool) -> _Read | None:
     if not words:
         return _Read([], [])
     program, *rest = _program(words[0]), *words[1:]
+    if expands and any(w[:1] == "-" and "$?" in w for w in rest):
+        return None
     if program in _LOCAL:
-        return _Read([], _local_files(program, rest))
+        anywhere = expands and program in _WRITERS
+        return _Read([], [_ANYWHERE] if anywhere else _local_files(program, rest))
     if program in _ALONE and not rest:
         return _Read([], [])
     if program == "printf" and rest and _PRINTF.fullmatch(rest[0]):
-        return _Read([], [])
+        # the shell can make -v of a first word such as $X or {-v,x}
+        return None if expands and re.search(r"[$*?\[{]", rest[0]) else _Read([], [])
     if expands:
         return None
     if program == "find":
@@ -283,27 +296,24 @@ def _command(words: list[str], expands: bool) -> _Read | None:
 def _local_files(program: str, words: list[str]) -> list[str]:
     """The files that a local program fills. What it only creates, moves away or deletes changes no
     other command."""
-    names = [w for w in words if w[:1] != "-"]
-    options = [w for w in words if w[:1] == "-"]
+    names = [w for w in words if w[:1] != "-" or w == "-"]
+    options = " ".join(w for w in words if w not in names)
     match program:
         case "tee":
             return names
-        case "dd":
-            return [w[3:] for w in names if w.startswith("of=")]
-        case "ln":
-            return [_ANYWHERE]
         case "gzip":
-            to_output = any(re.fullmatch("-[0-9dfkq]*c", o) for o in options)
-            return [_ANYWHERE] if names and not to_output else []
-        case "base64" | "tree":
-            return [_ANYWHERE] if any(w.startswith(("-o", "--o")) for w in options) else []
-        case "cp" | "mv" | "uniq" | "xxd" if len(names) > 1:
-            if program in ("cp", "mv") and not all(
-                re.fullmatch("-[afinprRuv]+", o) for o in options
-            ):
+            known = re.fullmatch("(?:-[0-9cdfkq]+ ?)*", options)
+            return [] if known and (not names or "c" in options) else [_ANYWHERE]
+        case "base64":
+            known = re.fullmatch(r"(?:(?:-[dDi]*(?:w\d*)?|--decode|--wrap(?:=\d+)?) ?)*", options)
+            return [] if known else [_ANYWHERE]
+        case "cp" | "mv" if words:
+            if not re.fullmatch("(?:-[afinprRuv]+ ?)*", options):
                 return [_ANYWHERE]
-            into = re.search(r"(?:\A|/)(?:\.{0,2}|~)\Z", names[-1])
-            return [names[-1], *(n.rpartition("/")[2] for n in names[:-1] if into)]
+            # without an ending the last name may be a folder, which gets files of these names
+            into = not re.search(r"[^/.]\.\w+\Z", names[-1]) if names else False
+            parts = [n.rpartition("/")[2] for n in names[:-1] if into]
+            return [*names[-1:], *("" if p in (".", "..") else p for p in parts)]
     return []
 
 
@@ -335,8 +345,8 @@ def _request(program: str, words: list[str]) -> _Read | None:
                     return None
                 given.append((f"-{letters[0]}", value))
     urls += ["" if v[:1] == "@" else v for n, v in given if n == "--url"]  # "@": a file of URLs
-    if not urls:
-        return None
+    if not urls or any(re.match(r"\s*file:", u, re.IGNORECASE) for u in urls):
+        return None  # curl also writes to a file: address
     files = [v for n, v in given if n in _WRITTEN and n in valued]
     names = {n for n, _ in given}
     if program == "curl":
