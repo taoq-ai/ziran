@@ -116,7 +116,7 @@ class AnalysisReport:
         default_factory=list, repr=False
     )
     # spec 264: shells that the settings let run named commands only, set for the judge alone
-    asking_shells: frozenset[str] = frozenset()
+    checked_shells: frozenset[str] = frozenset()
 
     def add(self, rows: Iterable[StaticFinding]) -> None:
         """Add the rows of one file, those of the possible tier apart."""

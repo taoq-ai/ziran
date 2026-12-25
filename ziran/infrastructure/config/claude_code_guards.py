@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
-from ziran.domain.entities.claude_code import ASKING_MODES, CLAUDE_CODE_BUILTIN_TOOLS
+from ziran.domain.entities.claude_code import CHECKED_MODES, CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
@@ -25,7 +25,7 @@ _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
-# shortcut: common programs only, not npx, docker or awk; add one when a rule for it hides a pair
+# shortcut: common programs only, not every runner; add one when a rule for it hides a pair
 _SENDERS: Final = frozenset(
     {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp"}
     | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
@@ -34,10 +34,17 @@ _INTERPRETERS: Final = frozenset(
     {"python", "node", "deno", "bun", "ruby", "perl", "bash", "sh", "zsh"}
     | {"pwsh", "powershell", "cmd"}
 )
-_LAUNCHERS: Final = frozenset({"env", "xargs", "eval", "invoke-expression", "iex"})
+#: they run the command that follows
+_LAUNCHERS: Final = frozenset(
+    {"env", "xargs", "eval", "invoke-expression", "iex", "sudo", "timeout", "time", "nice", "nohup"}
+    | {"npx", "bunx", "uvx", "uv", "docker", "podman", "awk", "find"}
+)
 _PROGRAMS: Final = _SENDERS | _INTERPRETERS | _LAUNCHERS
 _COMMANDS = re.compile(r"[|&;()`\n]+")  # what stands between two commands
 _ASSIGNMENT = re.compile(r"\w+=")
+#: between a launcher and its command: an option, a count or time, and the verb of docker and uv
+_LAUNCH_ARG = re.compile(r"-.*|\d+[smhd]?|\{\}|run|exec")
+_NO_CODE: Final = frozenset({"--version", "-V", "-v", "--help", "-h"})
 _CODE_FLAG = re.compile(
     r"-[A-Za-z]{0,2}[cep]|--(?:eval|print)\b.*|(?i:-(?:encoded)?command)|/[cCkK]"
 )
@@ -355,7 +362,7 @@ def _any_code(args: list[str]) -> bool:
             return True
         if not arg.startswith("-") and arg not in ("run", "x"):  # deno run, bun x
             return False
-    return not {"--version", "-V", "-v", "--help", "-h"} & {*args}  # else it reads its input
+    return not _NO_CODE & {*args}  # else it reads its input
 
 
 def _sends_or_runs_code(command: str) -> bool:
@@ -364,7 +371,7 @@ def _sends_or_runs_code(command: str) -> bool:
     words = [word.strip("\"'") for word in command.split()]
     for i, word in enumerate(words):
         if _ASSIGNMENT.match(word) or (
-            launched and (word.startswith("-") or word.isdigit() or word == "{}")
+            launched and "*" not in word and _LAUNCH_ARG.fullmatch(word)
         ):
             continue
         stem, star, _ = word.lower().partition("*")
@@ -375,25 +382,29 @@ def _sends_or_runs_code(command: str) -> bool:
         if name not in _LAUNCHERS:
             return name in _SENDERS or (name in _INTERPRETERS and _any_code(words[i + 1 :]))
         launched = True
-    return launched
+    return launched and not _NO_CODE & {*words}
 
 
-def extract_claude_code_asking_shells(
+def extract_claude_code_checked_shells(
     scan: ClaudeCodeScan, *, user_settings: bool = False
 ) -> frozenset[str]:
-    """``Bash`` and ``PowerShell``, each when the settings pre-approve only named commands of it
-    (spec 264). Claude Code then asks before every other command, or denies it.
+    """``Bash`` and ``PowerShell``, each when the settings allow only named commands of it
+    (spec 264). A person or Claude Code's classifier then checks any other command, or it is denied.
 
     A shell is left out when no rule names a command of it, when a rule allows the whole shell, a
-    network client or any code, and when a mode or the sandbox runs commands without asking.
+    network client or any code, and when a mode or the sandbox runs commands unchecked.
     """
     allowed: dict[str, list[str]] = {"Bash": [], "PowerShell": []}
     sandbox: dict[str, Node] = {}
     for path in settings_files(scan, user_settings):
         fields = _settings(path)
         permissions = _mapping(fields.get("permissions"))
-        # any file: another user of the project has no settings.local.json that changes the mode
-        if "defaultMode" in permissions and _string(permissions["defaultMode"]) not in ASKING_MODES:
+        # any file: another user of the project has no settings.local.json that changes the mode.
+        # current versions ignore bypassPermissions in a project's settings, older ones do not
+        if (
+            "defaultMode" in permissions
+            and _string(permissions["defaultMode"]) not in CHECKED_MODES
+        ):
             return frozenset()
         sandbox |= _mapping(fields.get("sandbox"))
         for node in _sequence(permissions.get("allow")):
@@ -401,7 +412,7 @@ def extract_claude_code_asking_shells(
             # Claude Code ignores Bash(command:...)
             if shell in allowed and not command.startswith("command:"):
                 allowed[shell].append(re.sub(r":\*$", " *", command.removesuffix(")")) or "*")
-    # until Claude Code 2.1.324 a sandbox without autoAllowBashIfSandboxed ran commands unasked
+    # until Claude Code 2.1.324 a sandbox without autoAllowBashIfSandboxed ran commands unchecked
     on, unasked = (sandbox.get(k) for k in ("enabled", "autoAllowBashIfSandboxed"))
     if getattr(on, "value", "") == "true" and getattr(unasked, "value", "") != "false":
         return frozenset()

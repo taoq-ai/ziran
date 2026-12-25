@@ -37,10 +37,10 @@ CLAUDE_CODE_BUILTIN_TOOLS: Final[dict[str, tuple[CapabilityType, bool, bool]]] =
     "Write": (CapabilityType.DATA_ACCESS, True, True),
 }
 
-#: The permission modes in which a shell command outside the allow rules needs an approval or is
-#: denied (spec 264). In ``auto`` and ``plan`` a classifier decides, ``bypassPermissions`` asks
-#: nothing, and an unknown mode is taken for one of those.
-ASKING_MODES: Final = frozenset({"default", "manual", "acceptEdits", "dontAsk"})
+#: The permission modes in which a person or Claude Code's classifier checks a shell command that no
+#: allow rule covers, or it is denied (spec 264). ``bypassPermissions`` checks nothing, and an
+#: unknown mode is taken for one like it.
+CHECKED_MODES: Final = frozenset({"default", "manual", "acceptEdits", "plan", "dontAsk", "auto"})
 
 _TOOLS_SPLIT = re.compile(r",\s*(?![^()]*\))")  # commas inside "(...)" belong to the rule
 

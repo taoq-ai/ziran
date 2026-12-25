@@ -2197,7 +2197,7 @@ def audit(
     )
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
-        extract_claude_code_asking_shells,
+        extract_claude_code_checked_shells,
         extract_claude_code_guards,
         extract_claude_code_parent_tools,
     )
@@ -2293,7 +2293,7 @@ def audit(
 
         if scan.detected:
             report.typed_agents = cc.typed_agents
-            report.asking_shells = extract_claude_code_asking_shells(
+            report.checked_shells = extract_claude_code_checked_shells(
                 scan, user_settings=user_settings
             )
         if asked := len(undecided_agents(report)):
@@ -2532,8 +2532,8 @@ def _display_judge(judged: JudgeReport) -> None:
     )
     if held := sum(p.reason is not None for p in judged.pairs):
         console.print(
-            f"Pairs that stay possible, not asked: {held}. The settings pre-approve only named "
-            "shell commands, so any other one needs an approval first"
+            f"Pairs that stay possible, not asked: {held}. The settings allow only named shell "
+            "commands, and a person or Claude Code's classifier checks any other one first"
         )
     if over := judged.count("not_asked") - held:
         console.print(f"Pairs over the limit of a request, not asked: {over}")

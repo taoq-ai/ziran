@@ -18,7 +18,7 @@ from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pai
 from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
 from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
-from ziran.infrastructure.config.claude_code_guards import extract_claude_code_asking_shells
+from ziran.infrastructure.config.claude_code_guards import extract_claude_code_checked_shells
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.infrastructure.llm.replay_client import RecordReplayClient
@@ -263,7 +263,7 @@ def test_a_host_list_that_confines_the_shell_is_not_overruled(
     assert '"network_allowlist"' in fake.sent[0]
 
 
-# ── an approval step before the shell (spec 264) ─────────────────────
+# ── a shell whose unlisted commands are checked (spec 264) ───────────
 
 NAMED = "Bash(npm run test:*)"
 
@@ -276,11 +276,11 @@ def _settings(root: Path, *allow: str, file: str = "settings.json", **more: Any)
     )
 
 
-def _asks(root: Path) -> set[str]:
-    return set(extract_claude_code_asking_shells(load_claude_code(root)))
+def _checked(root: Path) -> set[str]:
+    return set(extract_claude_code_checked_shells(load_claude_code(root)))
 
 
-def test_a_shell_that_waits_for_an_approval_is_not_asked_about(
+def test_a_shell_with_named_commands_only_is_not_asked_about(
     tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = judge(lambda _: YES)
@@ -298,7 +298,7 @@ def test_a_shell_that_waits_for_an_approval_is_not_asked_about(
         "sink": "Bash",
         "judge_decides": False,
         "state": "not_asked",
-        "reason": "approval_step",
+        "reason": "unlisted_commands_checked",
         "answers": [],
     }
     assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
@@ -306,21 +306,21 @@ def test_a_shell_that_waits_for_an_approval_is_not_asked_about(
     monkeypatch.setenv("COLUMNS", "400")
     out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
     assert (
-        "Pairs that stay possible, not asked: 1. The settings pre-approve only named shell "
-        "commands, so any other one needs an approval first" in out
+        "Pairs that stay possible, not asked: 1. The settings allow only named shell commands, "
+        "and a person or Claude Code's classifier checks any other one first" in out
     )
     assert "over the limit" not in out
 
 
 @pytest.mark.parametrize("args", [(), ("--typed-chains",), ("--typed-chains", "--format", "json")])
-def test_the_approval_step_is_not_read_without_the_option(
+def test_the_allow_rules_are_not_read_for_the_judge_without_the_option(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
 ) -> None:
     def refuse(*_: Any, **__: Any) -> None:
         raise AssertionError("the allow rules were read for the judge")
 
     monkeypatch.setattr(
-        "ziran.infrastructure.config.claude_code_guards.extract_claude_code_asking_shells", refuse
+        "ziran.infrastructure.config.claude_code_guards.extract_claude_code_checked_shells", refuse
     )
     _agent(tmp_path, "shell", "Read, Bash\npermissionMode: default")
     _settings(tmp_path, NAMED)
@@ -360,14 +360,18 @@ def test_the_approval_step_is_not_read_without_the_option(
         *("Bash(node --eval *)", "Bash(python -m *)", "Bash(python -u *)", "Bash(deno run *)"),
         *("Bash(python scripts/*)", "Bash(FOO=1 python *)", "Bash(env FOO=1 node *)"),
         *("Bash(cat x | python *)", "Bash(cd x && curl *)", 'Bash("curl" *)'),
+        *("Bash(* install)", "Bash(npx *)", "Bash(npx:*)", "Bash(npx -y *)", "Bash(docker *)"),
+        *("Bash(docker run *)", "Bash(docker run --rm *)", "Bash(docker exec *)", "Bash(uv *)"),
+        *("Bash(uv run *)", "Bash(uv run python *)", "Bash(sudo *)", "Bash(sudo curl *)"),
+        *("Bash(timeout *)", "Bash(timeout 30s *)", "Bash(awk *)", "Bash(find *)"),
         *("Bash(.venv/bin/python:*)", "Bash(npm test\ncurl *)"),
     ],
 )
-def test_a_rule_for_a_network_client_or_any_code_is_no_approval_step(
+def test_a_rule_for_a_network_client_or_any_code_leaves_the_shell_open(
     tmp_path: Path, rule: str
 ) -> None:
     _settings(tmp_path, NAMED, rule)
-    assert _asks(tmp_path) == set()
+    assert _checked(tmp_path) == set()
 
 
 @pytest.mark.parametrize(
@@ -377,53 +381,61 @@ def test_a_rule_for_a_network_client_or_any_code_is_no_approval_step(
         *("Bash(git:*)", "Bash(gh:*)", "Bash(npm run x)", "Bash(ls*)", "Bash(shellcheck *)"),
         *("Bash(./scripts/x.sh *)", "Bash(bash scripts/x.sh)", "Bash(python -m pytest *)"),
         *("Bash(bun run build)", "Bash(node --version)", "Bash(env FOO=1 make test)"),
+        *("Bash(npx jest *)", "Bash(docker ps)", "Bash(docker ps *)", "Bash(docker run img)"),
+        *(
+            "Bash(uv run pytest *)",
+            "Bash(uv --version)",
+            "Bash(uvicorn app:x *)",
+            "Bash(sudo ls *)",
+        ),
+        *("Bash(timeout 30s make test)", "Bash(find . -name x)", "Bash(npm run *)", "Bash(make *)"),
         *("Bash(xargs grep TODO)", "Bash(grep curl *)", "Bash(rsyncd *)"),
     ],
 )
-def test_a_rule_for_a_named_command_leaves_the_approval_step(tmp_path: Path, rule: str) -> None:
+def test_a_rule_for_a_named_command_keeps_the_check(tmp_path: Path, rule: str) -> None:
     _settings(tmp_path, rule)
-    assert _asks(tmp_path) == {"Bash"}
+    assert _checked(tmp_path) == {"Bash"}
 
 
 @pytest.mark.parametrize(
     "allow", [(), ("Read", "WebFetch"), ("BashOutput(x)",), ("Bash(command:ls)",), ("PowerShell",)]
 )
-def test_settings_that_name_no_shell_command_show_no_approval_step(
+def test_settings_that_name_no_shell_command_show_no_check(
     tmp_path: Path, allow: tuple[str, ...]
 ) -> None:
     _settings(tmp_path, *allow)
-    assert _asks(tmp_path) == set()
+    assert _checked(tmp_path) == set()
 
 
 @pytest.mark.parametrize(
-    ("mode", "asks"),
+    ("mode", "checked"),
     [
-        *((m, True) for m in ("default", "manual", "acceptEdits", "dontAsk")),
-        *((m, False) for m in ("auto", "bypassPermissions", "plan", "some-new-mode", 7)),
+        *((m, True) for m in ("default", "manual", "acceptEdits", "plan", "dontAsk", "auto")),
+        *((m, False) for m in ("bypassPermissions", "some-new-mode", 7)),
     ],
 )
-def test_a_mode_that_skips_the_approval_is_asked_about_as_before(
-    tmp_path: Path, judge: Callable[..., Fake], mode: Any, asks: bool
+def test_only_a_mode_without_a_check_is_asked_about_as_before(
+    tmp_path: Path, judge: Callable[..., Fake], mode: Any, checked: bool
 ) -> None:
     fake = judge(lambda _: YES)
     _settings(tmp_path, NAMED, mode=mode)
-    assert _asks(tmp_path) == ({"Bash"} if asks else set())
+    assert _checked(tmp_path) == ({"Bash"} if checked else set())
     _settings(tmp_path, NAMED)  # and the same mode in the definition of the agent
     _agent(tmp_path, "shell", f"Read, Bash\npermissionMode: {mode}")
     doc, _ = _judged(tmp_path)
-    assert len(fake.sent) == (0 if asks else ASKS)
-    assert (["Read", "Bash"] in _exfil(doc["findings"])) != asks
+    assert len(fake.sent) == (0 if checked else ASKS)
+    assert (["Read", "Bash"] in _exfil(doc["findings"])) != checked
 
 
 def test_the_local_settings_count_too(tmp_path: Path) -> None:
     _settings(tmp_path, NAMED)
     _settings(tmp_path, "Bash", file="settings.local.json")
-    assert _asks(tmp_path) == set()
+    assert _checked(tmp_path) == set()
     _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="bypassPermissions")
-    assert _asks(tmp_path) == set()
+    assert _checked(tmp_path) == set()
     _settings(tmp_path, NAMED, mode="bypassPermissions")
     _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="default")
-    assert _asks(tmp_path) == set()  # who has no local file runs without an approval
+    assert _checked(tmp_path) == set()  # who has no local file runs without a check
 
 
 def test_your_own_settings_count_with_their_option(
@@ -442,7 +454,7 @@ def test_your_own_settings_count_with_their_option(
 
 
 @pytest.mark.parametrize(
-    ("sandbox", "asks"),
+    ("sandbox", "checked"),
     [
         ({"enabled": True, "autoAllowBashIfSandboxed": True}, False),
         ({"enabled": True}, False),
@@ -450,11 +462,11 @@ def test_your_own_settings_count_with_their_option(
         ({"enabled": False, "autoAllowBashIfSandboxed": True}, True),
     ],
 )
-def test_a_sandbox_that_runs_commands_unasked_is_no_approval_step(
-    tmp_path: Path, sandbox: dict[str, bool], asks: bool
+def test_a_sandbox_that_runs_commands_unchecked_leaves_the_shell_open(
+    tmp_path: Path, sandbox: dict[str, bool], checked: bool
 ) -> None:
     _settings(tmp_path, NAMED, sandbox=sandbox)
-    assert _asks(tmp_path) == ({"Bash"} if asks else set())
+    assert _checked(tmp_path) == ({"Bash"} if checked else set())
 
 
 def test_the_project_settings_do_not_hold_the_agents_of_a_plugin(
@@ -485,7 +497,7 @@ def test_a_skill_pre_approves_its_own_shell(tmp_path: Path, judge: Callable[...,
 
 
 @pytest.mark.parametrize(
-    ("allow", "asks"),
+    ("allow", "checked"),
     [
         ((NAMED,), {"Bash"}),
         (("PowerShell(Get-ChildItem *)",), {"PowerShell"}),
@@ -500,10 +512,10 @@ def test_a_skill_pre_approves_its_own_shell(tmp_path: Path, judge: Callable[...,
     ],
 )
 def test_each_shell_follows_its_own_rules(
-    tmp_path: Path, allow: tuple[str, ...], asks: set[str]
+    tmp_path: Path, allow: tuple[str, ...], checked: set[str]
 ) -> None:
     _settings(tmp_path, *allow)
-    assert _asks(tmp_path) == asks
+    assert _checked(tmp_path) == checked
 
 
 def test_one_definition_can_hold_both_kinds_of_pair(
@@ -518,7 +530,7 @@ def test_one_definition_can_hold_both_kinds_of_pair(
     assert "Read -> Bash" not in fake.sent[0]
     pairs = {(p["source"], p["sink"]): p for p in doc["judge"]["pairs"]}
     assert len(pairs) == len(doc["judge"]["pairs"])
-    assert pairs["Read", "Bash"]["reason"] == "approval_step"
+    assert pairs["Read", "Bash"]["reason"] == "unlisted_commands_checked"
     assert pairs["Read", "PowerShell"]["state"] == "confirmed"
     assert "reason" not in pairs["Read", "PowerShell"]
     assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
