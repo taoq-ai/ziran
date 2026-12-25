@@ -3,12 +3,10 @@ output functions, and the tools that its model's provider runs."""
 
 from __future__ import annotations
 
-import gc
 import inspect
 import sys
-from dis import get_instructions
 from itertools import count
-from types import CodeType, FunctionType, MethodType, ModuleType
+from types import CellType, CodeType, FunctionType, MethodType, ModuleType
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic_ai import Agent, NativeOutput, PromptedOutput, TextOutput, ToolOutput
@@ -40,6 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 FRAMEWORK = "pydantic_ai"
+DIRECT = "pydantic_ai.direct"
 AT_RUN_TIME = "a tool chosen at run time"
 _FIXED_WRAPPERS = (
     ApprovalRequiredToolset,
@@ -51,9 +50,6 @@ _FIXED_WRAPPERS = (
 )
 #: With one of these a capability of the library changes the tools from step to step.
 _TOOL_HOOKS = ("prepare_tools", "get_wrapper_toolset", "for_run")
-
-#: These start a thread without the context of the call, and ZIRAN's capability is in that context.
-_BARE_THREADS = {"run_in_executor", "submit", "Thread"}
 
 
 def is_library(module: str | None) -> bool:
@@ -67,52 +63,34 @@ def innermost(agent: Any) -> Any:
     return agent
 
 
-def live_agents() -> list[Agent]:
-    """Every agent object of the process. A tool can reach one by any route, its deps included."""
-    # type() and not isinstance(), which would run code of proxies and lazy objects
-    return [o for o in gc.get_objects() if Agent in type(o).__mro__]
-
-
-def changes_runs(agent: Any) -> list[str]:
-    """The classes around *agent* with a ``run`` of their own, which could leave the seam out."""
-    layers = [agent]
-    while isinstance(layers[-1], WrapperAgent):
-        layers.append(layers[-1].wrapped)
-    return [
-        type(layer).__name__
-        for layer in layers
-        if any(
-            not is_library(getattr(type(layer), name).__module__)
-            for name in ("run", "iter", "override")
-        )
-    ]
-
-
 # ── agents that a tool's code calls ──────────────────────────────────────────
 
 
 class Refs(NamedTuple):
     agents: list[Any]  # agent objects that the code names
-    unseen: bool  # it can also run an agent where ZIRAN's capability is not
+    asks_model: bool  # it names a model request without an agent, which no capability sees
 
 
-def _names(code: CodeType) -> tuple[set[str], set[str]]:
-    """The global names that *code* loads, and those with its attribute and import names."""
-    loaded = {i.argval for i in get_instructions(code) if i.opname == "LOAD_GLOBAL"}
-    named = {*code.co_names}
-    for constant in code.co_consts:
-        if isinstance(constant, CodeType):
-            inner = _names(constant)
-            loaded |= inner[0]
-            named |= inner[1]
-    return loaded, named
+def _names(code: CodeType) -> set[str]:
+    """The names that *code* and the functions in it load, imports included."""
+    return {*code.co_names}.union(*(_names(c) for c in code.co_consts if isinstance(c, CodeType)))
+
+
+def _values(scope: dict[str, Any], names: set[str]) -> Iterator[Any]:
+    """What *names* are in *scope*, through its modules: `agents.mailer` loads both names."""
+    for name in names & scope.keys():
+        if isinstance(scope[name], ModuleType):
+            yield from _values(vars(scope[name]), names - {name})
+        else:
+            yield scope[name]
 
 
 def references(start: Any) -> Refs:
     """The agents that *start*, a function, toolset or capability, reaches by name: in globals,
-    closures, attributes and the helpers it calls."""
+    closures, attributes and the helpers it calls. It draws the map of agents: what an agent does under
+    a scan does not depend on it."""
     found: dict[int, Any] = {}
-    unseen = threads = False
+    asks_model = False
     home = _module(start).partition(".")[0]
     queue, visited = [start], set()
 
@@ -128,47 +106,27 @@ def references(start: Any) -> Refs:
         visited.add(id(item))
         if isinstance(item, AbstractAgent):
             found[id(item)] = innermost(item)
-        elif isinstance(item, type):
-            unseen = unseen or issubclass(item, AbstractAgent)
         elif isinstance(item, MethodType):
             queue += [item.__func__, item.__self__]
-            queue += [
-                f
-                for base in type(item.__self__).__mro__
-                if own(base.__module__)
-                for f in vars(base).values()
-                if isinstance(f, FunctionType)
-            ]
+            kinds = [kind for kind in type(item.__self__).__mro__ if own(kind.__module__)]
+            queue += [f for kind in kinds for f in vars(kind).values() if inspect.isfunction(f)]
         elif isinstance(item, FunctionType):
             if not own(item.__module__ or "", item.__code__.co_filename):
-                # a model request without an agent, which can have tools of the provider
-                unseen = unseen or item.__module__ == "pydantic_ai.direct"
+                asks_model = asks_model or item.__module__ == DIRECT
                 continue
-            loaded, names = _names(item.__code__)
-            # an agent imported inside the body, or an override that drops ZIRAN's capability
-            imports = "Agent" in names and any(map(is_library, names))
-            unseen = unseen or imports or "override" in names
-            threads = threads or bool(names & _BARE_THREADS)
-            for value in [item.__globals__[n] for n in loaded if n in item.__globals__]:
-                if isinstance(value, ModuleType):  # `agents.mailer` loads the module
-                    queue += [vars(value)[n] for n in names if n in vars(value)]
-                else:
-                    queue.append(value)
-            queue += item.__defaults__ or ()
-            queue += (item.__kwdefaults__ or {}).values()
+            names = _names(item.__code__)
+            asks_model = asks_model or DIRECT in names
+            queue += _values(item.__globals__, names)
+            queue += [*(item.__defaults__ or ()), *(item.__kwdefaults__ or {}).values()]
             queue.append(getattr(item, "__wrapped__", None))
-            for cell in item.__closure__ or ():
-                try:
-                    queue.append(cell.cell_contents)
-                except ValueError:  # not set yet
-                    unseen = True
+            queue += [c.cell_contents for c in item.__closure__ or () if c != CellType()]
         elif isinstance(item, dict):
             queue += list(item.values())
         elif isinstance(item, list | tuple | set | frozenset):
             queue += list(item)
-        elif not isinstance(item, ModuleType) and own(type(item).__module__):
+        elif not isinstance(item, type | ModuleType) and own(type(item).__module__):
             queue += list(getattr(item, "__dict__", {}).values())
-    return Refs(list(found.values()), unseen or (threads and bool(found)))
+    return Refs(list(found.values()), asks_model)
 
 
 def _module(item: Any) -> str:
@@ -182,9 +140,17 @@ class ToolOrigin(NamedTuple):
     from_server: bool = False  # an MCP server has it
 
     @property
-    def unseen(self) -> bool:
-        """Whether it can make agents, or run tools, where ZIRAN's capability would not be."""
-        return any(references(code).unseen for code in self.code)
+    def asks_model(self) -> bool:
+        """Whether it names a model request without an agent."""
+        return any(references(code).asks_model for code in self.code)
+
+
+def merged(origins: list[ToolOrigin]) -> ToolOrigin:
+    return ToolOrigin(
+        set().union(*(o.names for o in origins)),
+        [code for o in origins for code in o.code],
+        any(o.from_server for o in origins),
+    )
 
 
 def origin(tool: Any, name: str) -> ToolOrigin:
@@ -200,17 +166,22 @@ def origin(tool: Any, name: str) -> ToolOrigin:
         elif isinstance(toolset, RenamedToolset):
             name = toolset.name_map.get(name, name)
         names.add(name)
-        if not is_library(type(toolset).__module__):
+        if _is_own(toolset):
             code.append(toolset.call_tool)
         toolset = toolset.wrapped
     schema = getattr(getattr(tool, "call_func", None), "__self__", None)
     if (function := getattr(schema, "function", None)) is not None:
         names.add(getattr(tool, "original_name", None) or name)
         code.append(function)
-    if not is_library(type(toolset).__module__):
+    if _is_own(toolset):
         code.append(toolset.call_tool)
     server = any(kind.__module__ == "pydantic_ai.mcp" for kind in type(toolset).__mro__)
     return ToolOrigin(names, code, server)
+
+
+def _is_own(toolset: Any) -> bool:
+    """Whether its class is the user's: neither the library's nor ZIRAN's tap."""
+    return type(toolset).__module__.partition(".")[0] not in ("pydantic_ai", "ziran")
 
 
 # ── output functions, hosted tools, and whether the tools are fixed ──────────

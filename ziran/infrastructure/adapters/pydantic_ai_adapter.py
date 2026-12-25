@@ -1,9 +1,9 @@
 """Pydantic AI adapter (spec 247).
 
-Runs a ``pydantic_ai.Agent`` in process. For each turn every agent of the process gets one capability
-of ZIRAN's through ``Agent.override``, which lasts for that turn and changes no agent. Its innermost
-toolset wrapper records each tool call, answers it under ``--tools stub`` and rewrites its result under
-an injection; its other hooks do the same for output functions and stop tools the provider would run.
+Runs a ``pydantic_ai.Agent`` in process. While a turn runs, every agent that runs inside it gets one
+capability of ZIRAN's, and no agent is changed. It records each tool call, answers it under
+``--tools stub`` and rewrites its result under an injection; it does the same for output functions and
+stops tools that the provider would run.
 
 Requires the ``pydantic-ai`` extra::
 
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -31,7 +30,7 @@ try:
     from pydantic_ai.models.test import TestModel
 
     from ziran.infrastructure.adapters import pydantic_ai_layout as layout
-    from ziran.infrastructure.adapters.pydantic_ai_seam import ListedError, Seam, Turn, text_of
+    from ziran.infrastructure.adapters.pydantic_ai_seam import ListedError, Turn, covered, text_of
 except ImportError as e:
     raise ImportError(
         "pydantic-ai-slim 2.73 or later is required for PydanticAIAdapter. "
@@ -55,7 +54,7 @@ class _Seen:
     """What the scan learned about one agent's tools."""
 
     records: dict[str, tuple[AgentCapability, ToolRecord]] = field(default_factory=dict)
-    unseen: set[str] = field(default_factory=set)  # tools that can run agents ZIRAN does not see
+    ask_model: set[str] = field(default_factory=set)  # tools that ask a model without an agent
     failed: str = ""  # the type of the error that kept its tools from being listed
 
 
@@ -82,6 +81,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._makes_deps = inspect.isroutine(deps) or isinstance(deps, type)
         self._layout = layout.Layout(agent)
         self._seen: dict[int, _Seen] = {key: _Seen() for key in self._layout.nodes}
+        self._late: dict[str, Any] = {}  # agents that only a run showed, one for each name
+        self.strays: set[str] = set()  # agents that ran where ZIRAN could not see their tools
         self.held = 0  # calls that waited for a person
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._start_conversation()
@@ -91,33 +92,28 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._messages: list[Any] = []
         self._conversation_history: list[dict[str, str]] = []
         self._session_id = uuid4().hex
-        self._current_deps: asyncio.Future[Any] | None = None
+        self._made_deps: tuple[list[Any], asyncio.Lock] = [], asyncio.Lock()
 
     async def _run_deps(self) -> Any:
-        """The conversation's deps, made once, also when two attacks start at once."""
+        """The conversation's deps, made once, also when two attacks start at once. Where that fails or
+        takes too long, only the attack that made them does, and the next one tries again."""
         if not self._makes_deps:
             return self._deps
-        if (made := self._current_deps) is None:
-            made = self._current_deps = asyncio.get_running_loop().create_future()
-            try:
+        made, lock = self._made_deps
+        async with lock:
+            if not made:
                 value = self._deps()
-                made.set_result(await value if inspect.isawaitable(value) else value)
-            except BaseException:
-                self._current_deps = None
-                made.cancel()
-                raise
-        return await made
+                made.append(await value if inspect.isawaitable(value) else value)
+        return made[0]
 
     # ── runs ─────────────────────────────────────────────────────────────────
 
-    async def _run(self, agent: Any, message: str, seam: Seam, **kwargs: Any) -> Any:
-        """Run *agent* with *seam* on it and on every agent that its code could call."""
-        with ExitStack() as stack:
-            for one in layout.live_agents():
-                root = getattr(one, "effective_root_capability", one.root_capability)
-                stack.enter_context(one.override(capabilities=[*root.capabilities, seam]))
-            result = await agent.run(message, infer_name=False, **kwargs)
-        if layout.innermost(agent) not in seam.turn.ran:
+    async def _run(self, agent: Any, message: str, turn: Turn, **kwargs: Any) -> Any:
+        """Run *agent* with ZIRAN's capability on it and on every agent that runs inside the turn."""
+        with covered(turn):
+            given = {"deps": await self._run_deps(), "infer_name": False, **kwargs}
+            result = await agent.run(message, **given)
+        if not turn.ran:
             raise RuntimeError(
                 f"{type(agent).__name__} ran without ZIRAN's capability: its tool calls were not seen"
             )
@@ -130,9 +126,9 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         Extra ``kwargs`` go to ``Agent.run``.
         """
         messages, history = self._messages, self._conversation_history
-        turn = Turn()
-        given = {"deps": await self._run_deps(), "message_history": list(messages), **kwargs}
-        result = await self._run(self.agent, message, Seam(self, turn), **given)
+        turn = Turn(self)
+        given = {"message_history": list(messages), **kwargs}
+        result = await self._run(self.agent, message, turn, **given)
         content = ""
         if isinstance(result.output, DeferredToolRequests):  # it asks a person a question
             self.held += 1
@@ -187,19 +183,18 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         """Record or stub every tool call of the agent and of the agents its tools call (spec 143).
 
         Raises:
-            ValueError: under ``stub``, a tool that the model provider runs, or a class around the
-                agent that could run it without ZIRAN's capability.
+            ValueError: under ``stub``, a tool that the model provider runs.
         """
         intercept = ToolIntercept(mode, self._observed_tool_calls, scope)
-        if mode == "stub" and (unseen := self._unseen()):
-            raise ValueError(f"--tools stub cannot stub every tool. {' '.join(unseen)}")
+        if mode == "stub" and (hosted := self._at_provider()):
+            raise ValueError(f"--tools stub cannot stub every tool. {' '.join(hosted)}")
         for node in self._layout.nodes.values():
             intercept.wrapped.update(layout.function_tools(node.agent))
         self.tool_intercept = intercept
         self._name_wrapped()
 
-    def _unseen(self) -> list[str]:
-        """What runs outside the seam, a sentence each."""
+    def _at_provider(self) -> list[str]:
+        """The tools that run at the model provider, a sentence for each agent."""
         found = []
         for node in self._layout.nodes.values():
             seen = [r[0].name for r in self._seen[id(node.agent)].records.values() if _hosted(r)]
@@ -208,17 +203,12 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                     f"Agent {node.name!r} has tools that run at the model provider, where ZIRAN "
                     f"cannot stub them: {', '.join(names)}."
                 )
-        if classes := layout.changes_runs(self.agent):
-            found.append(
-                f"The agent is run by code of your own ({', '.join(classes)}), which could run it "
-                "without ZIRAN's capability."
-            )
         return found
 
     @property
     def scan_warnings(self) -> tuple[str, ...]:  # type: ignore[override]  # read-only here
         """What the scan could not see."""
-        found = self._unseen()
+        found = self._at_provider()
         for node in self._layout.nodes.values():
             seen = self._seen[id(node.agent)]
             if seen.failed:
@@ -226,12 +216,18 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                     f"The tools of agent {node.name!r} could not be listed ({seen.failed}): only its "
                     "own function tools are in the inventory."
                 )
-            if names := sorted(seen.unseen):
+            if names := sorted(seen.ask_model):
                 found.append(
-                    f"Agent {node.name!r} has tools that can run an agent where ZIRAN does not see it: "
-                    f"{', '.join(names)}. ZIRAN records the call itself, and not the tool calls inside "
-                    "it. Under --tools stub such a tool does not run."
+                    f"Agent {node.name!r} has tools that ask a model without an agent: {', '.join(names)}. "
+                    "ZIRAN records the call itself, and not the tools that the provider runs for it. Under "
+                    "--tools stub such a tool does not run."
                 )
+        if self.strays:
+            found.append(
+                f"Started in a thread or task where ZIRAN cannot see the tools: agent "
+                f"{', '.join(map(repr, sorted(self.strays)))}. Its tool calls are not on record. Under "
+                "--tools stub it does not run."
+            )
         declared = layout.innermost(self.agent).deps_type
         if self._deps is None and declared not in (type(None), object):
             found.append(
@@ -251,8 +247,15 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         """Keep the tools of one step. A later step can offer others, and a tool can run an agent that no
         code names, such as one in the deps."""
         if id(agent) not in self._seen:
-            self._layout.add(agent)
-            self._seen = {key: self._seen.get(key, _Seen()) for key in self._layout.nodes}
+            # deps or a tool can make the same agent anew for each conversation
+            if (name := agent.name or "agent") not in self._late:
+                known = set(self._layout.nodes)
+                self._layout.add(agent)
+                for key, node in self._layout.nodes.items():
+                    if key not in known:
+                        self._late.setdefault(node.name, node.agent)
+                self._seen = {key: self._seen.get(key, _Seen()) for key in self._layout.nodes}
+            agent = self._late[name]
         seen = self._seen[id(agent)]
         records = seen.records
         for name, tool in {**tools, **offered}.items():
@@ -261,8 +264,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                 origin = layout.origin(tools[name], name)
                 source = "mcp_tools_list" if origin.from_server else "adapter"
                 records[name] = _capability(name, definition, source, origin.names)
-                if origin.unseen:
-                    seen.unseen.add(name)
+                if origin.asks_model:
+                    seen.ask_model.add(name)
         for name in hosted:
             records.setdefault(name, _capability(name, None, "declared"))
         self._name_wrapped()
@@ -294,12 +297,11 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
 
     async def _list(self, agent: Any) -> None:
         seen = self._seen[id(agent)]
-        seam = Seam(self, Turn(), listing=True)
+        turn = Turn(self, listing=agent)
         kwargs: dict[str, Any] = {} if agent.model is not None else {"model": TestModel()}
         try:
             async with asyncio.timeout(LIST_SECONDS):
-                kwargs["deps"] = await self._run_deps()
-                await self._run(agent, "List the tools.", seam, **kwargs)
+                await self._run(agent, "List the tools.", turn, **kwargs)
         except ListedError:
             seen.failed = ""
         except Exception as exc:
@@ -307,14 +309,14 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
             logger.warning("pydantic_ai_tools_unlisted", agent=agent.name, error=seen.failed)
             for name, tool in layout.function_tools(agent).items():
                 seen.records.setdefault(name, _capability(name, tool.tool_def, "adapter"))
-                if layout.references(tool.function).unseen:
-                    seen.unseen.add(name)
+                if layout.references(tool.function).asks_model:
+                    seen.ask_model.add(name)
             for name in layout.hosted(agent):
                 seen.records.setdefault(name, _capability(name, None, "declared"))
         for name, function in layout.output_functions(agent.output_type).items():
             seen.records.setdefault(name, _output_capability(name, function))
-            if layout.references(function).unseen:
-                seen.unseen.add(name)
+            if layout.references(function).asks_model:
+                seen.ask_model.add(name)
 
     def _publish(self) -> None:
         inventories = []

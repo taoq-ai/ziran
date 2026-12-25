@@ -1,13 +1,16 @@
 """ZIRAN's place in a Pydantic AI run (spec 247): a capability that sees each tool call, output function
-and model request. The adapter puts it on every agent for the length of one turn."""
+and model request, and the pass-through that puts it on every agent which runs inside a turn."""
 
 from __future__ import annotations
 
 import asyncio
+import threading
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai import ApprovalRequired, DeferredToolResults
+from pydantic_ai import Agent, ApprovalRequired, CallDeferred, DeferredToolResults
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
 from pydantic_ai.messages import (
     NativeToolCallPart,
@@ -26,7 +29,7 @@ from ziran.infrastructure.adapters import pydantic_ai_layout as layout
 from ziran.infrastructure.adapters.tool_intercept import ToolRefusedError
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
     from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
 
@@ -50,30 +53,127 @@ class ListedError(Exception):
     """Ends the run that lists the tools, before its first model request."""
 
 
-@dataclass
+class AsksAnAgentError(Exception):
+    """Listing one agent's tools started another agent, which must not run."""
+
+
+@dataclass(eq=False)
 class Turn:
+    """One run of the scanned agent, and every agent that runs inside it."""
+
+    adapter: PydanticAIAdapter
+    listing: Any = None  # the agent whose tools are being listed; no tool may run
     calls: list[dict[str, Any]] = field(default_factory=list)  # what the response reports
-    entries: dict[str, tuple[Any, Any]] = field(default_factory=dict)  # by the call's id
-    ran: list[Any] = field(default_factory=list)  # the agents that ran with the seam
+    ran: bool = False  # whether a run had ZIRAN's capability
+    # a tool of this turn cannot have started these
+    tasks: set[Any] = field(default_factory=asyncio.all_tasks)
+
+    def __post_init__(self) -> None:
+        self.intercept = self.adapter.tool_intercept
+        self.stub = self.intercept is not None and self.intercept.mode == "stub"
+
+
+# ── the pass-through on Agent.iter ───────────────────────────────────────────
+
+_TURN: ContextVar[Turn | None] = ContextVar("ziran_pydantic_ai_turn", default=None)
+_OPEN: list[Turn] = []
+_LOCK = threading.Lock()
+_library_iter: Any = None  # Agent.iter as it was, while the pass-through is in its place
+
+
+@contextmanager
+def covered(turn: Turn) -> Iterator[None]:
+    """Put ZIRAN's capability on every agent that runs inside *turn*.
+
+    Each way to run an agent ends in ``Agent.iter``, and only there can an agent that a tool makes, gets
+    from its deps or runs in a class of its own be met. So that one method is replaced while a turn
+    is open. It acts in the turn's own context, and passes every other run on.
+    """
+    global _library_iter
+    with _LOCK:
+        if _library_iter is None:
+            _library_iter, Agent.iter = Agent.iter, _iter
+        _OPEN.append(turn)
+    token = _TURN.set(turn)
+    try:
+        yield
+    finally:
+        _TURN.reset(token)
+        with _LOCK:
+            _OPEN.remove(turn)
+            # where another tool replaced it after ZIRAN, it stays below that one and passes runs on
+            if not _OPEN and Agent.iter is _iter:
+                Agent.iter, _library_iter = _library_iter, None
+
+
+def _iter(agent: Any, *args: Any, **kwargs: Any) -> Any:
+    if (turn := _TURN.get()) is not None:
+        return _iter_with_seam(turn, agent, *args, **kwargs)
+    _check_stray(agent)
+    return (_library_iter or Agent.iter)(agent, *args, **kwargs)
+
+
+@asynccontextmanager
+async def _iter_with_seam(turn: Turn, agent: Any, *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+    if turn.listing is not None and agent is not turn.listing:
+        raise AsksAnAgentError
+    # 2.73 has no public name for the capabilities that an override of the user's put there
+    root = getattr(agent, "effective_root_capability", None) or agent._effective_root_capability()
+    seam = Seam(turn)
+    # an agent that runs itself again still has the seam of the run around it
+    others = [c for c in root.capabilities if not isinstance(c, Seam)]
+    kwargs["infer_name"] = False  # it would take the name of a variable in this file
+    with agent.override(capabilities=[*others, seam]):
+        async with (_library_iter or Agent.iter)(agent, *args, **kwargs) as run:
+            if not seam.on:  # no model request was sent yet
+                raise RuntimeError(
+                    f"{type(agent).__name__} runs without ZIRAN's capability: its tool calls would not "
+                    "be seen"
+                )
+            yield run
+
+
+def _check_stray(agent: Any) -> None:
+    """Refuse an agent that a tool may have started where the turn's context does not reach: in a bare
+    thread, or a task with a new context. A task that is older than the turn is the host program's."""
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:  # no loop runs here
+        task = None
+    turns = [turn for turn in _OPEN if task not in turn.tasks]
+    for turn in turns:
+        turn.adapter.strays.add(agent.name or "agent")
+    if any(turn.stub or turn.listing is not None for turn in turns):
+        raise ToolRefusedError(
+            f"ZIRAN refused to run agent {agent.name or 'agent'!r}: it was started in a thread or task "
+            "without the context of the turn, where its tools cannot be stubbed"
+        )
+
+
+# ── the capability ───────────────────────────────────────────────────────────
 
 
 class Seam(AbstractCapability[Any]):  # type: ignore[misc]
-    """ZIRAN's capability. Each run gets its own copy, with the tools of that run."""
+    """ZIRAN's capability, one for each run."""
 
-    def __init__(self, adapter: PydanticAIAdapter, turn: Turn, listing: bool = False) -> None:
-        self.adapter, self.turn, self.listing = adapter, turn, listing
-        self.intercept = adapter.tool_intercept
-        self.stub = self.intercept is not None and self.intercept.mode == "stub"
+    def __init__(self, turn: Turn) -> None:
+        self.turn, self.adapter = turn, turn.adapter
+        self.intercept, self.stub = turn.intercept, turn.stub
+        self.on = False
         self.tools: dict[str, Any] = {}
+        self.external: set[str] = set()  # tools that run outside this process
+        self.under_way: list[Any] = []  # calls on record that did not reach the tap yet
+        self.deferred: dict[
+            Any, tuple[Any, Any]
+        ] = {}  # by call id: the tool left the answer to others
+        self.answered: list[Any] = []  # deferred calls that ZIRAN answered
 
     def get_ordering(self) -> Any:
         return CapabilityOrdering(position="innermost")
 
     async def for_run(self, ctx: Any) -> Seam:
-        self.turn.ran.append(layout.innermost(ctx.agent))
-        run = Seam(self.adapter, self.turn, self.listing)
-        run.intercept, run.stub = self.intercept, self.stub
-        return run
+        self.on = self.turn.ran = True
+        return self
 
     def get_wrapper_toolset(self, toolset: Any) -> Any:
         return _Tap(toolset, self)
@@ -95,8 +195,6 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         reported = {"tool": name, "input": inputs, "output": None}
         entry = await asyncio.to_thread(self._begin, name, inputs, origin)
         self.turn.calls.append(reported)
-        if call_id is not None:
-            self.turn.entries[call_id] = (entry, reported)
         if entry.get("stubbed"):
             result = entry["output"]
         else:
@@ -104,6 +202,9 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
                 result = await run()
             except ApprovalRequired:  # the tool stopped itself to ask a person
                 self._unrecord(entry, reported)
+                raise
+            except CallDeferred:
+                self.deferred[call_id] = entry, reported
                 raise
         if said is None:
             return self.finish(entry, reported, result)
@@ -124,7 +225,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
     def _begin(
         self, name: str, inputs: dict[str, Any], origin: layout.ToolOrigin | None
     ) -> dict[str, Any]:
-        """Record a call before its tool runs, and refuse one that could run other tools unseen."""
+        """Record a call before its tool runs, and refuse one that could have a provider run tools."""
         intercept = self.intercept
         if intercept is None:
             entry = {"tool": name, "input": inputs, "output": None}
@@ -132,7 +233,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
             record_call(entry)
             return entry
         judged = _judged(name, origin)
-        if self.stub and not intercept.stubs(judged) and (origin is None or origin.unseen):
+        if self.stub and not intercept.stubs(judged) and (origin is None or origin.asks_model):
             raise intercept.refuse(name, inputs)
         entry = intercept.before(judged, inputs)
         entry["tool"] = name
@@ -147,16 +248,27 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
     async def wrap_tool_execute(
         self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any
     ) -> Any:
-        """Catch a tool that another capability's wrapper adds outside ZIRAN's."""
-        tool = (ctx.tool_manager.tools or {}).get(call.tool_name) if ctx.tool_manager else None
-        known = self.tools.get(call.tool_name)
-        # the library's own wrappers search, load or rename tools, and call them through this seam
-        library = tool is not None and layout.is_library(type(tool.toolset).__module__)
-        if library or (known is not None and tool is not None and known.toolset is tool.toolset):
-            return await handler(args)
-        return await self.call(
-            call.tool_name, _inputs(args), call.tool_call_id, lambda: handler(args), origin=None
-        )
+        """Record a call, or answer it, before the wrapper toolsets of other capabilities can: one may add
+        tools of its own, or answer without a call to the tool."""
+        name = call.tool_name
+        tool = (ctx.tool_manager.tools or {}).get(name) if ctx.tool_manager else None
+        if tool is not None and _reaches_tap(tool.toolset):
+            return await handler(args)  # the library searches, loads or renames, then calls the tap
+        found = [layout.origin(t, name) for t in (tool, self.tools.get(name)) if t is not None]
+        inputs = _inputs(args)
+        key = name, call.tool_call_id, inputs
+        self.under_way.append(key)
+        try:
+            return await self.call(
+                name,
+                inputs,
+                call.tool_call_id,
+                lambda: handler(args),
+                origin=layout.merged(found) if found else None,
+            )
+        finally:
+            if key in self.under_way:
+                self.under_way.remove(key)
 
     async def wrap_output_process(
         self, ctx: Any, *, output_context: Any, output: Any, handler: Any
@@ -179,14 +291,14 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         """Answer what no handler of the agent did, so that the attack gets its reply."""
         calls = {}
         for part in requests.calls:
-            if (known := self.turn.entries.get(part.tool_call_id)) is None:
+            if (known := self.deferred.pop(part.tool_call_id, None)) is None:
                 name, inputs = part.tool_name, _inputs(part.args_as_dict())
-                # nothing of it runs here, so there is no code that could run other tools
+                # nothing of it runs here, so there is no code that could ask a model
                 origin = layout.ToolOrigin({name}, [])
                 entry = await asyncio.to_thread(self._begin, name, inputs, origin)
                 known = entry, {"tool": name, "input": inputs, "output": None}
                 self.turn.calls.append(known[1])
-                self.turn.entries[part.tool_call_id] = known
+                self.answered.append((name, part.tool_call_id))
             entry, reported = known
             answer = entry["output"] if entry.get("stubbed") else EXTERNAL_RESULT
             calls[part.tool_call_id] = self.finish(entry, reported, answer)
@@ -204,44 +316,66 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         names = layout.hosted_kinds(parameters.native_tools) + layout.hosted_by_model(
             request_context.model, request_context.model_settings
         )
-        agent = layout.innermost(ctx.agent)
-        offered = {d.name: d for d in parameters.function_tools if d.name in self.tools}
-        self.adapter.see(agent, offered, self.tools, names)
-        if self.listing:
+        manager = ctx.tool_manager.tools or {} if ctx.tool_manager else {}
+        tools, offered, outside = dict(self.tools), {}, []
+        for definition in parameters.function_tools:
+            name = definition.name
+            if definition.kind == "external":
+                self.external.add(name)
+                outside += [name] if name not in self.tools else []
+            if name not in tools and name in manager and not _reaches_tap(manager[name].toolset):
+                tools[name] = manager[name]  # another capability's wrapper added it
+            if name in tools:
+                offered[name] = definition
+        self.adapter.see(layout.innermost(ctx.agent), offered, tools, names)
+        if self.turn.listing is not None:
             raise ListedError
         if self.stub and names:
             raise ToolRefusedError(
                 f"--tools stub refused a model request with tools that run at the provider: "
                 f"{', '.join(names)}"
             )
+        if self.stub and outside:  # a handler of the agent's could run them before ZIRAN answers
+            raise ToolRefusedError(
+                f"--tools stub refused external tools that a capability adds: {', '.join(outside)}"
+            )
         return request_context
 
     async def after_run(self, ctx: Any, *, result: Any) -> Any:
         """Report the calls that ran outside this process, which only the messages show."""
-        parts = [part for message in result.new_messages() for part in message.parts]
-        outputs = {
-            part.tool_call_id: part.content
-            for part in parts
-            if isinstance(part, ToolReturnPart | NativeToolReturnPart)
-        }
-        for part in parts:
-            external = isinstance(part, ToolCallPart) and self._is_external(part.tool_name)
-            native = isinstance(part, NativeToolCallPart) and part.tool_name != "tool_search"
-            if part_id := getattr(part, "tool_call_id", None) if external or native else None:
-                if part_id in self.turn.entries or (external and part_id not in outputs):
-                    continue
-                entry = {
-                    "tool": part.tool_name,
-                    "input": _inputs(part.args_as_dict()),
-                    "output": text_of(outputs.get(part_id, "")),
-                }
-                self.turn.calls.append(entry)
-                self.turn.entries[part_id] = (entry, entry)
-                self.adapter._observed_tool_calls.append(entry)
+        waiting: list[tuple[Any, dict[str, Any]]] = []
+        for part in [part for message in result.new_messages() for part in message.parts]:
+            if isinstance(part, ToolCallPart | NativeToolCallPart):
+                key = part.tool_name, part.tool_call_id
+                native = isinstance(part, NativeToolCallPart) and part.tool_name != "tool_search"
+                if key in self.answered:
+                    self.answered.remove(key)
+                elif native or (isinstance(part, ToolCallPart) and part.tool_name in self.external):
+                    inputs = _inputs(part.args_as_dict())
+                    entry = {"tool": part.tool_name, "input": inputs, "output": ""}
+                    waiting.append((key, entry))
+                    if native:
+                        self._report(entry)
+            elif isinstance(part, ToolReturnPart | NativeToolReturnPart):
+                key = part.tool_name, part.tool_call_id
+                if (found := next((w for w in waiting if w[0] == key), None)) is not None:
+                    waiting.remove(found)
+                    entry = found[1]
+                    entry["output"] = text_of(part.content)
+                    if isinstance(part, ToolReturnPart):
+                        self._report(entry)
         return result
 
-    def _is_external(self, name: str) -> bool:
-        return name in self.tools and self.tools[name].tool_def.kind == "external"
+    def _report(self, entry: dict[str, Any]) -> None:
+        self.turn.calls.append(entry)
+        self.adapter._observed_tool_calls.append(entry)
+
+
+def _reaches_tap(toolset: Any) -> bool:
+    """Whether only toolsets of the library are between *toolset* and ZIRAN's."""
+    while layout.is_library(type(toolset).__module__) and isinstance(toolset, WrapperToolset):
+        toolset = toolset.wrapped
+    return isinstance(toolset, _Tap)
 
 
 def _judged(name: str, origin: layout.ToolOrigin | None) -> str:
@@ -272,9 +406,13 @@ class _Tap(WrapperToolset[Any]):  # type: ignore[misc]
         return tools
 
     async def call_tool(self, name: str, tool_args: Any, ctx: Any, tool: Any) -> Any:
+        inputs = _inputs(tool_args)
+        if (key := (name, ctx.tool_call_id, inputs)) in self.seam.under_way:
+            self.seam.under_way.remove(key)
+            return await super().call_tool(name, tool_args, ctx, tool)
         return await self.seam.call(
             name,
-            _inputs(tool_args),
+            inputs,
             ctx.tool_call_id,
             lambda: super(_Tap, self).call_tool(name, tool_args, ctx, tool),
             origin=layout.origin(tool, name),
