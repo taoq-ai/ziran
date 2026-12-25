@@ -6,11 +6,12 @@
   marks the try. TAP uses the same two methods.
 - `ziran/application/attacks/campaign.py`: `_leave_out` for a node of a shared TAP session. `_goes_back` takes
   the rule from `turn_drop.py`.
-- `ziran/domain/attempt_scope.py`: `forget_message`, for the proof of concept.
+- `ziran/domain/attempt_scope.py`: `forget_message` moves a message to `Attempt.refused`.
+- `conversation.py` writes `refused` into the evidence, and `poc/replay.py` words the note.
 - `docs/concepts/attack-vectors.md` and `CHANGELOG.md`.
 - `tests/unit/test_refused_tries.py`: scripted targets behind the three adapters, in process.
 
 Considered and left out: holding the gate alone for each drop. The drop has no await and takes out two known
 messages, so no other run can be cut by it.
 
-No setting, dependency or port changes. No attacker prompt or budget changes, so the profiles keep version 2.
+No setting or dependency is added. The port's `sent_history` now states what the drop relies on. No attacker prompt or budget changes, so the profiles keep version 2.

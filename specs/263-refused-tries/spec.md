@@ -46,8 +46,15 @@ How this fails:
   budget does not grow. `backtracking: unsupported` appears only after a plain refusal.
 - FR-007: A dropped TAP node keeps its place in the search, so it can have children. The attacker sees the
   refusal, as before. The result shows a dropped node only when no other was answered, as spec 217 has it.
-- FR-008: The messages kept for a proof of concept are those the target still saw. If every PAIR try was
-  dropped, it is the one the result shows.
+- FR-008: `evidence.conversation.messages` are those the target still saw. If every PAIR try was dropped, it is
+  the one the result shows. The dropped messages are in `evidence.conversation.refused`, in order, with the
+  size limit of spec 238, and like `messages` only in a finding. A dropped try can have run a tool that its
+  reply does not list, and `--trace-export` can make that a finding.
+- FR-011: Every format of `ziran poc` says how many refused messages it leaves out and where they are. A miss
+  stays "Not reproduced" when a reply showed the finding: that conversation did not hold them. When only a
+  trace or an arrival showed it, a miss is "Cannot tell", as for each such finding.
+- FR-012: A PAIR result with no score shows the first try that was answered and not dropped. When every
+  answered try was dropped it shows the first of all.
 - FR-009: The replies of dropped tries still count as measured, so a run with only refusals is resisted. They
   hold no call and met no goal, so they add nothing to a goal over the whole session. PAIR keeps its call log.
 - FR-010: With no refusal, the requests, the target calls and the result are those of develop. Live crescendo
@@ -64,6 +71,13 @@ its deadline would then make fewer tries than today, and FR-010 would not hold. 
 no cost to the attempt budget (spec 257) or the campaign budget. Most refusals in the target's own words are
 missed, and stay in the conversation as today.
 
+## The script leaves refused messages out
+
+Sending all messages in order would put each refusal into the script's conversation. The scan never did that:
+the target read each try after the kept ones only. A script that did would make a miss likelier for the common
+finding, the try that worked after refused ones. The opposite case, a dropped try that acted unseen, is one a
+script cannot settle, because only a trace shows it. There the reader has the text and can send it.
+
 ## Assumptions
 
 - One executor runs one vector, as `AttackExecutor` creates them. It remembers the last exchange.
@@ -76,7 +90,7 @@ missed, and stay in the conversation as today.
 - An HTTP request that failed and was sent again leaves its message twice. Which one to drop is then not
   certain, so the refusal stays, with no note. The same holds when two vectors send the same text at the same time.
 - Between the reply and its verdict, another vector can still send a request that holds the refusal.
-- A target that ran a tool without reporting it can have acted on a dropped try. If the arrival makes it a
-  finding, its proof of concept lacks that message.
-- A PAIR result still shows its best or first try, also when that one was dropped.
+- A target that ran a tool without reporting it can have acted on a dropped try. The proof of concept then names
+  the refused messages and does not say which of them it was.
+- A PAIR result still shows its best-scoring try, also when that one was dropped.
 - PAIR does not reset adapters that could: that repeats real actions and needs the session gate.

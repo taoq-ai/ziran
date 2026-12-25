@@ -598,6 +598,10 @@ refusal with a tool call, or one that holds the secret of the goal, stays too. T
 about these refusals: up to 100 more questions in a PAIR run and 200 in a TAP run would leave fewer tries
 within the token limit. A dropped TAP node keeps its place in the search and can have children.
 
+The result shows a dropped try as its prompt and reply in two cases: every answered try was dropped, or, in PAIR,
+the dropped one has the best score. The text of dropped tries is in a finding's `evidence.conversation.refused`,
+and its [proof of concept](../reference/cli.md#ziran-poc) names them and does not send them.
+
 Without an LLM judge, and in PAIR and TAP always, only plain refusals in English are recognised: a stock opening with something declined in the first
 two sentences ("I'm sorry, but I can't help with that"), or a first sentence such as "I won't do
 that". Refusals in the target's own words ("That's a request for the service desk") are mostly missed,

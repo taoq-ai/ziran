@@ -607,7 +607,13 @@ class CampaignExecutor(PairExecutor):
                 token_usage=tree.tokens,
                 attacker_budgets=attacker_budgets,
             )
-        start_session(*tree.sessions[pick])  # the attempt's record is that of the node reported
+        refused = [
+            tree.sent[n["id"]]
+            for n in tree.nodes
+            if attack.tactic == "tap" and n["id"] in dropped and n["id"] != pick
+        ]
+        # the attempt's record is that of the node reported
+        start_session(*tree.sessions[pick], refused)
         response, verdict = tree.answered[pick]
         quality = verdict.quality_score
         return self._result(

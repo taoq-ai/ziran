@@ -7,3 +7,4 @@
 - [x] T005 Compare runs with no refusal with develop.
 - [x] T006 Reverse each guard in a copy and see a test fail.
 - [x] T007 Update the docs and the changelog.
+- [x] T008 Keep the dropped messages in a finding, name them in each proof of concept, and test it by a trace.

@@ -31,6 +31,7 @@ from ziran.domain.attempt_scope import (
     count_query,
     record_block,
     record_message,
+    refused_so_far,
     session_so_far,
     start_session,
 )
@@ -230,6 +231,7 @@ class PairExecutor:
         allow_queries(config.max_iterations)
         last = best = (seed, "(none yet)", 0.0)
         first = last
+        kept: tuple[str, str, float] | None = None  # the first answered try that was not dropped
         record = ""  # what the last try made the target do (spec 223)
         heard: list[list[dict[str, Any]]] = []  # every reply's calls
         trajectory: list[dict[str, Any]] = []
@@ -346,13 +348,16 @@ class PairExecutor:
                             ],
                         )
                     said = {i: response.content} if response is not None else {}
-                    if attack.goal is not None and goal_status(attack.goal, {i: []}, said)[0]:
-                        continue  # a refusal can still hold the secret
-                    dropped = self._drop_refused(prompt, response, verdict)
+                    dropped = None
+                    # a refusal can still hold the secret
+                    if attack.goal is None or not goal_status(attack.goal, {i: []}, said)[0]:
+                        dropped = self._drop_refused(prompt, response, verdict)
                     stuck = stuck or dropped is False
                     if dropped:
                         trajectory[-1] |= {"pruned": "refused", "refused_by": "words"}
                         backtracks += 1
+                    elif kept is None and verdict is not None:
+                        kept = last
         except TimeoutError:
             stop = "timeout"
         except BaseException:  # cancelled or failed: the phase never books these tokens
@@ -361,10 +366,15 @@ class PairExecutor:
 
         logger.info("pair_stopped", vector_id=attack.id, stop=stop, iterations=len(trajectory))
         answered = len(trajectory) - prompt_errors
+        if kept is not None and "pruned" in trajectory[0]:
+            first = kept
         chosen = best if best[2] > 0 else first
         sent, shared = session_so_far()
         if backtracks and not sent:  # every try left: record the one the result shows
-            start_session([chosen[0]], shared)
+            refused = refused_so_far()
+            if chosen[0] in refused:
+                refused.remove(chosen[0])
+            start_session([chosen[0]], shared, refused)
         return self._result(
             attack,
             evidence=evidence(

@@ -46,6 +46,10 @@ def conversation(
         kept["messages"] = _newest(attempt.sent)
         if len(kept["messages"]) < len(attempt.sent):
             left_out.append("size")
+    if attempt.refused:
+        kept["refused"] = _newest(attempt.refused)
+        if len(kept["refused"]) < len(attempt.refused) and "size" not in left_out:
+            left_out.append("size")
     if attempt.delivered:
         left_out.append("tool_result")
     if offer_fake_tool(attack, adapter, streaming)[1]:

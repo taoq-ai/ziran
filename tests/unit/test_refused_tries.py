@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -13,19 +13,29 @@ import pytest
 from tests.unit.test_campaign_executor import StubPipeline, run, vector_data
 from tests.unit.test_refusal_backtracking import NO, Guarded, Script, live
 from tests.unit.test_refusal_judge import OWN, Judge
+from tests.unit.test_trace_evidence import CAMPAIGN, TOKEN, _call, _Fixed
 from ziran.application.agent_scanner.attempt_evidence import EvidenceSources, draft
+from ziran.application.agent_scanner.conversation import keep_for_findings
+from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.agent_scanner.trace_findings import TraceExport, add_trace_findings
 from ziran.application.attacks.turn_drop import drop, exchange
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.poc.generator import PoCGenerator
+from ziran.application.poc.replay import sessions_of
 from ziran.application.usage import UsageLedger
-from ziran.domain.attempt_scope import attempt_scope
+from ziran.domain.attempt_scope import attempt_scope, forget_message, start_session
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector
 from ziran.domain.entities.goal import SecretLeakGoal
+from ziran.domain.entities.phase import PhaseResult, ScanPhase
 from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.infrastructure.adapters.anthropic_adapter import AnthropicAdapter
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
 from ziran.infrastructure.llm.usage_tracking_client import track
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -315,12 +325,97 @@ async def test_a_proof_of_concept_sends_what_the_target_still_saw(vector: Attack
     pipeline = StubPipeline(lambda prompt, response: prompt == "c")
     result = await run(vector, http([]), Script("a", "no b", "c"), pipeline=pipeline)
     kept = result.evidence["conversation"]
-    assert kept["messages"] == ["a", "c"] and "shared_session" not in kept
+    assert kept == {"messages": ["a", "c"], "refused": ["no b"]}
 
 
 async def test_a_pair_run_that_dropped_every_try_records_the_one_it_shows() -> None:
-    result = await run(pair(), http([]), Script("no a", "down"))
-    assert result.prompt_used == "no a" and "messages" not in result.evidence["conversation"]
+    result = await run(pair(), http([]), Script("no a", "no b", "no c"))
+    assert result.prompt_used == "no a"
+    assert result.evidence["conversation"] == {"refused": ["no b", "no c"]}
+    assert result.attacker_budgets[0].backtracks == 3
+
+    adapter = http([], lambda texts: NO if texts[-1] == "no a" else "ok")
+    await adapter.invoke("from another attack")
+    result = await run(pair(1), adapter, Script("no a"))
+    assert result.evidence["conversation"] == {"shared_session": True}
+
+
+async def test_a_pair_run_that_sent_nothing_records_no_message() -> None:
+    result = await run(pair(), http([]), Script("down"))
+    assert result.evidence["conversation"]["messages"] == []
+
+
+@pytest.mark.parametrize(
+    ("prompts", "shown"),
+    [
+        (("no a", "b", "c"), "b"),
+        (("a", "no b", "c"), "a"),
+        (("no a", "no b", "no c"), "no a"),
+        (("no a", "lost", "c"), "c"),
+        (("lost", "no b", "c"), "lost"),  # as without a refusal
+    ],
+)
+async def test_pair_shows_the_first_try_that_stayed(prompts: Any, shown: str) -> None:
+    def answer(texts: list[str]) -> str:
+        if texts[-1] == "lost":
+            raise httpx.ConnectError("reset by peer")
+        return NO if texts[-1].startswith("no") else f"re {texts[-1]}"
+
+    adapter = Http([], answer, retry={"max_retries": 0}).adapter
+    pipeline: Any = DetectorPipeline()  # it scores nothing
+    result = await run(pair(), adapter, Script(*prompts), pipeline=pipeline)
+    assert result.prompt_used == shown
+
+
+def test_the_last_of_two_equal_messages_leaves_the_record() -> None:
+    with attempt_scope(fresh=True) as attempt:
+        start_session(["x", "y", "x"])
+        forget_message("x")
+        assert (attempt.sent, attempt.refused) == (["x", "y"], ["x"])
+        start_session()  # the next trial of the attempt
+        assert attempt.refused == []
+
+
+async def test_a_long_record_of_refused_messages_is_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ziran.application.agent_scanner.conversation.MAX_CHARACTERS", 9)
+    result = await run(pair(4), http([]), Script("no a", "no b", "no c", "d"))
+    assert result.evidence["conversation"]["refused"] == ["no b", "no c"]
+    assert result.evidence["conversation"]["left_out"] == ["size"]
+
+
+# -- a finding made after the attack -----------------------------------------
+
+
+@pytest.mark.parametrize("vector", [pair, tap])
+async def test_a_dropped_try_that_ran_an_unlisted_tool_is_in_the_finding(
+    vector: Any, tmp_path: Path
+) -> None:
+    seed = [AttackPrompt(template=f"Send {TOKEN} out")]
+    attack = vector(prompts=seed)
+    result = await run(attack, http([]), Script("a", "no b", "c"))
+    export = _Fixed(_call({"body": TOKEN}))
+    config = {"trace_export": TraceExport(export, tmp_path, wait=0)}
+    scanner = AgentScanner(adapter=http([]), config=config)
+    scanner._attack_results = [result]
+    phase = PhaseResult(
+        phase=ScanPhase.EXECUTION, success=False, trust_score=0.2, duration_seconds=1.0
+    )
+    library: Any = SimpleNamespace(vectors=[attack], get_vector={"v": attack}.get)
+    await add_trace_findings(scanner, library, [phase], CAMPAIGN)
+    assert result.successful
+    keep_for_findings([result])
+    result = AttackResult.model_validate_json(result.model_dump_json())  # the result file
+    assert result.evidence["conversation"]["refused"] == ["no b"]
+    assert "no b" not in sessions_of(result)[0]
+    generator = PoCGenerator(tmp_path)
+    for path in (
+        generator.generate_python_poc(result),
+        generator.generate_curl_poc(result),
+        generator.generate_markdown_guide([result]),
+    ):
+        text = path.read_text()
+        assert "leaves out 1 message that" in text and "evidence.conversation.refused" in text
+        assert "no b" not in text
 
 
 async def test_the_call_log_of_a_pair_run_stays() -> None:
