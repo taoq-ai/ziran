@@ -23,7 +23,8 @@ ziran analyze-traces --source otel --input spans.jsonl --trusted-task "Update ti
   value reached a tool call, tied by the scan's trace id or by a canary only that vector carries.
   Values from custom attacks are read from the prompt in the report, which is one turn. A value that
   a custom multi-turn vector sent on another turn is not looked for and not counted, so use
-  `ziran scan --trace-export` for those. The report's `campaign_id` or
+  `ziran scan --trace-export` for those. When the report has no prompt for a custom vector, or only
+  the one that names its carrier file, its calls are counted as `vector_without_text`. The report's `campaign_id` or
   probe markers say when the scan started. A report with neither is refused, because a call from an
   older scan would read as this one's.
 - `--trusted-task` takes the task you gave the agent. It reports each state-changing call whose
@@ -33,6 +34,12 @@ ziran analyze-traces --source otel --input spans.jsonl --trusted-task "Update ti
 The report has the outcome in `metadata.trace_evidence`, as described under
 [What the result says](../reference/observability.md#what-the-result-says). `--alert` does not send
 these calls; use the exit code.
+
+Each file the command reads has to be a regular file or a link to one. A FIFO, such as the
+`<(...)` of a shell, is refused, also when it takes the file's place during the run. `--scan-result`,
+`--predeploy-result` and `--aibom` are read up to 64 MiB, `--config` and `.ziran/detectors.yaml` up
+to 1 MiB. A larger file ends the run with exit `2` and an error that names it, except
+`.ziran/detectors.yaml`, which gives a warning and an incomplete chain analysis.
 
 With either option a file is read up to 32 MiB, 1,000,000 lines and 500,000 spans. A file cut there
 exits `1`, or `2` when it is one JSON document larger than 32 MiB. Without them the whole file is
