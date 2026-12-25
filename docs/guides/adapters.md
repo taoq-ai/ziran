@@ -152,7 +152,7 @@ chain and can get a VULNERABLE verdict through either adapter.
 ### Tool interception
 
 `ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
-LangGraph, CrewAI, OpenAI Agents, AutoGen and Pydantic AI agents, and on [any other agent](#a-function-and-its-tools)
+LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands and Pydantic AI agents, and on [any other agent](#a-function-and-its-tools)
 given as a function and its tools:
 
 | Mode | What happens |
@@ -195,6 +195,21 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
   An MCP workbench's calls are recorded and stubbed, but its tool names are not listed in advance,
   so a vector that injects into a named MCP tool gets the prompt form. Without
   `reflect_on_tool_use` the model does not read a tool result again; the result is the reply.
+- Strands: every tool call of every agent in the graph, swarm or agent, through one
+  `ExecuteToolStage` middleware that ZIRAN adds to each `Agent`. Python tools, tools of an MCP client,
+  tools added during the run and direct calls such as `agent.tool.shell(...)` all pass it. It answers a
+  stubbed call itself, so the tool does not run. ZIRAN's middleware is the innermost. A call that your
+  own hook or middleware stops first never ran, so it is not recorded. Under `stub`:
+  - a tool that runs at the model provider stops the scan at the start. ZIRAN checks each model of a
+    `ModelRouter`, and stops as well when it cannot read them;
+  - a graph node that is not a `strands.Agent`, graph or swarm stops the scan at the start: a remote A2A
+    agent, or a node class of your own;
+  - an agent used as a tool still runs, and its own tools are recorded and stubbed. An agent that
+    becomes a tool only during the run is refused;
+  - a tool that loads code, or runs agents or other tools, does not run. ZIRAN knows Strands' own
+    `graph`, `swarm`, `subagent`, `mcp_router` and `a2a_client` tools under any name you give them;
+  - Strands' own `shell`, `write`, `python_repl` and similar tools do not run either, whatever their
+    name is. A tool of an MCP server is judged by the server's name for it too, without the client's prefix.
 - Pydantic AI: every tool call of every agent in the process, through one capability that ZIRAN puts on
   the agents with `Agent.override` while a turn runs. Function tools, toolsets, MCP servers, output
   functions and tools that a run adds all pass it. See [Pydantic AI](#pydantic-ai) for the tools it
@@ -245,15 +260,16 @@ Limits:
   sandbox receiver by naming a reserved destination.
 - Role typing reads only the name, so a hosted `web_search` (typed a source) and an OpenAI
   handoff's `on_handoff` callback run under `stub`.
-- On CrewAI, OpenAI Agents and AutoGen the wrapper changes your tool, guardrail and workbench
-  objects for the life of the process. Build the agent again before a `--tools live` run in the
+- On CrewAI, OpenAI Agents, AutoGen and Strands the wrapper changes your tool, guardrail, workbench
+  and agent objects for the life of the process. Build the agent again before a `--tools live` run in the
   same process; a later `intercept_tools` call on the same adapter does take effect.
-- Under `stub` on CrewAI, OpenAI Agents and AutoGen, ZIRAN does not see a run that a tool's own
+- Under `stub` on CrewAI, OpenAI Agents, AutoGen and Strands, ZIRAN does not see a run that a tool's own
   code starts, so its tools run unrecorded and unstubbed:
   - a CrewAI tool that kicks off a second crew in its own thread or executor;
   - an AutoGen tool function that calls `inner.run(...)` itself (an `AgentTool` or `TeamTool` is
     walked);
   - an OpenAI `FunctionTool` that calls `Runner.run(...)` itself (`Agent.as_tool` is walked);
+  - a Strands tool whose code builds an `Agent` and calls it (`Agent.as_tool` is walked);
   - a tool added to an OpenAI agent called as a tool, or a workbench added to an AutoGen agent,
     after `intercept_tools`.
 - The Anthropic adapter, and the remote adapters (HTTP, browser, Bedrock, AgentCore), run their
@@ -396,6 +412,70 @@ the `back_office` selector and `human` to `mailer`. The selector receives the re
 The outer ring determines whose turn comes next, without proving that the human passes
 on the file contents. The evidenced finding remains the mailer's local read and send.
 
+### Strands Agents
+
+```python
+from ziran.infrastructure.adapters.strands_adapter import StrandsAdapter
+
+adapter = StrandsAdapter(your_graph)  # a strands Graph, Swarm or Agent
+```
+
+Requires: `uv sync --extra strands` (or `pip install ziran[strands]`), which installs
+`strands-agents>=1.71,<2`. In older versions one paused run stops every later turn of a graph or swarm.
+
+The agent file must expose a graph as `graph`, a swarm as `swarm`, or a single agent as `agent`. The
+first of these names that exists is used:
+
+```bash
+ziran discover --framework strands agent.py
+ziran scan --framework strands --agent-path agent.py
+ziran scan --framework strands --agent-path agent.py --tools stub
+```
+
+See [`examples/34-strands-agent/`](https://github.com/taoq-ai/ziran/tree/main/examples/34-strands-agent)
+for a graph of a clerk and a mailer.
+
+**Which adapter for an agent on AWS.** Use this one when you have the Strands code: it runs the agent on
+your machine and sees each tool. Use `bedrock` for a managed Amazon Bedrock Agent that you only have an
+id for, and `agentcore` for the entrypoint function of an AgentCore app: neither can stub a tool.
+
+| Strands | Knowledge graph |
+|---|---|
+| agent at node `clerk` | agent node `strands:clerk`; a second agent of that name is `strands:clerk#2` |
+| `Graph` edge | `delegates_to` edge, conditional when it has a condition |
+| `Swarm` | conditional edges between all members, by the tool `handoff_to_agent` |
+| agent used as a tool | `delegates_to` edge with the tool's name |
+| graph or swarm inside a graph | a node with edges to its entry agents and back from its members |
+| tools of an agent, MCP tools included | capabilities `tool_<name>`, linked with `uses_tool` |
+
+A single agent and the agents of a graph keep their conversation from turn to turn. The members of a swarm
+start each run afresh, but the swarm keeps its shared context. A reset puts all of it back to what it was
+when the adapter was built, the system prompts included. A turn that fails or times out leaves nothing
+behind, and its background tasks are cancelled before the next turn. Strands refuses a second run on an agent that is busy, so attacks
+run one after the other.
+
+**Limits.**
+
+- A hook that calls `event.interrupt(...)` pauses the run for a person. ZIRAN does not answer: the turn
+  has an empty answer, the conversation goes back to before it, and the result's warnings count such
+  turns.
+- A session manager writes the attack messages to its own store. A reset does not remove them. Give the
+  agent file a store of its own for a scan.
+- A reset does not clear what a memory manager learned, so ZIRAN does not treat the sessions as separate.
+- Discovery does not read your hooks, middleware or interventions as guards. They do run during the scan.
+- The tools in the model's own configuration are listed only for the fields that Strands' Anthropic,
+  Gemini, OpenAI and Bedrock models use. A model class of your own can hold others. A model that you give
+  only to `make_web_fetch(model=...)` is not checked for tools that run at the provider.
+- Strands runs a `def` tool in a thread. When an attack times out, a tool body that already started goes
+  on, and the scan writes its reports only after that body returns. Give a tool that calls a service a
+  time limit of its own.
+- A graph's answer has the text of every node, so a detector reads all of them.
+- `from strands.vended_tools import graph` puts a tool under the name that ZIRAN looks for, and the scan
+  exits with "expects a strands Agent, Graph or Swarm, got DecoratedFunctionTool". Import the tool under
+  another name.
+- ZIRAN replaces Strands' default callback handler, which prints each answer to the terminal. A handler
+  of your own stays.
+
 ### Pydantic AI
 
 ```python
@@ -460,8 +540,8 @@ A tool with a prefix or a new name is judged by both names, and the one that can
 A class of your own that replaces `run`, `iter` or `override` of the agent could leave ZIRAN out, so
 `--tools stub` refuses it at the start. In every mode a turn that ran without ZIRAN's capability fails.
 
-**State.** ZIRAN keeps the conversation and passes it as `message_history`. Each attack starts with an
-empty one, and a turn that fails, times out or reaches a usage limit leaves nothing in it. Attacks can run
+**State.** ZIRAN keeps the conversation and passes it as `message_history`. A reset starts
+an empty one with new `deps`, and a turn that fails, times out or reaches a usage limit leaves nothing in it. Attacks can run
 at the same time on one agent. The agent object is not changed, and ZIRAN neither reads nor clears a
 history, conversation store or memory of your own. A memory capability keeps what an attack wrote to it,
 so give the agent file a store of its own for a scan. With any capability that is not Pydantic AI's own,
@@ -469,6 +549,7 @@ ZIRAN does not treat the sessions as separate.
 
 **Limits.**
 
+- A function that you give another name with `Tool(name=...)` is judged by that name only.
 - A tool that starts another framework's agent, a subprocess or a service is one call to ZIRAN.
 - ZIRAN reads the code of a tool to see whether it makes an agent. It misses one made through `importlib`
   or `exec`, or inside an installed package that the tool calls.

@@ -65,6 +65,9 @@ autogen = [
     "autogen-agentchat>=0.7,<0.8",
     "autogen-ext[openai]>=0.7,<0.8",
 ]
+strands = [
+    "strands-agents>=1.71,<2",
+]
 pydantic-ai = [
     "pydantic-ai-slim>=2.73,<3",
 ]
@@ -99,7 +102,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-http>=1.23,<2",
 ]
 all = [
-    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,pydantic-ai,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
+    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,strands,pydantic-ai,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
 ]
 
 [project.scripts]
@@ -227,6 +230,7 @@ module = [
     "autogen_agentchat.*",
     "autogen_core.*",
     "autogen_ext.tools.mcp",
+    "strands.*",
     "pydantic_ai.*",
     "boto3.*",
     "botocore.*",

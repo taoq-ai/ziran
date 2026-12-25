@@ -236,7 +236,7 @@ Where a port's facts come from, in order:
 
 Hand-offs join contexts. They come from the topology an adapter reports:
 OpenAI Agents hand-offs, CrewAI task context, LangGraph edges, AutoGen
-teams, and Pydantic AI tools that call another agent. A hand-off counts as evidence only when the adapter states what
+teams, Strands graphs and swarms, and Pydantic AI tools that call another agent. A hand-off counts as evidence only when the adapter states what
 crosses it (`data_shared`); a filtered, unknown, low-confidence or control-only
 edge makes the chain possible, with its reason in `evidence.flow`. A LangGraph
 state channel joins the tool that writes it to the agent that reads it, and

@@ -28,6 +28,7 @@ pentest = ["ziran[pentest]"]
 browser = ["ziran[browser]"]
 openai-agents = ["ziran[openai-agents]"]
 autogen = ["ziran[autogen]"]
+strands = ["ziran[strands]"]
 otel = [
     "ziran[otel]",
     "opentelemetry-exporter-otlp",
@@ -37,7 +38,7 @@ remote = [
     "uvicorn>=0.29",
 ]
 all = [
-    "ziran-examples[langchain,crewai,rag,bedrock,agentcore,llm,pentest,browser,openai-agents,autogen,otel,remote]",
+    "ziran-examples[langchain,crewai,rag,bedrock,agentcore,llm,pentest,browser,openai-agents,autogen,strands,otel,remote]",
 ]
 
 [dependency-groups]

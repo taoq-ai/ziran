@@ -702,7 +702,7 @@ server.run()
 
 @pytest.mark.parametrize("scope", [None, SCOPE])
 async def test_the_mcp_server_of_an_inner_agent(scope: Any, tools: Tools, tmp_path: Path) -> None:
-    pytest.importorskip("fastmcp")
+    pytest.importorskip("fastmcp.client.transports", exc_type=ImportError)
     from fastmcp.client.transports import StdioTransport
     from pydantic_ai.mcp import MCPToolset
 

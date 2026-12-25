@@ -273,6 +273,12 @@ FRAMEWORKS: dict[str, Framework] = {
     "autogen": Framework(
         "autogen-agentchat", "autogen", "autogen_adapter:AutoGenAdapter", _exposed("team", "agent")
     ),
+    "strands": Framework(
+        "strands-agents",
+        "strands",
+        "strands_adapter:StrandsAdapter",
+        _exposed("graph", "swarm", "agent"),
+    ),
     "pydantic-ai": Framework(
         "pydantic-ai-slim", "pydantic-ai", "pydantic_ai_adapter:PydanticAIAdapter", _pydantic_ai
     ),

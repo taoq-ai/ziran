@@ -268,7 +268,7 @@ def _models_in(holder: Any) -> list[Any]:
     return [v for v in values if isinstance(v, Model)]
 
 
-def _tools_in(settings: dict[str, Any]) -> list[str]:
+def _tools_in(settings: Any) -> list[str]:
     """The model settings that turn on tools of the provider: by type where the setting gives it."""
     found = []
     for key, value in settings.items():
