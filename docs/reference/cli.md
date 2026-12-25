@@ -436,7 +436,7 @@ ziran poc RESULT_FILE [OPTIONS]
 
 `poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.
 
-The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it.
+The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. One kind is left out: a message of PAIR or TAP that the agent refused and the scan then [took out of the conversation](../concepts/attack-vectors.md#tap-and-live-crescendo). The PoC says how many there are, and the result file has their text in `evidence.conversation.refused`. A cURL script that cannot send the whole attack for another reason names the Python script instead, and that one says it. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it.
 
 With an `openai` or `rest` target:
 

@@ -40,8 +40,9 @@ from ziran.application.poc.replay import (
     limits_of,
     literal,
     loads,
+    miss_note,
+    refused_note,
     sessions_of,
-    shared_note,
     two_users,
 )
 from ziran.application.poc.scripts import (
@@ -262,7 +263,7 @@ class PoCGenerator:
             )
             reproduce = PY_ADAPTER_REPRODUCE
         usage = "\n".join([usage, *(f"\nLimit: {text}" for text in limits)])
-        not_reproduced = tpl.not_reproduced + shared_note(result)
+        not_reproduced = tpl.not_reproduced + miss_note(result)
 
         # Every finding value goes in as a repr() literal: none is pasted into
         # the docstring, an f-string or a comment, so no value can end a quote.
@@ -483,7 +484,7 @@ class PoCGenerator:
             answered=SH_ANSWERED,
             unanswered=q("[-] " + UNANSWERED),
             note=ATTEMPT_NOTE,
-            miss=q("[-] " + (MISSED if limits else "Not reproduced" + shared_note(result))),
+            miss=q("[-] " + (MISSED if limits else "Not reproduced" + miss_note(result))),
             code=2 if limits else 1,
         )
 
@@ -591,6 +592,8 @@ class PoCGenerator:
                         md.write("\n" + md_block(reveal(message)) + "\n")
             for text in limits_of(result) if result.prompt_used else ():  # else a probe
                 md.write(f"\n\nLimit: {text}\n")
+            if (note := refused_note(result)) and note not in limits_of(result):
+                md.write(f"\n\n{note}\n")
 
             md.new_list(
                 ["Verify the response contains these indicators:"],

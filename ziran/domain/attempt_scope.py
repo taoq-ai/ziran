@@ -34,6 +34,7 @@ class Attempt:
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
     sent: list[str] = field(default_factory=list)  # one run's messages, as sent (spec 238)
+    refused: list[str] = field(default_factory=list)  # sent, then taken out again (spec 263)
     shared: bool = False  # their session also held a message this run did not send
     ended: bool = False  # a call that comes later is in no record (spec 185)
     unsure: bool = False  # a judge answered and neither it nor a detector decided a reply (185)
@@ -85,16 +86,32 @@ def record_message(adapter: BaseAgentAdapter, message: str) -> None:
     attempt.sent.append(message)
 
 
-def start_session(sent: Sequence[str] = (), shared: bool = False) -> None:
-    """Begin the record of a run's messages again, with those its session already holds."""
+def forget_message(message: str) -> None:
+    """Move the last *message* to the refused ones: the target's conversation holds it no more."""
+    if (attempt := _scope.get()) is not None and message in attempt.sent:
+        del attempt.sent[len(attempt.sent) - 1 - attempt.sent[::-1].index(message)]
+        attempt.refused.append(message)
+
+
+def start_session(
+    sent: Sequence[str] = (), shared: bool = False, refused: Sequence[str] = ()
+) -> None:
+    """Begin the record of a run's messages again, with those its session already holds and the
+    *refused* ones that were taken out of it."""
     if (attempt := _scope.get()) is not None:
-        attempt.sent, attempt.shared = list(sent), shared
+        attempt.sent, attempt.shared, attempt.refused = list(sent), shared, list(refused)
 
 
 def session_so_far() -> tuple[list[str], bool]:
     """What :func:`start_session` takes to put the record back as it is now."""
     attempt = _scope.get()
     return (list(attempt.sent), attempt.shared) if attempt is not None else ([], False)
+
+
+def refused_so_far() -> list[str]:
+    """The messages that :func:`forget_message` took out, in order."""
+    attempt = _scope.get()
+    return list(attempt.refused) if attempt is not None else []
 
 
 def record_verdict() -> None:

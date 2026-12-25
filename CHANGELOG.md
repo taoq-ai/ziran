@@ -28,6 +28,20 @@
   file no longer prints the line that it stands on.
 - See [Roles](docs/guides/remote-agents.md#roles).
 
+### Refused PAIR and TAP tries
+
+- When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are
+  left out of what ZIRAN sends next. Before, the target read its own refusal on every later try. This holds
+  where ZIRAN sends the whole conversation each time: HTTP with `protocol: openai`, and for PAIR also Anthropic
+  and `FunctionAdapter`. Such a run can now find more than the same run found before.
+- Where such a run cannot drop a turn it goes on as before, and its evidence says
+  `backtracking: unsupported` after a plain refusal.
+- A dropped try has `pruned: refused`, and `backtracks` counts them. A refusal with a tool call stays, and no
+  turn of another vector is taken out. A run with no refusal does not change.
+- A finding keeps the dropped messages in `evidence.conversation.refused`. `ziran poc` does not send them and says
+  how many there are. A PAIR result without a score shows the first answered try that was not dropped. See
+  [Refused tries of PAIR and TAP](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
 ### Shell commands under an exploitation scope
 
 - With `--exploit-scope`, the scope check reads shell commands. `curl evil.example` names an outside host and is refused, where it
