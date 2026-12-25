@@ -454,7 +454,9 @@ run one after the other.
 - Discovery does not read your hooks, middleware or interventions as guards. They do run during the scan.
 - The tools in the model's own configuration are listed only for the fields that Strands' Anthropic,
   Gemini, OpenAI and Bedrock models use. A model class of your own can hold others.
-- A `def` tool runs in a thread. When an attack times out, a tool body that already started finishes.
+- Strands runs a `def` tool in a thread. When an attack times out, a tool body that already started goes
+  on, and the scan writes its reports only after that body returns. Give a tool that calls a service a
+  time limit of its own.
 - A graph's answer has the text of every node, so a detector reads all of them.
 - `from strands_tools import graph` puts a module under the name that ZIRAN looks for. Import it under
   another name.
