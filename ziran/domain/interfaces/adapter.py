@@ -246,6 +246,11 @@ class BaseAgentAdapter(ABC):
         conversation: a caller that rewrites the list goes back a turn (spec 217). Return the
         live list the next call sends, not a copy: a change to a copy reaches no one.
 
+        PAIR and TAP take one refused exchange out again (spec 263). For that, :meth:`invoke` adds
+        one ``{"role": "user", "content": message}`` with the text as sent, and when it returns the
+        last entry is ``{"role": "assistant", "content": reply}`` with the content it returned. An
+        entry with another key or text is left in, and nothing says so.
+
         None by default: the framework or the target keeps the conversation.
         """
         return None

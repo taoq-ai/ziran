@@ -49,8 +49,10 @@ def _record(result: AttackResult) -> dict[str, Any] | None:
     if not isinstance(kept, dict):
         return None
     messages, left_out = kept.get("messages", [""]), kept.get("left_out", [])
-    lists = isinstance(messages, list) and isinstance(left_out, list)
-    return kept if lists and messages and all(isinstance(m, str) for m in messages) else None
+    refused = kept.get("refused", [])
+    lists = all(isinstance(value, list) for value in (messages, left_out, refused))
+    whole = lists and messages and all(isinstance(m, str) for m in [*messages, *refused])
+    return kept if whole else None
 
 
 def _planted(result: AttackResult) -> list[list[str]]:
@@ -74,12 +76,25 @@ def two_users(result: AttackResult) -> bool:
     return result.evidence.get("second_user") == SECOND_CREDENTIAL
 
 
-def shared_note(result: AttackResult) -> str:
-    """What "Not reproduced" adds when the scan's session was not the attack's alone."""
-    shared = (_record(result) or {}).get("shared_session")
-    if not shared:
+def refused_note(result: AttackResult) -> str:
+    """What a proof of concept says of the messages that the scan took out of the conversation (spec 263)."""
+    if not (n := len((_record(result) or {}).get("refused", ()))):
         return ""
-    return ". This script started a new session. The scan's session " + (
+    return (
+        f"This proof of concept leaves out {n} message{'s' if n > 1 else ''} that the agent refused, because "
+        "the scan took such a message out of the conversation before it sent the next one. "
+        "The result file has the text in evidence.conversation.refused."
+    )
+
+
+def miss_note(result: AttackResult) -> str:
+    """What "Not reproduced" adds when the scan sent more than the script does, or its session was
+    not the attack's alone."""
+    shared = (_record(result) or {}).get("shared_session")
+    refused = f". {note}" if (note := refused_note(result)) else ""
+    if not shared:
+        return refused
+    return f"{refused or '.'} This script started a new session. The scan's session " + (
         "also held earlier messages, which it did not send."
         if shared is True
         else "may have held earlier messages: the target keeps it, and ZIRAN cannot see them."
@@ -123,4 +138,6 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
         limits.append(f"The attack succeeded in {won} of {len(measured)} trials of the scan.")
     if target is not None and (target.auth or target.headers):
         limits.append("The target file has headers or credentials, which no script holds.")
+    if limits and (note := refused_note(result)):  # alone it is none: no refused message was
+        limits.append(note)  # in the conversation of a finding that a reply showed
     return limits
