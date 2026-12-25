@@ -248,6 +248,7 @@ module = [
     "bedrock_agentcore.*",
     "websockets.*",
     "langgraph.*",
+    "langsmith.*",
     "numpy.*",
     "playwright.*",
     "opentelemetry.*",
