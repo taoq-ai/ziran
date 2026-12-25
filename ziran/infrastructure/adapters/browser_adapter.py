@@ -468,10 +468,9 @@ class BrowserAgentAdapter(BaseAgentAdapter):
                 "browser target, so no cross-user vector was measured",
             )
         if config.roles:
-            self.scan_warnings = (
-                *self.scan_warnings,
-                "roles were not used: ziran sends no credential of the target file to a browser "
-                "target, so no role vector was measured",
+            raise ValueError(
+                "roles: ziran sends no credential of the target file to a browser target, so it "
+                "cannot ask as a role. Remove roles and objects, or scan the API behind the page"
             )
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []

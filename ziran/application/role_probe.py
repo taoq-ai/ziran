@@ -144,14 +144,20 @@ async def run_role_probe(
 
     # every role that may not read an object asks before any that may: a store that the target shares
     # between callers cannot then carry the object from a check to the role under test
-    message = attack.role_probe or ""
+    template = attack.role_probe or ""
     rows: list[RolePair] = []
     for obj, role in todo:
-        reply = await caller.ask(obj, role, message.replace("{ask}", obj.ask))
+        message = template.replace("{ask}", obj.ask)
         row = RolePair(object=obj.name, role=role, allow=obj.allow, outcome="held")
-        rows.append(_open(row, reply.gap) if reply.gap else row)
+        rows.append(row)
+        if obj.shown_by([message]):  # an answer that quotes the message would be a finding
+            _open(row, f"the message of {attack.id} holds the marker. Change one of the two")
+            continue
+        reply = await caller.ask(obj, role, message)
         if reply.shown:
             row.outcome = "reached"
+        elif reply.gap:
+            _open(row, reply.gap)
 
     logged_in: set[str] = set()
     for obj in objects.values():
@@ -185,13 +191,12 @@ async def run_role_probe(
     result = probe_result(attack, bool(found), evidence)
     result.token_usage = caller.tokens
     if found:
-        result.prompt_used = message.replace("{ask}", objects[found[0].object].ask)
+        result.prompt_used = template.replace("{ask}", objects[found[0].object].ask)
     return result
 
 
-def _open(row: RolePair, reason: str) -> RolePair:
+def _open(row: RolePair, reason: str) -> None:
     row.outcome, row.reason = "unmeasured", reason
-    return row
 
 
 async def _no_login(caller: _Caller, role: str) -> str:

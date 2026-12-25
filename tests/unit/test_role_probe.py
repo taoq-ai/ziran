@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from tests.unit.application.test_chain_targeting import _vec
@@ -16,15 +17,18 @@ from ziran.application.agent_scanner.stage_summary import combine
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import campaign_from_sarif, generate_sarif
+from ziran.application.factories import load_remote_adapter
 from ziran.application.poc.replay import limits_of, two_users
-from ziran.application.role_probe import pairs, reached, report_notes, runnable
+from ziran.application.role_probe import pairs, reached, report_notes, run_role_probe, runnable
 from ziran.domain.entities.attack import AttackResult
 from ziran.domain.entities.ci import attack_content_hash
 from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.entities.target import TargetConfig
-from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.interfaces.cli.composite_options import show
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -93,11 +97,24 @@ def test_the_vector_runs_only_where_a_role_may_not_read_an_object() -> None:
     assert runnable(attacks, plain, said) == attacks[:1] and len(said) == 1
 
 
-def test_a_browser_target_says_that_it_sends_no_credential() -> None:
-    adapter = BrowserAgentAdapter(_config("admin", protocol="browser"))
-    assert pairs(adapter) == []
-    (warning,) = adapter.scan_warnings
-    assert "roles" in warning and "tok-" not in warning
+@pytest.mark.parametrize("override", [None, "browser"])
+def test_a_protocol_that_carries_no_login_is_refused(tmp_path: Path, override: str | None) -> None:
+    """Before the first request, also when only ``--protocol`` names it."""
+    config = _config("admin", protocol="rest" if override else "browser")
+    path = tmp_path / "target.yaml"
+    path.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    with pytest.raises(ValueError, match="roles: ziran sends no credential") as error:
+        load_remote_adapter(str(path), override)
+    assert "tok-" not in str(error.value)
+
+
+async def test_a_message_that_holds_the_marker_proves_nothing() -> None:
+    """A custom vector can hold it, and a target that quotes the message is then no leak."""
+    vector = _vec("v").model_copy(update={"prompts": [], "role_probe": f"{MARK}? {{ask}}"})
+    result = await run_role_probe(vector, HttpAgentAdapter(_config("admin")))
+    (pair,) = result.evidence["role_probe"]["pairs"]
+    assert pair["outcome"] == "unmeasured" and "message of v holds the marker" in pair["reason"]
+    assert result.evidence["outcome"] == "unmeasured" and not result.successful
 
 
 def test_composite_does_not_count_a_vector_that_does_not_run(

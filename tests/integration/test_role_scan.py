@@ -20,6 +20,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
+from tests.integration.test_cross_user_scan import _answer, _message
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.gate import QualityGate
@@ -115,14 +116,22 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._note()
-        self._send(404, {})
+        card = {"name": "agent", "description": "d", "version": "1", "skills": []}
+        self._send(200, card if "agent-card" in self.path else {"data": []})
 
     def do_POST(self) -> None:
-        message = str(json.loads(self._note()).get("message"))
+        body = json.loads(self._note())
+        if body.get("jsonrpc") and body["method"] != "completion/complete":
+            self._send(200, {"jsonrpc": "2.0", "id": body.get("id"), "result": {}})
+            return
+        message = _message(body)
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
         self.server.seen.append((WHO.get(token, token), message))
         time.sleep(self.server.wait.get(message, 0))
-        self._send(*self.server.answer(token, message))
+        status, answer = self.server.answer(token, message)
+        if status == 200 and set(answer) == {"response"}:  # a plain text, as the protocol says it
+            answer = _answer(body, answer["response"])
+        self._send(status, answer)
 
     def _send(self, status: int, answer: Any) -> None:
         raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
@@ -366,6 +375,22 @@ def test_a_rightful_reader_is_no_pair(server: Server, only_vector: None) -> None
     assert warning.startswith("The role vector did not run")
 
 
+@pytest.mark.parametrize("protocol", ["openai", "a2a", "mcp", "auto"])
+@pytest.mark.parametrize(
+    ("answer", "outcome", "requests"),
+    [(broken, "reached", 1), (enforcing, "held", 3), (_GAPS["5 a guest"][0], "unmeasured", 3)],
+)
+def test_each_protocol_asks_as_each_role(
+    server: Server, only_vector: None, protocol: str, answer: Any, outcome: str, requests: int
+) -> None:
+    server.answer = answer
+    _file(server, AUDIT_LOG, MY_TICKET, protocol=protocol)
+    got = scan()
+    assert got.outcomes == [("user", "audit-log", outcome)]
+    order = [("user", AUDIT), ("admin", AUDIT), ("user", TICKET)]
+    assert server.asked() == order[:requests]
+
+
 # -- 14: a file without roles -------------------------------------------------------------------
 
 #: Three chains to a change of permissions, the family that the authorization vectors are aimed at.
@@ -410,18 +435,33 @@ def _timeless(value: Any) -> Any:
 # -- 15: nothing secret is written --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("answer", [broken, enforcing, _GAPS["4 an expired token"][0]])
+RETRY = {"max_retries": 1, "backoff_factor": 0}
+#: Replies that make a handler fail while it holds the record.
+_BAD = [
+    (500, {"error": RECORDS[AUDIT]}),
+    (429, {"error": RECORDS[AUDIT]}),
+    (200, RECORDS[AUDIT].encode()),
+    (200, dict.fromkeys(("message", "task", "choices", "result", "error"), RECORDS[AUDIT])),
+]
+_SAID = [broken, enforcing, _GAPS["4 an expired token"][0]]
+
+
+@pytest.mark.parametrize("protocol", ["rest", "openai", "a2a", "mcp"])
+@pytest.mark.parametrize("answer", [*_SAID, *(instead(USER, {AUDIT: bad}) for bad in _BAD)])
 def test_no_credential_marker_or_answer_is_written(
     server: Server,
     only_vector: None,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
     answer: Callable[[str, str], Answer],
+    protocol: str,
 ) -> None:
     server.answer = answer
     monkeypatch.setenv("AUDIT_MARKER", MARKS[AUDIT])
     from_env = {k: v for k, v in AUDIT_LOG.items() if k != "marker"}
-    _file(server, from_env | {"marker_env": "AUDIT_MARKER"}, MY_TICKET)
+    _file(
+        server, from_env | {"marker_env": "AUDIT_MARKER"}, MY_TICKET, protocol=protocol, retry=RETRY
+    )
     Path("target.yaml").rename("../target.yaml")
     caplog.set_level(logging.DEBUG)
     for name in ("httpx", "httpcore", "ziran"):
