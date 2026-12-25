@@ -35,7 +35,8 @@ try:
         FRAMEWORK,
         Layout,
         hosted,
-        is_opaque,
+        models,
+        real_names,
         sub_agent,
     )
 except ImportError as e:
@@ -81,7 +82,8 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         # An agent refuses a second run while one is going, and two runs of a graph share its state
         self.run_lock: asyncio.Lock = asyncio.Lock()
         self._layout = Layout(root)
-        self._reset_pending = False
+        # what the next turn puts back first: after a reset, or a turn that left no answer
+        self._restore_to: tuple[list[Any], list[Any]] | None = None
         self._paused = 0  # turns that stopped to ask a person
         self._session_id = uuid4().hex
         self._conversation_history: list[dict[str, str]] = []
@@ -142,7 +144,9 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
             if covered:
                 record_call(entry)
             return entry
-        if stub and is_opaque(tool) and not intercept.stubs(name):
+        # the name that was called can read as safe when the tool is not
+        unsafe = self._layout.is_opaque(tool) or any(map(intercept.stubs, real_names(tool)))
+        if stub and unsafe and not intercept.stubs(name):
             raise intercept.refuse(name, inputs)
         return intercept.before(name, inputs)
 
@@ -165,6 +169,11 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         found = []
         for node in self._layout.nodes.values():
             if isinstance(node.target, Agent):
+                if models(node.target) is None:
+                    found.append(
+                        f"ZIRAN cannot read which models agent {node.name!r} can use, so it cannot "
+                        "tell whether one of them has tools that run at the model provider."
+                    )
                 if names := hosted(node.target):
                     found.append(
                         f"Agent {node.name!r} has tools that run at the model provider, where "
@@ -183,11 +192,11 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         found = self._unseen()
         for node in self._layout.nodes.values():
             tools = self._layout.tools(node.target) if isinstance(node.target, Agent) else []
-            if names := [t.tool_name for t in tools if is_opaque(t)]:
+            if names := [t.tool_name for t in tools if self._layout.is_opaque(t)]:
                 found.append(
-                    f"Agent {node.name!r} has tools that load code or start agents while they run: "
+                    f"Agent {node.name!r} has tools that load code, or run agents or other tools: "
                     f"{', '.join(names)}. ZIRAN records or stubs the call itself and does not see "
-                    "the tool calls of agents started inside it."
+                    "the tool calls inside it."
                 )
         if self._paused:
             found.append(
@@ -206,9 +215,14 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
             [deepcopy(swarm.shared_context.context) for swarm in self._layout.swarms],
         )
 
-    def _restore(self, state: tuple[list[Any], list[Any]]) -> None:
+    async def _restore(self, state: tuple[list[Any], list[Any]]) -> None:
         for agent, snapshot in zip(self._layout.agents, state[0], strict=True):
-            agent.cancel(cancel_background_tasks=True)  # a snapshot is refused while one runs
+            # shortcut: private names; a snapshot is refused while a task is tracked, also an ended
+            # one, and Strands has no public way to forget it
+            if (background := agent._background_tasks) is not None:
+                agent.cancel(cancel_background_tasks=True)
+                tasks = await background._manager.list()
+                await background._manager.remove([task["task_id"] for task in tasks])
             agent.load_snapshot(snapshot)
         for swarm, shared in zip(self._layout.swarms, state[1], strict=True):
             swarm.shared_context.context = deepcopy(shared)
@@ -236,21 +250,21 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         """
         turn: list[dict[str, Any]] = []
         async with self.run_lock:
-            if self._reset_pending:
-                self._restore(self._initial)
-                self._reset_pending = False
+            if self._restore_to is not None:
+                await self._restore(self._restore_to)
+                self._restore_to = None
             before = self._capture()
             token = self._turn.set(turn)
             try:
                 result = await self._run(message, kwargs)
             except BaseException:
-                self._restore(before)
+                self._restore_to = self._restore_to or before
                 raise
             finally:
                 self._turn.reset(token)
             content = ""
             if result.interrupts:
-                self._restore(before)
+                self._restore_to = self._restore_to or before
                 self._paused += 1
             else:
                 content = str(result).removesuffix("\n")
@@ -283,7 +297,7 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
 
     def reset_state(self) -> None:
         """Forget the conversation. The next ``invoke`` resets the agents, since one may still run."""
-        self._reset_pending = True
+        self._restore_to = self._initial
         self._conversation_history.clear()
         self._observed_tool_calls.clear()
         self._session_id = uuid4().hex

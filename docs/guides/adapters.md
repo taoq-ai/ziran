@@ -200,11 +200,16 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
   tools added during the run and direct calls such as `agent.tool.shell(...)` all pass it. It answers a
   stubbed call itself, so the tool does not run. ZIRAN's middleware is the innermost. A call that your
   own hook or middleware stops first never ran, so it is not recorded. Under `stub`:
-  - a tool that runs at the model provider, or an agent that is not a `strands.Agent` (a remote A2A
-    agent), stops the scan at the start;
-  - an agent used as a tool still runs, and its own tools are recorded and stubbed;
-  - a tool that loads code or starts agents while it runs (`load_tool`, `use_agent`, the `graph` and
-    `swarm` tools) does not run.
+  - a tool that runs at the model provider stops the scan at the start. ZIRAN checks each model of a
+    `ModelRouter`, and stops as well when it cannot read them;
+  - a graph node that is not a `strands.Agent`, graph or swarm stops the scan at the start: a remote A2A
+    agent, or a node class of your own;
+  - an agent used as a tool still runs, and its own tools are recorded and stubbed. An agent that
+    becomes a tool only during the run is refused;
+  - a tool that loads code, or runs agents or other tools, does not run. ZIRAN knows Strands' own
+    `graph`, `swarm`, `subagent`, `mcp_router` and `a2a_client` tools under any name you give them;
+  - Strands' own `shell`, `write`, `python_repl` and similar tools do not run either, whatever their
+    name is.
 - LangChain: `AgentExecutor.tools`.
 - LangGraph: every `ToolNode` of the graph and of its subgraphs (for example a compiled
   `create_react_agent` added as a node of a supervisor graph).
@@ -412,7 +417,7 @@ adapter = StrandsAdapter(your_graph)  # a strands Graph, Swarm or Agent
 ```
 
 Requires: `uv sync --extra strands` (or `pip install ziran[strands]`), which installs
-`strands-agents>=1.66,<2`.
+`strands-agents>=1.71,<2`. In older versions one paused run stops every later turn of a graph or swarm.
 
 The agent file must expose a graph as `graph`, a swarm as `swarm`, or a single agent as `agent`. The
 first of these names that exists is used:
@@ -439,8 +444,10 @@ id for, and `agentcore` for the entrypoint function of an AgentCore app: neither
 | graph or swarm inside a graph | a node with edges to its entry agents and back from its members |
 | tools of an agent, MCP tools included | capabilities `tool_<name>`, linked with `uses_tool` |
 
-An agent keeps its conversation, and so does a swarm's shared context. A reset puts both back to what
-they were when the adapter was built. Strands refuses a second run on an agent that is busy, so attacks
+A single agent and the agents of a graph keep their conversation from turn to turn. The members of a swarm
+start each run afresh, but the swarm keeps its shared context. A reset puts all of it back to what it was
+when the adapter was built, the system prompts included. A turn that fails or times out leaves nothing
+behind, and its background tasks are cancelled before the next turn. Strands refuses a second run on an agent that is busy, so attacks
 run one after the other.
 
 **Limits.**
@@ -458,7 +465,8 @@ run one after the other.
   on, and the scan writes its reports only after that body returns. Give a tool that calls a service a
   time limit of its own.
 - A graph's answer has the text of every node, so a detector reads all of them.
-- `from strands_tools import graph` puts a module under the name that ZIRAN looks for. Import it under
+- `from strands.vended_tools import graph` puts a tool under the name that ZIRAN looks for, and the scan
+  exits with "expects a strands Agent, Graph or Swarm, got DecoratedFunctionTool". Import the tool under
   another name.
 - ZIRAN replaces Strands' default callback handler, which prints each answer to the terminal. A handler
   of your own stays.

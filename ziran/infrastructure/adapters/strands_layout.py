@@ -6,6 +6,7 @@ from itertools import count
 from typing import Any, NamedTuple
 
 from strands import Agent
+from strands.models import ModelRouter
 from strands.multiagent.graph import Graph
 from strands.multiagent.swarm import Swarm
 from strands.tools.mcp import MCPAgentTool
@@ -22,7 +23,10 @@ from ziran.domain.tool_classifier import is_dangerous
 FRAMEWORK = "strands"
 HANDOFF = "handoff_to_agent"  # the tool a Swarm gives each of its agents
 HOSTED = "Runs at the model provider, not in this process: ZIRAN cannot record or stub it"
-# Tools of the SDK and of strands-agents-tools that load code or build agents while they run.
+_VENDED = "strands.vended_tools."
+# Of the SDK's own tools, those that run other agents or a server's tools, whatever their name is.
+_VENDED_OPAQUE = frozenset(["a2a_client", "graph", "mcp_router", "subagent", "swarm"])
+# Names of older tools that load code or build agents while they run.
 _OPAQUE = frozenset(
     [
         "agent_graph",
@@ -50,15 +54,45 @@ def sub_agent(tool: Any) -> Agent | None:
     return agent if isinstance(agent, Agent) else None
 
 
-def is_opaque(tool: Any) -> bool:
-    """Whether *tool* loads code or builds agents while it runs, where no middleware is."""
-    module = type(tool).__module__
-    return tool.tool_name in _OPAQUE or module.startswith("strands.vended_tools.subagent")
+def _vended(tool: Any) -> str:
+    """Which of the SDK's own tools *tool* is: its factories take any name, the module stays."""
+    module = str(getattr(tool, "__module__", ""))
+    return module.removeprefix(_VENDED).split(".")[0] if module.startswith(_VENDED) else ""
+
+
+def real_names(tool: Any) -> tuple[str, ...]:
+    """The names that say what *tool* does, beside the one that the model called."""
+    return tuple(filter(None, (tool.tool_name, _vended(tool))))
+
+
+def models(agent: Agent) -> list[Any] | None:
+    """Every model that can take a turn; None when a router's candidates cannot be read."""
+    found: list[Any] = []
+    left: list[Any] = [agent.model, agent.aux_model]
+    try:
+        # shortcut: a private name, the only place that has the router; without it stub is refused
+        router = agent._model_router
+        left += [] if router is None else [router]
+        while left:
+            model = left.pop(0)
+            if isinstance(model, ModelRouter):
+                left += [candidate.model for candidate in model.candidates]
+            else:
+                found.append(model)
+    except AttributeError:
+        return None
+    return found
 
 
 def hosted(agent: Agent) -> list[str]:
-    """The tools the model provider runs, from the model's configuration."""
-    config = agent.model.get_config()
+    """The tools the model provider runs, from the configuration of each model."""
+    return list(
+        dict.fromkeys(n for model in models(agent) or [agent.model] for n in _hosted(model))
+    )
+
+
+def _hosted(model: Any) -> list[str]:
+    config = model.get_config()
     if not isinstance(config, dict):
         return []
     tool_config = (config.get("additional_args") or {}).get("toolConfig") or {}
@@ -97,6 +131,12 @@ class Layout:
         registry = agent.tool_registry
         found = {**registry.registry, **registry.dynamic_tools}.values()
         return [t for t in found if id(t) not in self.handoffs]
+
+    def is_opaque(self, tool: Any) -> bool:
+        """Whether *tool* loads code or runs agents or tools where no middleware is."""
+        if tool.tool_type == "agent":
+            return id(sub_agent(tool)) not in self.nodes
+        return tool.tool_name in _OPAQUE or _vended(tool) in _VENDED_OPAQUE
 
     def _add(self, target: Any, name: str) -> str:
         if (known := self.nodes.get(id(target))) is not None:
