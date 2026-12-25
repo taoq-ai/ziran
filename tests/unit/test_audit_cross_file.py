@@ -402,8 +402,10 @@ def test_a_file_named_like_a_library_adds_a_gap(
 
 
 def test_a_folder_named_like_a_library_changes_nothing(tmp_path: Path) -> None:
-    code = "import pandas as pd\ndef own(x: str):\n    return pd.read_csv(x)\n"
-    _write(tmp_path, {"agent.py": SDK + code + SENDS, "pandas/notes.txt": ""})
+    code = (
+        "import json\nimport pandas as pd\ndef own(x: str):\n    return pd.read_csv(x), str(json)\n"
+    )
+    _write(tmp_path, {"agent.py": SDK + code + SENDS, "pandas/notes.txt": "", "json/a.txt": ""})
     exit_code, doc = _audit(tmp_path)
     assert (exit_code, len(_chains(doc)), doc["possible_findings"]) == (1, 1, [])
 
@@ -576,7 +578,8 @@ def test_a_large_tool_elsewhere_is_a_gap_and_one_here_fails(tmp_path: Path, huge
     assert "too l" in _gaps(_is_a_gap(tmp_path))
     local = AGENT.format(huge + "from tools import search", "[huge, search]")
     _write(tmp_path, {"tools.py": SEARCH, "agent.py": local})
-    assert _audit(tmp_path)[0] == 1
+    code, doc = _audit(tmp_path)
+    assert (code, len(doc["possible_findings"])) == (1, 1)
 
 
 def test_the_steps_of_all_files_share_one_limit(
@@ -639,6 +642,15 @@ def test_a_tool_that_gains_an_effect_elsewhere_fails_the_agent(tmp_path: Path) -
     (row,) = [r for r in doc["findings"] if r["rule"] == "BL005"]
     assert (code, row["agent"], row["file"]) == (1, "Desk", str(root / "agent.py"))
     assert "tool 'send' gains the effect read_file" in row["message"]
+
+
+def test_a_baseline_has_the_local_tools_behind_a_costly_one(tmp_path: Path) -> None:
+    root, file = tmp_path / "app", tmp_path / "baseline.json"
+    source = AGENT.format(SEARCH + SEND + "from tools import huge", "[huge, search, send]")
+    _write(root, {"tools.py": HUGE, "agent.py": source})
+    _audit(root, "--write-baseline", str(file))
+    (agent,) = json.loads(file.read_text())["python"]["agent.py"]
+    assert {"search": ["read_file"], "send": ["http_request"]}.items() <= agent["tools"].items()
 
 
 def test_a_baseline_from_before_fails_once(tmp_path: Path) -> None:
