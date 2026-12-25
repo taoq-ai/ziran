@@ -64,6 +64,11 @@ class Plugin(BasePlugin):  # type: ignore[misc,unused-ignore]
         super().__init__(name=NAME)
         self.turn = turn
 
+    async def before_run_callback(self, *, invocation_context: Any) -> None:
+        # an agent with a run method of its own has no callback; a workflow is checked in _run_node
+        if (root := invocation_context.agent) is not None:
+            self.turn.adapter._nested(root)
+
     async def before_agent_callback(self, *, agent: Any, callback_context: Any) -> None:
         self.turn.adapter._starting(agent)
         context = callback_context._invocation_context  # the public getter gives a copy

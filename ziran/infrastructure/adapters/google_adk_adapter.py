@@ -150,7 +150,8 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         if is_opaque(tool):
             self._notes[opaque_note(agent.name if agent else tool.name, tool)] = None
         # work that goes on after its turn can start a run while ADK's methods are not changed
-        self._hidden |= turn.over or (is_opaque(tool) and self.tools_mode == "record")
+        if turn.over or (is_opaque(tool) and self.tools_mode == "record"):
+            self._hidden = True
         # in a thread, since a receiver of the user's may answer
         entry = await asyncio.to_thread(turn.run, self._begin, intercept, tool, inputs, agent)
 
@@ -219,7 +220,8 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
 
     def _note(self, sentences: list[str], hidden: bool) -> None:
         """What a run showed: it stops a stubbed turn, and is a warning otherwise."""
-        self._hidden |= hidden
+        if hidden:
+            self._hidden = True
         self._notes.update(dict.fromkeys(sentences))
         if sentences and self.tools_mode == "stub":
             raise RuntimeError(f"--tools stub cannot stub every tool. {' '.join(sentences)}")
@@ -229,7 +231,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         self._note(own_problems(agent), bool(own_problems(agent, hosted=False)))
 
     def _nested(self, root: Any) -> None:
-        """Check the agents of a run that a tool's body starts."""
+        """Check every agent that a run can reach."""
         self._note(problems(root), bool(problems(root, hosted=False)))
 
     def _live(self, root: Any) -> None:

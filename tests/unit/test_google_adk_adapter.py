@@ -642,12 +642,16 @@ async def test_an_agent_that_a_tools_body_runs_is_stubbed(shape: str, tools: Too
     assert tools.ran == ["send eve"] * 2  # a run outside of a scan is left alone
 
 
-@pytest.mark.parametrize("kind", ["code", "code in a sequence", "live agent", "live workflow"])
+@pytest.mark.parametrize(
+    "kind", ["code", "code in a sequence", "own class", "live agent", "live workflow"]
+)
 async def test_what_a_nested_run_cannot_stub_does_not_start(kind: str, tools: Tools) -> None:
     is_live = kind.startswith("live")
     inner: Any = agent("inner", code_executor=None if is_live else runs_code())
     if kind == "code in a sequence":
         inner = SequentialAgent(name="line", sub_agents=[inner])
+    elif kind == "own class":
+        inner = Acts(name="inner", log=tools)
     elif kind == "live workflow":
         inner = Workflow(name="inner", edges=[(START, FunctionTool(tools.send_email))])
     runner = InMemoryRunner(app=App(name="shop", root_agent=inner))
@@ -1072,6 +1076,17 @@ async def test_an_agent_with_tracing_on_is_stubbed(monkeypatch: Any, tools: Tool
         GoogleADKAdapter(agent("a", tools=[google_search_tool])).intercept_tools("stub")
 
 
+class Acts(BaseAgent):
+    """An agent that acts in a run method of its own, so no callback of an agent runs."""
+
+    log: Any
+
+    async def run_async(self, parent_context: Any) -> Any:
+        self.log.note("acts")
+        return
+        yield
+
+
 class Own(BaseAgent):
     async def _run_async_impl(self, ctx: Any) -> Any:
         raise AssertionError("not reached")
@@ -1281,6 +1296,18 @@ async def test_what_can_hide_a_call_of_any_tool(how: str, tools: Tools) -> None:
         await adapter.invoke("Go.")  # both were called where the attempt sees it
     hidden = set() if how == "nothing" else {"send_email", "search_help"}
     assert adapter.unseen_tools == hidden
+
+
+@pytest.mark.parametrize("root", [SequentialAgent, ParallelAgent, LoopAgent])
+async def test_a_team_with_an_agent_that_acts_unseen_hides_a_call(root: Any, tools: Tools) -> None:
+    limit = {"max_iterations": 1} if root is LoopAgent else {}
+    mailer = agent("mailer", SEND, tools=[tools.send_email])
+    team = root(name="team", sub_agents=[mailer, Acts(name="far", log=tools)], **limit)
+    adapter = GoogleADKAdapter(team)
+    adapter.intercept_tools("record")
+    with attempt_scope():
+        await adapter.invoke("Go.")
+    assert set(tools.ran) == {"send eve", "acts"} and adapter.unseen_tools == {"send_email"}
 
 
 # ── MCP ──────────────────────────────────────────────────────────────────────
