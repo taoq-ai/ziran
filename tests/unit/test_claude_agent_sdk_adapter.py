@@ -53,7 +53,10 @@ def home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPat
     """No test reads or writes the settings and sessions of whoever runs it."""
     folder = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(folder))
-    for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE", "ENABLE_CLAUDEAI_MCP_SERVERS"):
+    for name in (
+        *("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE", "ENABLE_CLAUDEAI_MCP_SERVERS"),
+        "CLAUDE_CODE_SHELL_PREFIX",
+    ):
         monkeypatch.delenv(name, raising=False)
     return folder
 
@@ -532,7 +535,7 @@ def test_a_turn_that_starts_by_itself_runs_no_tool(
 
 
 def told_of_hooks(adapter: ClaudeAgentSDKAdapter) -> bool:
-    return any("Hooks of the agent's settings or plugins ran" in w for w in adapter.scan_warnings)
+    return any("Hooks of the agent's settings or plugins" in w for w in adapter.scan_warnings)
 
 
 @pytest.mark.parametrize("where", ["option", "flag", "file", "project", "plugin"])
@@ -568,15 +571,16 @@ async def test_a_hook_of_the_settings_calls_no_tool_in_the_listing(
     assert told_of_hooks(desk.adapter)
 
 
-@pytest.mark.parametrize("own", [True, False])
-async def test_a_hook_on_the_calls_of_subagents_is_told(tmp_path: Path, own: bool) -> None:
-    """The program runs one of its own there, which is not told."""
+@pytest.mark.parametrize("called", [True, False])
+async def test_a_hook_on_the_calls_of_subagents_is_told(tmp_path: Path, called: bool) -> None:
+    """When it ran. ziran's own hooks are never told."""
     hook = {"matcher": "Agent", "hooks": [{"type": "command", "command": "true"}]}
-    settings = json.dumps({"hooks": {"PreToolUse": [hook]}}) if own else None
-    desk = Desk(tmp_path, settings=settings)
+    desk = Desk(tmp_path, settings=json.dumps({"hooks": {"PreToolUse": [hook]}}))
+    if not called:
+        desk.model.script = lambda body: [say("done")]
     desk.adapter.intercept_tools("stub")
     await desk.adapter.invoke("go")
-    assert told_of_hooks(desk.adapter) == own
+    assert told_of_hooks(desk.adapter) == called
 
 
 TOKEN = "made-up-token"

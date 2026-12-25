@@ -75,7 +75,7 @@ The changed settings, the changed `agents` flag and the MCP servers of subagents
 
 The program starts with a settings file that it cannot parse, and ignores the file. ziran stops there and names the file, since the agent's permission rules would not hold in the scan either. An empty file holds no rules, so ziran takes it, as the program does.
 
-In an attack the hooks of the settings and of plugins do run, because they are part of the agent. A tool that such a hook calls directly runs under stub too. The program reports each hook that starts (`include_hook_events`), without its type. ziran's own hooks are not reported. One hook of the program itself is, at each call of the `Agent` tool. So the result warns when there were more reports than such calls.
+In an attack the hooks of the settings and of plugins do run, because they are part of the agent. A tool that such a hook calls directly runs under stub too. The program reports each hook that starts (`include_hook_events`), without its type. The SDK's hooks, ziran's included, are not reported. So the result warns at the first report. Such a hook can also come from the machine's managed settings. One on `SessionEnd` runs after the last message of the turn and is never told.
 
 ## Sessions and processes
 

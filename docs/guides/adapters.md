@@ -583,9 +583,11 @@ partial, and a warning names it.
 - In an attack the hooks of the settings you load and of the `plugins` in your options run, under
   `--tools stub` too. Plugins bring theirs also when `setting_sources` is unset. An MCP tool that such a
   hook calls (`type: mcp_tool`) runs for real, and ZIRAN does not record it. The result's warnings say when
-  a hook ran, not of which type.
-- The SDK puts `mcp_servers`, and settings given as JSON, on the command line of the program, which other
-  users of the machine can read. With `sandbox` set it puts the text of a settings file there too.
+  a hook ran, except one on `SessionEnd`, but not of which type. It can also be a hook from the machine's
+  managed settings.
+- The SDK puts `mcp_servers`, `system_prompt`, the output schema, the values in `extra_args`, and settings
+  given as JSON on the command line of the program, which other users of the machine can read. With
+  `sandbox` set it puts the text of a settings file there too.
 - `--streaming` gets one chunk.
 
 ## Any other framework
