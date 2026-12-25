@@ -2,8 +2,8 @@
 
 Only ``ziran audit --judge-model`` runs this. The judge can add a finding and removes none: a
 typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
-when every answer is a yes that quotes the record. Every other row stays as it is. A pair whose shell
-runs only listed commands unchecked (spec 264) is not asked about.
+when every answer is a yes that quotes the record. Every other row stays as it is. A pair is not
+asked about when the settings pre-approve only named commands of its shell (spec 264).
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ class JudgedPair(BaseModel):
     sink: str
     judge_decides: bool  # its only way out is an open shell; any other row stands as it is
     state: PairState
-    #: why the pair was not asked about, for a pair whose shell runs only listed commands unchecked
+    #: why the pair was not asked about: the settings pre-approve only named commands of its shell
     reason: Literal["unlisted_commands_checked"] | None = None
     answers: list[JudgeAnswer]
 
@@ -200,7 +200,7 @@ def _state(answers: list[JudgeAnswer]) -> PairState:
 def _held(
     report: AnalysisReport, agent: ClaudeCodeAgent, chains: Sequence[DangerousChain]
 ) -> set[Pair]:
-    """The open-shell pairs whose unlisted commands are checked first: no answer raises one."""
+    """The open-shell pairs whose settings pre-approve only named commands: no answer raises one."""
     # the allowed-tools of a skill are pre-approvals, so its open shell is not checked
     mode = agent.permission_mode
     if isinstance(agent, ClaudeCodeSkill) or (mode is not None and mode not in CHECKED_MODES):

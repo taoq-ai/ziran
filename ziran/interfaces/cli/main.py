@@ -2532,8 +2532,8 @@ def _display_judge(judged: JudgeReport) -> None:
     )
     if held := sum(p.reason is not None for p in judged.pairs):
         console.print(
-            f"Pairs that stay possible, not asked: {held}. The settings allow only named shell "
-            "commands, and a person or Claude Code's classifier checks any other one first"
+            f"Pairs that stay possible, not asked: {held}. "
+            "The settings pre-approve only named shell commands"
         )
     if over := judged.count("not_asked") - held:
         console.print(f"Pairs over the limit of a request, not asked: {over}")

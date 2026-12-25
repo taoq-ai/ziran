@@ -305,12 +305,12 @@ def test_a_shell_with_named_commands_only_is_not_asked_about(
     assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
     assert doc == plain  # the rows, their order and their evidence
     monkeypatch.setenv("COLUMNS", "400")
-    out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
+    lines = [x.strip() for x in _audit(tmp_path, "--judge-model", MODEL).output.splitlines()]
     assert (
-        "Pairs that stay possible, not asked: 1. The settings allow only named shell commands, "
-        "and a person or Claude Code's classifier checks any other one first" in out
+        "Pairs that stay possible, not asked: 1. The settings pre-approve only named shell commands"
+        in lines
     )
-    assert "over the limit" not in out
+    assert "over the limit" not in " ".join(lines)
 
 
 @pytest.mark.parametrize("args", [(), ("--typed-chains",), ("--typed-chains", "--format", "json")])
@@ -643,18 +643,24 @@ def test_a_sandbox_that_runs_commands_unchecked_leaves_the_shell_open(
     assert _checked(tmp_path) == ({"Bash"} if checked else set())
 
 
-def test_the_project_settings_do_not_hold_the_agents_of_a_plugin(
-    tmp_path: Path, judge: Callable[..., Fake]
+def test_only_your_own_settings_hold_the_agents_of_a_plugin(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = judge(lambda _: YES)
-    (tmp_path / ".claude-plugin").mkdir()
-    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
-    (tmp_path / "agents").mkdir()
-    (tmp_path / "agents" / "shell.md").write_text(
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    _settings(tmp_path / "home", NAMED)
+    plugin = tmp_path / "plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
+    (plugin / "agents").mkdir()
+    (plugin / "agents" / "shell.md").write_text(
         f"---\nname: shell\ndescription: d\ntools: Read, Bash\n---\n{LINE}\n"
     )
-    _settings(tmp_path, NAMED)
-    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+    _settings(plugin, NAMED)
+    assert _exfil(_judged(plugin)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+    assert _judged(plugin, "--user-settings")[0]["judge"]["pairs"][0]["state"] == "not_asked"
     assert len(fake.sent) == ASKS
 
 

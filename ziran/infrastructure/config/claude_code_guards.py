@@ -435,11 +435,12 @@ def _names_a_command(command: str) -> bool:
 def extract_claude_code_checked_shells(
     scan: ClaudeCodeScan, *, user_settings: bool = False
 ) -> frozenset[str]:
-    """``Bash`` and ``PowerShell``, each when the settings allow only named commands of it
-    (spec 264). A person or Claude Code's classifier then checks any other command, or it is denied.
+    """``Bash`` and ``PowerShell``, each when the settings pre-approve only named commands of it
+    (spec 264).
 
-    A shell is left out when no rule names a command of it, when a rule allows the whole shell, a
-    network client or any code, and when a mode or the sandbox runs commands unchecked.
+    A shell is left out when no rule names a command of it, when a rule can allow more than named
+    commands, when a mode or the sandbox runs commands unchecked, and when a settings file exists
+    that ziran cannot read.
     """
     allowed: dict[str, list[str]] = {"Bash": [], "PowerShell": []}
     sandbox: dict[str, Node] = {}

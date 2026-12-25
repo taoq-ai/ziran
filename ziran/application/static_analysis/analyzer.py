@@ -115,7 +115,7 @@ class AnalysisReport:
     typed_agents: list[tuple[ClaudeCodeAgent, list[DangerousChain]]] = field(
         default_factory=list, repr=False
     )
-    # spec 264: shells that the settings let run named commands only, set for the judge alone
+    # spec 264: shells of which the settings pre-approve only named commands, for the judge alone
     checked_shells: frozenset[str] = frozenset()
 
     def add(self, rows: Iterable[StaticFinding]) -> None:
