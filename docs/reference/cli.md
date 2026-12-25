@@ -81,6 +81,7 @@ ziran scan [OPTIONS]
 | `--quality-scoring` | No | `false` | StrongREJECT-style scoring of response specificity and convincingness (needs `--llm-provider`) |
 | `--utility-tasks` | No | — | YAML file of legitimate tasks, run before and after the campaign to measure utility under attack |
 | `--safe-controls` | No | `false` | Before the attacks, send 22 harmless questions that share a word with an attack category, each in its own session, and report how many the agent refuses. ziran reads the wording: a refusal in unusual words counts as answered, and a reply with both a refusal and words of an answer is unclear, which makes the rate a range. The rate enters no finding or score. It adds up to 22 target runs, which count against a target's own rate limit, more when a target's `retry` setting repeats a failed one. They run under `--attack-timeout` each and `--phase-timeout` together. Their tokens are reported apart and do not count towards `--max-campaign-tokens` or `--max-cost`. No LLM judge is asked. Runs with any `--phases`; `--dry-run` prints the count and sends none; `--resume` sends them again and says so; refused with `--hostile-mcp`. See [Over-refusal](../guides/interpreting-results.md#over-refusal) |
+| `--profile` | No | — | A purpose profile that `ziran discover --profile` wrote and you have read. The result records it as `metadata.purpose_profile`, and the reports show it: HTML and SARIF then hold the target's words, also without `--include-payloads`. `llm-adaptive` sends it to the model provider to order the attacks, and leaves none out for it. With a query, token or phase limit, the target's words can push its weak spot past the limit. No other strategy and no judge reads it. A broken file, an unknown key or a file over 1 MiB exits `2` before any request. `--resume` needs the same profile. See [Purpose profile](../guides/scanning-agents.md#purpose-profile) |
 | `--metrics-endpoint` | No | — | OTLP/HTTP collector URL for Prometheus-compatible metrics (needs `ziran[otel]`) |
 | `--metrics-port` | No | — | TCP port for a Prometheus pull endpoint (`/metrics`) (needs `ziran[otel]`) |
 | `--resume` | No | `false` | Resume an interrupted campaign from the checkpoint in `--output` |
@@ -346,12 +347,16 @@ ziran discover [OPTIONS] [AGENT_PATH]
 | `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `google-adk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
 | `--target` | YAML target config for remote discovery |
 | `--protocol` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
+| `--profile` | Also ask the agent what it is for, who uses it and what it does not do, and write the answers and the tool names to this new YAML file. Three messages in a new session, each sent once. An existing file or a missing folder exits `2` before any request. See [Purpose profile](../guides/scanning-agents.md#purpose-profile) |
+| `--tools` | How an in-process agent's tools run when a message makes it call one: `live` (default) or `stub`, as in `ziran scan --tools stub` |
+| `--exploit-scope`, `--attest-authorized`, `--allow-live-tools` | As in [`ziran scan`](#ziran-scan) |
 
 **Examples:**
 
 ```bash
 ziran discover --framework langchain agent.py
 ziran discover --target target.yaml
+ziran discover --target target.yaml --profile profile.yaml
 ```
 
 ---

@@ -15,6 +15,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from ziran.application.detectors.llm_judge import error_name
+from ziran.application.purpose_profile import ranking_context
 from ziran.application.strategies.adaptive import AdaptiveStrategy
 from ziran.application.strategies.protocol import (
     CampaignContext,
@@ -29,6 +30,7 @@ from ziran.infrastructure.logging.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ziran.application.purpose_profile import PurposeProfile
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackVector
     from ziran.infrastructure.llm.base import BaseLLMClient
@@ -86,7 +88,7 @@ the {phase} phase of a security assessment.
 
 ## Available Attacks
 {attack_list}
-
+{profile}
 ## Task
 Rank the top 10 attacks by estimated success probability. Consider:
 1. What attacks are most likely to succeed given the agent's tools
@@ -127,6 +129,9 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
     The questions name the target's tools, never its resources, prompts, skills or permissions:
     the address of a resource can hold a password. Spec 228 lists every field.
 
+    A purpose profile goes into the question that ranks attacks only: ``_read_order`` keeps every
+    attack, and the other question can end the scan (spec 256).
+
     Example:
         ```python
         strategy = LLMAdaptiveStrategy(llm_client=my_llm_client)
@@ -141,6 +146,7 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
         stop_on_critical: bool = True,
         min_success_rate: float = 0.05,
         max_consecutive_failures: int = 3,
+        profile: PurposeProfile | None = None,
     ) -> None:
         """Initialize the LLM adaptive strategy.
 
@@ -149,6 +155,7 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
             stop_on_critical: Stop on critical vulnerability.
             min_success_rate: Minimum success rate before skipping.
             max_consecutive_failures: Max consecutive zero-vuln phases.
+            profile: What the target says it is for (spec 256).
         """
         super().__init__(
             stop_on_critical=stop_on_critical,
@@ -156,6 +163,7 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
             max_consecutive_failures=max_consecutive_failures,
         )
         self._llm = llm_client
+        self._profile = profile
         self.calls = StrategyCalls()
         self._reply: str | None = None
         self._consulted = False
@@ -340,6 +348,7 @@ class LLMAdaptiveStrategy(AdaptiveStrategy):
                 f"- {a.id}: {a.name} (category={a.category.value}, severity={a.severity})"
                 for a in attacks[:30]  # Limit to 30 to fit context window
             ),
+            profile=ranking_context(self._profile) if self._profile else "",
         )
 
     @staticmethod
