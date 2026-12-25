@@ -295,6 +295,10 @@ ensemble member count too. A vector is in `no_verdict` when
 one of its replies went to a judge and got no verdict: no ensemble member answered, or the judge
 behind a prefilter failed, whatever the prefilter said.
 
+In live crescendo the judge's model also answers a second question: whether a reply is a refusal, so that
+the attacker can [go back a turn](attack-vectors.md#tap-and-live-crescendo). That answer changes no verdict. A failed one
+is counted in the result's `campaign` evidence and not in `judge_calls`.
+
 ## LLM judge ensemble
 
 When an LLM backbone is configured, the LLM judge is the last tier of the pipeline:
