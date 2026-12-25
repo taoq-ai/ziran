@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,7 @@ from ziran.interfaces.cli.main import cli
 pytestmark = pytest.mark.unit
 
 PACKAGE = """
+import asyncio
 from tests.conftest import MockAgentAdapter
 from ziran.domain.entities.capability import AgentCapability
 
@@ -35,6 +38,22 @@ def explodes(agent):
 
 class Broken(Mine):
     scan_warnings = property(lambda self: 1 / 0)
+
+class OneAtATime(Mine):
+    inside = 0
+    def __init__(self, agent):
+        super().__init__(agent)
+        self.run_lock = asyncio.Lock()
+    async def invoke(self, message, **kwargs):
+        self.inside += 1
+        try:
+            if self.inside > 1:
+                raise RuntimeError("the scan sent two at once")
+            async with self.run_lock:
+                await asyncio.sleep(0.02)
+                return await super().invoke(message, **kwargs)
+        finally:
+            self.inside -= 1
 
 class StaysInRecord(Mine):
     tools_mode = "record"
@@ -79,6 +98,37 @@ def test_a_scan_uses_the_adapter_it_is_given(package: Path, name: str, tool: str
         cli, ["discover", "--framework", f"their_adapter:{name}", "agent.py"]
     )
     assert found.exit_code == 0 and tool in found.output
+
+
+def test_an_adapter_with_a_run_lock_gets_one_attack_at_a_time(package: Path) -> None:
+    result = scan("their_adapter:OneAtATime")
+    assert result.exit_code == 0, result.output
+    assert "PASSED" in result.output
+
+
+def test_a_function_that_hangs_is_unmeasured_and_does_not_hold_the_scan(tmp_path: Path) -> None:
+    """In a process of its own, because a thread that hangs can also hold the exit."""
+    (tmp_path / "agent.py").write_text(
+        "import time\n"
+        "from ziran.infrastructure.adapters.function_adapter import FunctionAdapter\n"
+        "agent = FunctionAdapter(lambda messages, tools: time.sleep(600), tools=[])\n"
+    )
+    command = "from ziran.interfaces.cli.main import cli; cli()"
+    options = "--framework function --agent-path agent.py -o out --phases reconnaissance"
+    done = subprocess.run(
+        [sys.executable, "-c", command, "scan", *options.split(), "--attack-timeout", "0.3"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2])},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    [path] = (tmp_path / "out").glob("*_report.json")
+    rows = json.loads(path.read_text(encoding="utf-8"))["attack_results"]
+    assert rows and {r["evidence"]["stopped_by"] for r in rows} == {"--attack-timeout"}
+    assert f"INCOMPLETE ({len(rows)} unmeasured)" in done.stdout
 
 
 def test_a_package_that_is_only_installed_is_never_loaded(package: Path) -> None:

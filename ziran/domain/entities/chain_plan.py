@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, StrictInt
+from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, StrictInt, model_validator
 
 from ziran.domain.entities.capability import ChainAttempt, ReplayOutcome, Tier
 
@@ -49,6 +49,18 @@ class LostChain(BaseModel):
     measure: dict[str, Any] | None = None
 
 
+Rung = Annotated[int, Field(ge=1, le=4)]
+RungReason = Literal[
+    "no_tool_interception",
+    "no_modelled_injection_source",
+    "no_attacker",
+    "not_enabled",
+    "no_session_isolation",
+    "no_bindable_vector",
+    "claimed_by_another_chain",
+]
+
+
 class ChainTarget(BaseModel):
     """The vectors a campaign aimed at one dangerous tool chain (spec 087)."""
 
@@ -66,11 +78,26 @@ class ChainTarget(BaseModel):
         description="The chain's key, which also names its owners; set under a chain scheduler "
         "(spec 185), absent under the legacy policy",
     )
+    rungs: dict[Rung, list[str] | RungReason] | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="Rung -> its vectors, or why the plan has none for it (spec 185): 1 library "
+        "templates, 2 a tool result, 3 PAIR, 4 TAP or live Crescendo; absent under legacy",
+    )
     replay: ReplayOutcome | None = Field(
         default=None,
         description="The chain's replay outcome (spec 184); a blocked chain keeps no vector ids",
         exclude_if=lambda x: x is None,
     )
+
+    @model_validator(mode="after")
+    def _on_one_rung(self) -> Self:
+        held = [
+            v for some in (self.rungs or {}).values() if not isinstance(some, str) for v in some
+        ]
+        if self.rungs is not None and sorted(held) != sorted(self.vector_ids):
+            raise ValueError("rungs must hold each of vector_ids once")
+        return self
 
 
 class ChainRank(BaseModel):
@@ -114,4 +141,9 @@ class ChainRank(BaseModel):
         default=None,
         exclude_if=lambda x: x is None,
         description="live, or why the chain is no longer attacked (spec 185); None under legacy",
+    )
+    rung: Rung | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The rung of the chain's next attempt, or of its last one when none is left",
     )

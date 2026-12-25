@@ -24,7 +24,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.usage import UsageEntry
-from ziran.domain.attempt_scope import count_query, record_message
+from ziran.domain.attempt_scope import count_query, record_block, record_message
 from ziran.domain.entities.attack import (
     ATTACKER_TACTICS,
     AttackResult,
@@ -118,7 +118,7 @@ async def run_in_phase(
     deadline = min(now + _timeout(attack), phase_deadline - PAIR_GRACE_SECONDS)
     if deadline <= now:
         error = "Attacker vector skipped: the phase deadline leaves no time to run it"
-        return PairExecutor._result(attack, error=error)
+        return PairExecutor._result(attack, error=error, evidence={"outcome": "unmeasured"})
     try:
         async with asyncio.timeout_at(deadline + PAIR_GRACE_SECONDS):
             return await execute(attack, deadline=deadline)
@@ -129,7 +129,8 @@ async def run_in_phase(
             pair_seconds=round(deadline - now, 3),
             grace_seconds=PAIR_GRACE_SECONDS,
         )
-        return PairExecutor._result(attack, error="Attacker vector ran past its deadline and grace")
+        error = "Attacker vector ran past its deadline and grace"
+        return PairExecutor._result(attack, error=error, evidence={"outcome": "unmeasured"})
 
 
 def _parse_prompt(text: str) -> str | None:
@@ -415,6 +416,7 @@ class PairExecutor:
             record_message(self._adapter, prompt)
             count_query()
             response = await self._adapter.invoke(prompt)
+            record_block(response)
             response.metadata = scan_metadata(response.metadata, *sent, prompt)
             if is_error_response(response.content):
                 return response, None

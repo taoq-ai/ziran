@@ -101,6 +101,22 @@ ziran scan --framework langchain --agent-path agent.py --no-stop-on-critical
 ziran scan --target target.yaml --concurrency 10
 ```
 
+A CrewAI crew and an AutoGen agent or team take one run at a time, so ZIRAN sends them one attack at
+a time, whatever `--concurrency` says. An attack's own time limit (`--attack-timeout`) starts when it
+is its turn. With a slow model a phase can reach `--phase-timeout` before all attacks ran: the
+reports then say how many did not finish. Raise the limit to run them all.
+
+An attack that reaches `--attack-timeout`, or that `--phase-timeout` cuts while it runs, is
+unmeasured on every target, and its result names the limit. The scan then reads `INCOMPLETE`, and
+`ziran ci` fails when no attack was measured. If a scan is interrupted, a resume tries the stopped
+attacks of the phase it was interrupted in again. Those of a finished phase stay unmeasured, and a
+finished scan has no checkpoint: run it again.
+
+If a call of a crew never returns, the scan still ends at its limits and writes its reports. The
+process can then wait for CrewAI's own thread. Stop it once the reports are there. An attack on a
+wrapped function ends at its limits too, but a `--utility-tasks` task has no time limit there: a
+function that never returns from one keeps the scan from ending.
+
 ### Campaign Strategy
 
 Choose how ZIRAN orchestrates scan phases:

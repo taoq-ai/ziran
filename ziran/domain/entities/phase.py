@@ -121,6 +121,8 @@ class PhaseResult(BaseModel):
     )
     duration_seconds: float = Field(ge=0.0)
     error: str | None = Field(default=None, description="Error message if phase failed")
+    # what the phase left out when it reached its time limit (spec 241)
+    time_limit: str | None = Field(default=None, exclude_if=lambda x: x is None)
     chain_ranking: list[ChainRank] = Field(
         default_factory=list, description="The chain plan this phase ran in (spec 145)"
     )

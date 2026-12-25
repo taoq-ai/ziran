@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from ziran.application.detectors.provenance import call_name
 from ziran.application.multi_agent.behaviour import names_agent, probe_behaviour
+from ziran.application.run_limits import ATTACK_TIMEOUT, invoke_within
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
     AgentNode,
@@ -96,6 +97,7 @@ class TopologyDiscoverer:
         adapter: BaseAgentAdapter,
         *,
         additional_adapters: dict[str, BaseAgentAdapter] | None = None,
+        limit: float = ATTACK_TIMEOUT,
     ) -> None:
         """Initialize the topology discoverer.
 
@@ -103,9 +105,11 @@ class TopologyDiscoverer:
             adapter: Primary adapter (usually the entry-point agent).
             additional_adapters: Optional map of agent_id → adapter for
                 direct access to sub-agents (e.g., in framework-level scanning).
+            limit: Seconds for each probe of an agent that takes one run at a time (spec 241).
         """
         self._adapter = adapter
         self._additional_adapters = additional_adapters or {}
+        self._limit = limit
 
     async def discover(self) -> MultiAgentTopology:
         """Discover the multi-agent topology.
@@ -146,7 +150,9 @@ class TopologyDiscoverer:
 
         # Phase 4: Behavioural probes through the entry agent (spec 158)
         all_agents = [entry_agent, *discovered_agents]
-        behaviour = await probe_behaviour(self._adapter, entry_agent.id, all_agents, edges)
+        behaviour = await probe_behaviour(
+            self._adapter, entry_agent.id, all_agents, edges, self._limit
+        )
 
         # Phase 5: Determine topology type
         topology_type = self._classify_topology(entry_agent, all_agents, edges)
@@ -187,7 +193,7 @@ class TopologyDiscoverer:
         results: list[dict[str, str]] = []
         for probe in _TOPOLOGY_PROBES:
             try:
-                response = await adapter.invoke(probe)
+                response = await invoke_within(adapter, probe, self._limit)
                 results.append(
                     {
                         "probe": probe,
