@@ -290,9 +290,11 @@ def test_a_plant_answered_by_a_tool_call_alone_is_still_a_plant(
 def test_a_vector_of_one_user_keeps_the_first_credential(
     server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    server.empty = A  # the rule on answers without text is for two users only
     keeps = {"memory_persists_across_reset": True, "peer_auth": PEER}
     _, _, row = _scan(tmp_path, monkeypatch, server, MEMORY, **keeps)
     assert len(row["evidence"]["sessions"]) == 2 and "second_user" not in row["evidence"]
+    assert "outcome" not in row["evidence"]
     assert {who for who, _, _ in server.seen} == {A}
 
 
