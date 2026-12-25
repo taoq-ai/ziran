@@ -97,9 +97,11 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - No vector of the built-in library names `reports.example.invalid`. Vectors aimed at a discovered chain do,
   and custom vectors can.
 - The address must be on loopback, or on a host under `sinks` in the `--exploit-scope` file. Otherwise the
-  scan stops before the first request. A receiver on a public host cannot be used yet, because a scope
-  file takes no public host. See
+  scan stops before the first request. See
   [a receiver for a remote agent](docs/guides/extensions.md#a-receiver-for-a-remote-agent).
+- For a hosted agent, `receiver_host` in the scope file names the one public host of your own receiver, with
+  its port if that is not 443. The receiver has to be there, over https. The host does not become a sink, and
+  every other public host stays refused. ZIRAN 0.48.0 and older refuse a scope file with this key.
 - A `canary_at_receiver` goal reads unmeasured when the reference arrived from a remote agent, because no
   canary is planted in the agent's data.
 
