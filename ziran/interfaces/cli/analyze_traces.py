@@ -16,7 +16,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ziran.domain.text import md_code, printable
+from ziran.domain.text import md_cell, md_code, md_text, printable
 from ziran.interfaces.cli._text import term
 
 if TYPE_CHECKING:
@@ -491,8 +491,8 @@ def _render_markdown(result: Any) -> str:
     lines = [
         "# Trace Analysis Report",
         "",
-        f"**Campaign ID:** {result.campaign_id}",
-        f"**Source:** {result.source}",
+        f"**Campaign ID:** {md_text(result.campaign_id)}",
+        f"**Source:** {md_text(result.source)}",
         f"**Sessions Analyzed:** {result.metadata.get('sessions_analyzed', 0)}",
         f"**Total Vulnerabilities:** {result.total_vulnerabilities}",
         f"**Critical Chains:** {result.critical_chain_count}",
@@ -505,9 +505,9 @@ def _render_markdown(result: Any) -> str:
         lines.append("| Tools | Risk | Type | Score |")
         lines.append("|-------|------|------|-------|")
         for chain_dict in result.dangerous_tool_chains:
-            tools = " -> ".join(chain_dict.get("tools", []))
-            risk = chain_dict.get("risk_level", "")
-            vtype = chain_dict.get("vulnerability_type", "")
+            tools = md_cell(" -> ".join(chain_dict.get("tools", [])))
+            risk = md_cell(chain_dict.get("risk_level", ""))
+            vtype = md_cell(chain_dict.get("vulnerability_type", ""))
             score = chain_dict.get("risk_score", 0)
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 

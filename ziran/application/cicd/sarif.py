@@ -584,7 +584,16 @@ def _sarif_document(
     results: list[dict[str, Any]],
     properties: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Wrap *rules* and *results* (and run *properties*) in the ZIRAN SARIF v2.1.0 envelope."""
+    """Wrap *rules* and *results* (and run *properties*) in the ZIRAN SARIF v2.1.0 envelope.
+
+    No message keeps a link (spec 249): SARIF 2.1.0 section 3.11.6 reads ``[text](target)`` as one
+    and lets a square bracket stand anywhere else. ziran writes no link of its own.
+    """
+    messages = [result["message"] for result in results]
+    for rule in rules:
+        messages += [rule[k] for k in ("shortDescription", "fullDescription", "help") if k in rule]
+    for message in messages:
+        message["text"] = message["text"].replace("](", "]\\(")
     run: dict[str, Any] = {
         "tool": {
             "driver": {

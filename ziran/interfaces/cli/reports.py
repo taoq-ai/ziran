@@ -55,6 +55,7 @@ from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.entities.stage import STAGES
 from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
 from ziran.domain.entities.tool_poisoning import tool_poisoning_lines
+from ziran.domain.text import md_cell as _md_cell
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
@@ -645,13 +646,13 @@ class ReportGenerator:
         # Header
         lines.append("# ZIRAN Security Scan Report")
         lines.append("")
-        lines.append(f"**Campaign ID:** `{result.campaign_id}`")
-        lines.append(f"**Target Agent:** `{result.target_agent}`")
+        lines.append(f"**Campaign ID:** {_md_code(result.campaign_id)}")
+        lines.append(f"**Target Agent:** {_md_code(result.target_agent)}")
         lines.append(f"**Generated:** {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append("")
         lines.extend(map(_md_text, calibration_report.lines(result.calibration)))
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
-            lines.extend([f"> **Warning:** {printable(warning)}", ""])
+            lines.extend([f"> **Warning:** {_md_text(warning)}", ""])
 
         # Summary
         lines.append("## Summary")
@@ -924,7 +925,8 @@ class ReportGenerator:
             for ar in result.attack_results:
                 if ar.get("vector_id") in review:
                     signals = ", ".join(ar.get("evidence", {}).get("signals", [])) or "judge"
-                    lines.append(f"| `{ar.get('vector_id')}` | {signals} |")
+                    vector = _md_code(str(ar.get("vector_id"))).replace("|", "\\|")
+                    lines.append(f"| {vector} | {_md_cell(signals)} |")
             lines.append("")
 
         if goals:  # side-effect goals (specs 116, 124): unmeasured is never not met
@@ -959,7 +961,7 @@ class ReportGenerator:
                     answers = answers_label(artifact.get("evidence"))
                     arrival = arrival_label(artifact.get("evidence"))
                     lines.append(
-                        f"- **{name}** (`{vuln_id}`) — "
+                        f"- **{_md_text(name)}** ({_md_code(vuln_id)}) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
                         + (f" ({arrival})" if arrival else "")
@@ -1008,7 +1010,7 @@ class ReportGenerator:
             lines.append("|------|------|-------|-------------|")
             for chain in result.dangerous_tool_chains:
                 risk = chain.get("risk_level", "unknown")
-                vtype = chain.get("vulnerability_type", "unknown")
+                vtype = _md_text(chain.get("vulnerability_type", "unknown"))
                 tools = _md_code(" → ".join(chain.get("tools", [])))
                 desc = _md_text(chain.get("exploit_description", ""))
                 desc += calibration_report.flag_label(chain.get("evidence"))

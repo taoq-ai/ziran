@@ -35,6 +35,7 @@ from ziran.application.registry_watch.watcher_service import (
 )
 from ziran.domain.entities.alerting import AlertConfig
 from ziran.domain.entities.registry import DriftFinding, RegistryConfig, ServerEntry
+from ziran.domain.text import md_code, md_text
 from ziran.infrastructure.alert_sinks.factory import build_sinks
 from ziran.infrastructure.config.claude_mcp_config import ClaudeConfigError, load_claude_mcp_config
 from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
@@ -401,25 +402,25 @@ def _write_markdown_report(
 ) -> None:
     lines = ["# Registry Watch Report\n"]
     if unreachable:
-        lines.append(f"**Could not reach server(s):** {', '.join(unreachable)}\n")
+        lines.append(f"**Could not reach server(s):** {', '.join(map(md_code, unreachable))}\n")
     if not findings:
         where = " on the servers that could be read" if unreachable else ""
         lines.append(f"No drift detected{where}.\n")
     else:
         lines.append(f"**{len(findings)} finding(s) detected.**\n")
         for f in findings:
-            lines.append(f"## {f.drift_type} — {f.server_name}\n")
+            lines.append(f"## {f.drift_type} — {md_text(f.server_name)}\n")
             lines.append(f"- **Severity:** {f.severity}")
             if f.tool_name:
-                lines.append(f"- **Tool:** {f.tool_name}")
-            lines.append(f"- **Message:** {f.message}")
+                lines.append(f"- **Tool:** {md_code(f.tool_name)}")
+            lines.append(f"- **Message:** {md_text(f.message)}")
             previous, current = f.shown_values()
             if previous:
-                lines.append(f"- **Previous:** {previous}")
+                lines.append(f"- **Previous:** {md_text(previous)}")
             if current:
-                lines.append(f"- **Current:** {current}")
+                lines.append(f"- **Current:** {md_text(current)}")
             if f.suspected_canonical:
-                lines.append(f"- **Suspected canonical:** {f.suspected_canonical}")
+                lines.append(f"- **Suspected canonical:** {md_code(f.suspected_canonical)}")
             lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
 
