@@ -675,7 +675,7 @@ async def test_what_a_nested_run_cannot_stub_does_not_start(kind: str, tools: To
 
 
 async def test_a_runner_that_a_tool_keeps_is_not_changed(tools: Tools) -> None:
-    inner = agent("inner", SEND, tools=[tools.send_email])
+    inner = agent("inner", SEND, tools=[FunctionTool(tools.send_email)])
     own_plugin = BasePlugin(name="ziran_scan")  # the name that ziran's has
     runner = InMemoryRunner(app=App(name="inner", root_agent=inner, plugins=[own_plugin]))
     tool = FunctionTool(Helpdesk(runner))
