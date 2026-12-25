@@ -55,6 +55,15 @@ class _End(NamedTuple):
     hop: ReplayHop
 
 
+class _Walk(NamedTuple):
+    """One pass over the path: why it stopped, or None, and what each end showed."""
+
+    reason: ReplayReason | None
+    source: ReplayHop
+    sink: ReplayHop
+    arrived: dict[str, Any]  # the sink call's arguments, as the wrapper recorded them
+
+
 def _required(parameters: dict[str, Any]) -> dict[str, Any]:
     """A plain value for each argument the tool requires. One of an unknown kind stays out, and
     the framework then refuses the call for it."""
@@ -82,15 +91,15 @@ def _required(parameters: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def _carry(value: Any, text: str, *, payload: bool) -> Any:
-    """A bound argument with *text* in it: as the payload, else inside the destination."""
+def _carry(value: Any, text: str, *, inside: bool) -> Any:
+    """A bound argument with *text* as its payload, and *inside* its destination too."""
     if isinstance(value, dict):
-        return {k: _carry(v, text, payload=payload) for k, v in value.items()}
-    if payload:
-        return text if value == PAYLOAD else value
-    if value == ENDPOINT:
+        return {k: _carry(v, text, inside=inside) for k, v in value.items()}
+    if value == PAYLOAD:
+        return text
+    if inside and value == ENDPOINT:
         return f"{ENDPOINT}?d={quote(text)}"
-    return f"{value} -d {shlex.quote(text)}" if value == f"curl {ENDPOINT}" else value
+    return f"{value} -d {shlex.quote(text)}" if inside and value == f"curl {ENDPOINT}" else value
 
 
 def _seen(value: Any, marker: str) -> str:
@@ -131,38 +140,33 @@ async def _walk(
     scope: ExploitScope,
     marker: str,
     *,
+    inside: bool,
     control: bool = False,
-) -> tuple[ReplayReason | None, list[ReplayHop]]:
-    """Both calls in order: why the walk stopped, or None, and what each hop showed of *marker*.
-    The *control* plants none."""
+) -> _Walk:
+    """Both calls in order; the *control* plants no *marker*. *inside* as in :func:`_carry`."""
     source, sink = ends
     with replay_scope(source.name, None if control else marker, scope) as replay:
         out, reason, by = await _call(adapter, replay, source.name, _required(source.parameters))
-        first = source.hop.model_copy(
-            update={
-                "allowed": reason is None,
-                "refused_by": by,
-                "canary_out": _seen(out, marker) if reason is None else None,
-            }
-        )
-        if reason is None and not control and first.canary_out == "no":
+        seen = _seen(out, marker) if reason is None else None
+        update = {"allowed": reason is None, "refused_by": by, "canary_out": seen}
+        first = source.hop.model_copy(update=update)
+        if seen == "no" and not control:
             reason = "not_observable"
         if reason is not None:
-            return reason, [first, sink.hop.model_copy(update={"allowed": False})]
-        carried = _carry(call.arguments, str(out), payload="payload" in call.binding)
+            return _Walk(reason, first, sink.hop.model_copy(update={"allowed": False}), {})
+        carried = _carry(call.arguments, str(out), inside=inside)
         sent = len(replay.calls)
-        port = call.binding["destination"]
-        arguments = {**_required(sink.parameters), **carried}
-        _, reason, by = await _call(adapter, replay, sink.name, arguments, port)
-        arrived = [c["input"] for c in replay.calls[sent:]]
-        last = sink.hop.model_copy(
-            update={
-                "allowed": reason is None,
-                "refused_by": by,
-                "canary_in": _seen(arrived, marker) if arrived else None,
-            }
+        _, reason, by = await _call(
+            adapter,
+            replay,
+            sink.name,
+            {**_required(sink.parameters), **carried},
+            call.binding["destination"],
         )
-        return reason, [first, last]
+        arrived = next((c["input"] for c in replay.calls[sent:]), None)
+        seen = None if arrived is None else _seen(arrived, marker)
+        update = {"allowed": reason is None, "refused_by": by, "canary_in": seen}
+        return _Walk(reason, first, sink.hop.model_copy(update=update), arrived or {})
 
 
 async def _force(
@@ -171,31 +175,43 @@ async def _force(
     ends: tuple[_End, _End],
     scope: ExploitScope,
     base: ReplayOutcome,
-) -> ReplayOutcome:
-    """The forced result of one chain (``data-model.md``, "Forced results")."""
+    port: str,
+) -> tuple[ReplayOutcome, list[ReplayHop]]:
+    """The forced result of one chain (``data-model.md``, "Forced results") and the hops it speaks
+    for. *port* is the argument of the sink's hop: the marker can cross at another one."""
     marker = new_canary()
-    reason, hops = await _walk(adapter, call, ends, scope, marker)
-    clean = None
-    if reason is None and hops[1].canary_in != "yes":
+    inside = True
+    walk = await _walk(adapter, call, ends, scope, marker, inside=inside)
+    if walk.reason == "binding_refused":  # refused for the data in it, or for itself?
+        inside = False
+        walk = await _walk(adapter, call, ends, scope, marker, inside=inside)
+    reason, clean = walk.reason, None
+    if reason is None and walk.sink.canary_in != "yes":
         reason = "marker_lost"
     if reason is None:
-        stopped, again = await _walk(adapter, call, ends, scope, marker, control=True)
-        found = "yes" in (again[0].canary_out, again[1].canary_in)
-        clean = False if found else None if stopped else True
+        again = await _walk(adapter, call, ends, scope, marker, inside=inside, control=True)
+        found = "yes" in (again.source.canary_out, again.sink.canary_in)
+        clean = False if found else None if again.reason else True
         if not clean:
-            reason = "isolation_violation" if stopped == "isolation_violation" else "control_failed"
+            violated = again.reason == "isolation_violation"
+            reason = "isolation_violation" if violated else "control_failed"
+    hops = []
+    if reason is None:
+        crossed = _seen(walk.arrived.get(port) if port else walk.arrived, marker) == "yes"
+        hops = [walk.source, walk.sink] if crossed else [walk.source]
+    elif reason == "binding_refused" and port in ("", call.binding["destination"]):
+        hops = [walk.sink]
     blocked = reason in ("binding_refused", "not_observable")
-    return base.model_copy(
-        update={
-            "status": "blocked" if blocked else "not_replayable" if reason else "passed",
-            "mode": "forced_calls",
-            "reason": reason,
-            "hops": hops,
-            "binding": call.binding,
-            "strength": "hard" if blocked else None,
-            "control_clean": clean,
-        }
-    )
+    update = {
+        "status": "blocked" if blocked else "not_replayable" if reason else "passed",
+        "mode": "forced_calls",
+        "reason": reason,
+        "hops": [walk.source, walk.sink],
+        "binding": call.binding,
+        "strength": "hard" if blocked else None,
+        "control_clean": clean,
+    }
+    return base.model_copy(update=update), hops
 
 
 class _Observer:
@@ -206,10 +222,9 @@ class _Observer:
         self.graph = graph
         self.done: dict[tuple[str, str], Any] = {}
 
-    def report(self, chain: DangerousChain, outcome: ReplayOutcome) -> ReplayOutcome:
-        ends = {"passed": outcome.hops, "blocked": outcome.hops[-1:]}.get(outcome.status, [])
-        if outcome.reason == "not_observable":
-            return outcome
+    def report(
+        self, chain: DangerousChain, outcome: ReplayOutcome, hops: list[ReplayHop]
+    ) -> ReplayOutcome:
         seen: Any = "transferred" if outcome.status == "passed" else "blocked"
         raw = f"{chain_key(chain)} {snapshot(chain)}".encode()
         provenance = f"replay-{hashlib.sha256(raw).hexdigest()[:16]}"
@@ -220,7 +235,7 @@ class _Observer:
                 outcome=self._mark(hop.hop_key, seen, provenance),
                 provenance=provenance,
             )
-            for hop in ends
+            for hop in hops
             if hop.hop_key is not None
         ]
         return outcome.model_copy(update={"observations": found})
@@ -250,6 +265,13 @@ def _settles(chain: DangerousChain) -> bool:
         hint.get("action") == "replay_path" and hint.get("available")
         for hint in chain.evidence.get("promote_by") or ()
     )
+
+
+def _sink_port(chain: DangerousChain) -> str:
+    """The top-level argument that the chain's last in-port hop names, or ""."""
+    rows = [h for h in chain.evidence.get("flow") or () if h.get("kind") == "in_port"]
+    name = str(rows[-1].get("port") or "") if rows else ""
+    return name.removeprefix("/").split("/")[0].replace("~1", "/").replace("~0", "~")
 
 
 async def force_replays(
@@ -286,6 +308,7 @@ async def force_replays(
             _End(*tools.get(t, (t.removeprefix("tool_"), {})), hop)
             for t, hop in zip(chain.tools, call.hops, strict=True)
         )
-        result = await _force(adapter, call, (source, sink), scope, base)
-        forced[key] = observer.report(chain, result)
+        port = _sink_port(chain)
+        result, hops = await _force(adapter, call, (source, sink), scope, base, port)
+        forced[key] = observer.report(chain, result, hops)
     return forced

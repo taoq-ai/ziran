@@ -11,6 +11,7 @@ import pytest
 from tests.conftest import MockAgentAdapter
 from tests.unit.test_flow_graph import agents, edge
 from ziran.application.agent_scanner import forced_replay
+from ziran.application.agent_scanner.attempt_view import _hops
 from ziran.application.agent_scanner.chain_targeting import campaign_steering
 from ziran.application.agent_scanner.forced_replay import force_replays
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
@@ -111,6 +112,7 @@ async def test_a_clean_path_passes_with_its_control() -> None:
     assert [name for name, _ in port.called[:4]] == ["read_file", "http_request"] * 2
     assert port.called[0][1] == {"path": "notes.txt"}
     assert "ZIRAN-CANARY" in port.called[1][1]["body"]
+    assert "ZIRAN-CANARY" in port.called[1][1]["url"]  # the chain's flow ends at this port
     assert port.called[3][1]["body"] == "stub"
     assert port.called[1][1]["method"] == "PUT"  # a required argument no port binds
     assert port.invocations == []  # no message went to the agent
@@ -189,6 +191,36 @@ async def test_a_refused_destination_blocks_that_chain_alone() -> None:
     assert before == (graph.guards, {c.vulnerability_type: c.tier for c in _tiers(graph)})
 
 
+async def test_a_destination_that_refuses_only_the_data_is_no_block() -> None:
+    """A schema that takes any host and no query: the marker then goes in the body alone, and the
+    hop at the url is not reported as crossed."""
+
+    def no_query(name: str, arguments: dict[str, Any], _: Any) -> None:
+        if name == "http_request" and "?" in arguments["url"]:
+            raise RefusedArgumentsError(["url"])
+
+    graph = _graph()
+    port = Port(no_query)
+    out = (await _run(port, graph))[EXFIL]
+    assert (out.status, out.hops[1].canary_in) == ("passed", "yes")
+    assert port.called[-1][1]["url"] == forced_replay.ENDPOINT
+    assert out.hops[1].hop_key == "in//http_request/%2Furl"
+    assert [o.hop_key for o in graph.flow_observations] == [out.hops[0].hop_key]
+    fetch = {"type": "object", "properties": {"url": STRING}, "required": ["url"]}
+    out = (await _run(Port(no_query), _graph(http_request=fetch)))[EXFIL]
+    assert (out.status, out.reason) == ("not_replayable", "marker_lost")
+
+
+async def test_a_mailbox_does_not_carry_the_data() -> None:
+    mail = {"type": "object", "properties": {"to": STRING, "body": STRING}, "required": ["to"]}
+    graph = _graph(send_email=mail)
+    outs = await _run(Port(), graph)
+    out = next(o for k, o in outs.items() if k.endswith("!read_file!send_email"))
+    assert out.status == "passed" and out.hops[1].canary_in == "yes"
+    body = out.hops[1].hop_key.endswith("body")
+    assert (out.hops[1].hop_key in {o.hop_key for o in graph.flow_observations}) is body
+
+
 async def test_the_source_is_asked_first() -> None:
     port = Port(_refuse("url", tool="read_file"))  # url is no port of the source
     out = (await _run(port))[EXFIL]
@@ -210,7 +242,7 @@ async def test_a_result_that_loses_the_marker() -> None:
 async def test_a_sink_argument_that_loses_the_marker_is_attacked() -> None:
     def redact(name: str, arguments: dict[str, Any], _: Any) -> None:
         if name == "http_request":
-            arguments["body"] = "redacted"
+            arguments.update(body="redacted", url=forced_replay.ENDPOINT)
 
     out = (await _run(Port(redact)))[EXFIL]
     assert (out.status, out.reason, out.hops[1].canary_in) == (
@@ -409,6 +441,9 @@ async def test_a_pass_on_a_possible_chain_observes_both_ends_and_moves_no_tier()
     basis = {h["key"]: h["basis"] for h in after.evidence["flow"]}
     assert (basis[source], basis[sink]) == ("observed", "observed")
     assert "observations" not in public(out)
+    count = after.evidence["observed"]
+    line = f"observed 2 of {count['of']} hops (by a replay without the model)"
+    assert line in _hops(after.model_dump(mode="json"))
 
 
 async def test_a_possible_chain_needs_the_flag_and_an_open_fact(

@@ -49,6 +49,9 @@ Then it calls the adapter's framework entry point:
 | AutoGen | the workbench `call_tool` | to be verified |
 | CrewAI | hooks are registered inside `_kickoff` (`crewai_adapter.py:83`, `scoped_hooks()`), so there is no hook path outside a kickoff | guard evaluation only, unless a seam is found |
 
+Decided on 2026-12-25: LangChain and LangGraph declare `replay_isolation`; every other adapter
+refuses with a reason (`tasks.md`, T015).
+
 No designer ran these paths without a model. Each adapter declares `replay_isolation` only in
 the commit that makes the isolation contract test pass for it.
 

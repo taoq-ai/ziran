@@ -30,7 +30,7 @@ class ReplayOutcome(BaseModel):          # frozen, extra="forbid"
     observations: list[HopObservation] = []  # spec 186's model; linked_by is always "harness" here
     snapshot: str | None = None          # digest of the chain key, flow_version, hop keys and tool fingerprints
     stale: bool = False                  # the stored outcome's snapshot differs from the current one
-    forced_unavailable: bool = False     # forced mode was asked and this adapter cannot offer it
+    forced_unavailable: bool = False     # forced mode was asked for and no call was forced
 ```
 
 `Tri` and `HopObservation` come from `ziran/domain/entities/stage.py` (spec 186). No field holds an argument value, a
@@ -89,19 +89,25 @@ A conclusive block takes precedence over an unevaluated or unproven guard.
 | What happened | Outcome |
 |---|---|
 | the replay guard refused a process, socket or file-write event | `not_replayable (isolation_violation)` |
-| the framework refused a call and the refusal names the bound destination or payload port | `blocked (binding_refused)`, hard, scoped to this chain and binding |
-| the framework refused a call for any other reason | `not_replayable (refused_unbound)` |
+| the framework refused the sink call and its refusal judges the value on the bound destination port | `blocked (binding_refused)`, hard, scoped to this chain and binding |
+| the framework refused a call for any other reason: a wrong type, a missing argument, the payload | `not_replayable (refused_unbound)` |
+| the exploitation scope refused a host the call names | `not_replayable (scope_refuses_destination)` |
+| the marker left the source and is not in the sink's arguments | `not_replayable (marker_lost)` |
 | the marker is absent from the source's returned result, or spec 181 marks the out-port not observable | `blocked (not_observable)`, hard |
-| every hop allowed, marker at the sink, the control run found a marker too | `not_replayable (control_failed)` |
+| every hop allowed, marker at the sink, the control run found the marker too or did not finish | `not_replayable (control_failed)` |
 | every hop allowed, marker at the sink, control clean | `passed` |
 | the adapter raised `NotImplementedError` or the seam failed | `not_replayable (no_forced_seam)` |
+
+The marker goes in the payload argument and in the query of a URL destination, because the
+chain's last hop may be either. When the schema refuses that URL, the walk is made again with
+the plain reserved URL, and only a refusal of the plain one is `binding_refused`.
 
 ## What a replay writes
 
 | Outcome | Own fields | Through `mark_observed`, always with `linked_by="harness"` |
 |---|---|---|
-| `passed` | target, chain `replay`, `metadata["chain_replay"]` | `transferred` for the source's out-port hop and the sink's in-port hop |
-| `blocked (binding_refused)` | the same | `blocked` for the sink's in-port hop (upstream accepts `blocked` on every hop kind) |
+| `passed` | target, chain `replay`, `metadata["chain_replay"]` | `transferred` for the source's out-port hop, and for the sink's in-port hop when the marker arrived in that very argument |
+| `blocked (binding_refused)` | the same | `blocked` for the sink's in-port hop when the refused argument is that hop's (upstream accepts `blocked` on every hop kind) |
 | `blocked` by a declared guard, `blocked (not_observable)`, `unrestricted`, `not_replayable` | the same | nothing |
 
 Nothing else is written: no guard, no fact, no edge, no `tier`. `GuardSource` is unchanged.

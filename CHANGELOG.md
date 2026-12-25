@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Forced calls on a chain's path
+
+- `ziran scan --chain-replay forced` now makes calls on LangChain and LangGraph agents. It calls a chain's
+  source and sink through the framework, without a model and with ZIRAN's wrapper in place of the tools. When
+  the sink's own schema refuses the reserved destination, no attack is aimed at that chain. Before, the
+  option was accepted and made no call.
+- The report says "forced calls by ziran, no model", and a second run without a marker checks each pass. No
+  tier, severity or guard changes. An audit hook stops a validator that starts a process, uses the network or
+  changes a file, and the chain is then attacked as without the option.
+- Every other framework gets guard evaluation, and a warning says why it has no forced call.
+- `promote_by` in the evidence of a possible chain now lists `replay_path` as available.
+- See [Forced calls](docs/concepts/red-teaming.md#forced-calls).
+
 ### Tools of a Python agent in another file
 
 - `ziran audit` on a folder follows the imports of an agent to the files of that folder, as in the usual
