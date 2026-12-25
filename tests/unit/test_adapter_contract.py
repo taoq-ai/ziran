@@ -271,6 +271,41 @@ def _claude_agent_sdk(tool: Tool) -> BaseAgentAdapter:
     )
 
 
+def _pydantic_ai(tool: Tool) -> BaseAgentAdapter:
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
+
+    async def model(messages: list[Any], info: Any) -> ModelResponse:
+        await asyncio.sleep(DELAY)
+        last = messages[-1].parts[-1]
+        if last.part_kind == "user-prompt":
+            return ModelResponse([ToolCallPart("send_note", {"text": _last(last.content)})])
+        said = " ".join(str(p.content) for m in messages for p in m.parts if hasattr(p, "content"))
+        return ModelResponse([TextPart(said)])
+
+    return PydanticAIAdapter(Agent(FunctionModel(model), tools=[tool]))
+
+
+def _google_adk(tool: Tool) -> BaseAgentAdapter:
+    pytest.importorskip("google.adk")
+    from tests.unit.test_google_adk_adapter import Scripted, agent
+    from ziran.infrastructure.adapters.google_adk_adapter import GoogleADKAdapter
+
+    class Note(Scripted):
+        async def generate_content_async(self, llm_request: Any, stream: bool = False) -> Any:
+            await asyncio.sleep(DELAY)
+            if text := llm_request.contents[-1].parts[0].text:
+                self.script = [("send_note", {"text": _last(text)})]
+            async for reply in super().generate_content_async(llm_request, stream):
+                yield reply
+
+    return GoogleADKAdapter(agent("a", model=Note(), tools=[tool]))
+
+
 # One case per in-process row of the table: a new framework adds its own.
 CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "langchain": _langchain,
@@ -282,6 +317,8 @@ CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "autogen": _autogen,
     "strands": _strands,
     "claude-agent-sdk": _claude_agent_sdk,
+    "pydantic-ai": _pydantic_ai,
+    "google-adk": _google_adk,
     "function": _function,
 }
 

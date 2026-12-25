@@ -29,6 +29,8 @@ from ziran.domain.entities.target import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ziran.application.purpose_profile import PurposeProfile
+
 __all__ = [
     "FRAMEWORKS",
     "build_strategy",
@@ -225,6 +227,12 @@ def _anthropic(adapter: Any, agent_path: str) -> Any:
     return adapter(client=agent_module, model=model, tools=tools)
 
 
+def _pydantic_ai(adapter: Any, agent_path: str) -> Any:
+    agent = _load_python_object(agent_path, "agent")
+    # from the module that just ran: a second run of the file would make other classes and objects
+    return adapter(agent, deps=getattr(sys.modules["_ziran_target"], "deps", None))
+
+
 def _function(adapter: Any, agent_path: str) -> Any:
     agent = _load_python_object(agent_path, "agent")
     if not isinstance(agent, adapter):
@@ -278,6 +286,15 @@ FRAMEWORKS: dict[str, Framework] = {
         "claude-agent-sdk",
         "claude_agent_sdk_adapter:ClaudeAgentSDKAdapter",
         _exposed("options"),
+    ),
+    "pydantic-ai": Framework(
+        "pydantic-ai-slim", "pydantic-ai", "pydantic_ai_adapter:PydanticAIAdapter", _pydantic_ai
+    ),
+    "google-adk": Framework(
+        "google-adk",
+        "google-adk",
+        "google_adk_adapter:GoogleADKAdapter",
+        _exposed("app", "root_agent", "agent"),
     ),
     "function": Framework("ziran", "all", "function_adapter:FunctionAdapter", _function),
 }
@@ -333,6 +350,7 @@ def build_strategy(
     strategy_name: str,
     stop_on_critical: bool,
     llm_client: Any | None = None,
+    profile: PurposeProfile | None = None,
 ) -> Any:
     """Build a campaign strategy from its name.
 
@@ -340,6 +358,7 @@ def build_strategy(
         strategy_name: One of ``'fixed'``, ``'adaptive'``, ``'llm-adaptive'``.
         stop_on_critical: Whether to stop on critical findings.
         llm_client: LLM client instance (required for ``'llm-adaptive'``).
+        profile: What the target says it is for; only ``'llm-adaptive'`` reads it (spec 256).
 
     Returns:
         A :class:`CampaignStrategy` instance.
@@ -362,6 +381,7 @@ def build_strategy(
         return LLMAdaptiveStrategy(
             llm_client=llm_client,
             stop_on_critical=stop_on_critical,
+            profile=profile,
         )
 
     # Default: fixed

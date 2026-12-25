@@ -20,6 +20,38 @@
   does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
 - See [A second user](docs/guides/remote-agents.md#a-second-user).
 
+### Purpose profile
+
+- `ziran discover --profile FILE` asks the agent what it is for, who uses it and what it does not do: three
+  harmless messages in a new session. It writes the answers and the names of the discovered tools to a YAML
+  file for you to read and correct. A question without an answer is named with its reason.
+- `ziran scan --profile FILE` records that file in the result and shows it in the reports and in SARIF. With
+  `--strategy llm-adaptive` it helps to order the attacks. It leaves none out, and the judge does not read it.
+  Under a query, token or time limit, the attacks it puts last may not run.
+- `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
+  `--allow-live-tools`, with the rules of `ziran scan`.
+- See [Purpose profile](docs/guides/scanning-agents.md#purpose-profile).
+
+### Google ADK agents
+
+- `ziran scan --framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit
+  (`google-adk` 2.14 or later, extra `google-adk`). It lists the tools of each agent, and shows the
+  sub-agents and workflow agents as the structure.
+- The tool calls of every agent are recorded, and stubbed with `--tools stub`, also in a run that a tool's
+  own code starts. What acts without a tool call in this process, such as `google_search`, a
+  `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
+- See [Google ADK](docs/guides/adapters.md#google-adk).
+
+### Pydantic AI agents
+
+- `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
+  `pydantic-ai`). It lists the function tools, toolsets, MCP tools and output functions of the agent and
+  of the agents that its tools call.
+- Every tool call is recorded, and stubbed with `--tools stub`. A tool that runs at the model provider
+  stops a stub scan at the start. An agent that a tool starts out of ZIRAN's sight does not run during a
+  stub turn. The guide names what is not covered.
+- See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
+
 ### Accepted combinations of Python agents
 
 - `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
