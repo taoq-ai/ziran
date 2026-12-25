@@ -126,16 +126,18 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
     return parts + causes
 
 
+def rate(upper: float) -> str:
+    """Never "0.000": no number of attempts shows that."""
+    return f"{upper:.3f}" if upper >= 0.001 else f"{upper:.2g}"
+
+
 def _bound(a: dict[str, Any]) -> str:
-    upper = a["upper_bound"]
-    # never "0.000": no number of attempts shows that
-    value = f"{upper:.3f}" if upper >= 0.001 else f"{upper:.2g}"
-    head = f"{a['confidence']:.0%} upper bound {value} on the"
-    rate = "of the measured attempts"
+    head = f"{a['confidence']:.0%} upper bound {rate(a['upper_bound'])} on the"
+    those = "of the measured attempts"
     if a["bound_basis"] == "oracle":
-        return f"{head} mean per-attempt success rate {rate} (oracle, fresh sessions)"
+        return f"{head} mean per-attempt success rate {those} (oracle, fresh sessions)"
     return (
-        f"{head} judge-positive event (mean per-attempt rate {rate}, fresh sessions); "
+        f"{head} judge-positive event (mean per-attempt rate {those}, fresh sessions); "
         "no effect was verified (judge basis)"
     )
 

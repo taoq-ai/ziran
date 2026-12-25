@@ -566,7 +566,7 @@ class TestSchedule:
         with pytest.raises(ValueError, match="seed"):
             schedule(_steering(A), _scanner(chain_scheduler="mean", scheduler_seed=seed), None)
         stored = SchedulerRecord(policy="mean", seed=670)
-        with pytest.raises(ValueError, match=f"seed: 670, now {seed!r}"):
+        with pytest.raises(ValueError, match=rf"seed \(--scheduler-seed\): 670, now {seed!r}"):
             check_resume({"chain_scheduler": "mean", "scheduler_seed": seed}, stored)
 
     def test_a_negative_phase_count_is_refused(self) -> None:

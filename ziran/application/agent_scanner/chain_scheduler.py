@@ -205,8 +205,22 @@ def _lost(
     return {key: {LOST: n} for key, n in sums.items() if n}
 
 
-def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> None:
-    """Refuse a resume that would rank otherwise than the interrupted run did.
+#: The option of ``ziran scan`` that sets each value a resume must not change.
+_OPTIONS = {
+    "policy": "--chain-scheduler",
+    "seed": "--scheduler-seed",
+    "prior": "--exploit-prior",
+    "stop_below": "--stop-below",
+    "chain_queries": "--chain-queries",
+    "trials": "--trials",
+}
+
+
+def check_resume(
+    config: Mapping[str, Any], stored: SchedulerRecord | None, *, but: str | None = None
+) -> None:
+    """Refuse a resume that would rank otherwise than the interrupted run did. The value named *but*
+    is not known yet and not compared.
 
     Raises:
         ValueError: the policy, its version, the seed, the prior, the threshold, the query cap
@@ -236,9 +250,10 @@ def check_resume(config: Mapping[str, Any], stored: SchedulerRecord | None) -> N
         if stored.python != platform.python_version():
             logger.warning("chain_scheduler_python_changed", stored=stored.python)  # may draw anew
     for name, value in was.items():
-        if now[name] != value:
+        if now[name] != value and name != but:
+            option = f" ({_OPTIONS[name]})" if name in _OPTIONS else ""
             raise ValueError(
-                f"The checkpoint has a different chain scheduler {name}: {value!r}, "
+                f"The checkpoint has a different chain scheduler {name}{option}: {value!r}, "
                 f"now {now[name]!r}. "
                 "Resume with the settings the scan started with, or start a new scan."
             )
