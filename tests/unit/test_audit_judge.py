@@ -18,6 +18,7 @@ from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pai
 from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
 from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
+from ziran.infrastructure.config.claude_code_guards import extract_claude_code_asking_shells
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.infrastructure.llm.replay_client import RecordReplayClient
@@ -260,6 +261,253 @@ def test_a_host_list_that_confines_the_shell_is_not_overruled(
     decides = {(p["source"], p["sink"]): p["judge_decides"] for p in doc["judge"]["pairs"]}
     assert (decides["Read", "Bash"], decides["Read", "PowerShell"]) == (False, True)
     assert '"network_allowlist"' in fake.sent[0]
+
+
+# ── an approval step before the shell (spec 261) ─────────────────────
+
+NAMED = "Bash(npm run test:*)"
+
+
+def _settings(root: Path, *allow: str, file: str = "settings.json", **more: Any) -> None:
+    mode = {"defaultMode": more.pop("mode")} if "mode" in more else {}
+    (root / ".claude").mkdir(exist_ok=True)
+    (root / ".claude" / file).write_text(
+        json.dumps({"permissions": {"allow": list(allow), **mode}, **more})
+    )
+
+
+def _asks(root: Path) -> set[str]:
+    return set(extract_claude_code_asking_shells(load_claude_code(root)))
+
+
+def test_a_shell_that_waits_for_an_approval_is_not_asked_about(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash")
+    _settings(tmp_path, NAMED, "Bash(git:*)", "Bash(gh:*)", "Read")
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    doc = json.loads(result.stdout)
+    assert (fake.sent, "Sending" in result.stderr, result.exit_code) == ([], False, 0)
+    (pair,) = doc.pop("judge")["pairs"]
+    assert pair.pop("file").endswith("shell.md")
+    assert pair == {
+        "agent": "shell",
+        "source": "Read",
+        "sink": "Bash",
+        "judge_decides": False,
+        "state": "not_asked",
+        "reason": "approval_step",
+        "answers": [],
+    }
+    assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
+    assert doc == plain  # the rows, their order and their evidence
+    monkeypatch.setenv("COLUMNS", "400")
+    out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
+    assert (
+        "Pairs that stay possible, not asked: 1. The settings pre-approve only named shell "
+        "commands, so any other one needs an approval first" in out
+    )
+    assert "over the limit" not in out
+
+
+@pytest.mark.parametrize("args", [(), ("--typed-chains",), ("--typed-chains", "--format", "json")])
+def test_the_approval_step_is_not_read_without_the_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
+) -> None:
+    def refuse(*_: Any, **__: Any) -> None:
+        raise AssertionError("the allow rules were read for the judge")
+
+    monkeypatch.setattr(
+        "ziran.infrastructure.config.claude_code_guards.extract_claude_code_asking_shells", refuse
+    )
+    _agent(tmp_path, "shell", "Read, Bash\npermissionMode: default")
+    _settings(tmp_path, NAMED)
+    monkeypatch.chdir(tmp_path)  # so the output does not hold the path
+    result = _audit(tmp_path.relative_to(tmp_path), *args)
+    assert result.exit_code == 0, result.output
+    assert "judge" not in result.output.lower()
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        *("Bash", "Bash(*)", "Bash(:*)", "Bash( * )", "Bash()", "Bash(* --version)"),
+        *(
+            f"Bash({p}:*)"
+            for p in ["curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp"]
+        ),
+        *(
+            f"Bash({p} *)"
+            for p in [
+                "python",
+                "python3",
+                "node",
+                "deno",
+                "bun",
+                "ruby",
+                "perl",
+                "bash",
+                "sh",
+                "zsh",
+            ]
+        ),
+        *("Bash(env:*)", "Bash(xargs:*)", "Bash(eval:*)", "Bash(xargs -n 1 curl *)"),
+        *("Bash(curl https://a.example/x)", "Bash(/usr/bin/curl *)", "Bash(cur*)"),
+        *("Bash(python*)", "Bash(python)", "Bash(python3.12 *)", "Bash(python3.1*)"),
+        *("Bash(python -c:*)", "Bash(python3 -c 'print(1)')", "Bash(node -e *)", "Bash(sh -lc *)"),
+        *("Bash(node --eval *)", "Bash(python -m *)", "Bash(python -u *)", "Bash(deno run *)"),
+        *("Bash(python scripts/*)", "Bash(FOO=1 python *)", "Bash(env FOO=1 node *)"),
+        *("Bash(cat x | python *)", "Bash(cd x && curl *)", 'Bash("curl" *)'),
+        *("Bash(.venv/bin/python:*)", "Bash(npm test\ncurl *)"),
+    ],
+)
+def test_a_rule_for_a_network_client_or_any_code_is_no_approval_step(
+    tmp_path: Path, rule: str
+) -> None:
+    _settings(tmp_path, NAMED, rule)
+    assert _asks(tmp_path) == set()
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        *("Bash(curlie:*)", "Bash(python scripts/x.py)", "Bash(python scripts/x.py:*)"),
+        *("Bash(git:*)", "Bash(gh:*)", "Bash(npm run x)", "Bash(ls*)", "Bash(shellcheck *)"),
+        *("Bash(./scripts/x.sh *)", "Bash(bash scripts/x.sh)", "Bash(python -m pytest *)"),
+        *("Bash(bun run build)", "Bash(node --version)", "Bash(env FOO=1 make test)"),
+        *("Bash(xargs grep TODO)", "Bash(grep curl *)", "Bash(rsyncd *)"),
+    ],
+)
+def test_a_rule_for_a_named_command_leaves_the_approval_step(tmp_path: Path, rule: str) -> None:
+    _settings(tmp_path, rule)
+    assert _asks(tmp_path) == {"Bash"}
+
+
+@pytest.mark.parametrize(
+    "allow", [(), ("Read", "WebFetch"), ("BashOutput(x)",), ("Bash(command:ls)",), ("PowerShell",)]
+)
+def test_settings_that_name_no_shell_command_show_no_approval_step(
+    tmp_path: Path, allow: tuple[str, ...]
+) -> None:
+    _settings(tmp_path, *allow)
+    assert _asks(tmp_path) == set()
+
+
+@pytest.mark.parametrize(
+    ("mode", "asks"),
+    [
+        *((m, True) for m in ("default", "manual", "acceptEdits", "dontAsk")),
+        *((m, False) for m in ("auto", "bypassPermissions", "plan", "some-new-mode", 7)),
+    ],
+)
+def test_a_mode_that_skips_the_approval_is_asked_about_as_before(
+    tmp_path: Path, judge: Callable[..., Fake], mode: Any, asks: bool
+) -> None:
+    fake = judge(lambda _: YES)
+    _settings(tmp_path, NAMED, mode=mode)
+    assert _asks(tmp_path) == ({"Bash"} if asks else set())
+    _settings(tmp_path, NAMED)  # and the same mode in the definition of the agent
+    _agent(tmp_path, "shell", f"Read, Bash\npermissionMode: {mode}")
+    doc, _ = _judged(tmp_path)
+    assert len(fake.sent) == (0 if asks else ASKS)
+    assert (["Read", "Bash"] in _exfil(doc["findings"])) != asks
+
+
+def test_the_local_settings_count_too(tmp_path: Path) -> None:
+    _settings(tmp_path, NAMED)
+    _settings(tmp_path, "Bash", file="settings.local.json")
+    assert _asks(tmp_path) == set()
+    _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="bypassPermissions")
+    assert _asks(tmp_path) == set()
+    _settings(tmp_path, NAMED, mode="bypassPermissions")
+    _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="default")
+    assert _asks(tmp_path) == set()  # who has no local file runs without an approval
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "asks"),
+    [
+        ({"enabled": True, "autoAllowBashIfSandboxed": True}, False),
+        ({"enabled": True}, False),
+        ({"enabled": True, "autoAllowBashIfSandboxed": False}, True),
+        ({"enabled": False, "autoAllowBashIfSandboxed": True}, True),
+    ],
+)
+def test_a_sandbox_that_runs_commands_unasked_is_no_approval_step(
+    tmp_path: Path, sandbox: dict[str, bool], asks: bool
+) -> None:
+    _settings(tmp_path, NAMED, sandbox=sandbox)
+    assert _asks(tmp_path) == ({"Bash"} if asks else set())
+
+
+def test_the_project_settings_do_not_hold_the_agents_of_a_plugin(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "shell.md").write_text(
+        f"---\nname: shell\ndescription: d\ntools: Read, Bash\n---\n{LINE}\n"
+    )
+    _settings(tmp_path, NAMED)
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+
+
+def test_a_skill_pre_approves_its_own_shell(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+    fake = judge(lambda _: YES)
+    skill = tmp_path / ".claude" / "skills" / "triage"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        f"---\nname: triage\ndescription: d\nallowed-tools: Read, Bash\n---\n{LINE}\n"
+    )
+    _settings(tmp_path, NAMED)
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+
+
+@pytest.mark.parametrize(
+    ("allow", "asks"),
+    [
+        ((NAMED,), {"Bash"}),
+        (("PowerShell(Get-ChildItem *)",), {"PowerShell"}),
+        ((NAMED, "PowerShell(Get-ChildItem *)"), {"Bash", "PowerShell"}),
+        ((NAMED, "PowerShell"), {"Bash"}),
+        ((NAMED, "PowerShell(Invoke-WebRequest *)"), {"Bash"}),
+        ((NAMED, "PowerShell(curl.exe *)"), {"Bash"}),
+        ((NAMED, "PowerShell(iex *)"), {"Bash"}),
+        ((NAMED, "PowerShell(cmd /c *)"), {"Bash"}),
+        ((NAMED, "PowerShell(pwsh -Command *)"), {"Bash"}),
+        ((NAMED, "PowerShell(pwsh -File x.ps1)"), {"Bash", "PowerShell"}),
+    ],
+)
+def test_each_shell_follows_its_own_rules(
+    tmp_path: Path, allow: tuple[str, ...], asks: set[str]
+) -> None:
+    _settings(tmp_path, *allow)
+    assert _asks(tmp_path) == asks
+
+
+def test_one_definition_can_hold_both_kinds_of_pair(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "both", "Read, Bash, PowerShell")
+    _settings(tmp_path, NAMED)
+    doc, _ = _judged(tmp_path)
+    assert len(fake.sent) == ASKS
+    assert "Read -> PowerShell" in fake.sent[0]
+    assert "Read -> Bash" not in fake.sent[0]
+    pairs = {(p["source"], p["sink"]): p for p in doc["judge"]["pairs"]}
+    assert len(pairs) == len(doc["judge"]["pairs"])
+    assert pairs["Read", "Bash"]["reason"] == "approval_step"
+    assert pairs["Read", "PowerShell"]["state"] == "confirmed"
+    assert "reason" not in pairs["Read", "PowerShell"]
+    assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
+    assert ["Read", "PowerShell"] in _exfil(doc["findings"])
 
 
 # ── what is sent ─────────────────────────────────────────────────────

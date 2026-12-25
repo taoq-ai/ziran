@@ -115,6 +115,8 @@ class AnalysisReport:
     typed_agents: list[tuple[ClaudeCodeAgent, list[DangerousChain]]] = field(
         default_factory=list, repr=False
     )
+    # spec 261: shells that the settings let run named commands only, set for the judge alone
+    asking_shells: frozenset[str] = frozenset()
 
     def add(self, rows: Iterable[StaticFinding]) -> None:
         """Add the rows of one file, those of the possible tier apart."""

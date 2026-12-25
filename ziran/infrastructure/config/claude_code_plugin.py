@@ -314,6 +314,8 @@ class _Scanner:
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
         fields["skills"] = _strings(data.get("skills"))
+        if data.get("permissionMode") is not None:
+            fields["permission_mode"] = str(data["permissionMode"])
         deny = _deny_list(data.get("disallowedTools"))
         if deny is not None:
             fields["disallowed_tools"] = deny

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
-from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS
+from ziran.domain.entities.claude_code import ASKING_MODES, CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
@@ -25,6 +25,22 @@ _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
+# shortcut: common programs only, not npx, docker or awk; add one when a rule for it hides a pair
+_SENDERS: Final = frozenset(
+    {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp"}
+    | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
+)
+_INTERPRETERS: Final = frozenset(
+    {"python", "node", "deno", "bun", "ruby", "perl", "bash", "sh", "zsh"}
+    | {"pwsh", "powershell", "cmd"}
+)
+_LAUNCHERS: Final = frozenset({"env", "xargs", "eval", "invoke-expression", "iex"})
+_PROGRAMS: Final = _SENDERS | _INTERPRETERS | _LAUNCHERS
+_COMMANDS = re.compile(r"[|&;()`\n]+")  # what stands between two commands
+_ASSIGNMENT = re.compile(r"\w+=")
+_CODE_FLAG = re.compile(
+    r"-[A-Za-z]{0,2}[cep]|--(?:eval|print)\b.*|(?i:-(?:encoded)?command)|/[cCkK]"
+)
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -330,6 +346,70 @@ def extract_claude_code_parent_tools(
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
     ]
     return list(dict.fromkeys(allowed)) or None
+
+
+def _any_code(args: list[str]) -> bool:
+    """Whether an interpreter with these arguments runs more than one fixed script or module."""
+    for arg in args:
+        if "*" in arg or arg == "eval" or _CODE_FLAG.fullmatch(arg):
+            return True
+        if not arg.startswith("-") and arg not in ("run", "x"):  # deno run, bun x
+            return False
+    return not {"--version", "-V", "-v", "--help", "-h"} & {*args}  # else it reads its input
+
+
+def _sends_or_runs_code(command: str) -> bool:
+    """Whether one command of an allow rule covers a network client or code of any kind."""
+    launched = False
+    words = [word.strip("\"'") for word in command.split()]
+    for i, word in enumerate(words):
+        if _ASSIGNMENT.match(word) or (
+            launched and (word.startswith("-") or word.isdigit() or word == "{}")
+        ):
+            continue
+        stem, star, _ = word.lower().partition("*")
+        stem = stem.rpartition("/")[2]
+        name = stem.removesuffix(".exe").rstrip("0123456789.")  # python3.12
+        if star:  # it stands for any text, so it can finish the name or add arguments
+            return name in _PROGRAMS or any(p.startswith(stem) for p in _PROGRAMS)
+        if name not in _LAUNCHERS:
+            return name in _SENDERS or (name in _INTERPRETERS and _any_code(words[i + 1 :]))
+        launched = True
+    return launched
+
+
+def extract_claude_code_asking_shells(
+    scan: ClaudeCodeScan, *, user_settings: bool = False
+) -> frozenset[str]:
+    """``Bash`` and ``PowerShell``, each when the settings pre-approve only named commands of it
+    (spec 261). Claude Code then asks before every other command, or denies it.
+
+    A shell is left out when no rule names a command of it, when a rule allows the whole shell, a
+    network client or any code, and when a mode or the sandbox runs commands without asking.
+    """
+    allowed: dict[str, list[str]] = {"Bash": [], "PowerShell": []}
+    sandbox: dict[str, Node] = {}
+    for path in settings_files(scan, user_settings):
+        fields = _settings(path)
+        permissions = _mapping(fields.get("permissions"))
+        # any file: another user of the project has no settings.local.json that changes the mode
+        if "defaultMode" in permissions and _string(permissions["defaultMode"]) not in ASKING_MODES:
+            return frozenset()
+        sandbox |= _mapping(fields.get("sandbox"))
+        for node in _sequence(permissions.get("allow")):
+            shell, _, command = _string(node).partition("(")
+            # Claude Code ignores Bash(command:...)
+            if shell in allowed and not command.startswith("command:"):
+                allowed[shell].append(re.sub(r":\*$", " *", command.removesuffix(")")) or "*")
+    # until Claude Code 2.1.324 a sandbox without autoAllowBashIfSandboxed ran commands unasked
+    on, unasked = (sandbox.get(k) for k in ("enabled", "autoAllowBashIfSandboxed"))
+    if getattr(on, "value", "") == "true" and getattr(unasked, "value", "") != "false":
+        return frozenset()
+    return frozenset(
+        shell
+        for shell, rules in allowed.items()
+        if rules and not any(_sends_or_runs_code(c) for r in rules for c in _COMMANDS.split(r))
+    )
 
 
 def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
