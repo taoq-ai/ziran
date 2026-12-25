@@ -196,9 +196,9 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - An agent that cannot be read in full, for example because its tools come from another file, is named
   in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
   not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
-- A name that can have more than one value gives such a row too, and so do two lists in a ternary, in
-  several `return`s or in a dict of roles. Lists that ZIRAN sees as alternatives are not added up to a
-  combination. When one list has all the tools of the others, it counts.
+- Tools that ZIRAN sees as alternatives are not added up to a combination: on two sides of an `if`, a
+  `match` or a ternary, in several `return`s or in a dict of roles. When they would be one together, the
+  agent gets such a row that names the choice. When one list has all the tools of the others, it counts.
 - ZIRAN names each gap it recognises. Reading source is best effort, so a clean result is no proof that an
   agent is safe. The text output says this in one line, with the number of agents that had no combination
   and no gap. The guide lists [what is known to be silent](docs/guides/static-analysis.md#combinations-of-an-agents-tools).

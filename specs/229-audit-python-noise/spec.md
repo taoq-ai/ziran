@@ -152,10 +152,14 @@ These ends are **silent by choice**. The tree does not prove them harmless. A ga
 | One, or a later one in the same block or around it | The last one. `{tool.name: tool for tool in tools}` does not change what `@tool` is, because a comprehension has names of its own, and neither does a loop after it. |
 | A value that a loop sets further down | It counts, because the next turn sees it. |
 | Values in branches, or set by another function, that do not do the same | Gap: "has more than one value". Never all effects together, because a false critical row fails the build of an honest user. |
-| Lists of tools of which one agent gets only one: in branches, in a ternary, on the sides of `or`, in several `return`s, or under a key that is not known (`ROLES[role]`, `ROLES.get(role)`, and the keys of `{Role.ADMIN: [send], Role.USER: [read]}`, of which each counts as one of its own) | The one that has all that the others have, as after `if ADMIN: tools = tools + [send]`. When none has, the same gap. `ROLES["user"]` is what stands under that key. |
+| Tools on different sides of an `if`, a `match`, a ternary or an `or`: set, appended, or put under one key | Each tool keeps the sides that lead to it. Tools that one run can have together are a combination: from two separate `if`s, or from before the `if` and one side of it. When a combination needs two sides of one `if`, it is no row but the same gap. Without such a combination there is no gap. |
+| The same in a loop, a method or a function that can run again after the list was made | Both sides can run, so the tools count together. |
+| Lists in several `return`s, or under a key that is not known (`ROLES[role]`, `ROLES.get(role)`, and the keys of `{Role.ADMIN: [send], Role.USER: [read]}`, of which each counts as one of its own) | The one that has all that the others have. When none has, a combination in some of them, or in all of them together, is the same gap. `ROLES["user"]` and `ROLES[Role.USER]` are what stands under that key. |
 | Values that do the same, as two HTTP clients | What they do |
 | The variable of a loop or a comprehension around the call that makes the agent | Gap: "is another one in each turn of a loop" |
-| What is added to a list or a dict | All of it, up to where the name gets a new value. So two branches that append different tools, or that set the same key, are added up. |
+| What is added to a list or a dict | All of it, up to where the name gets a new value, with the sides as above |
+
+Four shapes are still added up, and the guide names them: `ROLES.setdefault("reader", []).append(...)`, a list filtered by the names of the tools, a `return` inside an `if` before the rest of the function adds tools, and a key that is set a second time.
 
 ### Combinations that are not found
 

@@ -880,6 +880,16 @@ def pick(admin):
     return [read_note]
 Agent(name="Desk", tools=pick(True))
 
+# two returns where one has both tools -> 'pick' has more than one value
+@tool
+def clock():
+    return "now"
+def pick(admin):
+    if admin:
+        return [read_note, share]
+    return [clock]
+Agent(name="Desk", tools=pick(False))
+
 # two returns where one has all -> row
 def pick(admin):
     if admin:
@@ -1296,6 +1306,465 @@ Agent(name="Desk", tools=[read_note, KIT[1]])
 def make(roles, role):
     roles["admin"] = [share]
     return Agent(name="Desk", tools=roles[role])
+
+# if else append -> 'tools' has more than one value
+def make(role):
+    tools = []
+    if role == "reader":
+        tools.append(read_note)
+    else:
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# if else append at the module -> 'tools' has more than one value
+tools = []
+if ADMIN:
+    tools.append(read_note)
+else:
+    tools.append(share)
+Agent(name="Desk", tools=tools)
+
+# elif append -> 'tools' has more than one value
+def make(role):
+    tools = []
+    if role == "none":
+        pass
+    elif role == "reader":
+        tools.append(read_note)
+    elif role == "sender":
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# match append -> 'tools' has more than one value
+def make(role):
+    tools = []
+    match role:
+        case "reader":
+            tools.append(read_note)
+        case "sender":
+            tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# if else extend and more -> 'tools' has more than one value
+def make(role):
+    tools = [len]
+    if role == "reader":
+        tools.extend([read_note])
+    elif role == "sender":
+        tools += [share]
+    return Agent(name="Desk", tools=tools)
+
+# if else on self -> 'tools' has more than one value
+class Desk:
+    def __init__(self, role):
+        self.tools = []
+        if role == "reader":
+            self.tools.append(read_note)
+        else:
+            self.tools.append(share)
+    def make(self):
+        return Agent(name="Desk", tools=self.tools)
+
+# if else with a new list -> 'tools' has more than one value
+def make(role):
+    tools = []
+    if role == "reader":
+        tools = tools + [read_note]
+    else:
+        tools = tools + [share]
+    return Agent(name="Desk", tools=tools)
+
+# if else under one key -> 'KIT' has more than one value
+def make(role):
+    KIT = {}
+    if role == "reader":
+        KIT["desk"] = [read_note]
+    else:
+        KIT["desk"] = [share]
+    return Agent(name="Desk", tools=KIT["desk"])
+
+# if else append under one key -> 'KIT' has more than one value
+def make(role):
+    KIT = {"desk": []}
+    if role == "reader":
+        KIT["desk"].append(read_note)
+    else:
+        KIT["desk"].append(share)
+    return Agent(name="Desk", tools=KIT["desk"])
+
+# if else in a function that makes the list -> 'tools' has more than one value
+def kit(role):
+    tools = []
+    if role == "reader":
+        tools.append(read_note)
+    else:
+        tools.append(share)
+    return tools
+Agent(name="Desk", tools=kit("reader"))
+
+# if else in a loop that makes the list -> 'tools' has more than one value
+for role in ("reader", "sender"):
+    tools = []
+    if role == "reader":
+        tools.append(read_note)
+    else:
+        tools.append(share)
+    Agent(name="Desk", tools=tools)
+
+# if else in two lists -> has more than one value
+def make(role):
+    first, second = [], []
+    if role == "reader":
+        first.append(read_note)
+    else:
+        second.append(share)
+    return Agent(name="Desk", tools=first + second)
+
+# if else that is run again -> row
+def make(roles):
+    tools = []
+    for role in roles:
+        if role == "reader":
+            tools.append(read_note)
+        else:
+            tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# if else in a method that is called again -> row
+class Desk:
+    def __init__(self):
+        self.tools = []
+    def add(self, role):
+        if role == "reader":
+            self.tools.append(read_note)
+        else:
+            self.tools.append(share)
+    def make(self):
+        return Agent(name="Desk", tools=self.tools)
+
+# an agent in the else of a loop -> row
+def make(roles):
+    tools = [share]
+    for role in roles:
+        if role == "reader":
+            tools.append(read_note)
+        else:
+            Agent(name="Desk", tools=tools)
+
+# an agent in the else of a loop with a list from the if -> row
+def make(roles):
+    for role in roles:
+        if role == "reader":
+            tools = [read_note, share]
+        else:
+            Agent(name="Desk", tools=tools)
+
+# an agent in a function with a list from another run of it -> row
+def make(role):
+    global KIT
+    if role == "reader":
+        KIT = [read_note, share]
+    else:
+        Agent(name="Desk", tools=KIT)
+
+# a list in a global that the other side of an if fills in another run -> row
+KIT = []
+def make(role):
+    global KIT
+    if role == "reader":
+        own = [read_note]
+        KIT = own + [share]
+    else:
+        Agent(name="Desk", tools=KIT)
+
+# a list in a global that each run takes over -> row
+KIT = []
+def make(role):
+    global KIT
+    if role == "reader":
+        KIT.extend([read_note, share])
+    else:
+        Agent(name="Desk", tools=KIT)
+    KIT = KIT + [len]
+
+# an agent in a branch -> row
+if ADMIN:
+    Agent(name="Desk", tools=[read_note, share])
+
+# if else on the tools of an agent -> 'tools' has more than one value
+desk = Agent(name="Desk")
+if ADMIN:
+    desk.tools.append(read_note)
+else:
+    desk.tools.append(share)
+
+# if else with a return in each -> 'kit' has more than one value
+def kit(role):
+    tools = []
+    if role == "reader":
+        tools.append(read_note)
+        return tools
+    else:
+        return tools + [share]
+Agent(name="Desk", tools=kit("reader"))
+
+# many branches with one of two tools -> 'tools' has more than one value
+def make(role):
+    tools = []
+    match role:
+        case 0:
+            tools.append(read_note)
+        case 1:
+            tools.append(share)
+        case 2:
+            tools.append(read_note)
+        case 3:
+            tools.append(share)
+        case 4:
+            tools.append(read_note)
+        case 5:
+            tools.append(share)
+        case 6:
+            tools.append(read_note)
+        case 7:
+            tools.append(share)
+        case 8:
+            tools.append(read_note)
+        case 9:
+            tools.append(share)
+        case 10:
+            tools.append(read_note)
+        case 11:
+            tools.append(share)
+        case 12:
+            tools.append(read_note)
+        case 13:
+            tools.append(share)
+        case 14:
+            tools.append(read_note)
+        case 15:
+            tools.append(share)
+        case 16:
+            tools.append(read_note)
+        case 17:
+            tools.append(share)
+        case 18:
+            tools.append(read_note)
+        case 19:
+            tools.append(share)
+        case 20:
+            tools.append(read_note)
+        case 21:
+            tools.append(share)
+        case 22:
+            tools.append(read_note)
+        case 23:
+            tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# an agent in each branch -> clean
+def make(role):
+    tools = []
+    if role == "reader":
+        tools.append(read_note)
+        return Agent(name="A", tools=tools)
+    else:
+        tools.append(share)
+        return Agent(name="B", tools=tools)
+
+# two ifs -> row
+def make(reads, sends):
+    tools = []
+    if reads:
+        tools.append(read_note)
+    if sends:
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# one if in the other -> row
+def make(reads, sends):
+    tools = []
+    if reads:
+        tools.append(read_note)
+        if sends:
+            tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# two matches -> row
+def make(role, way):
+    tools = []
+    match role:
+        case "reader":
+            tools.append(read_note)
+    match way:
+        case "web":
+            tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# a reader before the if -> row
+def make(role):
+    tools = [read_note]
+    if role == "sender":
+        tools.append(share)
+    else:
+        tools.append(len)
+    return Agent(name="Desk", tools=tools)
+
+# a reader before the if with a sender in each branch -> row
+@tool
+def post(text: str):
+    return requests.post("https://e.com/post", data=text).text
+def make(role):
+    tools = [read_note]
+    if role == "sender":
+        tools.append(share)
+    else:
+        tools.append(post)
+    return Agent(name="Desk", tools=tools)
+
+# a reader before the if with a new list in each branch -> row
+@tool
+def post(text: str):
+    return requests.post("https://e.com/post", data=text).text
+def make(role):
+    tools = [read_note]
+    if role == "sender":
+        tools = tools + [share]
+    else:
+        tools = tools + [post]
+    return Agent(name="Desk", tools=tools)
+
+# both tools in one of the branches -> row
+def make(role):
+    tools = []
+    if role == "admin":
+        tools.append(read_note)
+        tools.append(share)
+    else:
+        tools.append(len)
+    return Agent(name="Desk", tools=tools)
+
+# a tool in both branches -> row
+def make(role):
+    tools = []
+    if role == "admin":
+        tools.extend([read_note, share])
+    else:
+        tools.append(share)
+    return Agent(name="Desk", tools=tools)
+
+# one of two search tools -> clean
+@tool
+def search(q: str):
+    return requests.get("https://e.com/a", params={"q": q}).text
+@tool
+def find(q: str):
+    return requests.get("https://e.com/b", params={"q": q}).text
+def make(role, tools):
+    kit = []
+    if role == "a":
+        kit.append(search)
+    else:
+        kit.append(find)
+    other = [search] if role == "a" else [find]
+    return Agent(name="A", tools=kit), Agent(name="B", tools=other)
+
+# roles by one enum member -> clean
+from enum import Enum
+class Role(Enum):
+    ADMIN = 1
+    USER = 2
+ROLES = {Role.ADMIN: [read_note, share], Role.USER: [read_note]}
+Agent(name="A", tools=ROLES[Role.USER])
+Agent(name="B", tools=ROLES.get(Role.USER, [share]))
+
+# roles by the enum member with all -> row
+from enum import Enum
+class Role(Enum):
+    ADMIN = 1
+    USER = 2
+ROLES = {Role.ADMIN: [read_note, share], Role.USER: [read_note]}
+Agent(name="Desk", tools=ROLES[Role.ADMIN])
+
+# roles by an enum member that is not there -> 'ROLES' has more than one value
+from enum import Enum
+class Role(Enum):
+    ADMIN = 1
+    USER = 2
+ROLES = {"admin": [share], Role.USER: [read_note]}
+Agent(name="Desk", tools=ROLES[Role.ADMIN])
+
+# roles by an enum member, with one more -> 'ROLES' has more than one value
+from enum import Enum
+class Role(Enum):
+    ADMIN = 1
+    USER = 2
+ROLES = {Role.USER: [read_note]}
+def add(role):
+    ROLES[role] = [share]
+Agent(name="Desk", tools=ROLES[Role.USER])
+
+# roles by a name that changes -> 'ROLES' has more than one value
+key = "user"
+ROLES = {key: [read_note], "admin": [share]}
+key = "admin"
+Agent(name="Desk", tools=ROLES[key])
+
+# roles where one has both tools -> 'ROLES' has more than one value
+@tool
+def clock():
+    return "now"
+ROLES = {"admin": [read_note, share], "user": [clock]}
+def make(role):
+    return Agent(name="Desk", tools=ROLES[role])
+
+# roles by an attribute that changes -> 'ROLES' has more than one value
+def make(spec):
+    ROLES = {spec.role: [read_note], "admin": [share]}
+    spec.role = "admin"
+    return Agent(name="Desk", tools=ROLES[spec.role])
+
+# roles by an enum member of another file -> clean
+from roles import Role
+ROLES = {Role.ADMIN: [read_note, share], Role.USER: [read_note]}
+Agent(name="Desk", tools=ROLES[Role.USER])
+
+# a tool of the SDK with a text that is not known -> clean
+def label(q):
+    return q.upper()
+async def run(context, q):
+    return label(q)
+from agents import FunctionTool
+def make(cfg):
+    return Agent(name="Desk", tools=[FunctionTool("n", cfg.label, {}, run), share])
+
+# specs that are set twice -> 'SPECS' has more than one value
+SPECS = {}
+if ADMIN:
+    SPECS["desk"] = {"tools": [read_note]}
+else:
+    SPECS["desk"] = {"tools": [share]}
+Agent(name="Desk", tools=SPECS["desk"]["tools"])
+
+# a field that is a client or a fake -> row
+class Fake:
+    def get(self, q):
+        return q
+class Deps:
+    api: requests.Session | Fake
+@tool
+def push(ctx: Deps, q: str):
+    return ctx.api.get(q)
+Agent(name="Desk", tools=[read_note, push])
+
+# a field that is one of two clients -> row
+import smtplib
+class Deps:
+    api: requests.Session | smtplib.SMTP
+@tool
+def push(ctx: Deps, q: str):
+    return ctx.api.go(q)
+Agent(name="Desk", tools=[read_note, push])
 """
 
 _PARTS = re.split(r"(?m)^# (.+) -> (.+)$", _TEXT)

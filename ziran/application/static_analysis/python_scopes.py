@@ -27,6 +27,8 @@ _MAX_SECONDS = 10  # for one file, since not every loop below counts its steps
 _MAX_VISITS = 8  # of one value on the way to its ends: node = node.left if small else node.right
 _NOWHERE = -1  # the block of what another function sets, which can happen at any time
 
+When = frozenset[tuple[int, int]]  # each an if, a match or another choice, and its side
+AGAIN = (0, 0)  # in a ``When``: from another run, in which each if can go the other way
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 Comprehension = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 _Scope = ast.Module | Function | ast.Lambda | ast.ClassDef | Comprehension
@@ -80,6 +82,7 @@ class Names:
         self._block: dict[int, int] = {}
         self._outer: dict[int, int] = {}  # the block around a block
         self._loops: set[int] = set()  # blocks that run again
+        self._fork: dict[int, int] = {}  # the if or match of a block; 0: it can run again
         self._bound: defaultdict[tuple[int, str], list[Bound]] = defaultdict(list)
         self._variable: dict[int, str] = {}  # that each value goes to
         self._renamed: dict[str, str] = {}  # from langchain.agents import create_agent as make
@@ -98,6 +101,12 @@ class Names:
             self._bind(node, scope)
             around |= {id(one): (scope, block) for one in _evaluated_outside(node)}
             inner = node if isinstance(node, _Scope) else scope
+            if isinstance(node, ast.If):
+                self._fork |= {id(node.body): id(node), id(node.orelse): id(node)}
+            elif isinstance(node, ast.Match):
+                self._fork |= {id(case.body): id(node) for case in node.cases}
+            elif isinstance(node, _Loop | Function):
+                self._fork[id(node.body)] = 0
             below: list[tuple[ast.AST, _Scope, int]] = []
             for value in (v for _, v in ast.iter_fields(node)):
                 inside = block
@@ -275,6 +284,23 @@ class Names:
             found.add(id(scope))
             scope = self.scope(scope)
         return found
+
+    def sides(self, node: ast.AST, once: set[int]) -> When:
+        """The side that *node* is on of each if and match around it.
+
+        What runs again can take the other side then, unless it is a block of *once*. Then the ifs
+        in it say nothing, and ``AGAIN`` stands for them.
+        """
+        found: dict[int, int] = {}
+        block = self._block[id(node)]
+        while block != _NOWHERE:
+            self.spend()
+            if fork := self._fork.get(block):
+                found[fork] = block
+            elif fork == 0 and block not in once:
+                found = dict([AGAIN])
+            block = self._outer[block]
+        return frozenset(found.items())
 
     def spend(self, steps: int = 1) -> None:
         self._steps += steps

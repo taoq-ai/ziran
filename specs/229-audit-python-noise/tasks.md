@@ -35,10 +35,12 @@
 - [x] Limit the time for one file.
 - [x] Say in the text output that a clean result is best effort.
 - [x] Read clients made later, untyped containers, methods that become tools, and roles by an enum.
+- [x] Report no combination of tools from two sides of one `if`, and compare the answers with random programs that run.
 - [x] Run the new tests on Python 3.11, 3.12, 3.13 and 3.14.
 
 ## Out of this PR: part 3, the other checks
 
+- [ ] Do not add up tools after `setdefault`, a filter by name, an early `return` or a key that is set again. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)
 - [ ] Take comments and docstrings out of SA001, SA008, SA009 and SA010. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)
 - [ ] Replace the SA009 pattern for `.format()`, which takes cubic time on a long line. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)
 - [ ] Count text given to `create_process`, `call`, `process.start` and `entrypoint=`, and the target of a loop in `[c for c in [...]]`. (part 3 of ZIRAN-AUDIT-PYTHON-NOISE)

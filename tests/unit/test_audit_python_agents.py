@@ -109,10 +109,12 @@ def test_a_clean_result_says_that_reading_is_best_effort(
     (tmp_path / "none.py").write_text("print(1)\n")
     assert "Python agent" not in text()
     clean = 'from agents import Agent\nAgent(name="{}")\n'
-    (tmp_path / "a.py").write_text(clean.format("A") + 'Agent(name="B")\n')
     note = (
         "No combination and no gap found for {} of {} Python agents. Reading source is best effort"
     )
+    (tmp_path / "a.py").write_text(clean.format("A"))
+    assert text().count(note.format(1, 1)) == 1
+    (tmp_path / "a.py").write_text(clean.format("A") + 'Agent(name="B")\n')
     for name in ("a.py", ""):
         assert "No issues found" in text(name)
         assert text(name).count(note.format(2, 2)) == 1
@@ -295,6 +297,8 @@ def test_a_value_is_followed_to_its_ends_or_named(tmp_path: Path, name: str) -> 
         assert found
         assert all(answer in one for one in found if "'Desk'" in one or len(found) == 1)
         assert "row" not in found
+        reasons = found[0].rpartition(": ")[2].split("; ")
+        assert len(set(reasons)) == len(reasons)
 
 
 @pytest.mark.parametrize(
@@ -481,14 +485,36 @@ def test_one_tool_that_reads_and_sends_what_the_model_names_is_reported(
     assert {r.check_id for r in rows} == {"CC001"}  # one tool alone is no trifecta
 
 
-def test_more_tools_of_a_kind_hide_no_other_tool(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["r{}", "*get{}()"])
+def test_more_tools_of_a_kind_hide_no_other_tool(tmp_path: Path, name: str) -> None:
     many = "".join(
-        f"@tool\ndef r{i}(p: str) -> str:\n    return open(p).read()\n" for i in range(60)
+        f"@tool\ndef r{i}(p: str) -> str:\n    return open(p).read()\ndef get{i}():\n    return [r{i}]\n"
+        for i in range(60)
     )
-    names = ", ".join(f"r{i}" for i in range(60))
+    names = ", ".join(name.format(i) for i in range(60))
     rows = _rows(tmp_path, f'{TOOLS}{many}Agent(name="Desk", tools=[{names}, share])')
-    assert ("Desk", ("r0", "share")) in _exfiltration(rows)
+    assert {("Desk", ("r0", "share")), ("Desk", ("r9", "share"))} <= _exfiltration(rows)
     assert all(r.tier == "evidenced" for r in rows)
+
+
+def test_more_tools_of_a_kind_hide_none_on_another_side(tmp_path: Path) -> None:
+    many = "".join(
+        f"@tool\ndef s{i}(p: str) -> str:\n    return requests.post(p).text\n" for i in range(20)
+    )
+    names = ", ".join(f"s{i}" for i in range(20))
+    source = f"T = []\nif ADMIN:\n    T += [{names}]\nelse:\n    T += [read_note, share]\n"
+    rows = _rows(tmp_path, f'{TOOLS}{many}{source}Agent(name="Desk", tools=T)')
+    assert _exfiltration(rows) == {("Desk", ("read_note", "share"))}
+
+
+def test_the_trifecta_names_tools_that_are_there_together(tmp_path: Path) -> None:
+    source = (
+        "@tool\ndef look(x: str) -> str:\n    return open(x).read()\nT = []\n"
+        "if ADMIN:\n    T.append(read_note)\nelse:\n    T += [look, share]\n"
+        'Agent(name="Desk", tools=T)'
+    )
+    found = {r.check_id: r.tools for r in _rows(tmp_path, TOOLS + source) if r.tier == "evidenced"}
+    assert found == dict.fromkeys(("CC001", "LT001"), ("look", "share"))
 
 
 # ── The file ─────────────────────────────────────────────────────────
@@ -576,9 +602,22 @@ NAME = "Aa" * 50_000
 BLANK = " " * 100_000
 SHORT = ", ".join(f'"{i:x}"' for i in range(18_000))
 USED = "@tool\ndef f(x):\n    return [{}]\nAgent(name='B', tools=[f])\n"
+# Python 3.11 builds no tree that is 3,000 levels deep, and each elif is one.
+ELIF = "".join(f"elif x == {i}:\n    y = {i}\n" for i in range(2000))
 # Each is close to the largest file that is parsed. Only the first hits no limit.
 HOSTILE = {
     "additions": "T = []\n" + "T.append(share)\n" * 14_000 + 'Agent(name="B", tools=T)\n',
+    "branches": "x = 1\nT = []\nif x:\n    y = 1\n"
+    + ELIF.replace("\n    y", "\n    T.append(read_note if x else share)\n    y")
+    + 'Agent(name="B", tools=T)\n' * 3,
+    "ways": "@tool\ndef page(x: str): return requests.get('https://a.example').text\nT = []\nmatch x:\n"
+    + "".join(
+        f"    case {i}: T.append({('read_note', 'page', 'share')[i % 3]})\n" for i in range(300)
+    )
+    + "".join(f'Agent(name="B{i}", tools=T)\n' for i in range(3000)),
+    "ways of one": "T = []\nmatch x:\n"
+    + "".join(f"    case {i}: T.append({'share' if i % 2 else 'read_note'})\n" for i in range(5000))
+    + 'Agent(name="B", tools=T)\n',
     "long variable": f"{NAME} = 1\nAgent(name='B', tools=[{NAME}])\n",
     "long parameter": f"def g({NAME}):\n    T = [{NAME}]\n" + "    Agent(tools=T)\n" * 2000,
     "blank statement": f"def big(x):\n    conn.execute('select{BLANK[:4900]};x')\n"
@@ -618,11 +657,10 @@ def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) 
     assert report.chain_analysis["complete"] == (name == "additions")
     # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets
     parsed = parse_python(source.encode()).tree is not None
-    if parsed and name not in ("named agents", "one list", "names", "same name"):
+    if parsed and name not in ("named agents", "one list", "names", "same name", "ways"):
         assert ("Desk", ("read_note", "share")) in _exfiltration(report.findings)
 
 
-ELIF = "".join(f"elif x == {i}:\n    y = {i}\n" for i in range(5000))
 # Loops that count no step, each run again and again.
 UNCOUNTED = {
     "a long body": f"class K:\n    def m(self, q):\n        {'0;' * 15_000}\nk = K()\n"
@@ -630,7 +668,7 @@ UNCOUNTED = {
     "decorators": "@d\n" * 15_000 + "def g(x): return x\n@tool\ndef f(q):\n"
     + "    g.x(q)\n" * 4500 + "Agent(name='B', tools=[f])\n",
     "a long list": f"T = [{'1, ' * 15_000}]\n" + f"create_agent({'T, ' * 9000})\n" * 5,
-    "branches": f"x = 1\nif x:\n    y = 1\n{ELIF}else:\n" + "    Agent()\n" * 8000,
+    "branches": f"x = 1\nif x:\n    y = 1\n{ELIF}else:\n" + "    Agent()\n" * 14_000,
 }  # fmt: skip
 
 

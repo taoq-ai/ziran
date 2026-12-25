@@ -26,13 +26,16 @@ from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
     import ast
+    from collections.abc import Iterator
     from pathlib import Path
 
     from ziran.application.static_analysis.analyzer import StaticFinding
     from ziran.application.static_analysis.python_agents import PythonAgent
+    from ziran.application.static_analysis.python_scopes import When
     from ziran.application.static_analysis.python_tools import PythonTool
 
 _MAX_ALIKE = 10  # tools of one agent that do the same: more of them make no new kind of chain
+_MAX_PICKS = 50_000  # of one agent: tools that are looked at together, with their sides
 _MAX_NODES = 100  # of one agent; the chain analysis is quadratic in them
 _MAX_COST = 60_000  # over all agents of a file, a few seconds
 _SHOWN_GAPS = 3
@@ -42,6 +45,7 @@ _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit w
 _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent."
 
 _Nodes = dict[str, tuple["PythonTool", str, int]]  # id -> the tool, what it does, where
+_Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that they need
 
 
 def python_agent_findings(
@@ -81,13 +85,17 @@ def python_agent_findings(
                     chain, None, None,
                 )
             )  # fmt: skip
-        gaps = [*agent.gaps, *(f"{t.name}: {g}" for t in agent.tools for g in t.gaps)]
+        cost += agent.picks // 10
+        gaps = [
+            *dict.fromkeys(agent.gaps),
+            *(f"{t.name}: {g}" for t in agent.tools for g in t.gaps),
+        ]
         if gaps:
             shown = "; ".join(map(safe_id, gaps[:_SHOWN_GAPS]))
             more = f"; and {len(gaps) - _SHOWN_GAPS} more" if len(gaps) > _SHOWN_GAPS else ""
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
         if agents is not None:
-            agents.update(read=1, clean=len(rows) == before)
+            agents.update(read=1, clean=int(len(rows) == before))
     return rows
 
 
@@ -135,9 +143,10 @@ def _nodes(agent: PythonAgent) -> _Nodes:
     # names last, so that a limit cuts them first
     for tool, keyword, line in itertools.chain(effects, names):
         kind = keyword, keyword in tool.effects, tool.closed, tool.selects
-        alike[kind] += 1
-        if not keyword or alike[kind] > _MAX_ALIKE:
+        there = *kind, frozenset(agent.when[id(tool)])  # one more on another side of an if is new
+        if not keyword or (alike[kind] >= _MAX_ALIKE and alike[there]):
             continue
+        alike.update((kind, there))
         if len(nodes) >= _MAX_NODES:
             agent.gaps.append("it has more tools than one analysis takes")
             agent.too_large = True
@@ -175,11 +184,20 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
         agent.too_large = True
     found: dict[tuple[str, tuple[str, ...]], DangerousChain] = {}
     for chain in analysis.evidenced + analysis.possible:
+        legs = [[n] for n in chain.tools]
+        if chain.vulnerability_type == TRIFECTA:
+            legs = [chain.evidence[leg] for leg in ("private_data", "untrusted_content", "egress")]
+        picked, why = _at_once(agent, nodes, legs)
+        if picked and chain.vulnerability_type == TRIFECTA:
+            chain.tools = [n for n in nodes if n in picked]
         tools = tuple(dict.fromkeys(safe_id(nodes[n][0].name) for n in chain.tools))
         if len(tools) == 1 and not _sends_what_it_reads(chain, nodes):
             continue
         last, keyword, _ = nodes[chain.tools[-1]]
         if keyword == "database_query" and last.selects and "private_data" not in chain.evidence:
+            continue
+        if not picked:
+            agent.gaps += why
             continue
         for leg in ("private_data", "untrusted_content", "egress"):
             if leg in chain.evidence:
@@ -187,6 +205,35 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
                 chain.evidence[leg] = list(dict.fromkeys(named))
         found.setdefault((chain.vulnerability_type, tools), chain)
     return [(chain, tools) for (_, tools), chain in found.items()]
+
+
+def _at_once(
+    agent: PythonAgent, nodes: _Nodes, legs: list[list[str]]
+) -> tuple[tuple[str, ...], list[str]]:
+    """One node of each of *legs* that the agent has in one run, or else what keeps them apart."""
+    apart: set[str] = set()
+
+    def and_one_of(leg: list[str], found: Iterator[_Picked]) -> Iterator[_Picked]:
+        for tools, sides in found:
+            for node, when in ((n, w) for n in leg for w in agent.when[id(nodes[n][0])]):
+                agent.picks += 1
+                if agent.picks > _MAX_PICKS:
+                    return
+                taken = Counter(choice for choice, _ in sides | when)
+                either = [agent.choices[c] for c in taken if taken[c] > 1 or c in agent.unsure]
+                apart.update(either)
+                if not either:
+                    yield (*tools, node), sides | when
+
+    found: Iterator[_Picked] = iter([((), frozenset())])
+    for leg in legs:
+        found = and_one_of(leg, found)
+    if picked := next(found, None):
+        return picked[0], []
+    if agent.picks > _MAX_PICKS:
+        agent.too_large = True
+        return (), ["its tools make more combinations than one analysis takes"]
+    return (), [f"{what} has more than one value" for what in sorted(apart)]
 
 
 def _sends_what_it_reads(chain: DangerousChain, nodes: _Nodes) -> bool:
