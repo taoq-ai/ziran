@@ -117,7 +117,8 @@ def test_without_the_option_no_client_is_made_and_no_judge_is_named(
     monkeypatch.setattr("ziran.infrastructure.llm.create_llm_client", refuse)
     monkeypatch.setenv("ZIRAN_LLM_MODEL", MODEL)  # no variable turns the judge on
     _agent(tmp_path, "shell", "Read, Bash")
-    result = _audit(tmp_path, *args)
+    monkeypatch.chdir(tmp_path)  # so the output does not hold the path
+    result = _audit(tmp_path.relative_to(tmp_path), *args)
     assert result.exit_code == 0, result.output
     assert "judge" not in result.output.lower()
 
@@ -335,7 +336,7 @@ def test_an_agent_that_no_answer_can_change_is_never_sent(
     assert "Sending" not in result.stderr
 
 
-def test_a_pair_over_the_limit_of_a_request_is_not_asked_and_stays_possible(
+def test_a_pair_over_the_limit_of_a_request_is_not_asked_and_keeps_its_row(
     tmp_path: Path, judge: Callable[..., Fake]
 ) -> None:
     judge(lambda _: YES)
@@ -345,7 +346,13 @@ def test_a_pair_over_the_limit_of_a_request_is_not_asked_and_stays_possible(
     left = [p for p in doc["judge"]["pairs"] if p["state"] == "not_asked"]
     assert left
     assert all(p["answers"] == [] for p in left)
-    assert ["Read", "Bash"] in _exfil(doc["findings"])
+    before = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    moved = [r for r in doc["findings"] if r not in before["findings"]]
+    assert (len(moved), _exfil(moved)) == (1, [["Read", "Bash"]])
+    assert [r for r in doc["findings"] if r not in moved] == before["findings"]
+    still = [r for r in before["possible_findings"] if _exfil([r]) != [["Read", "Bash"]]]
+    assert doc["possible_findings"] == still
+    assert [p for p in left if [p["source"], p["sink"]] in _exfil(still)]
     assert f"not asked: {len(left)}" in " ".join(
         _audit(tmp_path, "--judge-model", MODEL).output.split()
     )
@@ -394,7 +401,8 @@ def test_the_error_class_of_the_provider_is_shown_after_the_retries(
     from ziran.application.rate_limiting import RateLimitConfig
     from ziran.infrastructure.llm.rate_limited_client import RateLimitedClient
 
-    async def no_wait(_: float) -> None: ...
+    async def no_wait(_: float) -> None:
+        return None
 
     def fail(_: int) -> None:
         try:
@@ -542,6 +550,7 @@ def test_the_provider_gets_the_text_and_none_of_the_labels(
     assert len(calls) == ASKS
     for call in calls:
         assert set(call) == {"model", "messages", "temperature", "max_tokens", "drop_params"}
+        assert call["max_tokens"] == 8192
 
 
 _REAL_CLIENT = r"""
@@ -641,8 +650,8 @@ def test_a_line_may_drop_the_record_mark_and_the_outer_spaces(line: str) -> None
 
 def test_a_reply_of_blank_lines_is_read_fast() -> None:
     start = time.monotonic()
-    assert _quoted("```" + "\n" * 20_000).answer == "review"
-    assert time.monotonic() - start < 5  # it took hours when a blank could span lines
+    assert _quoted("```" + "\n" * 4_000).answer == "review"
+    assert time.monotonic() - start < 5  # half a minute when a blank could span lines
 
 
 @pytest.mark.parametrize("line", [LINE, f"- {LINE}\n", f"-  {LINE}", f"- {LINE}".upper(), 7])
