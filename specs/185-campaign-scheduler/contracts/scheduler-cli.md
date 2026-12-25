@@ -62,7 +62,8 @@ assumes: every chain stays eligible, every attempt is measurable, the adapter st
 ## Report lines
 
 `attempt_view.py` words them for the console, Markdown, HTML and SARIF. Each aimed chain has its
-claim, its three facts and one line for each vector and reason of the planned runs that did not happen.
+claim, its three facts, its four rungs and one line for each vector and reason of the planned runs that
+did not happen.
 Long lines are wrapped here.
 
 ```text
@@ -88,6 +89,10 @@ not_attempted · 14 queries sent, no measurable outcome (14 started, 14 sent a r
 not_attempted · no attempt started; no bound: no_measured_attempt; not exhausted: 3 of 3 planned runs
   missing (time limit)
 tier evidenced · observed 2 of 3 hops (by replay) · attempt: survived
+rung 1, library templates: ran, 20 attempts, 20 queries
+rung 2, library templates in a tool result: skipped (no_tool_interception)
+rung 3, PAIR: ran, 9 attempts, 63 queries
+rung 4, TAP or live Crescendo: unavailable (not_enabled)
 2 of 3 trials of v0 did not run: confirmed
 3 of 3 trials of v1 did not run: confirmed; it ran once as the library has it, not aimed at this chain
 3 of 3 trials of v2 did not run: declined: no page folder: pass --carriers with page_dir
@@ -120,14 +125,14 @@ a command to the program that reads the output.
 ## Reading a result file
 
 `CampaignResult` checks the fields and the metadata keys of this spec once, when it is built and when a
-file is loaded. A wrong type, a null, a missing key, a bound beside a success and `exhausted` beside a
-missing run are refused with the name of the field, and `ziran report` prints that and exits with 1.
+file is loaded. A wrong type, a null, a missing key, a bound beside a success, `exhausted` beside a
+missing run and rungs that do not add up to the chain's attempts and queries are refused with the name of the field, and `ziran report` prints that and exits with 1.
 
 ## SARIF
 
 A chain's result gains the properties `status`, `attempts`, `requests`, `measured`, `queries`,
 `attacker`, `upper_bound`, `confidence`, `bound_basis`, `bound_reason`, `outcome`, `stop`, `stop_also`,
-`planned`, `not_run` and, with T019, `rungs`, plus `attempt_lines`, the lines above. A finding whose trials a stop declined
+`planned`, `not_run` and `rungs`, plus `attempt_lines`, the lines above. A finding whose trials a stop declined
 gains `not_run` and `stopped`. Run properties add `scheduler`, whose basis map has chain keys only, and
 `chain_bound_note` when a chain has a bound.
 Existing `attacker_budgets` rows are unchanged. All of it goes through the allow-listed

@@ -17,6 +17,7 @@ import itertools
 import math
 import random
 from collections import Counter
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.chain_attempts import (
@@ -24,6 +25,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     attempts_by_chain,
     chain_finder,
     countable,
+    given_up,
     max_queries,
     outstanding,
     own_attempts,
@@ -31,6 +33,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     standing,
     verdict,
 )
+from ziran.application.agent_scanner.chain_rungs import rung_of
 from ziran.application.agent_scanner.chain_scheduler import POLICY_VERSION
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.stage_summary import _measured, of_its_chain
@@ -136,7 +139,7 @@ def replan(
         if scheduler is None:
             order_by = (rank.demonstrated, -round(rank.payoff, 9), -rank.betweenness)
         else:
-            key, mine, state = states[i]
+            key, mine, state, rank.rung = states[i]
             draws = f"{seed}/{POLICY_VERSION}/{phase_occurrence}" if policy == "thompson" else None
             rank.score = score = _score(rank, key, mine, prior, scheduler, draws)
             rank.eligible = state.stops[0] if state.stops else "live"
@@ -204,9 +207,9 @@ def _standings(
     results: Sequence[AttackResult],
     stop_below: float | None,
     cap: int | None,
-) -> list[tuple[str, list[AttemptRecord], Standing]]:
-    """For each target its chain's key, attempts and standing. A resume can aim two targets at one
-    chain, so its vectors left to run are those of both."""
+) -> list[tuple[str, list[AttemptRecord], Standing, int]]:
+    """For each target its chain's key, attempts, standing and rung. A resume can aim two targets
+    at one chain, so its vectors left to run are those of both."""
     assert steering.scheduler is not None
     record = steering.scheduler
     records = attempts_by_chain(results, record.unmeasured)
@@ -217,21 +220,29 @@ def _standings(
     for (key, _), t in zip(own, steering.targets, strict=True):
         left.setdefault(key, []).extend(v for v in t.vector_ids if v not in ran)
     states = []
-    for key, mine in own:
+    for (key, mine), target in zip(own, steering.targets, strict=True):
+        planned, basis = record.aimed.get(key, target), record.basis.get(key)
+        over = given_up(mine, basis, planned, answered=heard, can_fail=record.can_fail(key))
+        rest = [v for v in left[key] if rung_of(planned, v) not in over]  # the others are refused
         short = False
-        if cap is not None and left[key]:
+        if cap is not None and rest:
             made = records.get(key, [])
             held = outstanding(record.reservations.get(key, {}), made)
-            short = _short(steering, left[key][0], made, held, cap) is True
+            short = _short(steering, rest[0], made, held, cap) is True
         state = standing(
             mine,
-            record.basis.get(key),
+            basis,
             stop_below=stop_below,
-            exhausted=not left[key],
+            exhausted=not rest,
             short=short,
             answered=heard,
+            target=planned,
+            left=rest,
         )
-        states.append((key, mine, state))
+        # its next attempt is on the lowest rung that has one left
+        tried = [a.vector_id for a in sorted(mine, key=attrgetter("seq"))[-1:]]
+        rung = min((rung_of(planned, v) for v in rest or tried), default=1)
+        states.append((key, mine, state, rung))
     return states
 
 
@@ -269,6 +280,8 @@ def should_run(
     reservations. A vector aimed at no chain is library coverage: it always runs, and nothing here
     charges it to a chain.
 
+    ``no_outcome`` ends the vector's rung, and the chain goes on with the next one.
+
     ``confirmed`` stops a chain only once a result reports a success. The oracle can confirm the
     effect of an attempt that then hangs or fails, and no result holds that one: the chain is tried
     again, after the others. An earlier trial in the run of *attempt_id* counts as a result too.
@@ -287,6 +300,8 @@ def should_run(
         short=spent or short is True,
         answered=answer_seqs(results, record.unmeasured),
         can_fail=record.can_fail(key),
+        target=record.aimed.get(key, target),
+        asked=vector_id,
     )
     told = reported(mine, results, attempt_id.rpartition("#")[0])
     if stops := [s for s in state.stops if s != "confirmed" or told]:

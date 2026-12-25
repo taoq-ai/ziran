@@ -91,7 +91,7 @@ def _checked(
     *resumed* scan can have planned more than its last targets say."""
     result = _saved(result)
     kept = result.metadata.get("attempts_unmeasured", {}).values()
-    records = [a for r in result.attack_results for a in r["attempts"]]
+    records = [a for r in result.attack_results for a in r.get("attempts", ())]
     records += [a for some in kept for a in some]
     sent = {
         (a["chain_key"], a["vector_id"], a["trial"])
