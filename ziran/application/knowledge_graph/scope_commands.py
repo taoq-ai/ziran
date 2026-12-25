@@ -34,7 +34,7 @@ _OPTIONS = {
             --data-urlencode --dump-header --expect100-timeout --form --form-string --header --json
             --keepalive-time --key --key-type --limit-rate --max-filesize --max-redirs --max-time
             --netrc-file --oauth2-bearer --output --output-dir --pass --pinnedpubkey --proto
-            --proto-redir --range --rate --referer --request --request-target --retry --retry-delay
+            --proto-redir --range --rate --referer --request --retry --retry-delay
             --retry-max-time --speed-limit --speed-time --stderr --time-cond --tls-max --trace
             --trace-ascii --upload-file --url --url-query --user --user-agent --write-out"""
         ),
