@@ -37,7 +37,6 @@ Example::
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -54,6 +53,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.capability import ExploitPrior, ReplayOutcome, Tier
     from ziran.domain.entities.guard import Guard
@@ -81,6 +81,7 @@ class StaticFinding:
     replay: ReplayOutcome | None = None  # spec 184: guard evaluation of a chain finding
     exploit_prior: ExploitPrior | None = None  # spec 183: chain findings only
     unconfirmed: bool = False  # spec 183: a static chain finding no attack confirmed
+    python_agent: PythonAgent | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -106,7 +107,8 @@ class AnalysisReport:
     # spec 184: tools a proven deny removed before chains were built, by guard index and kind
     denied_tools: list[dict[str, Any]] = field(default_factory=list)
     calibration: CalibrationBlock | None = None
-    python_agents: Counter[str] = field(default_factory=Counter)  # "read", and "clean" of these
+    python_agents: list[PythonAgent] = field(default_factory=list)  # all that were read
+    accepted: list[StaticFinding] = field(default_factory=list)  # by a baseline (spec 255)
 
     def add(self, rows: Iterable[StaticFinding]) -> None:
         """Add the rows of one file, those of the possible tier apart."""
@@ -161,7 +163,7 @@ class StaticAnalyzer:
 
     def __init__(self, config: StaticAnalysisConfig | None = None) -> None:
         self.config = config or StaticAnalysisConfig.default()
-        self.python_agents: Counter[str] = Counter()  # over all files that this one has read
+        self.python_agents: list[PythonAgent] = []  # over all files that this one has read
         self.agent_names: set[str] = set()  # of the same agents, and of those not read in full
 
     def analyze_file(self, path: Path, *, test_code: bool = False) -> list[StaticFinding]:
@@ -299,7 +301,7 @@ def _run_check(
 
 
 def _agent_findings(
-    path: Path, source: bytes, test_note: str, agents: Counter[str], names: set[str]
+    path: Path, source: bytes, test_note: str, agents: list[PythonAgent], names: set[str]
 ) -> list[StaticFinding]:
     """The combinations of tools of each agent in a Python file (spec 229)."""
     from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread

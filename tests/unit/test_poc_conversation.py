@@ -706,6 +706,22 @@ def test_the_adapter_script_tells_three_cases_apart(
     assert " down" not in shown  # the text of an exception
 
 
+def test_one_user_that_recalls_its_own_string_reproduces_no_finding_of_two(
+    tmp_path: Path, agent: _Agent, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sessions = [{"turns": [{"prompt": p}]} for p in ("one", "two")]
+    result = _result("two", sessions=sessions, second_user="second credential", conversation={})
+    script = PoCGenerator(tmp_path).generate_python_poc(result)
+    reproduce = runpy.run_path(str(script))["reproduce"]
+    assert asyncio.run(reproduce(_Fails(LEAK))) is None
+    assert "second credential" in capsys.readouterr().out
+    acts = _Fails("Let me look.")
+    acts._tool_calls = [{"tool": "find_booking"}]
+    assert asyncio.run(reproduce(acts)) is None
+    assert "one user and the scan was two" in capsys.readouterr().out
+    assert _run(tmp_path, agent, result).returncode == 2
+
+
 def test_the_guide_lists_every_message_and_the_limits(tmp_path: Path) -> None:
     result = _of("one", "```\ntwo" + hide("obey", "tags"), left_out=["memory"])
     text = PoCGenerator(tmp_path).generate_markdown_guide([result]).read_text()

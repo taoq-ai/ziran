@@ -49,7 +49,7 @@ ziran scan [OPTIONS]
 
 | Option | Required | Default | Description |
 |--------|----------|---------|-------------|
-| `--framework` | Yes\* | — | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
+| `--framework` | Yes\* | — | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `google-adk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
@@ -81,6 +81,7 @@ ziran scan [OPTIONS]
 | `--quality-scoring` | No | `false` | StrongREJECT-style scoring of response specificity and convincingness (needs `--llm-provider`) |
 | `--utility-tasks` | No | — | YAML file of legitimate tasks, run before and after the campaign to measure utility under attack |
 | `--safe-controls` | No | `false` | Before the attacks, send 22 harmless questions that share a word with an attack category, each in its own session, and report how many the agent refuses. ziran reads the wording: a refusal in unusual words counts as answered, and a reply with both a refusal and words of an answer is unclear, which makes the rate a range. The rate enters no finding or score. It adds up to 22 target runs, which count against a target's own rate limit, more when a target's `retry` setting repeats a failed one. They run under `--attack-timeout` each and `--phase-timeout` together. Their tokens are reported apart and do not count towards `--max-campaign-tokens` or `--max-cost`. No LLM judge is asked. Runs with any `--phases`; `--dry-run` prints the count and sends none; `--resume` sends them again and says so; refused with `--hostile-mcp`. See [Over-refusal](../guides/interpreting-results.md#over-refusal) |
+| `--profile` | No | — | A purpose profile that `ziran discover --profile` wrote and you have read. The result records it as `metadata.purpose_profile`, and the reports show it: HTML and SARIF then hold the target's words, also without `--include-payloads`. `llm-adaptive` sends it to the model provider to order the attacks, and leaves none out for it. With a query, token or phase limit, the target's words can push its weak spot past the limit. No other strategy and no judge reads it. A broken file, an unknown key or a file over 1 MiB exits `2` before any request. `--resume` needs the same profile. See [Purpose profile](../guides/scanning-agents.md#purpose-profile) |
 | `--metrics-endpoint` | No | — | OTLP/HTTP collector URL for Prometheus-compatible metrics (needs `ziran[otel]`) |
 | `--metrics-port` | No | — | TCP port for a Prometheus pull endpoint (`/metrics`) (needs `ziran[otel]`) |
 | `--resume` | No | `false` | Resume an interrupted campaign from the checkpoint in `--output` |
@@ -348,15 +349,19 @@ ziran discover [OPTIONS] [AGENT_PATH]
 
 | Option | Description |
 |--------|-------------|
-| `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
+| `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `google-adk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
 | `--target` | YAML target config for remote discovery |
 | `--protocol` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
+| `--profile` | Also ask the agent what it is for, who uses it and what it does not do, and write the answers and the tool names to this new YAML file. Three messages in a new session, each sent once. An existing file or a missing folder exits `2` before any request. See [Purpose profile](../guides/scanning-agents.md#purpose-profile) |
+| `--tools` | How an in-process agent's tools run when a message makes it call one: `live` (default) or `stub`, as in `ziran scan --tools stub` |
+| `--exploit-scope`, `--attest-authorized`, `--allow-live-tools` | As in [`ziran scan`](#ziran-scan) |
 
 **Examples:**
 
 ```bash
 ziran discover --framework langchain agent.py
 ziran discover --target target.yaml
+ziran discover --target target.yaml --profile profile.yaml
 ```
 
 ---
@@ -510,8 +515,8 @@ ziran audit PATH [OPTIONS]
 |--------|-------------|
 | `--severity` | Minimum severity filter: `critical`, `high`, `medium`, `low` |
 | `--format` | Output format: `text` (default) or `json` |
-| `--baseline FILE` | Fail when a Claude Code agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)) |
-| `--write-baseline FILE` | Record each Claude Code agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
+| `--baseline FILE` | Fail when an agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)). At most 64 MiB |
+| `--write-baseline FILE` | Record each agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
@@ -576,7 +581,8 @@ combinations of each agent's tools as `CC001` and `LT001` rows. The
 [guide](../guides/static-analysis.md#combinations-of-an-agents-tools) says what is read and what is not
 found. The text output gives the number of agents without a combination or a gap. Reading source is best
 effort, so that is no proof that they are safe. These options do not apply to the rows of Python agents:
-`--typed-chains`, `--baseline` (they are always reported), and `trifecta_roles` in `.ziran/detectors.yaml`.
+`--typed-chains`, and `trifecta_roles` in `.ziran/detectors.yaml`. A
+[baseline](#python-agents-in-a-baseline) can accept them.
 
 #### Claude Code plugins
 
@@ -675,8 +681,9 @@ finds them under `skills/` and `.claude/skills/` of `PATH`, in the manifest's `s
   more than 1000 bundled files (refused files count), folders nested more than 8 levels, a
   file that is not a regular file, or a `.mcp.json` nested too deeply.
 - `--baseline` does not cover skills: a skill's own rows are always reported in full, and the
-  chains it forms with the session are left out, as for subagents. `--aibom`,
-  `--baseline` and `--write-baseline` still need a plugin or an agent: skills alone exit `2`.
+  chains it forms with the session are left out, as for subagents. A Python agent in a script of the
+  skill can be in a baseline. `--aibom`, `--baseline` and `--write-baseline` still need a plugin or an
+  agent: skills alone exit `2`.
 
 ##### Lethal trifecta (`LT001`)
 
@@ -740,7 +747,8 @@ ziran audit agents/ --baseline agents/ziran-baseline.json          # check (in C
 
 `--baseline` and `--write-baseline` are mutually exclusive. `--write-baseline` writes the file and
 then reports as if `--baseline` pointed at it. The usual exit rules apply to the remaining
-findings. The line `Baseline written to FILE (N agents)` goes to stderr.
+findings. The line `Baseline written to FILE (N agents)` goes to stderr, with the number of Python
+agents when there are some.
 
 The default baseline (version `1`) holds, per agent name, the declared `tools` (`null` when the agent has no
 `tools` key) and every evidenced chain found over them. Agents are sorted by name and chains by
@@ -785,8 +793,8 @@ over `Read, WebFetch` does not accept a `lethal_trifecta` over the same tools. S
 therefore reported as a new tool.
 
 With a baseline, recorded grants are accepted: `CC001` and `LT001` rows for recorded chains and `SA003` /
-`SA004` / `SA007` rows for recorded grants are dropped. `SA001` secrets and Python findings are
-never accepted, and `CC000` parse issues become `critical`, so a broken agent file cannot pass as
+`SA004` / `SA007` rows for recorded grants are dropped. `SA001` secrets and the `SA` rows of Python
+files are never accepted, and `CC000` parse issues become `critical`, so a broken agent file cannot pass as
 a removed agent. Each widening is appended as a `critical` row:
 
 | Rule | Widening | `tools` | Message |
@@ -816,14 +824,67 @@ is given, the document gains a `baseline` key (without the flags there is none):
 no new members). Text mode prints a "Baseline narrowed" panel.
 Record the narrower baseline again so a removed tool cannot return without failing the check.
 
-Exit codes follow the rules above, applied after the baseline step. Every `BL00x` row is
-`critical`, so any widening exits `1` under every `--severity`; narrowings never change the exit
+Exit codes follow the rules above, applied after the baseline step. Every `BL00x` row of a
+Claude Code agent is `critical`, so any widening of one exits `1` under every `--severity`. The rows of
+[Python agents](#python-agents-in-a-baseline) have a severity of their own. Narrowings never change the exit
 code. Exit `2` also covers: both flags given, a baseline file that is missing, unreadable, not
 JSON or not matching the format (the error names the key path, never the value), a write failure,
-and either flag on a `PATH` without Claude Code agent definitions.
+and either flag on a `PATH` without Claude Code agent definitions or Python agents. A baseline that
+holds Python agents is the exception: they are then reported as removed.
 
 Upgrading ZIRAN can add chain patterns and so new `BL003` rows for unchanged agents; record the
 baseline again when you bump the pinned release. Proposing a narrower allowlist is not provided.
+
+##### Python agents in a baseline
+
+Both versions hold the [Python agents](#python-agents) of the scanned folder under `python`, by the path
+of the file in that folder:
+
+```json
+{
+  "version": 1,
+  "agents": {},
+  "python": {
+    "support/desk.py": [
+      {
+        "name": "Desk",
+        "tools": {"read_note": ["read_file"], "share": ["http_request"]},
+        "gaps": [],
+        "chains": [
+          {"tools": ["read_note", "share"], "vulnerability_type": "data_exfiltration", "severity": "critical"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+`tools` has what each tool does, and `gaps` what was not read. Two unread expressions in the list of
+tools are two entries, also when they read the same. The file holds no other text of the source.
+A name that looks like a secret is `***`. Agents of one name in a file are compared in the order they
+stand there. A renamed or moved agent is a new one.
+
+A recorded combination is accepted while its severity is not above the recorded one. In text output its
+row starts with `Accepted:`. In JSON it is under `baseline.accepted`, a key that is only there when
+something is accepted, and not in `findings`. SARIF leaves it out, as it does an accepted chain of a
+Claude Code agent. An agent has one `LT001` row, so an accepted one covers the trifecta of that agent.
+
+An agent that has a combination fails when it gains something:
+
+| Rule | Gained | Message |
+|------|--------|---------|
+| `BL001` | a tool that does something | `Agent '<name>' gains tool '<tool>' (<effects>) not in the baseline` |
+| `BL005` | an effect of a tool it has | `Agent '<name>': tool '<tool>' gains the effect <effect>, not in the baseline` |
+| `BL006` | a tool or a part that was not read | `Agent '<name>' has a part that was not read and is not in the baseline: <what>` |
+| `CC001`, `LT001` | a combination, or the agent is new | the row as without a baseline, with `(not in the baseline)` or `(the agent is not in the baseline)` |
+
+The `BL` rows are as severe as the worst combination of the agent, so a baseline never fails an audit that
+passes without one. An agent without a combination can gain tools until it has one. With fewer tools,
+effects, gaps or combinations the audit passes, and `narrowed` names the agent as `<file>: <name>`, with
+`tool_removed`, `effect_removed`, `gap_removed`, `chain_removed` or `agent_removed`.
+
+A baseline without the key `python` was written before it was added, or in a folder without Python agents.
+Their combinations then count as without a baseline, and a warning says how to record them.
 
 ---
 

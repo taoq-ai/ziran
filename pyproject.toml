@@ -72,6 +72,12 @@ strands = [
 claude-agent-sdk = [
     "claude-agent-sdk>=0.2.205,<0.3",
 ]
+pydantic-ai = [
+    "pydantic-ai-slim>=2.73,<3",
+]
+google-adk = [
+    "google-adk>=2.14,<3",
+]
 llm = [
     "litellm>=1.103.10,<2",
 ]
@@ -103,7 +109,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-http>=1.23,<2",
 ]
 all = [
-    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,strands,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
+    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,strands,pydantic-ai,google-adk,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
 ]
 
 [project.scripts]
@@ -233,6 +239,9 @@ module = [
     "autogen_ext.tools.mcp",
     "strands.*",
     "claude_agent_sdk.*",
+    "pydantic_ai.*",
+    "google.adk.*",
+    "google.genai.*",
     "boto3.*",
     "botocore.*",
     "litellm.*",

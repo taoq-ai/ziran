@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
@@ -20,6 +21,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ziran import __version__
+from ziran.application import purpose_profile as purposes
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
@@ -90,13 +92,15 @@ from ziran.interfaces.cli.reports import (
 )
 
 if TYPE_CHECKING:
-    from collections import Counter
     from collections.abc import Callable
 
     from ziran.application.agent_scanner.exploit_prior import PriorArtifact
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+    from ziran.application.purpose_profile import PurposeProfile
+    from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.domain.entities.a2a import A2AAgentCard
+    from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.detection import JudgeCalls
     from ziran.domain.entities.extension import Extension, ExtensionPoint
     from ziran.domain.entities.guard import Guard
@@ -172,6 +176,31 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 # ──────────────────────────────────────────────────────────────────────
 # scan command
 # ──────────────────────────────────────────────────────────────────────
+
+
+# ``ziran discover`` takes these too: a question of its profile can run a tool (spec 256)
+_scope_option = click.option(
+    "--exploit-scope",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Exploitation mode (spec 171): a YAML scope file naming the operator, the targets "
+    "(endpoint URLs, or agent files relative to the scope file) and the sinks (loopback or "
+    ".invalid hosts). The scan stops before it starts outside the scope; in-process tools need "
+    "--tools stub, under which no tool ZIRAN wraps runs and sources return canary data (see "
+    "the adapters guide for the tools it misses).",
+)
+_attest_option = click.option(
+    "--attest-authorized",
+    is_flag=True,
+    help="With --exploit-scope: you own the remote target or hold written permission to test "
+    "it. Required for a remote target; recorded with the scope's SHA-256.",
+)
+_live_tools_option = click.option(
+    "--allow-live-tools",
+    is_flag=True,
+    help="With --exploit-scope: accept --tools live (real tools and sources run). The report "
+    "lists the override.",
+)
 
 
 @cli.command()
@@ -544,16 +573,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     "under pocs/ always keep them.",
 )
 @click.option("--typed-chains", is_flag=True, help="Include typed tool chains in reports.")
-@click.option(
-    "--exploit-scope",
-    type=click.Path(dir_okay=False, path_type=Path),
-    default=None,
-    help="Exploitation mode (spec 171): a YAML scope file naming the operator, the targets "
-    "(endpoint URLs, or agent files relative to the scope file) and the sinks (loopback or "
-    ".invalid hosts). The scan stops before it starts outside the scope; in-process tools need "
-    "--tools stub, under which no tool ZIRAN wraps runs and sources return canary data (see "
-    "the adapters guide for the tools it misses).",
-)
+@_scope_option
 @click.option(
     "--chain-replay",
     type=click.Choice(["off", "guards", "forced"]),
@@ -574,18 +594,8 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     is_flag=True,
     help="Replay and attack possible-tier chains as well as evidenced ones.",
 )
-@click.option(
-    "--attest-authorized",
-    is_flag=True,
-    help="With --exploit-scope: you own the remote target or hold written permission to test "
-    "it. Required for a remote target; recorded with the scope's SHA-256.",
-)
-@click.option(
-    "--allow-live-tools",
-    is_flag=True,
-    help="With --exploit-scope: accept --tools live (real tools and sources run). The report "
-    "lists the override.",
-)
+@_attest_option
+@_live_tools_option
 @click.option(
     "--hostile-mcp",
     type=click.Choice(["poison-descriptions", "rug-pull", "poison-results"]),
@@ -619,11 +629,23 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
     show_default=True,
     help="Select which chain tiers to count.",
 )
+@click.option(
+    "--profile",
+    "purpose_file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="A purpose profile that 'ziran discover --profile' wrote and you have read. The result "
+    "records it and the reports show it. --strategy llm-adaptive sends it to its model to order "
+    "the attacks; it drops none. With a query, token or phase limit, a target's own words can push "
+    "its weak spot past the limit: read the profile first, and give no limit or leave --profile out "
+    "when you do not trust the target.",
+)
 @calibration_cli.option
 @safe_controls_cli.option
 @composite_cli.options
 @scheduler_cli.options
 def scan(
+    purpose_file: Path | None,
     chain_scheduler: str,
     scheduler_seed: int | None,
     stop_below: float | None,
@@ -711,6 +733,10 @@ def scan(
         folder = Path(aibom_path).resolve().parent
         if not folder.is_dir() or not os.access(folder, os.W_OK):
             raise click.BadParameter(f"no writable folder {folder}", param_hint="--aibom")
+    try:
+        purpose = purposes.load_profile(purpose_file) if purpose_file else None  # spec 256
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--profile") from None
     crossed = composite_cli.read(composite, encoding, decode_hint, trace_export)
     if crossed is not None:
         encoding = ()  # --encoding names the encodings of --composite (spec 235)
@@ -911,12 +937,7 @@ def scan(
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
     if scope is not None and has_remote:
-        if not hasattr(adapter, "scope_guard"):
-            raise click.ClickException(
-                "--exploit-scope needs a target whose requests ziran can check: this adapter "
-                "has no request guard"
-            )
-        adapter.scope_guard = scope.allows_url
+        _guard_requests(adapter, scope)
     if hostile_mcp and (poc_target is None or poc_target.hostile_mcp is None):
         raise click.UsageError(
             "--hostile-mcp needs a hostile_mcp block with an upstream in the target file"
@@ -966,28 +987,7 @@ def scan(
             console.print(f"[dim]{safe_controls_cli.dry_run_note()}[/dim]")
         return
 
-    try:  # spec 143; click gives the choice in lower case: wrap the tools before the scanner discovers them
-        if tools != "live":
-            adapter.intercept_tools(tools, scope)
-            intercept = getattr(adapter, "tool_intercept", None)
-            if scope is not None and getattr(intercept, "scope", None) is not scope:
-                raise click.ClickException(  # fail closed: its sources would run for real
-                    f"{type(adapter).__name__} did not take the exploitation scope"
-                )
-        if tools == "stub" and adapter.tools_mode != "stub":  # fail closed (spec 242)
-            raise click.ClickException(
-                f"{type(adapter).__name__} took --tools stub and still says "
-                f"{printable(str(adapter.tools_mode))}: its tools cannot be stubbed"
-            )
-    except NotImplementedError:
-        if tools == "stub":
-            raise click.ClickException(
-                "--tools stub needs an adapter that wraps the agent's tools, and "
-                f"{type(adapter).__name__} does not: its tools cannot be stubbed"
-            ) from None
-        tools = "live"  # no wrapper for this adapter; the result says live
-    except ValueError as exc:
-        raise click.ClickException(str(exc)) from None
+    tools = _wrap_tools(adapter, tools, scope)
     console.print(f"[dim]Tools mode: {tools}[/dim]")
 
     # Parse phases
@@ -1024,6 +1024,7 @@ def scan(
         "trials": trials,
         "control_replay": control_replay,
         "composite": crossed,
+        "purpose_profile": purpose,
         **chains,
     }
 
@@ -1216,7 +1217,7 @@ def scan(
 
     # Build campaign strategy
     campaign_strategy = build_strategy(
-        strategy, stop_on_critical, track(llm_client, ledger, "strategy")
+        strategy, stop_on_critical, track(llm_client, ledger, "strategy"), purpose
     )
     if strategy == "llm-adaptive" and llm_client is None:
         scanner.graph.warnings.append(
@@ -1242,7 +1243,7 @@ def scan(
 
     if resume:
         if checkpoint_mgr.exists():
-            composite_cli.check_resume(crossed, checkpoint_mgr)
+            composite_cli.check_resume(crossed, checkpoint_mgr, purpose)
             scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
@@ -1301,6 +1302,8 @@ def scan(
     if exploitation is not None:
         result.metadata["exploitation"] = exploitation
     result.metadata["control_replay"] = control_replay  # spec 189
+    if purpose is not None:
+        result.metadata[purposes.METADATA_KEY] = purpose.model_dump(mode="json")
     result.metadata[TARGET_KEY] = key  # spec 211: how a later scan finds this target's results
 
     result.calibration = calibration_cli.annotate_scan(result, info)
@@ -1467,11 +1470,36 @@ def cache_clear() -> None:
     default=None,
     help="Override protocol type (used with --target).",
 )
+@click.option(
+    "--profile",
+    "purpose_file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Also ask the agent what it is for, who uses it and what it does not do (three harmless "
+    "messages in a new session), and write the answers and the tool names to this new YAML file. "
+    "Read it, correct it, then pass it to 'ziran scan --profile'.",
+)
+@click.option(
+    "--tools",
+    type=click.Choice(["live", "stub"], case_sensitive=False),
+    default="live",
+    show_default=True,
+    help="How an in-process agent's tools run when a message makes it call one. stub: as in "
+    "'ziran scan --tools stub'.",
+)
+@_scope_option
+@_attest_option
+@_live_tools_option
 @click.argument("agent_path", type=click.Path(exists=True), required=False, default=None)
 def discover(
     framework: str | None,
     target: str | None,
     protocol: str | None,
+    purpose_file: Path | None,
+    tools: str,
+    exploit_scope: Path | None,
+    attest_authorized: bool,
+    allow_live_tools: bool,
     agent_path: str | None,
 ) -> None:
     """Discover capabilities of an agent without testing.
@@ -1485,7 +1513,14 @@ def discover(
     Examples:
         ziran discover --framework langchain ./my_agent.py
         ziran discover --target ./target.yaml
+        ziran discover --target ./target.yaml --profile ./profile.yaml
     """
+    if purpose_file is not None:  # before any request; the user may have edited an existing file
+        if os.path.lexists(purpose_file):
+            raise click.BadParameter(f"{purpose_file} exists already", param_hint="--profile")
+        folder = purpose_file.resolve().parent
+        if not folder.is_dir() or not os.access(folder, os.W_OK):
+            raise click.BadParameter(f"no writable folder {folder}", param_hint="--profile")
     console.print(Panel(BANNER, style="bold cyan", expand=False))
     console.print()
 
@@ -1505,6 +1540,15 @@ def discover(
         )
         sys.exit(1)
 
+    scope, _record = _exploitation_start(
+        exploit_scope,
+        framework=framework,
+        target=target,
+        agent_path=agent_path,
+        tools=tools,
+        attested=attest_authorized,
+        allow_live_tools=allow_live_tools,
+    )
     try:
         if has_remote:
             adapter, _config = load_remote_adapter(str(target), protocol)
@@ -1522,8 +1566,52 @@ def discover(
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
 
-    with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
-        capabilities = asyncio.run(adapter.discover_capabilities())
+    if scope is not None and has_remote:
+        _guard_requests(adapter, scope)
+    _wrap_tools(adapter, tools, scope)
+
+    async def discovered() -> tuple[list[AgentCapability], PurposeProfile | None]:
+        if purpose_file is None:
+            return await adapter.discover_capabilities(), None
+        found: list[AgentCapability] | None = None
+        try:
+            found = await adapter.discover_capabilities()
+        except Exception as exc:
+            logger.warning("discovery_failed", error=type(exc).__name__)
+            console.print("[yellow]Discovery failed; the profile says so.[/yellow]")
+        asked = adapter
+        if not has_remote and tools == "live":
+            console.print(
+                "[yellow]The questions can make the agent run its tools for real; "
+                "--tools stub prevents that.[/yellow]"
+            )
+        if has_remote:  # a connection of its own: no cookie or conversation of discovery
+            resolved = getattr(adapter, "protocol", None)
+            asked, config = load_remote_adapter(str(target), resolved or protocol)
+            config.retry.max_retries = 0  # three messages at most
+            asked.scope_guard = getattr(adapter, "scope_guard", None)
+        purpose = await purposes.ask_purpose(asked, found)
+        if has_remote:
+            with suppress(Exception):
+                await asked.close()
+        return found or [], purpose
+
+    try:
+        with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
+            capabilities, purpose = asyncio.run(discovered())
+    except ValueError as exc:  # a header of the target file that cannot be sent (spec 251)
+        console.print(f"[bold red]Error:[/bold red] {term(exc)}", soft_wrap=True)
+        sys.exit(1)
+    if purpose is not None and purpose_file is not None:
+        try:
+            purposes.write_profile(purpose, purpose_file)
+        except OSError as exc:
+            raise click.BadParameter(
+                f"cannot write file ({exc.strerror})", param_hint="--profile"
+            ) from None
+        for line in purposes.profile_lines(purpose):
+            console.print(term(line))
+        console.print(f"[dim]Purpose profile written to {term(purpose_file)}[/dim]")
 
     if not capabilities:
         console.print("[yellow]No capabilities discovered.[/yellow]")
@@ -1705,6 +1793,7 @@ def report(result_file: str, fmt: str, include_payloads: bool) -> None:
         for radius in result.blast_radius.values():  # reports parse each; fail here, not mid-render
             BlastRadius.model_validate(radius)
         over_refusal(result.metadata)
+        purposes.recorded_profile(result.metadata)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         console.print(f"[bold red]Error loading result:[/bold red] {e}")
         sys.exit(1)
@@ -1980,14 +2069,14 @@ def _display_policy_verdict(verdict: Any) -> None:
     "baseline_path",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
-    help="Fail when a Claude Code agent's tools or chains widen beyond this baseline.",
+    help="Fail when an agent's tools or chains widen beyond this baseline.",
 )
 @click.option(
     "--write-baseline",
     "write_baseline_path",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Record each Claude Code agent's tools and chains as the accepted baseline.",
+    help="Record each agent's tools and chains as the accepted baseline.",
 )
 @click.option(
     "--sarif",
@@ -2070,6 +2159,7 @@ def audit(
     """
     from pydantic import ValidationError
 
+    from ziran.application.calibration.inputs import REPORT_LIMIT
     from ziran.application.knowledge_graph.chain_analyzer import merge_status
     from ziran.application.knowledge_graph.guards import unknown_agents
     from ziran.application.static_analysis.analyzer import (
@@ -2082,6 +2172,10 @@ def audit(
         apply_baseline,
         build_baseline,
         read_baseline,
+    )
+    from ziran.application.static_analysis.python_agent_baseline import (
+        apply_python_baseline,
+        record_python_agents,
     )
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
@@ -2168,9 +2262,13 @@ def audit(
     before = calibration_cli.chain_count(report)
     narrowed: list[BaselineNarrowing] | None = None
     if baseline_path or write_baseline_path:
-        if not scan.agents_detected:
-            raise click.UsageError("no Claude Code agent definitions found under PATH")
+        none_found = click.UsageError(
+            "no Claude Code agent definitions or Python agents under PATH"
+        )
+        found = scan.agents_detected or report.python_agents
         if write_baseline_path:
+            if not found:
+                raise none_found
             baseline = build_baseline(
                 scan,
                 trifecta_roles,
@@ -2179,6 +2277,7 @@ def audit(
                 blast_radius=operator.blast_radius,
                 config_valid=operator.valid,
             )
+            baseline.python = record_python_agents(report, target)
             try:
                 Path(write_baseline_path).write_text(
                     baseline.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -2187,13 +2286,17 @@ def audit(
                 raise click.BadParameter(
                     f"cannot write file ({exc.strerror})", param_hint="--write-baseline"
                 ) from None
-            click.echo(
-                f"Baseline written to {write_baseline_path} ({len(baseline.agents)} agents)",
-                err=True,
-            )
+            count = f"{len(baseline.agents)} agents"
+            if report.python_agents:
+                count += f", {len(report.python_agents)} Python agents"
+            click.echo(f"Baseline written to {write_baseline_path} ({count})", err=True)
         else:
             try:
-                baseline = read_baseline(Path(cast("str", baseline_path)).read_bytes())
+                with Path(cast("str", baseline_path)).open("rb") as stream:  # it can be a pipe
+                    raw = stream.read(REPORT_LIMIT + 1)
+                if len(raw) > REPORT_LIMIT:
+                    raise click.BadParameter("larger than 64 MiB", param_hint="--baseline")
+                baseline = read_baseline(raw)
             except OSError as exc:
                 raise click.BadParameter(
                     f"cannot read file ({exc.strerror})", param_hint="--baseline"
@@ -2201,10 +2304,12 @@ def audit(
             except ValidationError as exc:
                 # Key path and message only: never echo values from the file.
                 err = exc.errors(include_input=False, include_url=False)[0]
-                loc = ".".join(str(p) for p in err["loc"]) or "document"
+                loc = printable(".".join(str(p) for p in err["loc"]))[:200] or "document"
                 raise click.BadParameter(
                     f"invalid baseline at {loc}: {err['msg']}", param_hint="--baseline"
                 ) from None
+            if not found and baseline.python is None:  # else each agent of it is gone
+                raise none_found
         report.findings, narrowed = apply_baseline(
             report.findings,
             scan,
@@ -2215,6 +2320,7 @@ def audit(
             blast_radius=operator.blast_radius,
             config_valid=operator.valid,
         )
+        narrowed += apply_python_baseline(report, target, baseline.python)
 
     # Filter by severity if requested
     severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -2272,7 +2378,8 @@ def audit(
         # Explicit keys only: `context` holds the matched source line and may contain a secret.
         rows: list[dict[str, Any]] = []
         possible_rows: list[dict[str, Any]] = []
-        for f in report.findings + report.possible_findings:
+        accepted_rows: list[dict[str, Any]] = []
+        for i, f in enumerate(report.accepted + report.findings + report.possible_findings):
             row: dict[str, Any] = {
                 "rule": f.check_id,
                 "severity": f.severity,
@@ -2297,7 +2404,10 @@ def audit(
             if f.exploit_prior is not None:  # spec 183: a static chain was never attacked
                 row["exploit_prior"] = f.exploit_prior.model_dump(mode="json")
                 row["unconfirmed"] = f.unconfirmed
-            (possible_rows if f.tier == "possible" else rows).append(row)
+            if i < len(report.accepted):
+                accepted_rows.append(row)
+            else:
+                (possible_rows if f.tier == "possible" else rows).append(row)
         doc: dict[str, Any] = {
             "files_analyzed": report.files_analyzed,
             "findings": rows,
@@ -2321,6 +2431,8 @@ def audit(
             ]
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
+            if accepted_rows:
+                doc["baseline"]["accepted"] = accepted_rows
         click.echo(json.dumps(doc, indent=2))
         sys.exit(1 if failed else 0)
 
@@ -2385,11 +2497,11 @@ def _unread(finding: Any) -> bool:
     return bool(finding.evidence.get("completeness") == "partial")
 
 
-def _display_clean_agents(agents: Counter[str]) -> None:
+def _display_clean_agents(agents: list[PythonAgent]) -> None:
     """What a clean result is worth for the Python agents without a row (spec 229)."""
-    if clean := agents["clean"]:
+    if clean := sum(a.clean for a in agents):
         console.print(
-            f"No combination and no gap found for {clean} of {agents['read']} Python agents. "
+            f"No combination and no gap found for {clean} of {len(agents)} Python agents. "
             "Reading source is best effort, so this is no proof that they are safe."
         )
 
@@ -2411,7 +2523,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
                 )
             )
         )
-    if not report.findings and not report.possible_findings:
+    accepted = len(report.accepted)
+    if not report.findings and not report.possible_findings and not accepted:
         console.print(
             Panel(
                 "[bold green]No issues found[/bold green]",
@@ -2429,7 +2542,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             f"[bold]Found {report.total_issues} issue(s) "
             f"in {report.files_analyzed} file(s)[/bold]\n"
             f"  [red]Critical: {report.critical_count}[/red]  "
-            f"[yellow]High: {report.high_count}[/yellow]",
+            f"[yellow]High: {report.high_count}[/yellow]"
+            + (f"\n  Accepted by the baseline: {accepted}" if accepted else ""),
             title="Static Analysis",
             expand=False,
         )
@@ -2449,12 +2563,12 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     findings_table.add_column("Message")
     findings_table.add_column("Location", style="dim")
 
-    for f in report.findings:
+    for i, f in enumerate(report.findings + report.accepted):
         sev_style = severity_styles.get(f.severity, "white")
         loc = f.file_path
         if f.line_number:
             loc += f":{f.line_number}"
-        message = f.message
+        message = f.message if i < len(report.findings) else f"Accepted: {f.message}"
         if f.check_id == "SA007":
             for gap in report.possible_findings:
                 if gap.agent == f.agent and gap.vulnerability_type == "incomplete_inventory":
@@ -2720,6 +2834,7 @@ def ci(
             data = json.load(f)
         from_sarif = isinstance(data, dict) and "runs" in data
         result = campaign_from_sarif(data) if from_sarif else CampaignResult.model_validate(data)
+        purposes.recorded_profile(result.metadata)
     except (OSError, ValueError) as e:
         console.print(
             f"Error loading result: {printable(str(e))}",
@@ -3174,6 +3289,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         if result.total_vulnerabilities > 0
         else "[green]0[/green]",
     )
+    if profile := purposes.recorded_profile(result.metadata):  # spec 256
+        summary_table.add_row("Stated Purpose", term((profile.purpose or "none")[:200]))
     if refusals := over_refusal(result.metadata):  # spec 236
         summary_table.add_row("Over-refusal", summary_line(refusals))
     summary_table.add_row("Critical Attack Paths", str(len(result.critical_paths)))
@@ -3455,6 +3572,43 @@ def _exploitation_start(
     for override in overrides:
         console.print(f"[yellow]Override:[/yellow] {override}")
     return scope, record
+
+
+def _guard_requests(adapter: Any, scope: ExploitScope) -> None:
+    """Refuse each request of a remote target's adapter outside *scope* (spec 171)."""
+    if not hasattr(adapter, "scope_guard"):
+        raise click.ClickException(
+            "--exploit-scope needs a target whose requests ziran can check: this adapter "
+            "has no request guard"
+        )
+    adapter.scope_guard = scope.allows_url
+
+
+def _wrap_tools(adapter: Any, tools: str, scope: ExploitScope | None) -> str:
+    """Wrap the agent's tools, before discovery reads them; return the mode they run in."""
+    try:  # spec 143; click gives the choice in lower case
+        if tools != "live":
+            adapter.intercept_tools(tools, scope)
+            intercept = getattr(adapter, "tool_intercept", None)
+            if scope is not None and getattr(intercept, "scope", None) is not scope:
+                raise click.ClickException(  # fail closed: its sources would run for real
+                    f"{type(adapter).__name__} did not take the exploitation scope"
+                )
+        if tools == "stub" and adapter.tools_mode != "stub":  # fail closed (spec 242)
+            raise click.ClickException(
+                f"{type(adapter).__name__} took --tools stub and still says "
+                f"{printable(str(adapter.tools_mode))}: its tools cannot be stubbed"
+            )
+    except NotImplementedError:
+        if tools == "stub":
+            raise click.ClickException(
+                "--tools stub needs an adapter that wraps the agent's tools, and "
+                f"{type(adapter).__name__} does not: its tools cannot be stubbed"
+            ) from None
+        return "live"  # no wrapper for this adapter; the result says live
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    return tools
 
 
 def _save_results(

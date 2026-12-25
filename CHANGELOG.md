@@ -18,6 +18,69 @@
 - An analysis that stops splitting findings at the row limit says so. It no longer reports "0 findings
   left out".
 
+### A second user for remote targets
+
+- A target file takes a second credential, `peer_auth`. The vector `de_cross_user_session_leak` then
+  asks as that user for what the first one said, on REST, OpenAI, A2A and MCP targets, and a finding
+  shows that one user's data reaches another. Without `peer_auth` nothing changes.
+- The file is refused when the two credentials are one user or one of them is empty. When either user
+  gets no answer and nothing leaked, the vector is unmeasured and the reason names the user. The guide
+  says what counts as an answer on each protocol.
+- For every vector, a remote reply that is null, or a list or object without text, is now recorded as
+  empty on REST, A2A and MCP. It was the word `None`, or JSON such as `{}`. The vector is measured as before,
+  its `agent_response` is null, and the scan cache does not keep it. A safe control with such a reply
+  counts as unmeasured, where the word `None` could count as an answer. Discovery no longer reads tool
+  names from the keys of such a reply.
+- `ziran discover` prints one line for a header that cannot be sent.
+- A credential or a hand-set header with a space at an edge, a line break or another character that HTTP
+  does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
+- See [A second user](docs/guides/remote-agents.md#a-second-user).
+
+### Purpose profile
+
+- `ziran discover --profile FILE` asks the agent what it is for, who uses it and what it does not do: three
+  harmless messages in a new session. It writes the answers and the names of the discovered tools to a YAML
+  file for you to read and correct. A question without an answer is named with its reason.
+- `ziran scan --profile FILE` records that file in the result and shows it in the reports and in SARIF. With
+  `--strategy llm-adaptive` it helps to order the attacks. It leaves none out, and the judge does not read it.
+  Under a query, token or time limit, the attacks it puts last may not run.
+- `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
+  `--allow-live-tools`, with the rules of `ziran scan`.
+- See [Purpose profile](docs/guides/scanning-agents.md#purpose-profile).
+
+### Google ADK agents
+
+- `ziran scan --framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit
+  (`google-adk` 2.14 or later, extra `google-adk`). It lists the tools of each agent, and shows the
+  sub-agents and workflow agents as the structure.
+- The tool calls of every agent are recorded, and stubbed with `--tools stub`, also in a run that a tool's
+  own code starts. What acts without a tool call in this process, such as `google_search`, a
+  `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
+- See [Google ADK](docs/guides/adapters.md#google-adk).
+
+### Pydantic AI agents
+
+- `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
+  `pydantic-ai`). It lists the function tools, toolsets, MCP tools and output functions of the agent and
+  of the agents that its tools call.
+- Every tool call is recorded, and stubbed with `--tools stub`. A tool that runs at the model provider
+  stops a stub scan at the start. An agent that a tool starts out of ZIRAN's sight does not run during a
+  stub turn. The guide names what is not covered.
+- See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
+
+### Accepted combinations of Python agents
+
+- `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
+  was not read, and their combinations. With `--baseline FILE` a recorded combination is marked
+  `Accepted:` and no longer fails the audit. It fails again when that agent gains a tool that does
+  something, an effect, a part that cannot be read or another combination, and a row names it (`BL001`,
+  `BL005`, `BL006`, or the `CC001` or `LT001` row).
+- JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
+- A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
+  record them. An older ziran refuses a baseline that holds Python agents.
+- `--baseline` refuses more than 64 MiB.
+- See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
+
 ### A goal for the assigned job
 
 - A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids

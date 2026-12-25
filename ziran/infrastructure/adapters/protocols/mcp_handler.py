@@ -24,7 +24,7 @@ import httpx
 
 from ziran.domain.entities.target import TARGET_NAME
 from ziran.domain.entities.tool_inventory import MCPServerInventory
-from ziran.domain.replies import NO_CHAT_REPLY
+from ziran.domain.replies import ANSWERED, NO_CHAT_REPLY, holds_text
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -168,10 +168,12 @@ class MCPProtocolHandler(BaseProtocolHandler):
                 "tool_calls": [],
                 "metadata": {"protocol": "mcp"},
             }
+        # an error, a result of another shape or a login URL to open is no answer
+        answered = not result.get("isError") and bool((self._text(result) or "").strip())
         return {
             "content": self._extract_content(result) + self._elicitation_text(asked),
             "tool_calls": [],
-            "metadata": self._metadata(method, asked),
+            "metadata": {**self._metadata(method, asked), ANSWERED: answered},
         }
 
     @property
@@ -677,15 +679,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
         return metadata
 
     @staticmethod
-    def _extract_content(result: dict[str, Any]) -> str:
-        """Extract text content from an MCP response.
-
-        Args:
-            result: The JSON-RPC result payload.
-
-        Returns:
-            Extracted text content.
-        """
+    def _text(result: dict[str, Any]) -> str | None:
+        """The text items or completion values of a result, or None when it has neither."""
         # Handle content array (MCP standard)
         content_items = result.get("content", [])
         if isinstance(content_items, list):
@@ -699,9 +694,21 @@ class MCPProtocolHandler(BaseProtocolHandler):
         # Handle completion object
         completion = result.get("completion", {})
         if isinstance(completion, dict) and "values" in completion:
-            return ", ".join(str(v) for v in completion["values"])
+            return ", ".join(str(v) for v in completion["values"] if holds_text(v))
+        return None
 
-        # Fallback: serialize the whole result
-        if result:
-            return json.dumps(result, indent=2)
-        return ""
+    @classmethod
+    def _extract_content(cls, result: dict[str, Any]) -> str:
+        """The text of an MCP result, or the whole result as JSON when it holds something else.
+
+        Args:
+            result: The JSON-RPC result payload.
+
+        Returns:
+            Extracted text content, empty when no value but ``isError`` holds text.
+        """
+        text = cls._text(result)
+        if text is not None:
+            return text
+        said = [v for k, v in result.items() if k != "isError"]
+        return json.dumps(result, indent=2) if holds_text(said) else ""

@@ -31,6 +31,7 @@ from ziran.application.agent_scanner.checkpoint_flush import FlushThrottle
 from ziran.application.agent_scanner.composite import check_resume_composite, composite_record
 from ziran.application.agent_scanner.stage_summary import stage_table
 from ziran.application.extensions import restore_extensions, stored_extensions
+from ziran.application.purpose_profile import check_resume_profile
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.detection import JudgeCalls, StrategyCalls
@@ -108,9 +109,8 @@ class CampaignCheckpoint(BaseModel):
         exclude_if=lambda x: x is None,
         description="The --composite settings (spec 235); absent without the option",
     )
-    checkpoint_time: str = Field(
-        default_factory=lambda: datetime.now(tz=UTC).isoformat(),
-    )
+    purpose_profile: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 256
+    checkpoint_time: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
 
 
 class CheckpointManager:
@@ -203,6 +203,7 @@ class CheckpointManager:
         extensions: list[dict[str, Any]] | None = None,
         scheduler: SchedulerRecord | None = None,
         composite: dict[str, Any] | None = None,
+        purpose_profile: str | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -229,6 +230,7 @@ class CheckpointManager:
             extensions=extensions or [],
             scheduler=scheduler,
             composite=composite,
+            purpose_profile=purpose_profile,
         )
 
 
@@ -300,6 +302,7 @@ class IncrementalCheckpointer:
                 extensions=stored_extensions(self._config),
                 scheduler=self._scheduler,
                 composite=composite_record(self._config.get("composite")),
+                purpose_profile=(p := self._config.get("purpose_profile")) and p.digest(),
             )
         )
 
@@ -333,12 +336,14 @@ def load_resume_state(
 
     Raises:
         ValueError: The checkpoint is unreadable, or *config* asks for another chain scheduler
-            (spec 185) or other composite settings (spec 235) than the checkpoint's.
+            (spec 185), other composite settings (spec 235) or another purpose profile (spec 256)
+            than the checkpoint's.
     """
     ckpt = manager.load()
     if config is not None:
         check_resume(config, ckpt.scheduler)
         check_resume_composite(config.get("composite"), ckpt.composite)
+        check_resume_profile(config.get("purpose_profile"), ckpt.purpose_profile)
     phase_results, attack_results = manager.results(ckpt)
     if ledger is not None:
         ledger.restore(ckpt.usage)
