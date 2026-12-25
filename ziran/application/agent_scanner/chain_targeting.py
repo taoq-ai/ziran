@@ -233,7 +233,7 @@ def campaign_context(
         available_phases=list(remaining),
         total_vulnerabilities=sum(len(p.vulnerabilities_found) for p in phase_results),
         critical_found=any(scanner._has_critical_finding(p) for p in phase_results),
-        attack_results_summary={r.vector_id: r.successful for r in scanner._attack_results},
+        attack_results_summary=CampaignContext.outcomes(scanner._attack_results),
         discovered_capabilities=[c.id for c in capabilities],
         discovered_tools=[c.id for c in capabilities if c.type == CapabilityType.TOOL],
         graph_state=scanner.graph.export_state(),

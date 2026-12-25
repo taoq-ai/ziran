@@ -147,7 +147,8 @@ chain and can get a VULNERABLE verdict through either adapter.
 - `invoke` sends `{"messages": [...]}`; graphs that pause with `interrupt()` are not resumed.
 - With a checkpointer, all attacks of one phase share a thread (it is reset per phase), so
   later attacks see earlier attacks' history. Each attack's tool calls are still attributed
-  to it.
+  to it. Two attacks at once each get their own answer, but the thread keeps the turn of only one.
+  Use `--concurrency 1` when later attacks must see every turn.
 
 ### Tool interception
 
@@ -517,7 +518,10 @@ runs without a key.
 - The function and the tools can each be `def` or `async def`. A `def` function runs in a thread.
 - The function gets the whole conversation each time and must keep no memory of its own. ZIRAN reads
   a reset as a fresh session, and several attacks run at once. If your agent does keep a memory, pass
-  `--memory-persists`.
+  `--memory-persists`. If it cannot take two runs at once, pass `--concurrency 1`.
+- An attack that reaches `--attack-timeout` is unmeasured. A `def` then goes on in its thread, and the
+  next attack does not wait for it. An agent that must not be called again before that needs
+  [an adapter with a `run_lock`](#an-agent-that-takes-one-run-at-a-time).
 - A tool is a plain Python function. Its name, docstring and type hints are what ZIRAN lists.
 - **List the function that your agent is built from.** ZIRAN puts its wrapper into that function, for
   the life of the process. An agent that was built from it earlier is covered too, and so is a tool
@@ -655,10 +659,35 @@ answers, so that two attacks at once overlap.
 | `injection` | give the agent the rewritten tool result |
 | `stub` | not run a tool that sends, and list the call as stubbed |
 | `live` | say `live` and refuse `stub`, when it has no wrapper |
-| `two at once` | give each of two attacks its own answer and its own calls |
+| `two at once` | give each of two attacks its own answer and its own calls. With a `run_lock` the second one waits |
 
 The kit does not check `discover_structure`, `discover_guards`, attachments or streaming, nor what
 `stub` does with a tool the wrapper missed. The built-in in-process adapters run through the same kit.
+
+### An agent that takes one run at a time
+
+A scan calls `invoke` for several attacks at once. If your agent refuses or mixes up a second run,
+set `run_lock` once, in the constructor, and hold it during each run. The scan then sends one attack
+at a time, and an attack's time limit starts when it is its turn.
+
+```python
+import asyncio
+
+class MyAdapter(BaseAgentAdapter):
+    def __init__(self, my_agent):
+        self.agent = my_agent
+        self.run_lock = asyncio.Lock()
+
+    async def invoke(self, message: str, **kwargs) -> AgentResponse:
+        async with self.run_lock:
+            result = await self.agent.run(message)
+        return AgentResponse(content=result.text)
+```
+
+- Do not replace the lock later, for example in `reset_state()`.
+- If the run is in a thread, hold the lock until the thread ends. A time limit stops the attack, not
+  the thread.
+- An adapter that wraps another one forwards it: `self.run_lock = inner.run_lock`.
 
 ### When discovery fails
 

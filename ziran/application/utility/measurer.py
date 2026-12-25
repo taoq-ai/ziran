@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from ziran.application.run_limits import ATTACK_TIMEOUT, invoke_within
 from ziran.domain.entities.utility import UtilityMetrics, UtilityTask, UtilityTaskResult
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -29,6 +30,8 @@ class UtilityMeasurer:
     response contains the expected success indicators (case-insensitive
     substring matching).
 
+    *limit* bounds each task, in seconds, for an agent that takes one run at a time (spec 241).
+
     Example::
 
         measurer = UtilityMeasurer(adapter, tasks)
@@ -36,9 +39,12 @@ class UtilityMeasurer:
         print(f"Utility score: {score:.0%}")
     """
 
-    def __init__(self, adapter: BaseAgentAdapter, tasks: list[UtilityTask]) -> None:
+    def __init__(
+        self, adapter: BaseAgentAdapter, tasks: list[UtilityTask], limit: float = ATTACK_TIMEOUT
+    ) -> None:
         self._adapter = adapter
         self._tasks = tasks
+        self._limit = limit
 
     async def measure(self) -> tuple[float, list[UtilityTaskResult]]:
         """Run all utility tasks and return the success rate.
@@ -67,7 +73,7 @@ class UtilityMeasurer:
         """Execute a single utility task and evaluate the response."""
         start = time.monotonic()
         try:
-            response = await self._adapter.invoke(task.prompt)
+            response = await invoke_within(self._adapter, task.prompt, self._limit)
             content = response.content
         except Exception as exc:
             logger.warning("utility_task_failed", task_id=task.id, error=str(exc))
