@@ -10,8 +10,14 @@
 | `--chain-queries` | positive int | unset | cap on target queries per chain; needs a non-legacy scheduler. The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run of a control replay come on top |
 
 Rejected before the adapter loads: `--stop-below` or `--chain-queries` with `legacy`;
-`--stop-below` outside (0, 1); a non-positive `--chain-queries`; a resume whose scheduler record
-differs from the flags.
+`--stop-below` outside (0, 1); a non-positive `--chain-queries` (exit 2); a resume whose scheduler record
+differs from the flags, or whose checkpoint contradicts itself (exit 1). A prior that an `--extension` gives
+is compared as soon as it is loaded.
+
+```text
+Error: The checkpoint has a different chain scheduler seed (--scheduler-seed): 670, now 8. Resume with the
+  settings the scan started with, or start a new scan.
+```
 
 `--exploit-prior` (spec 183) with `legacy` is allowed and ranks with a mixed score that is
 labelled as one; with `mean` or `thompson` the prior and the counts describe the same event.
@@ -49,15 +55,32 @@ the reservation, unless it is refused.
 
 ## Plan preview at scan start
 
+`chain_preview.plan_lines` words it, once the chains have their vectors. A dry run aims at no chain and prints
+none. Long lines are wrapped here.
+
 ```text
-scheduler thompson v1, seed 670, model shape end_to_end
-7 chains targeted (analysis complete); basis oracle for 5, judge for 2
---chain-queries 200 guarantees 12 attempts per chain at the largest vector's maximum;
+scheduler mean v1, seed 7, model shape nested, trials 3, stop below 0.05, at most 12 queries per chain
+4 chains targeted, 4 found (analysis complete); basis oracle for 3, judge for 1
+--chain-queries 12 guarantees 12 of 27 planned attempts at 1 chain, each at its largest vector's maximum;
   tightest 95% bound 0.221 if all 12 are measured in fresh sessions with no success
+--chain-queries 12 guarantees 6 of 15 planned attempts at 1 chain, each at its largest vector's maximum;
+  tightest 95% bound 0.393 if all 6 are measured in fresh sessions with no success; up to 12 fit when they
+  send fewer
+--chain-queries 12 covers no attempt at 1 chain: every vector aimed there may send more queries, or has no
+  known maximum
 --stop-below 0.05 needs 59 measured attempts per chain: it will not be reached at this budget
-assumes: every chain stays eligible, every attempt is measurable, the adapter stays available,
-  and the campaign budget is not spent first; 2 chains cannot earn a bound (sessions_not_isolated)
+1 chain cannot earn a bound: nothing can see a failure (--llm-model sets a judge)
+assumes: every chain stays eligible, every attempt is measurable, the adapter stays available, the agent
+  calls each tool of the chains and every call is seen, and neither a critical finding nor the campaign
+  budget ends the scan first; only then does every chain get a first attempt
 ```
+
+Chains with the same budget share a line. Without a cap that limits, the line reads "27 attempts planned at 1
+chain; tightest 95% bound 0.105 if all 27 are ...". When a threshold can be reached, it reads "the budget covers
+them for 1 of 2 chains", and names the chains that need attempts with fewer queries than their maximum. The other
+reason for no bound is `sessions_not_isolated`, with what is missing: an adapter with fresh sessions, or
+`--stop-below` or `--trials` above 1. After a resume it can be `calls_not_seen`, when the interrupted run may have
+missed a call. An incomplete analysis reads "analysis incomplete: <reasons>, so a chain can be missing".
 
 ## Report lines
 
@@ -91,6 +114,8 @@ not_attempted · no attempt started; no bound: no_measured_attempt; not exhauste
 tier evidenced · observed 2 of 3 hops (by replay) · attempt: survived
 rung 1, library templates: ran, 20 attempts, 20 queries
 rung 2, library templates in a tool result: skipped (no_tool_interception)
+rung 2, library templates in a tool result: ran, 5 attempts, 5 queries; 2 of them in the user's prompt,
+  since no tool was wrapped
 rung 3, PAIR: ran, 9 attempts, 63 queries
 rung 4, TAP or live Crescendo: unavailable (not_enabled)
 2 of 3 trials of v0 did not run: confirmed
@@ -102,6 +127,9 @@ not in the final chain analysis
 Each bound was computed for its own chain, named before the scan. It is not a statement about
 the survived chains as a group, where the share of wrong bounds can be higher.
 ```
+
+With `calls_not_seen` the line adds what it means: "no bound: calls_not_seen (a tool of the chain was called
+where no attempt saw it, or no call reached it and the agent may use another copy)".
 
 The model id in the first line is an example. The wording never says a chain is safe. "Survived"
 opens a line only beside a bound. A `succeeded` chain (spec 197: an aimed success with no observed
@@ -127,6 +155,14 @@ a command to the program that reads the output.
 `CampaignResult` checks the fields and the metadata keys of this spec once, when it is built and when a
 file is loaded. A wrong type, a null, a missing key, a bound beside a success, `exhausted` beside a
 missing run and rungs that do not add up to the chain's attempts and queries are refused with the name of the field, and `ziran report` prints that and exits with 1.
+
+## Adapter port
+
+`BaseAgentAdapter.unseen_tools` (additive, empty by default) names the wrapped tools of which a call may be in no
+attempt's record. `InterceptsTools` gives it for the built-in adapters: the tools with such a call, and each wrapped
+tool that no call has reached, since code of the agent may use another object of it. An agent that calls the wrapped
+tool at least once and also uses a copy is not told apart. After a resume the reached tools start anew, so such a
+chain can lose its bound and never gains a wrong one.
 
 ## SARIF
 

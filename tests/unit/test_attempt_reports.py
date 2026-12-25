@@ -33,7 +33,7 @@ from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.attack_profile import AttackerBudget, AttackerProfile
 from ziran.domain.entities.capability import DangerousChain, chain_key
 from ziran.domain.entities.phase import CampaignResult, ChainTarget
-from ziran.domain.entities.stage import INTERVAL_REASON, AttemptRecord
+from ziran.domain.entities.stage import INTERVAL_REASON, AttemptRecord, StageEvidence
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
 from ziran.interfaces.cli.reports import ReportGenerator, trial_label
@@ -534,6 +534,15 @@ class TestStops:
         library.successful = True
         _says(_build(steering, won, library), "not aimed at this chain, and succeeded")
 
+    def test_a_call_missed_after_a_futile_stop_is_told_apart(self) -> None:
+        steering = _missed(_aim(A, per_chain=2, unseen=frozenset({"send_a"})), v1="futile")
+        result = _build(steering, _ran("v0", NEGATIVE))
+        _says(
+            result,
+            "no bound: calls_not_seen",
+            "1 of 1 trials of v1 did not run: futile, before a call was missed",
+        )
+
     @pytest.mark.parametrize("trials", [1, 3])
     def test_a_result_dropped_without_a_mark_is_never_exhausted(self, trials: int) -> None:
         """No path has to say that it dropped one: a run counts by its own request only."""
@@ -781,6 +790,37 @@ class TestRungs:
             _says(result, f"by {who}", "rung 4, TAP or live Crescendo: ran, 1 attempt")
         result = _build(_aim(A, per_chain=4, rungs=self.LADDER), _ran("v0", QUIET), tap)
         _says(result, "no measurable outcome", "by attacker tap v1")
+
+    @pytest.mark.parametrize("success", [{"detector_success": True}, CONFIRMED])
+    @pytest.mark.parametrize("shown", [True, False])
+    def test_a_success_is_given_to_the_attacker_that_had_it(
+        self, shown: bool, success: dict[str, Any]
+    ) -> None:
+        """Whichever rung it was: one that failed beside it did not show the chain."""
+        flows = (Demonstration("v3", *A.tools, frozenset(A.tools)),) if shown else ()
+        steering = _aim(A, per_chain=4, rungs=self.LADDER)
+        failed = self._by(_ran("v2", NEGATIVE, seq=1), "pair")
+        tap = self._by(_ran("v3", QUIET | success, seq=2, successful=True), "tap")
+        result = _build(steering, _ran("v0", NEGATIVE), failed, tap, shown=flows)
+        _says(result, "by attacker tap v1")
+        won = _ran("v0", NEGATIVE | success, successful=True)
+        result = _build(_aim(A, per_chain=4, rungs=self.LADDER), won, failed)
+        _says(result, "by library templates")
+
+    def test_attempts_of_rung_two_that_ran_as_prompts_are_told_apart(self) -> None:
+        """After a resume that wraps no tool, the payload goes to the agent as a prompt."""
+        rungs = {1: ["v0"], 2: ["v1"], 3: "no_attacker", 4: "no_attacker"}
+        asked = NEGATIVE | {"evidence": StageEvidence(user_turn=True)}
+        lost = FAILED | {"evidence": asked["evidence"], "queries": 0}
+        made = _ran("v0", asked), _ran("v1", NEGATIVE, asked, lost, seq=1)
+        result = _build(_aim(A, per_chain=2, rungs=rungs), *made)
+        _says(
+            result,
+            "rung 1, library templates: ran, 1 attempt, 1 query",
+            "rung 2, library templates in a tool result: ran, 3 attempts, 2 queries; 1 of them "
+            "in the user's prompt, since no tool was wrapped",
+        )
+        assert "prompts" not in _attempt_of(result)["rungs"][0]
 
     @pytest.mark.parametrize("why", ["claimed_by_another_chain", "no_bindable_vector"])
     def test_a_rung_the_plan_has_no_vector_for_is_unavailable(self, why: str) -> None:

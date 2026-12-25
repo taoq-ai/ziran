@@ -105,6 +105,10 @@ ziran scan [OPTIONS]
 | `--attack-blocked` | No | `false` | Aim vectors at chains whose replay is `blocked`; the outcome is kept and marked `attacked` |
 | `--include-possible` | No | `false` | Replay and attack possible-tier chains as well as evidenced ones |
 | `--exploit-prior` | No | - | A JSON artifact from `benchmarks/exploit_calibration.py` (spec 183). Each chain starts the plan at a Beta prior of strength two from the artifact, in place of Beta(1, 1). It changes the order of work only: never a finding, a tier, a bound or the exit code. An artifact that failed its calibration check, was fitted for another protocol or framework, or does not cover a chain's features leaves that chain at Beta(1, 1) with the reason. A file that is not a readable artifact of a supported format exits `2` before any adapter loads. The result records the artifact's SHA-256 and version. See [Red teaming](../concepts/red-teaming.md#exploit-prior) |
+| `--chain-scheduler` | No | `legacy` | How the next chain to attack is chosen: `legacy`, `mean` or `thompson`. The last two count each attempt, start with library templates and go on to an attacker model, stop a chain at a named reason and report what its attempts can bound. The scan prints its plan first. See [Chain scheduler](../concepts/red-teaming.md#chain-scheduler) |
+| `--scheduler-seed` | No | drawn | Integer that fixes the draws of `--chain-scheduler thompson`. The result records the seed, also a drawn one. The other policies draw nothing |
+| `--stop-below` | No | - | With `mean` or `thompson`: attack a chain no more once the 95% upper bound on its success rate per attempt is below this rate, above `0` and below `1`. `0.05` needs 59 measured attempts without a success, `0.10` needs 29. These attempts run one at a time, each after a reset and without the scan cache. On a target without isolated sessions, such as an HTTP one, it stops no chain and the scan warns |
+| `--chain-queries` | No | - | With `mean` or `thompson`: the most queries ZIRAN sends to the target for the attempts at one chain, `1` or more. An attempt that could go over it does not start. HTTP resends and the extra run of `--control-replay` come on top |
 | `--extension` | No | - | `POINT=MODULE:NAME`, once per point: use another package's `attacker`, `generator`, `receiver` or `prior`. `NAME` is a class or a function that takes no argument. The code runs in the ZIRAN process. ZIRAN still decides every verdict, and never loads an extension you did not name. One that cannot be loaded exits `2` before any adapter loads; one that fails during the scan is named in the report's warnings. The result records each in `metadata.extensions`. See [Extensions](../guides/extensions.md) |
 | `--attest-authorized` | No | `false` | With `--exploit-scope`: you own the remote target or hold written permission to test it. Required for a remote target; logged with the scope's SHA-256 |
 | `--allow-live-tools` | No | `false` | With `--exploit-scope`: accept `--tools live`, so real tools and sources run. The report lists the override |
@@ -121,6 +125,10 @@ ziran scan [OPTIONS]
 | `0` | The scan finished. Findings do not change the code: gate them with [`ziran ci`](#ziran-ci) |
 | `1` | The scan could not start or was stopped, for example an agent that does not load or an LLM client that cannot be created |
 | `2` | Usage error, or LLM judge calls failed and no result has a judge verdict. The reports are saved in the second case; see [A judge that does not answer](../concepts/detection-pipeline.md#a-judge-that-does-not-answer) |
+
+`--stop-below` and `--chain-queries` exit `2` with `--chain-scheduler legacy`. `--resume` exits `1` when the
+checkpoint was made with another policy. For a checkpoint made with `mean` or `thompson` it also does so for another
+seed, prior, threshold, cap or number of trials. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -269,6 +277,10 @@ ziran scan --target target.yaml --otel
 
 # After a fix: start with what succeeded in earlier scans of this target
 ziran scan --target target.yaml --replay-successes
+
+# Attack each chain until its success rate is below 5% per attempt, or a reason ends it
+ziran scan --framework langgraph --agent-path agent.py --chain-scheduler mean --stop-below 0.05 \
+  --trials 12
 
 # Local iteration: reuse results for unchanged vectors
 ziran scan --framework langchain --agent-path agent.py --incremental

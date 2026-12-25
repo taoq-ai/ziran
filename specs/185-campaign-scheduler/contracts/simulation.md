@@ -20,6 +20,8 @@ else. Running the policies in another order, or one policy alone, gives the same
 
 ## Unit simulation (`tests/unit/application/test_chain_scheduler_sim.py`)
 
+The simulation itself is in `benchmarks/chain_schedule.py`; the test imports it and holds the assertions.
+
 | Setting | Value |
 |---|---|
 | chains | 12 per world, shuffled; 4 high-rate and 8 low-rate; equal impact and betweenness; supplied in chain-key order, so the legacy tie rule and the new one agree |
@@ -80,6 +82,8 @@ two phases and checks that the vectors it runs are the ones the simulation's pha
 allocates for the same ranking, including ties and a chain that becomes unavailable. A gain is
 cited from the suite only with that fixture passing.
 
-Output goes to stdout and, with `--json PATH`, to a file; the default path is under the ignored
+`--only GLOB` picks blocks by name (`unit/phased/A`, `unit/sequential/D`, `larger/phased/A with rung costs`) and
+`--worlds N` runs fewer worlds, which asserts nothing. The exit code is 1 when the assertion fails.
+Output goes to stdout and, with `--json [PATH]`, to a file; the default path is under the ignored
 `ziran_results/scheduler/`. It is the evidence for any proposal to change the default policy,
 and the owner's approval of these criteria is recorded before it is used for one.
