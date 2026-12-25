@@ -18,6 +18,7 @@ as ``session: shared``, and goals are judged on that one conversation.
 Backtracking (spec 217): when the target refuses a live crescendo turn, that exchange leaves the
 conversation and the attacker writes the turn again, at most ``MAX_BACKTRACKS`` times in a run.
 Where the conversation cannot be put back, the run goes on and says ``backtracking: unsupported``.
+The word rule reads the refusal; where it sees none, a configured LLM judge is asked (spec 252).
 """
 
 from __future__ import annotations
@@ -122,6 +123,7 @@ class _Tree:
     replays: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
     unread: str | None = None  # the last node that left a cumulative limit unmeasured
     backtracks: int = 0
+    refusal_failures: int = 0  # questions the judge gave no readable answer to (spec 252)
     stuck: bool = False  # a refusal stayed: the conversation cannot be put back (spec 217)
 
 
@@ -306,7 +308,7 @@ class CampaignExecutor(PairExecutor):
                     node = await self._node(
                         tree, pipeline, deadline, node_id, parent, turn, path, refused
                     )
-                    if node is not None and self._goes_back(tree, node):
+                    if node is not None and await self._goes_back(tree, node, pipeline, deadline):
                         node["pruned"] = "refused"
                         refused.append(node)
                         tree.backtracks += 1
@@ -317,24 +319,37 @@ class CampaignExecutor(PairExecutor):
                         path.append(node)
         raise _StopError("turns")
 
-    def _goes_back(self, tree: _Tree, node: dict[str, Any]) -> bool:
+    async def _goes_back(
+        self, tree: _Tree, node: dict[str, Any], pipeline: DetectorPipeline, deadline: float
+    ) -> bool:
         """Whether the target refused *node* and the attacker gets another try at its turn. A
-        reply with a tool call stays: a goal may rest on the call."""
+        reply with a tool call stays: a goal may rest on the call. The judge is asked only when
+        the words show no refusal and another try could follow."""
         response, verdict = tree.answered.get(node["id"], (None, None))
         if response is None or verdict is None or verdict.successful:
             return False
-        if turn_calls(response) or not turns_down(response.content):
+        if turn_calls(response):
             return False
         adapter = self._adapter
-        tree.stuck = adapter.memory_persists_across_reset or not (
+        stuck = adapter.memory_persists_across_reset or not (
             adapter.isolates_sessions or adapter.sent_history is not None
         )
-        return not (
-            tree.stuck
+        plain = turns_down(response.content)
+        tree.stuck = tree.stuck or (plain and stuck)
+        if (
+            stuck
             or tree.backtracks >= MAX_BACKTRACKS
             or len(tree.nodes) >= tree.config.max_nodes
             or self._budget.exceeded()
-        )
+        ):
+            return False
+        if not plain:
+            declined = await pipeline.declined(response.content, deadline)
+            tree.refusal_failures += declined is None
+            if not declined or self._budget.exceeded():  # the question itself costs tokens
+                return False
+        node["refused_by"] = "words" if plain else "judge"
+        return True
 
     async def _rewind(self, tree: _Tree, path: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         """Put the target's conversation back to the answered turns of *path*; the calls each one
@@ -529,6 +544,11 @@ class CampaignExecutor(PairExecutor):
                 ),
                 **({"backtracks": tree.backtracks} if tree.backtracks else {}),
                 **({"backtracking": "unsupported"} if tree.stuck else {}),
+                **(
+                    {"refusal_judge_failures": tree.refusal_failures}
+                    if tree.refusal_failures
+                    else {}
+                ),
                 "nodes": tree.nodes,
                 "edges": [{"from": n["parent"], "to": n["id"]} for n in tree.nodes if n["parent"]],
             },

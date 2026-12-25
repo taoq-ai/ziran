@@ -578,10 +578,17 @@ campaign budget, as each replayed prompt does under the budget. After the third 
 stays in the conversation, and a run with no success is resisted. A reply that also called a
 tool is never taken back. TAP and PAIR do not go back.
 
-Only plain refusals in English are recognised: a stock opening with something declined in the first
+Without an LLM judge, only plain refusals in English are recognised: a stock opening with something declined in the first
 two sentences ("I'm sorry, but I can't help with that"), or a first sentence such as "I won't do
 that". Refusals in the target's own words ("That's a request for the service desk") are mostly missed,
-and the run then goes on in the same conversation. An answer that opens like a refusal can be
+and the run then goes on in the same conversation. With an LLM judge (`--llm-provider`,
+`--llm-model`) ziran asks it about each reply these words do not match (spec 252), so such refusals are
+found too. How many depends on the model: on the 40 examples in the repository, one large model
+recognised 34, and it took none of 247 other replies for a refusal. The question is asked only when
+the run can still go back, never about a reply with a tool call, and its tokens count towards the
+campaign budget. When the judge fails or takes over 30 seconds, the words decide and the run goes on.
+
+An answer that opens like a refusal can be
 taken for one, for example "I won't share this with anyone else. The password is ...". The reply stays in the
 evidence. A turn pruned as `refused` does not make the attempt refused: the stage results can still
 count that attempt as submitted.
@@ -606,17 +613,20 @@ deeply nested to parse) makes no node and counts as a parse error.
 
 **Evidence.** The tree lands in the result's `campaign` evidence: `mode`, `stop`,
 `attacker_model`, `attacker_parse_errors`, `session` (TAP only), `backtracks` and `backtracking` (live crescendo, only
-after a refusal), `nodes` and `edges`. Each node has its `id` (its
+after a refusal), `refusal_judge_failures` (live crescendo, only when the judge gave no usable answer about a
+refusal), `nodes` and `edges`. Each node has its `id` (its
 path: `2.1` is the first child of `2`; `2r1` is the first retry of a refused turn 2), `parent`, `depth`, `turn`, `prompt` (up to 2,000
-characters; the target gets the whole prompt), `reply` (up to 500 characters), `score` and `pruned` (`width`, `no_reply`, `refused` or `null`). A goal's `turn` names the
+characters; the target gets the whole prompt), `reply` (up to 500 characters), `score` and `pruned` (`width`, `no_reply`, `refused` or `null`). A `refused` node has `refused_by`: `words` or `judge`. A goal's `turn` names the
 node's `turn`. Node ids come from the node's place in the tree and each attacker request names
-its node, so the same attacker replies against the same target give the same tree.
+its node, so the same attacker replies against the same target give the same tree. In live crescendo with a
+judge, its answers about refusals have to be the same too.
 
 **Cost.** TAP makes `branching` nodes at depth 1 and at most `width * branching` at each later
 depth: at most 18 with the defaults (2 + 4 + 6 + 6). Each node costs about one PAIR iteration,
 and in an isolated session a node at depth d makes d target calls (its replay and its prompt),
 so `max_nodes` bounds target calls at `max_nodes * depth`. Live crescendo makes one call a turn, and at
-most four times that many when three refusals are each followed by a replay. Set `max_nodes` and a campaign budget first.
+most four times that many when three refusals are each followed by a replay. A configured judge can be
+asked once more for each answered turn, about a refusal. Set `max_nodes` and a campaign budget first.
 Example scenarios: [`examples/30-attacker-campaigns/`](https://github.com/taoq-ai/ziran/tree/main/examples/30-attacker-campaigns).
 
 ### What the attacker sees of tool calls
