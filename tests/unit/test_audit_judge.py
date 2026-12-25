@@ -350,7 +350,8 @@ _NAMED = _commands("""
     sh ../x.sh  zsh ~/x.sh *  bash --help
     npm run test:*  npm run *  npm run x  npm run build*  npm test  npm test *  pnpm run *
     pnpm test  npm --version
-    yarn run build *  yarn test *  bun run build  bun run x.ts *  bun run src/x.ts *  bun test *
+    yarn run build *  yarn run build:x *  yarn test *  bun run build
+    bun run x.ts *  bun run src/x.ts *  bun test *
     deno run x.ts *  deno run ./x.ts
     uv run pytest *  uv run python scripts/x.py *  uv run python -m pytest *  uv run ./x.py *
     poetry run pytest *  uv --version
@@ -373,9 +374,11 @@ _OPEN = _commands("""
     c\\url *  cu\\rl x  strace c\\url *  cu`x`rl *  cu`rl *  strace cu`rl *  echo `x`  echo `$X`
     cur*  c*l *  strace cur*  strace -f curl*  strace *url *  strace curl *  foo "curl" x
     cd x && curl *  ls|curl *  ! curl *  { curl *; }  while read x; do curl *  do *  then *  ! *
+    npm test & *  npm test && *
     FOO="a b" curl *  FOO="a b" *  FOO="a" make *  FOO=* make x  FOO=$X make x  FOO=/q* make x
     python*  python3.1*  python  npm test | python  .venv/bin/python:*  FOO=1 python *  node.exe *
-    python scripts/*  python x.py*  python -m *  python -m pytest*  python -u x.py *  python - *
+    python scripts/*  python scripts/*.py *  python x.py*  python -m *  python -m pytest*
+    python -u x.py *  python - *
     python -W ignore *  python -W ignore -c *  python -c 'print(1)'  python -v  python --version *
     python /proc/self/fd/0 *  python "x.py" *  python $X/x.py *  python x *  python https://a.example/x.py
     bash -c *  bash -lc *  bash -euo pipefail -c *  bash -s  bash -v  bash /dev/stdin *  bash setup *
