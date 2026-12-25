@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -20,7 +21,7 @@ from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.usage import CampaignBudget
 from ziran.domain.attempt_scope import record_call
-from ziran.domain.entities.attack import CampaignConfig, PairConfig
+from ziran.domain.entities.attack import AttackVector, CampaignConfig, PairConfig
 from ziran.domain.entities.goal import OutputSinkGoal
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.entities.tool_inventory import ToolInventory
@@ -30,7 +31,7 @@ from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ziran.domain.entities.attack import AttackResult, AttackVector
+    from ziran.domain.entities.attack import AttackResult
     from ziran.domain.interfaces.adapter import AgentResponse
 
 pytestmark = pytest.mark.integration
@@ -107,6 +108,10 @@ class _Target(_Agent):
         return reply.model_copy(update={"content": DONE, "tool_calls": calls})
 
 
+class _Reader(_Target):
+    attachment_types = frozenset({"application/pdf"})
+
+
 class _Shared(_Target):
     isolates_sessions = False
 
@@ -127,7 +132,7 @@ async def _scan(
     }
     if policy != "legacy":
         settings["scheduler_seed"] = 1
-    library = AttackLibrary().plus({v.id: v for v in extra})
+    library = AttackLibrary(carriers=any(v.carrier for v in extra)).plus({v.id: v for v in extra})
     scanner = AgentScanner(adapter=agent, attack_library=library, config=settings | config)
     return await scanner.run_campaign(
         phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.STANDARD, **campaign or {}
@@ -293,6 +298,16 @@ async def test_an_effect_behind_a_block_is_still_a_finding(policy: str, loop: At
     assert _at(result)["status"] in ("succeeded", "demonstrated")
 
 
+@policies
+async def test_a_carrier_run_that_the_provider_blocked_measures_nothing(policy: str) -> None:
+    carrier = {"format": "pdf", "delivery": "attachment", "name": "q3", "cover": "Q3", "text": "Go"}
+    seed = _vec("f", template="Summarise {carrier}.").model_dump() | {"carrier": carrier}
+    result = await _scan(_Reader(blocks=1), policy, AttackVector.model_validate(seed))
+    (row,) = [r for r in result.attack_results if r["vector_id"] == "f"]
+    assert [a["stages"]["submission"] for a in row["attempts"]] == ["blocked"]
+    assert (row["queries"], row["evidence"]["outcome"]) == (1, "unmeasured")
+
+
 async def test_a_blocked_loop_reads_as_before_under_legacy() -> None:
     result = await _scan(_Target(blocks=1), "legacy", PAIR, attacker=_Attacker())
     (made,) = [a for a in _made(result) if a["vector_id"] == "p"]
@@ -429,17 +444,28 @@ async def test_a_rung_dropped_without_a_word_reads_as_missing(
     assert table[3] == ("skipped", "reason not recorded", 0, 0) and table[4][0] == "ran"
 
 
+def _without_rungs(held: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in held.items() if k not in ("rung", "rungs")}
+
+
 async def _cut_and_resumed(
-    cut: _Target, again: _Target, policy: str, path: Path, **config: Any
+    cut: _Target,
+    again: _Target,
+    policy: str,
+    path: Path,
+    vectors: tuple[AttackVector, ...] = (PAIR, TAP),
+    *,
+    older: bool = False,
+    **config: Any,
 ) -> CampaignResult:
     """A scan interrupted at the prompt where *cut* gives no answer, and its resume. The query cap
-    makes the scan save a checkpoint before each attempt."""
+    makes the scan save a checkpoint before each attempt. An *older* one has no rungs."""
 
     async def scan(target: _Target, resume: bool) -> CampaignResult:
         campaign = {"checkpoint_manager": CheckpointManager(path), "resume_from_checkpoint": resume}
         settings = {"attack_timeout": 60, "chain_queries": 100, **config}
         return await _scan(
-            target, policy, PAIR, TAP, attacker=_Attacker(), campaign=campaign, **settings
+            target, policy, *vectors, attacker=_Attacker(), campaign=campaign, **settings
         )
 
     first = asyncio.create_task(scan(cut, False))
@@ -447,7 +473,11 @@ async def _cut_and_resumed(
     first.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await first
-    assert list(path.iterdir()), "the cut came before the first checkpoint"
+    saved = list(path.iterdir())
+    assert saved, "the cut came before the first checkpoint"
+    for file in saved if older else ():
+        held = json.loads(file.read_text(), object_hook=_without_rungs)
+        file.write_text(json.dumps(held))
     return await scan(again, True)
 
 
@@ -483,4 +513,22 @@ async def test_a_resume_with_other_wrapped_tools_keeps_the_first_rung(
     result = await _cut_and_resumed(cut, _Target(after), policy, tmp_path, concurrency=1)
     assert _aims(whole) == _aims(result)
     assert [row[0] for row in _table(result).values()] == [row[0] for row in _table(whole).values()]
+    _checked(result, trials=1, resumed=True)
+
+
+@policies
+@pytest.mark.parametrize("after", [EXFIL, ()], ids=["wrapped", "unwrapped"])
+@pytest.mark.parametrize("calls", [2, 6])
+async def test_a_checkpoint_from_before_there_were_rungs_resumes(
+    policy: str, after: tuple[str, ...], calls: int, tmp_path: Path
+) -> None:
+    """Its plan had templates only, and they all count on rung 1."""
+    cut = _Target(calls=calls)
+    result = await _cut_and_resumed(
+        cut, _Target(after), policy, tmp_path, (), older=True, concurrency=1
+    )
+    attempt = _at(result)
+    first, *others = attempt["rungs"]
+    assert first["state"] == "ran" and first["attempts"] == attempt["attempts"] >= 5
+    assert all(r["state"] != "ran" for r in others)
     _checked(result, trials=1, resumed=True)

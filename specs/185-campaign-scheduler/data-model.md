@@ -112,8 +112,8 @@ What the plan does with them (`chain_rungs.py`):
 - A resume keeps every vector with the chain and the rung it was aimed at and aims no other one at such
   a chain. The vectors of a live chain can then not go to one that has stopped. The first rung holds
   also when ZIRAN wraps other tools than before; the vector runs in the form that they now allow.
-- A PAIR, TAP or live Crescendo run is `blocked` when the provider blocked every query of it. It has then no
-  outcome on any basis. When one query got through, the agent did face the attack.
+- A PAIR, TAP, live Crescendo or carrier run is `blocked` when the provider blocked every query of it. It has
+  then no outcome on any basis. When one query got through, the agent did face the attack.
 
 `evidence.trigger` (spec 182, after review) narrows one thing: when `exposures` is empty and
 `coverage` is `complete`, rung 2 is skipped with reason `no_modelled_injection_source`. With

@@ -223,7 +223,8 @@ def merged(old: ChainTarget | None, new: ChainTarget) -> ChainTarget:
         return new
     ids = list(dict.fromkeys([*old.vector_ids, *new.vector_ids]))
     rungs: dict[int, Any] = dict(new.rungs or {})
-    for rung, held in (old.rungs or {}).items():
+    # a plan made before there were rungs has all its vectors on the first, as rung_of reads it
+    for rung, held in (old.rungs or {1: old.vector_ids}).items():
         both: list[Any] = [held, rungs.get(rung, [])]
         planned = dict.fromkeys(v for some in both if isinstance(some, list) for v in some)
         rungs[rung] = list(planned) or next((some for some in both if some), [])
