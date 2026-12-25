@@ -634,7 +634,8 @@ A thread, task or worker that a tool or your `deps` leave running can start an a
 Under `--tools stub` that agent is refused, in later turns too. With `--tools record` it runs, a warning
 names it, and the attack that caused its calls does not have them on record. The same holds for a worker
 of your own program that a tool or the `deps` started first. If that was during a stub scan, its agents are
-refused until the process ends.
+refused until the process ends. When a record scan and a stub scan run at once in one process, the worker of
+the record scan is refused while a stub turn is open.
 
 An agent that the tool starts in a bare thread, an executor or a task with a new context cannot be told
 from another program's. Under `--tools stub` ZIRAN refuses it, and with `--tools record` a warning names

@@ -107,8 +107,9 @@ def covered(turn: Turn) -> Iterator[None]:
                 iter=Agent.iter, prepare=direct._prepare_model, batches=direct._run_batches
             )
             Agent.iter, direct._prepare_model, direct._run_batches = _iter, _prepare, _run_batches
-        elif Agent.iter is _LIBRARY["iter"]:  # other code put back the method that it had saved
-            Agent.iter = _iter
+        elif Agent.iter is _LIBRARY["iter"] or Agent.iter.__module__.startswith("pydantic_ai"):
+            # other code put back the method that it had saved, or the library's own
+            _LIBRARY["iter"], Agent.iter = Agent.iter, _iter
         _OPEN.append(turn)
     token = _TURN.set(turn)
     try:

@@ -1040,6 +1040,27 @@ async def test_a_worker_from_a_record_scan_in_a_stub_scan(ask: str, tools: Tools
     assert ("'mailer'" if ask == "agent" else "web_search") in " ".join(adapter.scan_warnings)
 
 
+async def test_a_record_turn_beside_a_stub_turn() -> None:
+    asker = Asker("request", PARAMETERS)
+    is_open, done = asyncio.Event(), asyncio.Event()
+
+    async def lookup() -> str:
+        is_open.set()
+        await done.wait()
+        return "ok"
+
+    async def search() -> str:
+        return await asker.ask()
+
+    beside = asyncio.create_task(turn(Agent(scripted(("lookup", {})), tools=[lookup])))
+    await is_open.wait()
+    adapter, _ = await turn(Agent(scripted(("search", {})), tools=[search]), "record")
+    done.set()
+    stub, _ = await beside
+    assert asker.sent == 1 and "web_search" in " ".join(adapter.scan_warnings)
+    assert not stub.scan_warnings
+
+
 @pytest.mark.parametrize("mode", ["record", "stub"])
 @pytest.mark.parametrize("born", ["listing", "first turn", "same turn"])
 async def test_a_worker_that_the_deps_start(born: str, mode: str, tools: Tools) -> None:
@@ -1146,13 +1167,24 @@ async def test_another_tool_can_replace_the_method_too(tools: Tools, monkeypatch
     assert tools.ran == [] and len(adapter.stubbed_tool_calls) == len(asked) == 1
 
 
-async def test_another_tool_can_put_the_method_of_the_library_back(
-    tools: Tools, monkeypatch: Any
+@pytest.mark.parametrize("back", ["library", "library after a tracer", "tracer"])
+async def test_another_tool_can_put_the_method_it_saved_back(
+    back: str, tools: Tools, monkeypatch: Any
 ) -> None:
     await turn(Agent(scripted()))
-    monkeypatch.setattr(Agent, "iter", seam._LIBRARY["iter"])
+    library = dict(seam._LIBRARY)
+    saved = library["iter"]
+    if back != "library":  # a process in which a tracer replaced the method before the first turn
+        monkeypatch.setattr(seam, "_LIBRARY", {})
+        monkeypatch.setattr("pydantic_ai.direct._prepare_model", library["prepare"])
+        monkeypatch.setattr("pydantic_ai.direct._run_batches", library["batches"])
+        monkeypatch.setattr(Agent, "iter", lambda self, *a, **k: library["iter"](self, *a, **k))
+        saved = Agent.iter if back == "tracer" else saved
+        await turn(Agent(scripted()))
+    monkeypatch.setattr(Agent, "iter", saved)
     adapter, _ = await turn(build(tools, SEND))
     assert tools.ran == [] and len(adapter.stubbed_tool_calls) == 1
+    assert seam._LIBRARY["iter"] is saved
 
 
 class Redirects(AbstractCapability[Any]):
