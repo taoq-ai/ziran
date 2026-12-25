@@ -234,7 +234,7 @@ def test_a_finding_is_kept_when_the_attack_timeout_ends(docs: Path, tmp_path: Pa
 def _hostile() -> list[dict[str, Any]]:
     """Schemas that stop, or hold up, a reader that has no limit."""
     nested: dict[str, Any] = {"type": "string"}
-    for _ in range(1200):
+    for _ in range(900):  # Python 3.11 writes and reads no JSON over 1,000 levels deep
         nested = {"items": nested}
     types = [f"t{n}" for n in range(150_000)]
     listed = {"allOf": [{"type": types}, {"type": types[::-1]}]}
