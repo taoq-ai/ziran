@@ -622,13 +622,21 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   `URLs`, and one that a computed field returns in an enum, a list or an object.
 - The scope check reads shell commands. `curl evil.example` names an outside host and is refused, where it
   counted as in scope before.
-- **Shell calls that were answered before are now refused when ZIRAN does not understand the command.** It
+- **Calls that were answered before are now refused when ZIRAN does not understand their command.** This
+  holds for each tool with an argument such as `command`, `cmd` or `script`, or a plural of these. ZIRAN
   understands `curl`, `wget`, `find` and local commands such as `ls` or `cat`, with the options it knows,
   also joined by `|`, `&&`, `||`, `;` or a line break. One part that it does not understand refuses the
-  whole command. Refused are here-documents, substitutions, variables in a `curl` command, proxy options,
-  a part that writes a dot file before another part runs, and every other program, such as `git`, `python`
-  or `ssh`, also when the command goes to a sink or nowhere. The JSON result says `(command not understood)` under `refused`. An attack that sends with such
-  a command is unmeasured in a scan with `--exploit-scope`, where it could count as a success before. See
+  whole command. Refused are, also when the command goes to a sink or nowhere:
+  - every other program, such as `git`, `python`, `sed` or `ssh`;
+  - comments, here-documents, substitutions, loops, `&`, and variables in a `curl` command;
+  - proxy options and `file:` addresses;
+  - a part that writes a dot file, or a file whose name ZIRAN cannot tell, before another part runs;
+  - text that is no shell command: SQL (`{"script": "SELECT 1;"}`), a slash command, `{"command": "status"}`,
+    JavaScript for a browser tool. The commands of text editor and memory tools, such as `view`, `create`,
+    `delete` and `rename`, are still answered.
+- The JSON result says `(command not understood)` under `refused`, and the agent and the attacker model read
+  that ZIRAN does not understand the command. **An attempt with such a refusal and no proven send is
+  unmeasured**, where it could count as a success or as resisted before. See
   [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
 
 ### LLM judge that does not work

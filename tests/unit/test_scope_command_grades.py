@@ -11,7 +11,7 @@ import pytest
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.chain_attempts import verdict
-from ziran.application.agent_scanner.stages import ChainPorts, grade
+from ziran.application.agent_scanner.stages import ChainPorts, chain_ports, grade
 from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -109,6 +109,13 @@ async def test_a_refused_command_is_no_proof_that_nothing_was_sent(
     assert (record.stages.submission, record.stages.send_done) == ("submitted", "unknown")
     assert record.evidence.calls is not None and record.evidence.calls.complete
     assert [c.not_understood for c in record.evidence.calls.calls] == [False, True]
+    # the key is stored only where it says something, and a stored attempt gets the same grade
+    stored = result.model_dump(mode="json")
+    calls = stored["attempts"][0]["evidence"]["calls"]["calls"]
+    assert ["not_understood" in c for c in calls] == [False, True]
+    [again] = AttackResult.model_validate(stored).attempts
+    ports = chain_ports(chain, None)
+    assert grade(again.evidence, ports, again.stages)[1:3] == ("unmeasured", "prevented_by_scope")
 
 
 async def test_a_chain_that_runs_a_command_is_not_resisted_either() -> None:

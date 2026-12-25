@@ -10,3 +10,6 @@
 - [x] T008 Split a line into its parts, and refuse a part that changes what another one does.
 - [x] T009 Count what is refused in the commands of the attack vectors and in a sample of real ones.
 - [x] T010 Update the exploitation page, the CLI page and the changelog.
+- [x] T011 Grade an attempt with a command that is not understood as unmeasured, and give the refusal its own words.
+- [x] T012 Refuse the ways to write a file unseen, and compare generated lines with bash and curl on two loopback addresses.
+- [x] T013 Count both samples again, and correct the changelog, the page and the pull request.

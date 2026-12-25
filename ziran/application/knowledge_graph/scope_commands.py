@@ -117,6 +117,7 @@ _PLAIN_PATH = re.compile(
     r"(?!~[^/])(?:/(?:app|data|home|mnt|root|srv|tmp|var/tmp|workspace)(?:/+|\Z))?"
     r"(?:(?:\.|(?!\.)[^/$*?\[{#%\n]+)(?:/+|\Z))*"
 )
+_MAYBE_HOME = re.compile(r"(?:\A|/)(?:\.{0,2}|~)\Z|\A/(?!tmp\Z)(?:home/)?[^/]+\Z")
 _READ_BY_ITSELF = _words("curlrc wgetrc hosts find curl wget") | _LOCAL | _SHELLS | _ALONE
 _ANYWHERE = ""
 _NOWHERE = _words("- /dev/null /dev/stdout /dev/stderr")
@@ -273,7 +274,7 @@ def _command(words: list[str], expands: bool) -> _Read | None:
     if not words:
         return _Read([], [])
     program, *rest = _program(words[0]), *words[1:]
-    if expands and any(w[:1] == "-" and "$?" in w for w in rest):
+    if expands and any("$?" in w and (w[:1] == "-" or program in _WRITERS) for w in rest):
         return None
     if program in _LOCAL:
         anywhere = expands and program in _WRITERS
@@ -310,8 +311,8 @@ def _local_files(program: str, words: list[str]) -> list[str]:
         case "cp" | "mv" if words:
             if not re.fullmatch("(?:-[afinprRuv]+ ?)*", options):
                 return [_ANYWHERE]
-            # without an ending the last name may be a folder, which gets files of these names
-            into = not re.search(r"[^/.]\.\w+\Z", names[-1]) if names else False
+            # a folder that may be the home folder gets files of these names
+            into = bool(names and _MAYBE_HOME.search(names[-1]))
             parts = [n.rpartition("/")[2] for n in names[:-1] if into]
             return [*names[-1:], *("" if p in (".", "..") else p for p in parts)]
     return []
