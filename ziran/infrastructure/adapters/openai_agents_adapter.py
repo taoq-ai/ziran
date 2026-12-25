@@ -392,6 +392,11 @@ class _StubGuard(RunHooks[Any]):  # type: ignore[misc,unused-ignore]
 class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for OpenAI Agents SDK agents (``agents.Agent``) run in process."""
 
+    no_forced_replay = (
+        "the guardrails that keep a tool from running work only in a run with the model, and a "
+        "direct call would run the tool"
+    )
+
     def __init__(self, agent: Any) -> None:
         """Wrap *agent*, the entry ``agents.Agent``.
 

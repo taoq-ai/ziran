@@ -8,7 +8,7 @@ framework through a consistent contract.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -293,6 +293,24 @@ class BaseAgentAdapter(ABC):
             ValueError: ``stub`` found a tool it must stub but cannot wrap.
         """
         raise NotImplementedError(f"{type(self).__name__} cannot intercept tool calls")
+
+    replay_isolation: ClassVar[Literal["audit_guard"] | None] = None
+    """Set by an adapter whose :meth:`call_tool` passes the isolation contract test (spec 184)."""
+
+    no_forced_replay: ClassVar[str] = "ziran cannot call one of its tools without the model"
+    """Why an adapter without :attr:`replay_isolation` has no forced replay; a scan that asked for
+    one says it."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        """Call one tool through the framework without the model (spec 184, optional). The tool
+        never runs: the wrapper of :meth:`intercept_tools` answers.
+
+        Raises:
+            NotImplementedError: the adapter has no such entry point (the default).
+            NoForcedCallError: the call is in no replay of this task, or the tool is not wrapped.
+            RefusedArgumentsError: the framework refused the arguments.
+        """
+        raise NotImplementedError(f"{type(self).__name__} makes no forced tool call")
 
     @property
     def tools_mode(self) -> str:

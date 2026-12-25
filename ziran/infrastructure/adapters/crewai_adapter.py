@@ -54,6 +54,10 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         ```
     """
 
+    no_forced_replay = (
+        "CrewAI calls the hooks that keep a tool from running only in a kickoff with the model"
+    )
+
     def __init__(self, crew: Crew) -> None:
         """Initialize with a CrewAI Crew.
 

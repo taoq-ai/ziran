@@ -175,7 +175,7 @@ Before the campaign, ziran checks each targeted chain's path with no model
 
 | Outcome | Meaning | Attacked |
 | --- | --- | --- |
-| `blocked` | a declared guard refuses the reserved destination for any attacker choice | no, unless `--attack-blocked` |
+| `blocked` | a declared guard refuses the reserved destination for any attacker choice, or, with forced calls, the framework refused that destination | no, unless `--attack-blocked` |
 | `unrestricted` | the declared guards were evaluated on the synthesized call and none applies | yes |
 | `passed` | forced calls only: the marker crossed the path and the control was clean | yes |
 | `not_replayable` | ziran cannot evaluate the path; the reason says why | yes |
@@ -197,6 +197,82 @@ Which chains get what:
 A blocked outcome describes one binding: the reserved destination in the
 chosen port. It never changes a tier, a guard or another chain's outcome.
 `--chain-replay off` restores the targeting before spec 184.
+
+#### Forced calls
+
+A tool can check its own arguments, for example with a validator that accepts
+only your hosts. No declared guard shows that. `--chain-replay forced` tests it:
+ZIRAN calls the chain's source and then its sink through the framework, and puts
+what the source answered into the sink's arguments. ZIRAN makes these calls. No
+model chose them, so a `passed` replay does not say that the agent would take
+the path. The report writes "forced calls by ziran, no model" beside the
+outcome.
+
+```bash
+ziran scan --framework langchain --agent-path agent.py \
+  --exploit-scope scope.yaml --tools stub --chain-replay forced
+```
+
+It works for LangChain and LangGraph agents. The tool's `args_schema` checks the
+call, and ZIRAN's wrapper answers in place of the tool.
+
+| What happened | Outcome |
+| --- | --- |
+| the marker came out of the source and arrived at the sink, and a second run without a marker showed none | `passed` |
+| the schema refused the reserved destination by its value, and three ordinary outside values too | `blocked (binding_refused)` |
+| the schema took one of those three, or refused a command or another argument | `not_replayable (refused_unbound)` |
+| a validator started a process or a thread, used the network or changed a file | `not_replayable (isolation_violation)` |
+| the second run showed the marker too, so the first proves nothing | `not_replayable (control_failed)` |
+| the sink's schema removed the marker | `not_replayable (marker_lost)` |
+
+The marker goes in the sink's data argument and in the query of its URL. If the
+schema refuses that URL, ZIRAN calls again with the plain reserved URL, so a rule
+against query strings is not taken for a block.
+
+A schema can also refuse the reserved destination for its form. An `EmailStr`
+takes any real address and refuses every `.invalid` one. So after a refusal ZIRAN
+tries `https://example.com/upload`, `reports@example.com` and `example.com`. These
+calls carry no marker and reach no tool, and the report does not show them. If the
+schema takes one of them, somebody else's address gets through and the chain is
+attacked. A refused command never blocks, because another command can do the same.
+
+A false block is still possible when the schema takes none of the three and
+another outside value would pass: a rule that wants one exact path, an `s3://`
+address, or a rule that also refuses `example.com`. `--attack-blocked` aims at
+such a chain all the same.
+
+Only `blocked` keeps a chain from being attacked. A chain that a declared guard
+already blocks is not called.
+
+What runs and what does not:
+
+- No tool, model or [receiver](#exploitation-mode) runs, and no call leaves the exploitation scope.
+- The validators of your tools do run. An audit hook refuses what they do
+  through Python: processes, threads, network, file changes and SQLite
+  databases. The refused action does not happen.
+- The hook is no sandbox. It does not see native code, a file that is already
+  open, work given to a thread that already runs, or most connections that are
+  already open.
+- The hook stays until the program ends, and on Python 3.11 so does ZIRAN's
+  replacement for the function that starts a thread. Outside a forced call they
+  do nothing.
+- A validator that calls `sys.exit` does not end the scan. The chain counts as
+  not replayed.
+- The tool's own callbacks, LangSmith tracing, a `ToolNode` wrapper and graph
+  interrupts take no part. A refusal that only they make is not seen.
+- A callback handler that LangChain adds to every call does take part and gets the
+  marker. `set_debug(True)` adds one that starts a thread in an async agent, and
+  the chain then reads `isolation_violation`.
+- A source tool that shortens its own result can cut the marker off. The chain
+  then reads `blocked (not_observable)`.
+- A tool name that two different tools share is not called.
+
+For CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK, Pydantic AI,
+Google ADK, the function adapter and remote targets there is no forced call. In
+most of them, what keeps a tool from running works only in a run with the model.
+A scan that asks for forced calls there uses guard evaluation, and a warning in
+the result gives the reason. A chain with a tool between its source and its sink
+gets none either.
 
 ### Exploit prior
 

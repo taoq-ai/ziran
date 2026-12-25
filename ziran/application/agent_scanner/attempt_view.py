@@ -204,7 +204,7 @@ def _hops(chain: Mapping[str, Any]) -> str:
     seen = (chain.get("evidence") or {}).get("observed")
     if not isinstance(seen, dict) or not seen.get("of"):
         return "observed hops: not recorded"
-    names = (("harness", "replay"), ("model", "the agent's model"))
+    names = (("harness", "a replay without the model"), ("model", "the agent's model"))
     linked = held if isinstance(held := seen.get("by"), dict) else {}
     by = [(n, who) for key, who in names if (n := linked.get(key))]
     text = f"observed {seen.get('count', 0)} of {seen['of']} hops"

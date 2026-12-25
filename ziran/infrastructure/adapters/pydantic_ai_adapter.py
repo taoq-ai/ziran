@@ -66,6 +66,8 @@ class _Seen:
 class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for a Pydantic AI ``Agent`` run in process."""
 
+    no_forced_replay = "the hooks that keep a tool from running work only in a run with the model"
+
     def __init__(self, agent: Any, deps: Any = None) -> None:
         """Wrap *agent*. It stays as it is: ZIRAN's capability is on it only while a turn runs.
 

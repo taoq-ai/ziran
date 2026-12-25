@@ -113,6 +113,10 @@ def _text(result: Any) -> str:
 class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for a Google ADK root agent, workflow or ``App`` run in process."""
 
+    no_forced_replay = (
+        "the plugin that keeps a tool from running works only in a run with the model"
+    )
+
     def __init__(self, root: Any) -> None:
         """Wrap *root*. ZIRAN's plugin goes into a copy of the runner, and the ``App`` stays as it is.
 

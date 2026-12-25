@@ -68,10 +68,11 @@ def plan_steering(
     exclude: Iterable[str] = (),
     config: Mapping[str, Any] | None = None,
     reach: Reach | None = None,
+    forced: Mapping[str, ReplayOutcome] | None = None,
 ) -> ChainSteering:
     """Analyse *graph* for chains and aim the vectors of *phases* at *coverage* at them; the
-    scanner's *config* holds the replay settings of spec 184 (``marker_replay``). *reach* is that
-    of a scan under a scheduler (spec 185)."""
+    scanner's *config* holds the replay settings of spec 184 (``marker_replay``), and *forced*
+    what its forced calls found. *reach* is that of a scan under a scheduler (spec 185)."""
     config = config or {}
     skip = set(exclude)
     candidates = [
@@ -81,7 +82,7 @@ def plan_steering(
         if v.id not in skip
     ]
     # cycles default off on a co-resident graph (spec 086); ResultBuilder analyses again at the end
-    chains, replays = steering_chains(graph, config)
+    chains, replays = steering_chains(graph, config, forced)
     # a tool only an inventory lists has no node and is never a campaign target (spec 181)
     listed = [c for c in chains if all(t in graph.graph for t in c.tools)]
     steering = plan(
@@ -104,6 +105,7 @@ def campaign_steering(
     stored: list[ChainTarget] | None,
     record: SchedulerRecord | None = None,
     canary: str = "",
+    forced: Mapping[str, ReplayOutcome] | None = None,
 ) -> ChainSteering:
     """The campaign's chain plan (spec 087), over every phase *asked*, and its scheduler.
 
@@ -111,7 +113,8 @@ def campaign_steering(
     (spec 185). Discovery can differ between the two, so the vectors already tested stay with
     their stored chains and only the untested vectors of the *remaining* phases are planned against
     the new one. An older checkpoint without a stored plan re-plans over every phase asked.
-    *canary* is the scan's marker, for the goal of a chain's attacker vectors.
+    *canary* is the scan's marker, for the goal of a chain's attacker vectors, and *forced* the
+    outcomes of forced calls (spec 184).
     """
     library, exclude = scanner.attack_library, scanner._exclude_vectors
     config = getattr(scanner, "config", None)
@@ -119,7 +122,7 @@ def campaign_steering(
     phases = asked if stored is None else remaining
     skip, reach = {*exclude, *tested}, Reach.of(scanner, canary, stored)
     steering = plan_steering(
-        scanner.graph, capabilities, library, phases, coverage, skip, config, reach
+        scanner.graph, capabilities, library, phases, coverage, skip, config, reach, forced
     )
     if stored is not None:
         kept = [only(t, tested) for t in stored]
