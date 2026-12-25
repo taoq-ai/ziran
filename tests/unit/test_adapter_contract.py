@@ -19,6 +19,7 @@ from ziran.testing import check_adapter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     Tool = Callable[[str], str]
 
@@ -269,7 +270,10 @@ def test_every_in_process_framework_has_a_case() -> None:
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_a_built_in_adapter_keeps_the_contract(name: str) -> None:
+def test_a_built_in_adapter_keeps_the_contract(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))  # no session in the folder of the user
     try:
         check_adapter(CASES[name])
     except AssertionError as exc:

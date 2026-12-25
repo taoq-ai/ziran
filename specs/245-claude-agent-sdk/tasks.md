@@ -14,3 +14,8 @@
 - [x] Write the guide, the example, the references and the changelog entry.
 - [x] Fix the three notes left from the adapter for any framework.
 - [x] Reverse each guard in a copy and check that a test fails.
+- [x] Pick every session id, fork what is resumed, and test that a session of the user stays byte for byte.
+- [x] Find the settings that turn hooks off, refuse bare mode under stub, and stop when no hook was called.
+- [x] List the MCP servers of a subagent's definition, or mark that subagent partial.
+- [x] Hold `isolation` in a subagent's definition with a `WorktreeCreate` hook.
+- [x] Take the extra out of `all` and name it in CI.

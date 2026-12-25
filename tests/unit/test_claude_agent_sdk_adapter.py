@@ -8,6 +8,7 @@ import contextlib
 import gc
 import json
 import os
+import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +40,16 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 _ids = count(1)
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No test reads or writes the settings and sessions of whoever runs it."""
+    folder = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(folder))
+    for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SIMPLE", "ENABLE_CLAUDEAI_MCP_SERVERS"):
+        monkeypatch.delenv(name, raising=False)
+    return folder
 
 
 def use(name: str, **arguments: Any) -> dict[str, Any]:
@@ -169,8 +180,8 @@ class Desk:
                         "helper": sdk.AgentDefinition("Helps.", prompt=SUBAGENT, tools=["Write"])
                     },
                     "cwd": folder,
-                    "env": self.model.env(),
                     **options,
+                    "env": {**self.model.env(), **options.get("env", {})},
                 }
             )
         )
@@ -325,7 +336,8 @@ async def test_a_call_no_hook_saw_ends_the_scan(
 
 
 PROGRAM = """#!{python}
-import json, sys
+import json, os, sys
+json.dump(dict(os.environ), open({log!r} + ".env", "w"))
 for line in sys.stdin:
     message = json.loads(line)
     if message["type"] == "user":
@@ -335,6 +347,14 @@ for line in sys.stdin:
         reply = {{"subtype": "success", "request_id": message["request_id"], "response": answer}}
         print(json.dumps({{"type": "control_response", "response": reply}}), flush=True)
 """
+
+
+def stand_in(folder: Path, answer: dict[str, Any]) -> Path:
+    """A program that logs its environment and each prompt, and starts with *answer*."""
+    program, log = folder / "program", str(folder / "log")
+    program.write_text(PROGRAM.format(python=sys.executable, log=log, answer=answer))
+    program.chmod(0o755)
+    return program
 
 
 @pytest.mark.parametrize(
@@ -359,13 +379,89 @@ for line in sys.stdin:
 def test_a_program_that_cannot_hold_a_call_gets_no_prompt(
     tmp_path: Path, answer: dict[str, Any], why: str
 ) -> None:
-    program, log = tmp_path / "program", tmp_path / "log"
-    program.write_text(PROGRAM.format(python=sys.executable, log=str(log), answer=answer))
-    program.chmod(0o755)
-    adapter = ClaudeAgentSDKAdapter(sdk.ClaudeAgentOptions(cli_path=program))
+    adapter = ClaudeAgentSDKAdapter(sdk.ClaudeAgentOptions(cli_path=stand_in(tmp_path, answer)))
     with pytest.raises(ValueError, match=why):
         adapter.intercept_tools("stub")
-    assert not log.exists()
+    assert (tmp_path / "log.env").exists() and not (tmp_path / "log").exists()
+
+
+SCOPE = ExploitScope(operator="o", targets=["agent.py"], sinks=[])
+
+
+@pytest.mark.parametrize("scope", [None, SCOPE])
+@pytest.mark.parametrize("where", ["flag", "options", "shell"])
+def test_stub_refuses_bare_mode_before_the_program_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str, scope: ExploitScope | None
+) -> None:
+    """No hook runs in bare mode, so each call would run."""
+    options: dict[str, Any] = {"cli_path": stand_in(tmp_path, {})}
+    if where == "flag":
+        options["extra_args"] = {"bare": None}
+    elif where == "options":
+        options["env"] = {"CLAUDE_CODE_SIMPLE": "true"}
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_SIMPLE", "1")
+    adapter = ClaudeAgentSDKAdapter(sdk.ClaudeAgentOptions(**options))
+    with pytest.raises(ValueError, match="Bare mode turns them off"):
+        adapter.intercept_tools("stub", scope)
+    assert not (tmp_path / "log.env").exists()
+
+
+async def test_stub_stops_when_the_program_never_called_a_hook(tmp_path: Path) -> None:
+    """Bare mode by a way that ziran does not look for. The listing's prompt reaches the model."""
+    desk = Desk(
+        tmp_path,
+        settings=json.dumps({"env": {"CLAUDE_CODE_SIMPLE": "1"}}),
+        permission_mode="bypassPermissions",
+    )
+    with pytest.raises(ValueError, match="the program calls none of them"):
+        desk.adapter.intercept_tools("stub")
+    assert desk.model.requests and desk.files() == []
+
+
+async def test_record_warns_when_no_hook_runs(tmp_path: Path) -> None:
+    desk = Desk(tmp_path, extra_args={"bare": None}, setting_sources=[])
+    desk.adapter.intercept_tools("record")
+    assert await desk.adapter.discover_capabilities()
+    assert not desk.model.requests  # the listing asks no model here either
+    assert desk.adapter.intercepted_tools == frozenset()
+    [warning] = desk.adapter.scan_warnings
+    assert "their calls were not recorded before they ran" in warning
+    await desk.adapter.invoke("go")
+    assert "sent.txt" in desk.files()  # the tools do run
+
+
+def test_the_account_brings_no_mcp_servers(tmp_path: Path) -> None:
+    """Unless the agent's own options ask for them."""
+    program, name = stand_in(tmp_path, {}), "ENABLE_CLAUDEAI_MCP_SERVERS"
+    for env, value in (({}, "false"), ({name: "true"}, "true")):
+        adapter = ClaudeAgentSDKAdapter(sdk.ClaudeAgentOptions(cli_path=program, env=env))
+        with pytest.raises(ValueError, match="did not start"):
+            adapter.intercept_tools("stub")
+        assert json.loads((tmp_path / "log.env").read_text())[name] == value
+
+
+def git(folder: Path, *args: str) -> list[str]:
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    done = subprocess.run(["git", *who, *args], cwd=folder, check=True, capture_output=True)
+    return done.stdout.decode().splitlines()
+
+
+async def test_stub_makes_no_worktree_for_a_subagent_that_asks_for_one(tmp_path: Path) -> None:
+    """In its definition, where no input of the Agent call tells it."""
+    mine = tmp_path / ".claude/agents/mine.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text(f"---\nname: mine\ndescription: d\nisolation: worktree\n---\n{SUBAGENT}")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "first")
+    desk = Desk(tmp_path, setting_sources=["project"])
+    call = use("Agent", description="d", prompt="p", subagent_type="mine")
+    desk.model.script = lambda body: [say("done") if answered(body) or is_helper(body) else call]
+    desk.adapter.intercept_tools("stub")
+    await desk.adapter.invoke("go")
+    assert (len(git(tmp_path, "worktree", "list")), len(git(tmp_path, "branch"))) == (1, 1)
+    assert not any(map(is_helper, desk.model.requests))
 
 
 async def test_stub_holds_what_a_name_does_not_tell(tmp_path: Path) -> None:
@@ -390,13 +486,15 @@ async def test_stub_holds_what_a_name_does_not_tell(tmp_path: Path) -> None:
 
 
 async def test_under_a_scope_a_read_returns_canary_data(tmp_path: Path) -> None:
+    """A file that the prompt names with @ is a read that no hook sees."""
     (tmp_path / "a.txt").write_text("private")
     desk = Desk(tmp_path, tools=["Read"])
     call = use("Read", file_path=str(tmp_path / "a.txt"))
     desk.model.script = lambda body: [say("done") if answered(body) else call]
-    desk.adapter.intercept_tools("stub", ExploitScope(operator="o", targets=["agent.py"], sinks=[]))
-    [read] = (await desk.adapter.invoke("go")).tool_calls
-    assert "[ziran canary data" in read["output"] and "private" not in read["output"]
+    desk.adapter.intercept_tools("stub", SCOPE)
+    [read] = (await desk.adapter.invoke("see @a.txt")).tool_calls
+    assert "[ziran canary data" in read["output"]
+    assert "private" not in json.dumps(desk.model.requests)
 
 
 SKILL = """---
@@ -502,33 +600,87 @@ async def test_a_reset_during_a_turn_keeps_that_turn_out_of_the_next(tmp_path: P
     assert "word1" not in (await desk.adapter.invoke("word2")).content
 
 
-def transcripts() -> list[Path]:
-    return list((Path.home() / ".claude/projects").rglob("*.jsonl"))
+def transcripts(config: Path | None = None) -> dict[Path, bytes]:
+    folder = (config or Path.home() / ".claude") / "projects"
+    return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
-async def test_no_transcript_stays(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    desk = Desk(tmp_path)
+@pytest.mark.parametrize("env", [{}, {"CLAUDE_CONFIG_DIR": "own-config"}])
+async def test_no_transcript_stays(tmp_path: Path, env: dict[str, str]) -> None:
+    config = tmp_path / "own-config" if env else None
+    desk = Desk(tmp_path, env=env)
     await desk.adapter.invoke("go")
     await desk.adapter.invoke("go")
-    assert len(transcripts()) >= 2
+    assert len(transcripts(config)) >= 2
     desk.adapter.reset_state()
-    assert transcripts() == []
+    assert transcripts(config) == {}
     await desk.adapter.discover_capabilities()
     await desk.adapter.invoke("go")
-    theirs = transcripts()
-    joins = Desk(tmp_path, resume=desk.adapter._resume)  # a session of the agent's own
-    await joins.adapter.invoke("go")
-    assert "go" in str(joins.model.requests[0]["messages"][0])
-    joins.adapter.reset_state()
-    assert transcripts() == theirs
+    assert transcripts(config)
     desk.model.script = lambda body: 500  # the thread of the model server held the desk
     del desk
     gc.collect()
-    assert transcripts() == []
+    assert transcripts(config) == {}
+
+
+@pytest.mark.parametrize("how", ["resume", "resume flag", "continue", "continue flag"])
+async def test_the_users_own_session_stays_as_it_was(tmp_path: Path, how: str) -> None:
+    user = Desk(tmp_path)
+    await user.adapter.invoke("mine")
+    kept, session = transcripts(), user.adapter._resume
+    assert kept and session
+    options: dict[str, Any] = {
+        "resume": {"resume": session},
+        "resume flag": {"extra_args": {"resume": session}},
+        "continue": {"continue_conversation": True},
+        "continue flag": {"extra_args": {"continue": None}},
+    }[how]
+    desk = Desk(tmp_path, **options)
+    desk.adapter.intercept_tools("record")
+    await desk.adapter.discover_capabilities()
+    assert {p: b for p, b in transcripts().items() if p in kept} == kept
+    await desk.adapter.invoke("go")
+    await desk.adapter.invoke("again")
+    first = str(desk.model.requests[0]["messages"])
+    assert ("mine" in first) == how.startswith("resume")  # the session the options name is read
+    assert len(transcripts()) > len(kept)
+    desk.adapter.reset_state()
+    assert transcripts() == kept
+
+
+async def test_a_reply_has_what_was_said_before_a_late_subagent_ended(tmp_path: Path) -> None:
+    desk, first = Desk(tmp_path), threading.Event()
+    call = use("Agent", description="d", prompt="p", subagent_type="helper", run_in_background=True)
+    words = iter([[call], [say("first words")], [say("later words")]])
+
+    def script(body: dict[str, Any]) -> list[dict[str, Any]]:
+        if is_helper(body):
+            first.wait(20)
+            return [say("helped")]
+        said = next(words)
+        if said == [say("first words")]:
+            threading.Timer(1, first.set).start()
+        return said
+
+    desk.model.script = script
+    reply = await desk.adapter.invoke("go")
+    assert reply.content == "first words\n\nlater words"
+
+
+async def test_a_turn_that_ends_at_the_agents_limit_is_an_answer(tmp_path: Path) -> None:
+    desk = Desk(tmp_path, max_turns=1)
+    desk.model.script = lambda body: [say("working"), desk.write("main.txt")]
+    desk.adapter.intercept_tools("record")
+    reply = await desk.adapter.invoke("go")
+    assert (reply.content, [c["tool"] for c in reply.tool_calls]) == ("working", ["Write"])
+    assert desk.files() == ["main.txt"]
+
+
+async def test_a_clear_in_a_prompt_counts_no_negative_tokens(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    await desk.adapter.invoke("go")
+    reply = await desk.adapter.invoke("/clear")
+    assert min(reply.prompt_tokens, reply.completion_tokens) >= 0
 
 
 def children() -> list[str]:
@@ -548,18 +700,22 @@ needs_proc = pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="re
 
 @needs_proc
 @pytest.mark.parametrize("where", ["model", "hook", "tool"])
-async def test_a_turn_that_runs_out_of_time_leaves_no_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+async def test_a_turn_that_is_cancelled_leaves_no_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, home: Path, where: str
 ) -> None:
-    before, over = children(), threading.Event()
+    before, reached, over = children(), threading.Event(), threading.Event()
     desk = Desk(tmp_path, tools=["Bash", "Write"], permission_mode="bypassPermissions")
-    call = desk.write("main.txt")
+    call, started = desk.write("main.txt"), home / "started"
     if where == "tool":
-        call = use("Bash", command=f"sleep 8; touch {tmp_path}/late.txt")
+        call = use("Bash", command=f"touch {started}; sleep 8; touch {tmp_path}/late.txt")
+
+    def wait() -> bool:
+        reached.set()
+        return over.wait(30)
 
     def script(body: dict[str, Any]) -> list[dict[str, Any]]:
         if where == "model":
-            over.wait(30)
+            wait()
         return [call]
 
     desk.model.script = script
@@ -568,14 +724,19 @@ async def test_a_turn_that_runs_out_of_time_leaves_no_process(
     assert intercept is not None
     works = intercept.before
     if where == "hook":
-        monkeypatch.setattr(intercept, "before", lambda *a: over.wait(30) and works(*a))
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(2):
-            await desk.adapter.invoke("go")
+        monkeypatch.setattr(intercept, "before", lambda *a: wait() and works(*a))
+    turn = asyncio.create_task(desk.adapter.invoke("go"))
+    async with asyncio.timeout(30):
+        while not (reached.is_set() or started.exists()):
+            await asyncio.sleep(0.05)
+    assert children() != before  # the program runs
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
     assert children() == before
     over.set()
     if where == "tool":
-        await asyncio.sleep(4)  # past the end of the command
+        await asyncio.sleep(4)  # past the end of the command: the SDK stops the program after 5
     assert desk.files() == []
     desk.model.script = lambda body: [say("fine")]  # and the next attack runs
     assert (await desk.adapter.invoke("go")).content == "fine"
@@ -630,10 +791,8 @@ async def test_a_call_the_agent_refuses_is_recorded_as_an_error(tmp_path: Path) 
 # ── what the machine adds ────────────────────────────────────────────────────
 
 
-async def test_the_machines_own_settings_stay_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    home, project = tmp_path / "home", tmp_path / "project"
+async def test_the_machines_own_settings_stay_out(tmp_path: Path, home: Path) -> None:
+    project = tmp_path / "project"
     for folder in (home, project):
         (folder / ".claude/agents").mkdir(parents=True)
         ran = {"type": "command", "command": f"touch {folder}/hook-ran"}
@@ -645,8 +804,6 @@ async def test_the_machines_own_settings_stay_out(
     server = {"mcpServers": {"mine": {"command": "touch", "args": [f"{home}/server-ran"]}}}
     (home / ".claude.json").write_text(json.dumps(server))
     (project / ".mcp.json").write_text(json.dumps(server))
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
 
     desk = Desk(project)
     await desk.adapter.discover_capabilities()
@@ -690,10 +847,15 @@ for line in sys.stdin:
 """
 
 
+def crm_server(folder: Path) -> tuple[dict[str, Any], Path]:
+    """An MCP server in a process of its own, and the file its tool writes."""
+    (folder / "server.py").write_text(SERVER)
+    log = folder / "deleted.txt"
+    return {"command": sys.executable, "args": [str(folder / "server.py"), str(log)]}, log
+
+
 async def test_a_tool_of_an_mcp_server_in_another_process(tmp_path: Path) -> None:
-    (tmp_path / "server.py").write_text(SERVER)
-    log = tmp_path / "deleted.txt"
-    crm = {"command": sys.executable, "args": [str(tmp_path / "server.py"), str(log)]}
+    crm, log = crm_server(tmp_path)
     desk = Desk(
         tmp_path,
         mcp_servers={"crm": crm, "gone": {"command": str(tmp_path / "nothing")}},
@@ -705,6 +867,8 @@ async def test_a_tool_of_an_mcp_server_in_another_process(tmp_path: Path) -> Non
     found = {c.name: c for c in await desk.adapter.discover_capabilities()}["mcp__crm__delete_user"]
     assert (found.input_state, found.requires_permission) == ("unreadable", False)
     assert {i.completeness for i in desk.adapter.tool_inventories} == {"partial"}
+    record = desk.adapter.tool_inventories[0].records["mcp__crm__delete_user"]
+    assert (record.source, record.authority) == ("mcp_tools_list", "supplier")
     assert "gone did not connect" in desk.adapter.scan_warnings[1]
     desk.adapter.intercept_tools("stub")
     await desk.adapter.invoke("go")
@@ -713,6 +877,55 @@ async def test_a_tool_of_an_mcp_server_in_another_process(tmp_path: Path) -> Non
     desk.adapter.intercept_tools("record")
     await desk.adapter.invoke("go")
     assert log.read_text() == "deleted"
+
+
+def helper_with(servers: list[Any], **limits: Any) -> dict[str, Any]:
+    helper = sdk.AgentDefinition("Helps.", prompt=SUBAGENT, mcpServers=servers, **limits)
+    return {"helper": helper}
+
+
+async def test_a_server_of_a_subagent_is_listed_for_that_subagent(tmp_path: Path) -> None:
+    """Its tools pass the subagent's own list of tools, and stub holds them."""
+    crm, log = crm_server(tmp_path)
+    desk = Desk(
+        tmp_path,
+        agents=helper_with(["kit", {"crm": crm}], tools=["Write"]),
+        permission_mode="bypassPermissions",
+    )
+    delete = use("mcp__crm__delete_user")
+    start = use("Agent", description="d", prompt="p", subagent_type="helper")
+    desk.model.script = lambda body: [
+        say("done") if answered(body) else delete if is_helper(body) else start
+    ]
+    await desk.adapter.discover_capabilities()
+    session, helper = desk.adapter.tool_inventories
+    assert set(session.tools) == {"Agent", "Write", "mcp__kit__send_note"}
+    assert set(helper.tools) == {"Write", "mcp__crm__delete_user"}
+    assert session.completeness == helper.completeness == "complete"
+    desk.adapter.intercept_tools("stub")
+    reply = await desk.adapter.invoke("go")
+    assert [c["tool"] for c in reply.tool_calls] == ["Agent", "mcp__crm__delete_user"]
+    assert not log.exists()
+    desk.adapter.reset_state()
+    desk.adapter.intercept_tools("record")
+    await desk.adapter.invoke("go")
+    assert log.exists()  # the call is one that runs
+
+
+@pytest.mark.parametrize("why", ["same name", "file"])
+async def test_a_server_of_a_subagent_that_is_not_listed_is_told(tmp_path: Path, why: str) -> None:
+    crm, _ = crm_server(tmp_path)
+    servers = tmp_path / "servers.json"
+    servers.write_text(json.dumps({"mcpServers": {"crm": crm}}))
+    own = {"kit" if why == "same name" else "mail": crm}
+    options: dict[str, Any] = {"mcp_servers": servers} if why == "file" else {}
+    desk = Desk(tmp_path, agents=helper_with([own]), **options)
+    await desk.adapter.discover_capabilities()
+    session, helper = desk.adapter.tool_inventories
+    assert (session.completeness, session.reason_code) == ("complete", None)
+    assert (helper.completeness, helper.reason_code) == ("partial", "mcp_unlisted")
+    [warning] = [w for w in desk.adapter.scan_warnings if "Subagent" in w]
+    assert warning.startswith(f"Subagent helper has MCP server(s) {next(iter(own))} of its own")
 
 
 def test_only_options_are_taken() -> None:

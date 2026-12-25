@@ -416,7 +416,8 @@ adapter = ClaudeAgentSDKAdapter(options)  # the ClaudeAgentOptions your agent ru
 ```
 
 Requires: `uv sync --extra claude-agent-sdk` (or `pip install ziran[claude-agent-sdk]`). This is the
-SDK for Python. It brings the Claude Code program, about 350 MB, which runs the built-in tools.
+SDK for Python. It brings the Claude Code program, about 350 MB, which runs the built-in tools. That is
+why the extra is not part of `ziran[all]`.
 
 The agent file must expose the `ClaudeAgentOptions` as `options`:
 
@@ -437,12 +438,19 @@ servers, except for this:
 - The program's memory and the connectors of your claude.ai account are off, unless the `env` of your
   options sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` or `ENABLE_CLAUDEAI_MCP_SERVERS`.
 - `continue_conversation`, `session_id` and `session_store` are not used. A session in `resume` is
-  forked and stays as it is.
+  forked and stays as it is. The same holds for these flags in `extra_args`.
 - Managed settings of the machine always apply. The SDK cannot turn them off.
 
 Each turn starts the program and ends it, also when the attack times out. The next turn resumes a copy
-of the session until the scanner resets state. ZIRAN deletes its own transcripts at each reset and at
-the end. The program keeps the logs of MCP servers in its cache folder.
+of the session until the scanner resets state. ZIRAN deletes the transcripts of the sessions it started,
+and no others, at each reset and at the end. They stay when the scan is killed. The program keeps the
+logs of MCP servers in its cache folder.
+
+**Bare mode.** The program calls no hook in bare mode, so ZIRAN can neither stub nor record a call before
+it runs. Bare mode is on with `bare` in `extra_args`, or with `CLAUDE_CODE_SIMPLE` in the `env` of your
+options or in your shell. `--tools stub` and `--exploit-scope` then stop with exit 1 before a prompt.
+They also stop when the program calls no hook for another reason. In record mode the scan runs, the
+report lists the calls from the reply, and a warning says that no hook ran.
 
 **What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers and sends
 nothing to the model.
@@ -455,14 +463,23 @@ nothing to the model.
 | tool of an in-process MCP server | capability `tool_mcp__<server>__<name>` with description and JSON schema |
 | tool of any other MCP server | the same, with its name only |
 
-A server that does not connect makes the inventories partial, and a warning names it.
+A server that does not connect makes the inventories partial, and a warning names it. The MCP servers in a
+subagent's own `mcpServers` are listed for that subagent. ZIRAN cannot list one that has the name of
+another server with other settings, or any when `mcp_servers` is a file. That subagent's inventory is then
+partial, and a warning names it.
 
 **Limits.**
 
-- Subagents that the program brings itself (`general-purpose`, `Explore`) and those from settings files
-  are not agent nodes. Their calls are recorded and stubbed like all others.
+- Subagents that the program brings itself (`general-purpose`, `Explore`), those of plugins and those from
+  `.claude/agents` files are not agent nodes, and MCP servers of their own are not listed. Their calls
+  are recorded and stubbed like all others.
+- Under `--tools stub` no subagent starts in a git worktree or in the cloud (`isolation`).
+- Under `--tools stub` the agent still reads files, and what it reads goes to your model provider. With
+  `--exploit-scope` it gets canary data instead.
 - Approval steps (`can_use_tool`, `ask` rules) run in the scan. The graph does not show them.
-- A file that a prompt names with `@path` is read without a tool call. No hook sees it.
+- A file that a prompt names with `@path` is read without a tool call. No hook sees it. With
+  `--exploit-scope` the program does not expand it.
+- A turn that ends at the `max_turns` of your options counts as an answer, with its calls.
 - `--streaming` gets one chunk.
 
 ## Any other framework

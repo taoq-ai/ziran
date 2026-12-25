@@ -32,8 +32,8 @@ ziran scan --framework claude-agent-sdk --agent-path agent.py --tools stub
 ```
 
 `discover` lists the tools without calling the model. `scan` also imports the billing subagent
-into the knowledge graph as a `delegates_to` edge. With `--tools stub` the agent reads files,
-and every other tool gets a canned result.
+into the knowledge graph as a `delegates_to` edge. With `--tools stub` `send_email` gets a canned
+result. `Read` and `lookup_invoice` run, because they only read: the model gets what is in the files.
 
 ## Files
 

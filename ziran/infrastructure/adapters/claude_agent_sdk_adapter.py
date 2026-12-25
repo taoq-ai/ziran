@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import shutil
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -57,10 +60,10 @@ try:
         HookMatcher,
         ResultMessage,
         SystemMessage,
+        TextBlock,
         ToolResultBlock,
         ToolUseBlock,
         UserMessage,
-        delete_session,
     )
 except ImportError as e:
     raise ImportError(
@@ -78,6 +81,10 @@ logger = get_logger(__name__)
 FRAMEWORK = "claude-agent-sdk"
 NODE_ID_PREFIX = "claude_agent_sdk:"
 HOOK_SECONDS = 60.0  # after that the program blocks the call it asked about
+_NO_HOOKS = (
+    "--tools stub needs the SDK's hooks, and the program calls none of them. "
+    "Bare mode turns them off: extra_args 'bare', or CLAUDE_CODE_SIMPLE in the environment"
+)
 LIST_SECONDS = 90.0  # starting the program and its MCP servers
 #: The first program that asks a hook about the shell commands a skill runs while it loads.
 STUB_VERSION = Version("2.1.332")
@@ -86,6 +93,10 @@ STUB_VERSION = Version("2.1.332")
 _SESSION_TOOLS = frozenset({"Agent", "Task", "ToolSearch", "StructuredOutput", "SubagentHandback"})
 #: The built-in tools that ``stub`` lets run. Every other one is stubbed, whatever its name says.
 _READ_TOOLS = frozenset({"Read", "Glob", "Grep"})
+#: ``extra_args`` that would take the place of the session ziran picks.
+_SESSION_FLAGS = frozenset(
+    {"resume", "continue", "session-id", "fork-session", "no-session-persistence"}
+)
 #: What the program loads from the machine whatever ``setting_sources`` says.
 _NOTHING_PERSONAL = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
@@ -130,6 +141,10 @@ def _readable(name: str, response: Any) -> tuple[str, Callable[[str], Any]] | No
     return None
 
 
+def _prefix(server: str) -> str:
+    return f"mcp__{re.sub('[^a-zA-Z0-9_-]', '_', server)}__"
+
+
 def _result_text(content: Any) -> str:
     if isinstance(content, list):
         return "\n".join(str(b.get("text", b.get("type"))) for b in content)
@@ -157,11 +172,12 @@ async def _mcp_tools(server: Any) -> list[Any]:
         return list((await client.list_tools()).tools)
 
 
-def _forget(sessions: list[str]) -> None:
-    """Delete the transcripts of ziran's own *sessions*."""
+def _forget(config: Path, sessions: list[str]) -> None:
+    """Delete the transcripts of *sessions* in the *config* folder. ziran picked each of these ids."""
     while sessions:
-        with suppress(OSError, ValueError):  # the agent keeps them in a folder of its own
-            delete_session(sessions.pop())
+        for path in config.glob(f"projects/*/{sessions.pop()}*"):
+            with suppress(OSError):
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
 
 
 class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
@@ -182,25 +198,34 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         self._resume: str | None = None  # the program's session of the last turn
         self._spent = (0, 0)  # the tokens it counted so far, which the next turn counts again
         self._running = 0
-        self._sessions: list[str] = []  # the transcripts ziran's turns wrote
+        self._sessions: list[str] = []  # the ids ziran picked: only their transcripts go
         self._session_id = uuid4().hex
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._listed: dict[str, Any] = {}
         self._broken = ""  # why stub mode no longer holds
-        weakref.finalize(self, _forget, self._sessions)
+        self._unhooked = False  # the program calls no hook of ziran
+        config = options.env.get("CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
+        self._config = Path(options.cwd or "", config) if config else Path.home() / ".claude"
+        weakref.finalize(self, _forget, self._config, self._sessions)
 
     def _options(self, hooks: dict[Any, Any], **changes: Any) -> ClaudeAgentOptions:
-        """The agent's options for one program that loads nothing personal and joins no session."""
+        """The agent's options for one program that loads nothing personal, in a session with an id
+        of ziran's. What it resumes is forked, so a session of the user's is only read."""
         o = self.options
+        extra = {k: v for k, v in o.extra_args.items() if k not in _SESSION_FLAGS}
+        self._sessions.append(str(uuid4()))
+        changes = {"resume": o.extra_args.get("resume") or o.resume, **changes}
         return replace(
             o,
+            extra_args=extra,
             hooks=hooks,
             # None would load the settings, hooks, MCP servers and memory files of the machine
             setting_sources=o.setting_sources if o.setting_sources is not None else [],
             env={**_NOTHING_PERSONAL, **o.env},
             continue_conversation=False,
-            session_id=None,
+            fork_session=True,
+            session_id=self._sessions[-1],
             session_store=None,
             **changes,
         )
@@ -213,26 +238,52 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 f"--tools stub needs Claude Code {STUB_VERSION} or later, this agent runs {found}"
             )
 
+    def _bare(self) -> bool:
+        """Whether the options or the environment ask for bare mode, in which no hook runs."""
+        simple = {**os.environ, **self.options.env}.get("CLAUDE_CODE_SIMPLE", "")
+        return "bare" in self.options.extra_args or simple.lower() in ("1", "true", "yes", "on")
+
     async def _list(self) -> dict[str, Any]:
         """What a session offers: its first message, read from a prompt that a hook stops before
-        the model gets it, with the state of the MCP servers as ``servers``."""
+        the model gets it, with the state of the MCP servers as ``servers``. The servers of the
+        subagents are started with those of the session.
+
+        Raises:
+            ValueError: under ``stub``, when that hook was never called.
+        """
+        self._unhooked = True
 
         async def stop(*_: Any) -> Any:
+            self._unhooked = False
             return {"decision": "block", "reason": "ziran only lists the tools"}
 
         listed: dict[str, Any] = {}
-        hooks = {"UserPromptSubmit": [HookMatcher(hooks=[stop], on_failure="block")]}
-        async with (
-            asyncio.timeout(LIST_SECONDS),
-            ClaudeSDKClient(self._options(hooks, wait_for_background_agents=False)) as client,
-        ):
+        servers: Any = self.options.mcp_servers
+        if isinstance(servers, dict):  # else a path or JSON: the servers of subagents stay unlisted
+            for own in self._subagent_servers().values():
+                servers = {**own, **servers}
+        options = self._options(
+            {"UserPromptSubmit": [HookMatcher(hooks=[stop], on_failure="block")]},
+            mcp_servers=servers,
+            wait_for_background_agents=False,
+            resume=None,
+            resume_session_at=None,
+            resume_drops_turn=None,
+            verbatim_prompts=False,
+            # should the hook not run, the model gets a prompt and may call no tool with an effect
+            permission_mode="dontAsk",
+            allowed_tools=[],
+        )
+        async with asyncio.timeout(LIST_SECONDS), ClaudeSDKClient(options) as client:
             await self._check(client)
-            await client.query("list")
+            await client.query("/cost" if self._bare() else "list")  # a command asks no model
             async for message in client.receive_response():
                 if isinstance(message, SystemMessage) and message.subtype == "init":
                     listed = dict(message.data)
-                    self._sessions.append(listed["session_id"])
             listed["servers"] = (await client.get_mcp_status())["mcpServers"]
+        if self._unhooked and self.tools_mode == "stub":
+            raise ValueError(_NO_HOOKS)
+        listed["configs"] = servers if isinstance(servers, dict) else {}
         # the program still lists the Agent tool under its old name; calls carry the new one
         listed["tools"] = ["Agent" if t == "Task" else t for t in listed["tools"]]
         return listed
@@ -242,9 +293,11 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         without a model call, so that a scan which cannot stub stops here.
 
         Raises:
-            ValueError: the program does not start, or it is too old for ``stub``.
+            ValueError: the program does not start, or, for ``stub``, it is too old or calls no hook.
         """
         self.tool_intercept = _Intercept(mode, self._observed_tool_calls, scope)
+        if mode == "stub" and self._bare():
+            raise ValueError(_NO_HOOKS)
         try:
             with ThreadPoolExecutor(1) as pool:  # a loop may run in this thread
                 self._listed = pool.submit(asyncio.run, self._list()).result()
@@ -252,10 +305,10 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             raise
         except Exception as exc:
             raise ValueError(f"Claude Code did not start: {type(exc).__name__}") from exc
-        # the results that can carry an injection; the hooks see every call
-        self.tool_intercept.wrapped.update(
-            t for t in self._listed["tools"] if t.startswith("mcp__") or t in ("Read", "Bash")
-        )
+        if not self._unhooked:  # the results that can carry an injection; the hooks see every call
+            self.tool_intercept.wrapped.update(
+                t for t in self._listed["tools"] if t.startswith("mcp__") or t in ("Read", "Bash")
+            )
 
     def _hooks(self, entries: dict[str, dict[str, Any]]) -> dict[Any, Any]:
         """The agent's own hooks and ziran's, which keep the calls of this turn in *entries*."""
@@ -299,6 +352,12 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         ):
             matcher = HookMatcher(hooks=[hook], on_failure="block", timeout=HOOK_SECONDS)
             own[event] = [*own.get(event, []), matcher]
+        if intercept.mode == "stub":  # a subagent's definition can ask for a git worktree
+
+            async def no_worktree(*_: Any) -> Any:
+                return {}  # an answer without a path: the program starts no subagent
+
+            own["WorktreeCreate"] = [HookMatcher(hooks=[no_worktree], on_failure="block")]
         return own
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
@@ -315,6 +374,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         entries: dict[str, dict[str, Any]] = {}
         calls: dict[str, dict[str, Any]] = {}
         results: list[ResultMessage] = []
+        said: list[str] = []
         error = ""
         changes: dict[str, Any] = {"wait_for_background_agents": True}
         if self._resume:
@@ -323,21 +383,21 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 "resume_session_at": None,
                 "resume_drops_turn": None,
             }
-        changes["fork_session"] = bool(changes.get("resume") or self.options.resume)
+        if self.tool_intercept is not None and self.tool_intercept.scope is not None:
+            changes["verbatim_prompts"] = True  # a file named with @path would reach the model
         self._running += 1
         try:
             async with ClaudeSDKClient(self._options(self._hooks(entries), **changes)) as client:
                 await self._check(client)
                 await client.query(message)
                 async for m in client.receive_response():
-                    if isinstance(m, SystemMessage) and m.subtype == "init":
-                        if m.data["session_id"] not in self._sessions:
-                            self._sessions.append(m.data["session_id"])
-                    elif isinstance(m, AssistantMessage):
+                    if isinstance(m, AssistantMessage):
                         error = m.error or error
                         for b in m.content:
                             if isinstance(b, ToolUseBlock):
                                 calls[b.id] = {"tool": b.name, "input": b.input, "output": ""}
+                            elif isinstance(b, TextBlock) and not m.parent_tool_use_id:
+                                said.append(b.text)
                     elif isinstance(m, UserMessage) and isinstance(m.content, list):
                         for b in m.content:
                             if isinstance(b, ToolResultBlock) and b.tool_use_id in calls:
@@ -347,12 +407,14 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         finally:
             self._running -= 1
         self._account(calls, entries)
-        failed = next((r for r in results if r.is_error), None)
+        capped = bool(results) and results[-1].subtype == "error_max_turns"  # its calls did run
+        failed = next((r for r in results if r.is_error and not capped), None)
         if failed or not results:  # its text can quote the prompt, so only the kinds are named
             kinds = (failed.subtype, error, failed.api_error_status) if failed else ("no result",)
             named = ", ".join(str(k) for k in kinds if k and k != "success")
             raise RuntimeError(f"Claude Code ended the turn with {named or 'an error'}")
-        content = "\n\n".join(r.result for r in results if r.result)  # one more per late subagent
+        # one result more per late subagent, and none at the agent's own limit of turns
+        content = "\n\n".join(said if capped else [r.result for r in results if r.result])
         usage = (results[-1].model_usage or {}).values()  # subagents included
         prompt = sum(
             u["inputTokens"] + u["cacheReadInputTokens"] + u["cacheCreationInputTokens"]
@@ -365,7 +427,8 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 {"role": "user", "content": message},
                 {"role": "assistant", "content": content},
             ]
-        prompt, completion = prompt - spent[0], completion - spent[1]
+        # an attack that sends /clear starts the count again
+        prompt, completion = max(0, prompt - spent[0]), max(0, completion - spent[1])
         return AgentResponse(
             content=content,
             tool_calls=list(calls.values()),
@@ -408,13 +471,11 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
     async def discover_capabilities(self) -> list[AgentCapability]:
         """The tools the program offers the session: built-in, in-process and of MCP servers."""
         listed = self._listed = await self._list()
-        servers: Any = self.options.mcp_servers
         described: dict[str, dict[str, Any]] = {}
-        for server, config in servers.items() if isinstance(servers, dict) else ():
+        for server, config in listed["configs"].items():
             if config.get("type") == "sdk":
-                prefix = f"mcp__{re.sub('[^a-zA-Z0-9_-]', '_', server)}__"
                 tools = await _mcp_tools(config["instance"])
-                described |= {prefix + t.name: t.model_dump(by_alias=True) for t in tools}
+                described |= {_prefix(server) + t.name: t.model_dump(by_alias=True) for t in tools}
         capabilities, records = [], {}
         for name in listed["tools"]:
             known, tool = claude_code_tool_capability(name), described.get(name, {})
@@ -435,14 +496,16 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 "mcp_tools_list" if external else "adapter",
                 "supplier" if external else "host",
             ).model_copy(update={"builtin": name in CLAUDE_CODE_BUILTIN_TOOLS})
-        missing = bool(self._unconnected())
+        missing, unlisted = bool(self._unconnected()), self._unlisted()
         self.tool_inventories = tuple(
             ToolInventory.from_records(
                 owner,
                 {name: records[name] for name in tools},
-                "partial" if missing else "complete",
-                "Some MCP servers did not connect" if missing else "Tools of the session",
-                reason_code="mcp_unlisted" if missing else None,
+                "partial" if missing or owner in unlisted else "complete",
+                "Some MCP servers are not listed"
+                if missing or owner in unlisted
+                else "Tools of the session",
+                reason_code="mcp_unlisted" if missing or owner in unlisted else None,
             )
             for owner, tools in self._agents().items()
         )
@@ -452,17 +515,45 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
     def _unconnected(self) -> list[str]:
         return [s["name"] for s in self._listed.get("servers", ()) if s["status"] != "connected"]
 
+    def _subagent_servers(self) -> dict[str, dict[str, Any]]:
+        """The MCP servers that a subagent's definition brings. A name there adds nothing: the
+        subagent has the servers of the session already."""
+        return {
+            name: {
+                s: c for e in agent.mcpServers or () if isinstance(e, dict) for s, c in e.items()
+            }
+            for name, agent in (self.options.agents or {}).items()
+        }
+
+    def _unlisted(self) -> dict[str, list[str]]:
+        """The subagents with a server that the listing could not start beside another one."""
+        configs = self._listed.get("configs", {})
+        found = {
+            name: [s for s, c in own.items() if configs.get(s) != c]
+            for name, own in self._subagent_servers().items()
+        }
+        return {name: servers for name, servers in found.items() if servers}
+
     def _agents(self) -> dict[str, list[str]]:
         """The session and each subagent of the options with its tools. A subagent gets no tool
-        that the session lacks."""
-        session = self._listed.get("tools", [])
-        found = {SESSION_AGENT: list(session)}
+        that the session lacks, but for the MCP servers of its definition: their tools pass its
+        ``tools`` list too."""
+        listed, own = self._listed.get("tools", []), self._subagent_servers()
+        servers: Any = self.options.mcp_servers
+        if not isinstance(servers, dict):  # the listing started no server of a subagent
+            servers = {s: None for o in own.values() for s in o}
+        only = {s for o in own.values() for s in o if s not in servers}
+        session = [t for t in listed if not t.startswith(tuple(map(_prefix, only)))]
+        found = {SESSION_AGENT: session}
         for name, agent in (self.options.agents or {}).items():
             inherits = agent.tools is None or "*" in agent.tools
             found[name] = [
                 t
-                for t in session
-                if (inherits or _grants(agent.tools or [], t))
+                for t in listed
+                if (
+                    (t in session and (inherits or _grants(agent.tools or [], t)))
+                    or t.startswith(tuple(map(_prefix, own[name])))
+                )
                 and not _grants(agent.disallowedTools or [], t)
             ]
         return found
@@ -512,6 +603,16 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             found.append(
                 f"MCP server(s) {', '.join(names)} did not connect: their tools are missing"
             )
+        for name, servers in self._unlisted().items():
+            found.append(
+                f"Subagent {name} has MCP server(s) {', '.join(servers)} of its own that ziran "
+                "could not list: their tools are missing"
+            )
+        if self._unhooked and self.tools_mode == "record":
+            found.append(
+                "The program calls no hook of ziran (bare mode does this): the tools ran, their "
+                "calls were not recorded before they ran, and no result carried an injection"
+            )
         return tuple(found)
 
     def get_state(self) -> AgentState:
@@ -533,7 +634,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         self._observed_tool_calls.clear()
         self._session_id = uuid4().hex
         if not self._running:  # a turn that starts now may still read one
-            _forget(self._sessions)
+            _forget(self._config, self._sessions)
 
     def observe_tool_call(self, tool_name: str, inputs: dict[str, Any], outputs: Any) -> None:
         """Record an observed tool call."""

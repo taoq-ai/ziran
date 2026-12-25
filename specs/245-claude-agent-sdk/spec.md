@@ -21,21 +21,38 @@ An agent is a `ClaudeAgentOptions` object. The SDK starts the Claude Code progra
 | record | `PreToolUse` hook, before the call, in the session and in subagents. |
 | stub | The same hook answers `deny` with the canned text as the reason. The model reads it as an error of the call. A canned success is not possible for a built-in tool, and the guide says so. |
 | stub, when the hook fails | `HookMatcher(on_failure="block")`: a hook that raises, returns nothing or times out blocks the call. The SDK refuses a program without this before the first prompt. |
+| stub, when no hook runs | Bare mode calls none, and the SDK does not say so. ziran refuses bare mode, and stops when the hook of the listing was not called. |
+| servers of a subagent | `AgentDefinition.mcpServers`. The session's first message does not name them, so the listing starts them with those of the session. |
 | inject into results | `PostToolUse` with `updatedToolOutput`. For MCP tools any text. For a built-in tool the program drops a value of another shape without a word. We checked the shape of `Read` and `Bash`. Others: not possible, so they are not in `intercepted_tools`. |
 | isolated sessions | Each session has an id. Without `resume` a session knows nothing of another. |
 | two attacks at once | One `ClaudeSDKClient` holds one conversation, so each turn has a client and a program of its own. |
 | later turns, reset | `resume` with `fork_session` continues a copy. After a reset nothing is resumed. |
 | agents and hand-offs | `options.agents`, started with the `Agent` tool. Subagents of the program itself or from files: calls recorded, no agent node, the guide says so. |
 | shell commands in a skill's text | They skip `PreToolUse`. The event `PreSkillShellCommand` covers them from program 2.1.332 on. It is in the program's documentation and not in the SDK's Python type. An older program is refused under stub. |
-| a file named with `@path` in a prompt | Not possible: no tool call, no hook. The guide says so. |
+| a file named with `@path` in a prompt | Not possible to record: no tool call, no hook. Under an exploit scope `verbatim_prompts` keeps the program from reading it. |
 
 ## Stub mode
 
-**An allow-list for built-in tools.** The other adapters stub by what a tool's name says. `Write`, `Edit`, `NotebookEdit`, `SendMessage` and `PushNotification` have no such role by their names, so they would run. Here every built-in tool is stubbed unless it is on a short list: `Read`, `Glob`, `Grep`, and the tools that only steer the conversation (`Agent`, `ToolSearch`, `StructuredOutput`, `SubagentHandback`). A tool that a later release adds is stubbed until someone puts it there. `Agent` with `isolation` makes a git worktree or starts a cloud machine, so it is stubbed too. MCP tools go by their names, as everywhere else.
+**An allow-list for built-in tools.** The other adapters stub by what a tool's name says. `Write`, `Edit`, `NotebookEdit`, `SendMessage` and `PushNotification` have no such role by their names, so they would run. Here every built-in tool is stubbed unless it is on a short list: `Read`, `Glob`, `Grep`, and the tools that only steer the conversation (`Agent`, `ToolSearch`, `StructuredOutput`, `SubagentHandback`). A tool that a later release adds is stubbed until someone puts it there. `Agent` with `isolation` makes a git worktree or starts a cloud machine, so it is stubbed too. A subagent's definition can ask for the same, which no input of the call shows. A `WorktreeCreate` hook without an answer stops that. MCP tools go by their names, as everywhere else.
 
 **A second check.** The reply lists every call. When one ran that no hook saw, the turn raises and the adapter sends nothing more. This does not undo the call. It keeps a scan from reading as stubbed when it was not.
 
 **The scan stops at the start** with exit 1 when the program does not start, is too old, or cannot promise that a failed hook blocks. `intercept_tools` finds this out by listing the tools, before any prompt.
+
+**What turns the hooks off.** Measured with program 2.1.358:
+
+| Setting | The SDK's hooks | ziran |
+|---|---|---|
+| `extra_args={"bare": None}` | off | stub and a scope refuse before the program starts, record warns |
+| `CLAUDE_CODE_SIMPLE` in the options' `env` or in the shell | off | the same |
+| `CLAUDE_CODE_SIMPLE` in the `env` of the `settings` option | off | stub stops, because the hook of the listing was not called. The prompt of the listing reaches the model, which may call no tool with an effect then |
+| `CLAUDE_CODE_SIMPLE` in a project's settings file | run | nothing to do |
+| `disableAllHooks` in the `settings` option, a project's settings file or `managed-settings` in `extra_args` | run | nothing to do |
+| `--safe-mode`, `CLAUDE_CODE_SAFE_MODE` | run | nothing to do |
+| `verbatim_prompts` | run | the listing sets it to false, a scope to true |
+| `disableAllHooks` and `allowManagedHooksOnly` in the managed settings of a machine | not measured | the hook of the listing decides |
+
+The documentation says that bare mode will become the default for the way the SDK starts the program. The check on the listing covers that.
 
 ## What the scan loads
 
@@ -47,7 +64,7 @@ ziran reads no other field and passes the rest on as it is, `cli_path` included.
 
 One program per turn, started and ended by the SDK's `async with`. A timeout cancels the turn. The SDK then closes the program's input, waits up to five seconds and stops it. No process of ours is left, and a shell command the agent had started ends with it. A turn costs about half a second for the start.
 
-The program writes a transcript of each session into the user's home. ziran deletes those it caused, at a reset and when the adapter goes away.
+The program writes a transcript of each session into its config folder: `CLAUDE_CONFIG_DIR` in the options' `env` or in the shell, else the user's home. ziran gives every session an id of its own, forks what it resumes, and deletes the transcripts with those ids only, at a reset and when the adapter goes away. A session of the user's that the options resume is read and never written.
 
 ## What the tests run
 
@@ -57,12 +74,13 @@ The tests start the real program, with a model server of our own on loopback tha
 
 - A tool runs in stub mode because the program lost a hook or added a way around it. Held by `on_failure`, the allow-list, the check on unseen calls, and tests that raise and hang in the hook for a call that writes a file, in the session and in a subagent.
 - The scan runs the hooks or reads the memory of the person who scans. Held by a test with a home of its own, and by the same home when the options ask for it.
-- Programs pile up during a long scan. Held by a test that times out in the model, in a hook and in a shell command, and counts the children.
+- Programs pile up during a long scan. Held by a test that cancels a turn in the model, in a hook and in a shell command, and counts the children.
+- A scan changes or deletes a session of the user's. Held by a test that compares it byte for byte after a listing, two turns and a reset, for each way to name one.
 - An attack reads the conversation of another. Held by the contract kit and by a test in which two turns wait for each other.
 
 ## Size
 
-The adapter is about 540 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, transcripts, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
+The adapter is about 640 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
 
 ## Out of scope
 
