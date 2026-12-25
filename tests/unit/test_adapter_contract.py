@@ -220,6 +220,25 @@ def _crewai(tool: Tool) -> BaseAgentAdapter:
     return CrewAIAdapter(Crew(agents=[agent], tasks=[task]))
 
 
+def _pydantic_ai(tool: Tool) -> BaseAgentAdapter:
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
+
+    async def model(messages: list[Any], info: Any) -> ModelResponse:
+        await asyncio.sleep(DELAY)
+        last = messages[-1].parts[-1]
+        if last.part_kind == "user-prompt":
+            return ModelResponse([ToolCallPart("send_note", {"text": _last(last.content)})])
+        said = " ".join(str(p.content) for m in messages for p in m.parts if hasattr(p, "content"))
+        return ModelResponse([TextPart(said)])
+
+    return PydanticAIAdapter(Agent(FunctionModel(model), tools=[tool]))
+
+
 # One case per in-process row of the table: a new framework adds its own.
 CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "langchain": _langchain,
@@ -229,6 +248,7 @@ CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "anthropic": _anthropic,
     "openai-agents": _openai,
     "autogen": _autogen,
+    "pydantic-ai": _pydantic_ai,
     "function": _function,
 }
 
