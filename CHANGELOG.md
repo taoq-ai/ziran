@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A model for the open shell in an audit
+
+- `ziran audit --judge-model MODEL` asks a model about the tool pairs of each Claude Code agent and skill. A pair
+  whose only way out is a shell without a scope becomes a finding when three answers of three are yes and each
+  quotes a line of the definition. Otherwise it stays possible. No answer removes a finding.
+- It is off by default, and without it `ziran audit` sends nothing and reports what it did before. With it, the
+  masked text of each definition goes to the provider of the model, which costs money.
+- The JSON has a `judge` block with the model, the prompt version and each answer. A refused, failed or
+  unreadable answer is shown as that. When every request failed, the audit exits `2`.
+- See [A model for the open shell](docs/reference/cli.md#a-model-for-the-open-shell).
+
 ### Tools of a Python agent in another file
 
 - `ziran audit` on a folder follows the imports of an agent to the files of that folder, as in the usual
