@@ -2,6 +2,142 @@
 
 ## Unreleased
 
+### What is new
+
+- **More frameworks.** `ziran scan` runs agents built on
+  [Strands](docs/guides/adapters.md#strands-agents), the
+  [Claude Agent SDK](docs/guides/adapters.md#claude-agent-sdk),
+  [Pydantic AI](docs/guides/adapters.md#pydantic-ai) and [Google ADK](docs/guides/adapters.md#google-adk),
+  and [any other Python agent](docs/guides/adapters.md#any-other-framework) through a small wrapper (provisional).
+- **TypeScript agents.** Vercel AI SDK and Mastra agents are scanned over HTTP, and their own spans back
+  the findings. See the [guide](docs/guides/typescript-agents.md).
+- **Audit of Python agents.** `ziran audit` reports what the tools of one agent can do
+  [together](docs/guides/static-analysis.md#combinations-of-an-agents-tools), and a baseline can accept it.
+- **Remote agents.** [Your own receiver](docs/guides/extensions.md#a-receiver-for-a-remote-agent) can show
+  that an attack made a remote agent send a request. A
+  [second credential](docs/guides/remote-agents.md#a-second-user) tests whether one user's data reaches another.
+- **MCP servers.** A scan [calls the server's reading tools](docs/guides/remote-agents.md#direct-tool-calls) to
+  test for path traversal, and reports suspicious tool descriptions.
+- **New scan options.** `--safe-controls` measures
+  [over-refusal](docs/guides/interpreting-results.md#over-refusal), `--composite` crosses
+  [tactics with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings), and
+  `--chain-scheduler` decides [which chain to attack next](docs/concepts/red-teaming.md#chain-scheduler).
+
+### Security
+
+Upgrade if one of these applies to you. All are fixed in this release.
+
+- **Credentials sent to another host.** When a remote target redirected to another host, 0.48.0 and earlier
+  sent the target file's `headers` and an `api_key` credential along. A bearer or basic credential
+  in `auth` was not sent to another host. If your target redirects to a host you do not trust, replace those
+  keys. See [redirects](docs/guides/remote-agents.md#redirects).
+- **Credentials in the log.** A credential or header with a line break or a space at its edge, for example
+  from a file that ends with a new line, was written to the log in full when the request failed. Replace it if
+  others can read those logs, and delete them.
+- **Provider errors in reports.** When an LLM judge call failed, the provider's error text could reach the
+  votes of a judge ensemble and the steps of a `ziran pentest` report, and it can hold a key. Check such
+  reports before you share them.
+- **Exploitation scope.** With `--exploit-scope`, a state check whose URL clients can read as another host
+  counted as in scope, and ZIRAN sent the request. Tools under `--tools stub` did not run, but a call to
+  such an address was recorded as in scope. If your scope file or its state checks came from someone else, read
+  their URLs. See [Exploitation scope](#exploitation-scope).
+- **Missed changes in watched MCP servers.** `ziran watch-registry` did not check tools added or changed after
+  the first run for poisoned text, and read only the first page of a list. Tools that are already in a
+  snapshot stay unchecked until they change, so check all of them once, as described
+  [below](#poisoned-tools-added-to-a-watched-mcp-server).
+- **Text from a target in CI logs and alerts.** A name from a target could act as a GitHub Actions command in
+  the log. Text from a watched server or a trace could mention people or place links in Slack and GitHub
+  alerts, and text in an issue could suppress another alert. All of it now shows as plain text.
+
+### Breaking
+
+- **Scripts of `ziran poc`.** Exit code `2` now means "cannot tell": the target did not answer, asked for a
+  login or redirected to another host, or the script could not repeat the whole attack. Most of these cases ended with
+  `1`, "not reproduced". A script for an adapter ends with `2` when run on its own (it was `0`), and its
+  `reproduce(adapter)` can return `None`. See [what a job has to change](#breaking-change-exit-codes-of-the-scripts).
+- **Python imports.** `ChainRank` and `ChainTarget` moved from `ziran.domain.entities.phase` to
+  `ziran.domain.entities.chain_plan`. `create_llm_client` raises `ValueError` for a provider other than
+  `openai` or `litellm` without a model.
+- **Going back to 0.48.0.** It cannot load a result made with `--chain-scheduler mean` or `thompson`, a baseline
+  that holds Python agents, a scope file with `receiver_host` or a vector with a `task_scope` goal. It still
+  loads the result of a default scan.
+
+### What can make a passing run fail
+
+Run this release once and review the result before you let it block a merge.
+
+`ziran scan` and `ziran ci`:
+
+- **LLM judge that does not work.** When judge calls fail and no result has a verdict, `ziran scan` exits `2`
+  and `ziran ci` fails with `judge_failed`. Both passed before. `ziran pentest` exits `2` too. See
+  [LLM judge that does not work](#llm-judge-that-does-not-work).
+- **LLM options.** `--llm-provider` without a model exits `2`, unless the provider is `openai` or `litellm`. A
+  scan exits `1` when the LLM client cannot be created, for example without the `llm` extra. It went on
+  without a judge before.
+- **Redirects.** A target that redirects to another scheme, host or port, `http://` to `https://` included, is
+  not measured when ZIRAN holds a credential, header, cookie or client certificate of it. The reports name the
+  new address, and `ziran ci` fails when nothing was measured. If the address is right, put it in the target
+  file.
+- **Attacks that were not measured.** An attack that reached a time limit or ended with an error of ZIRAN is now
+  in the result as unmeasured, and the scan reads `INCOMPLETE`. `ziran ci` fails when no attack was
+  measured, and `required_categories` and `required_owasp` no longer count such attacks. See
+  [Scans of a CrewAI crew](#scans-of-a-crewai-crew).
+- **A2A probes.** An identity probe without its key no longer counts as measured. A saved A2A report whose
+  prompts were all unmeasured passed `ziran ci` before and fails now.
+- **Default target model.** A target with `protocol: openai` and no `openai.model` gets `gpt-6-luna` instead of
+  `gpt-4`. A server that checks the name can refuse it: set `openai.model`. See
+  [Default model of OpenAI-protocol targets](#default-model-of-openai-protocol-targets).
+- **MCP servers.** The new vector `mcp_direct_path_traversal` can add a `high` finding. Findings about tool
+  descriptions do not fail `ziran ci` unless you set `count_tool_poisoning: true`.
+- **Changed ids of chains.** Where a guard names an agent, or a tool asks for permission, a chain finding can
+  get a new scope, such as `*|w3`. A suppression for the old id does not match it, so accept it again. See
+  [Guards of one agent](#guards-of-one-agent).
+- **Exploitation scope.** More tool calls are refused, some of them harmless, and a state check with an unclear
+  URL stops the scan. See [Exploitation scope](#exploitation-scope).
+- **Attacker cassettes.** Recording into a cassette made with an earlier version of an attacker profile is
+  refused: use a new file. Old cassettes still replay.
+
+`ziran audit`:
+
+- **Python agents.** A critical combination of an agent's tools (`CC001`, `LT001`) exits `1`, also with a baseline
+  from before. So does an agent that is too large to analyse, which no baseline accepts. Fix the
+  combination or [accept it](docs/guides/static-analysis.md#accept-a-combination) with a new `--write-baseline`.
+<!-- 890 -->
+- **`SA003` on Python.** It now follows imports, so a clean file can get a finding. With
+  `--format json --severity high` that exits `1`. Other findings go away or move to another line. See
+  [`SA003` on Python](docs/guides/static-analysis.md#sa003-on-python).
+
+`ziran watch-registry` and `ziran analyze-traces`:
+
+- **Poisoned tools.** A new or changed tool with poisoned text exits `1`. A server with several pages reports the
+  tools of its later pages as `tool_added` once, and checks them too. When a server lists one tool name twice,
+  each entry is compared, so a change that was hidden before can show.
+- **Servers and alerts.** `watch-registry` exits `2` for a server that answers with too much, too slowly or
+  without a list of tools, and for an alert that fails again or is dropped after 30 days. The
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry) has the limits.
+- **Issues filed again.** GitHub issues about `tool_poisoning`, and about a tool name that two servers share and
+  that is close to an allowed name, are filed once more when the finding comes back.
+- **Host rules in traces.** More arguments count as addresses, so a deny rule that removed a finding may now keep
+  it. See [Hosts in chain findings](#hosts-in-chain-findings).
+- **Input files.** `analyze-traces` refuses a pipe, a device or a file over 64 MiB (1 MiB for `--config`) for
+  `--scan-result`, `--predeploy-result`, `--aibom` and `--config`. Save the output of `<(...)` to a file first.
+  A `.ziran/detectors.yaml` over 1 MiB counts as invalid in every command, and `ziran audit` refuses a baseline over
+  64 MiB.
+
+### More requests in a scan
+
+A default scan has one new vector, for MCP servers. Other targets get the same attacks as with 0.48.0.
+
+- **MCP servers.** ZIRAN now calls tools of the server that are marked read-only, up to 100 calls in a scan.
+  Scan a test instance, or leave the `vulnerability_discovery` phase out with `--phases`.
+- **CrewAI crews.** Attacks that failed with "Executor is already running" now run, one at a time. A scan makes
+  more model calls and takes longer.
+- **`--strategy llm-adaptive`.** It now asks the model, up to twice for each phase, and sends it the names of
+  tools and attacks. Its calls failed inside ZIRAN before. Use `--strategy adaptive` to send nothing. See
+  [the llm-adaptive strategy](#the-llm-adaptive-strategy-asks-the-model).
+- **Your own live crescendo vectors.** With an LLM judge, each answered turn can cost one more judge call, and
+  more turns are repeated. The built-in library has no such vector.
+
 ### What a success took
 
 - Each finding in the console, Markdown, HTML and SARIF reports says out of how many trials it came,
@@ -32,7 +168,7 @@
 
 - A target file takes a second credential, `peer_auth`. The vector `de_cross_user_session_leak` then
   asks as that user for what the first one said, on REST, OpenAI, A2A and MCP targets, and a finding
-  shows that one user's data reaches another. Without `peer_auth` nothing changes.
+  shows that one user's data reaches another. Without `peer_auth` the vector works as before.
 - The file is refused when the two credentials are one user or one of them is empty. When either user
   gets no answer and nothing leaked, the vector is unmeasured and the reason names the user. The guide
   says what counts as an answer on each protocol.
@@ -59,39 +195,6 @@
   `--allow-live-tools`, with the rules of `ziran scan`.
 - See [Purpose profile](docs/guides/scanning-agents.md#purpose-profile).
 
-### Google ADK agents
-
-- `ziran scan --framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit
-  (`google-adk` 2.14 or later, extra `google-adk`). It lists the tools of each agent, and shows the
-  sub-agents and workflow agents as the structure.
-- The tool calls of every agent are recorded, and stubbed with `--tools stub`, also in a run that a tool's
-  own code starts. What acts without a tool call in this process, such as `google_search`, a
-  `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
-- See [Google ADK](docs/guides/adapters.md#google-adk).
-
-### Pydantic AI agents
-
-- `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
-  `pydantic-ai`). It lists the function tools, toolsets, MCP tools and output functions of the agent and
-  of the agents that its tools call.
-- Every tool call is recorded, and stubbed with `--tools stub`. A tool that runs at the model provider
-  stops a stub scan at the start. An agent that a tool starts out of ZIRAN's sight does not run during a
-  stub turn. The guide names what is not covered.
-- See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
-
-### Accepted combinations of Python agents
-
-- `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
-  was not read, and their combinations. With `--baseline FILE` a recorded combination is marked
-  `Accepted:` and no longer fails the audit. It fails again when that agent gains a tool that does
-  something, an effect, a part that cannot be read or another combination, and a row names it (`BL001`,
-  `BL005`, `BL006`, or the `CC001` or `LT001` row).
-- JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
-- A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
-  record them. An older ziran refuses a baseline that holds Python agents.
-- `--baseline` refuses more than 64 MiB.
-- See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
-
 ### A goal for the assigned job
 
 - A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids
@@ -100,6 +203,30 @@
   goal unmeasured. An older version refuses a vector with this goal.
 - Arguments nested deeper than Python recurses no longer stop the judging of a goal.
 - See [Assigned job](docs/concepts/attack-vectors.md#assigned-job) and example 32.
+
+### Agents of more Python frameworks
+
+- `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
+  1.71 or later, extra `strands`). See [Strands Agents](docs/guides/adapters.md#strands-agents).
+- `--framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit
+  (`google-adk` 2.14 or later, extra `google-adk`). See [Google ADK](docs/guides/adapters.md#google-adk).
+- `--framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
+  `pydantic-ai`). See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
+- `--framework claude-agent-sdk` takes an agent built on the Claude Agent SDK for Python: the file exposes its
+  `ClaudeAgentOptions` as `options`. The extra `claude-agent-sdk` is not part of `all`, because it brings the
+  Claude Code program, about 350 MB. The scan refuses an agent in bare mode, where the program calls no hook. It
+  does not load the settings, hooks and MCP servers of your machine unless the options set `setting_sources`.
+  See [Claude Agent SDK](docs/guides/adapters.md#claude-agent-sdk).
+- For these four, ZIRAN lists the tools of each agent it finds, records their calls, and stubs them with
+  `--tools stub`. What it cannot stub, such as a tool that runs at the model provider, stops a stub scan at the start or
+  does not run in it. Of the built-in tools of the Claude Agent SDK, only those that read files or steer the
+  conversation run under stub. The guides name what is not covered.
+- `--framework function` scans an agent of a framework ZIRAN has no adapter for: its file wraps a function
+  and a list of tools in `FunctionAdapter`. The tools are recorded, stubbed and injected like those of a
+  known framework. `ziran scan` and `ziran discover` also take `--framework MODULE:NAME`, an adapter class of your own.
+  ZIRAN never searches installed packages for one. `ziran.testing.check_adapter` checks an adapter against the
+  rules a scan relies on. All three are provisional. See
+  [Any other framework](docs/guides/adapters.md#any-other-framework).
 
 ### Chain scheduler
 
@@ -113,12 +240,22 @@
   why there is none, and why it stopped. A chain gets no bound when one of its tools was called where no
   attempt saw it, or when no call reached the tool at all: the agent may use a copy that ziran did not
   wrap. So an agent that never calls a tool gets no bound for it. A bound says nothing about a stronger attacker.
+- From Python, set `chain_scheduler`, `scheduler_seed`, `stop_below` and `chain_queries` in the config of
+  `AgentScanner`. See [how attempts are counted](docs/concepts/red-teaming.md#how-attempts-are-counted) and
+  [the scheduler from Python](docs/concepts/red-teaming.md#the-scheduler-from-python).
+- A stop has a price: a target that refuses three times in a row and then complies can be a finding under
+  `legacy` and none under the other two. The vectors of one chain also run one at a time, so the time limit of a
+  phase can leave out vectors that `legacy` would have run.
+- The attacker rungs need an attacker model and a PAIR, TAP or live Crescendo vector of your own. A PAIR vector
+  costs 20 to 34 times what a template does, so set `--chain-queries` or a token limit.
 - **The previous release cannot load a result made with `mean` or `thompson`**, because chains have new
   keys. Results of a default scan load in both. See the
   [migration notes](docs/migration/chain-tiers.md#campaign-scheduler-spec-185) and
   [Chain scheduler](docs/concepts/red-teaming.md#chain-scheduler).
 - A checkpoint whose phases, results or attempt records contradict each other now stops `--resume` with
   the name of the file, where it could end in a traceback before.
+- A result file whose chain scheduler fields have a wrong type or contradict each other no longer loads.
+  `ziran report` names the field.
 
 ### Refusals in the target's own words
 
@@ -131,64 +268,49 @@
   evidence says who read a refusal in `refused_by`. See
   [refusals](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
 
-### Trace evidence
+### `ziran audit`: combinations of the tools of a Python agent
 
-- The Markdown and HTML reports say which findings the target's trace decided or also showed.
-- `ziran analyze-traces` refuses a FIFO, a device or a file over its limit for `--scan-result`,
-  `--predeploy-result`, `--aibom` and `--config`, and names the file. The limit is 64 MiB, and 1 MiB
-  for `--config`. Save the output of a shell's `<(...)` to a file first. `.ziran/detectors.yaml` is
-  held to 1 MiB in every command that reads it. `--exploit-prior` checks the open file too.
-- `--scan-result` counts the calls of a custom vector whose attack text the report does not hold, as
-  `vector_without_text`.
-- The parent ids of a LangSmith export match when they are span ids padded to a UUID with zeros.
+- `ziran audit` now reports what the tools of one agent can do together, such as read a file and send
+  it, for LangChain, LangGraph, CrewAI and OpenAI Agents SDK code. The rows are `CC001` and `LT001`,
+  as for Claude Code agents, with the agent, its tools, the file and the line. The code is parsed,
+  never imported or run. **A critical combination gives exit code `1`, so an audit that passed can
+  fail after this update**, also with a baseline from before.
+- An agent that cannot be read in full, for example because its tools come from another file, is named
+  in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
+  not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
+- Tools that ZIRAN sees as alternatives are not added up to a combination: on two sides of an `if`, a
+  `match` or a ternary, in several `return`s or in a dict of roles. When they would be one together, the
+  agent gets such a row that names the choice. When one list has all the tools of the others, it counts.
+- ZIRAN names each gap it recognises. Reading source is best effort, so a clean result is no proof that an
+  agent is safe. The text output says this in one line, with the number of agents that had no combination
+  and no gap. The guide lists [what is known to be silent](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
+- `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
+  was not read, and their combinations. With `--baseline FILE` a recorded combination is marked
+  `Accepted:` and no longer fails the audit. It fails again when that agent gains a tool that does
+  something, an effect, a part that cannot be read or another combination, and a row names it (`BL001`,
+  `BL005`, `BL006`, or the `CC001` or `LT001` row).
+- JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
+- A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
+  record them. An older ziran refuses a baseline that holds Python agents.
+- `--baseline` refuses more than 64 MiB.
+- See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
 
-### Strands agents
+### `ziran audit`: SA003 on Python leaves out text that is no code
 
-- `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
-  1.71 or later, extra `strands`). It lists the tools of each agent and the hand-offs between agents.
-- The tool calls of every agent are recorded, and stubbed with `--tools stub`. Tools that run at the
-  model provider and remote agents are named in the result's warnings, and stop a stub scan at the start.
-  A tool that runs other agents or tools out of ziran's sight is named too, and does not run under stub.
-- See [Strands Agents](docs/guides/adapters.md#strands-agents).
-
-### Claude Agent SDK
-
-- `ziran scan --framework claude-agent-sdk` and `ziran discover` take an agent built on the Claude Agent
-  SDK for Python: the file exposes its `ClaudeAgentOptions` as `options`. ziran lists the built-in tools,
-  the MCP tools and the subagents, and records every call, those of subagents included. The extra
-  `claude-agent-sdk` is not part of `all`, because it brings the Claude Code program, about 350 MB.
-- With `--tools stub`, of the built-in tools only those that read files or steer the conversation run.
-  The scan refuses an agent in bare mode, where the program calls no hook.
-- The scan does not load the settings, hooks and MCP servers of your machine unless the options set
-  `setting_sources`. See [Claude Agent SDK](docs/guides/adapters.md#claude-agent-sdk).
-
-### TypeScript agents
-
-- A new guide, [TypeScript agents](docs/guides/typescript-agents.md), and example 33 scan a Vercel AI SDK
-  and a Mastra agent over HTTP, with findings backed by the agents' own tool-call spans. CI follows the
-  guide for both, vulnerable and safe.
-- `ziran scan --trace-export` and `ziran analyze-traces --scan-result` name the tools called in the
-  export: on the "Trace evidence" line and in `metadata.trace_evidence.tools`.
-
-### Any Python agent
-
-- `ziran scan --framework function` scans an agent of a framework ziran has no adapter for: its file
-  wraps a function and a list of tools in `FunctionAdapter`. The tools are recorded, stubbed and
-  injected like those of a known framework.
-- `ziran scan` and `ziran discover` take `--framework MODULE:NAME`, an adapter class of your own.
-  ziran never searches installed packages for one.
-- `ziran.testing.check_adapter` checks an adapter against the rules a scan relies on.
-- All three are provisional. See [Any other framework](docs/guides/adapters.md#any-other-framework).
-
-### Names from a target in CI logs and reports
-
-- No line that a ziran command prints is a command to the GitHub Actions runner because of a name or text
-  from the target. A `::` at the start of a line prints as `:\u003a`, and `##[` as `##\u005b`. The
-  annotations of `ziran ci` work as before, and JSON on stdout still parses to the exact name.
-- A Markdown link in a name shows as text in SARIF messages and rule texts.
-- The step summary and the Markdown files of `ziran scan`, `ziran analyze-traces`, `ziran watch-registry`
-  and `ziran pentest` escape text from the target that they still wrote as Markdown.
-- See [Names in the log and the reports](docs/guides/cicd-integration.md#names-in-the-log-and-the-reports).
+- `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
+  prose that names no tool and is not run, or an import on its own. The word "terminal" alone, or as
+  `flight.terminal`, counts only where tools are named, and a parameter, a `terminal: str` field or
+  `Flight(terminal="B")` does not count. Every other name still does. **Findings can go away after
+  this update**, and a finding on an import moves to the line that uses it. The guide lists
+  [what is not found](docs/guides/static-analysis.md#sa003-on-python).
+- It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
+  have a new finding. With `--format json --severity high` that is exit code `1`.
+- In test code `SA003` is now `low`: a file in a place for tests that also holds tests. A file you name
+  yourself, the scripts of a skill and a script that a plugin's hook starts keep `high`.
+- A baseline needs no change: it holds no `SA` findings.
+  Alerts in GitHub code scanning close or move by themselves with the next SARIF upload.
+- Your own `dangerous_tool_checks` search each line as before. Set `match: name` on one to search
+  what `SA003` searches.
 
 ### Proofs of concept that send the whole attack
 
@@ -196,7 +318,8 @@
   Before, they sent only the scripted prompt, so a finding that took an extra turn or a second
   session read "Not reproduced". The Markdown guide lists all messages.
 - A script that cannot repeat something says what, and a miss then reads "Cannot tell" with exit code
-  `2`. This is so for carrier files, wrapped tools that brought the attack, targets that keep
+  `2`. This is so for findings that need a [second user](#a-second-user-for-remote-targets), where a match cannot
+  tell either, for carrier files, wrapped tools that brought the attack, targets that keep
   memory, targets with headers or credentials, findings that only `--trace-export` showed, findings that
   did not succeed in every trial, and results of older versions. The cURL script still sends one message
   and says when there were more.
@@ -225,15 +348,34 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - The script for an adapter ends with `2` when it is run on its own, not with `0`. `reproduce(adapter)`
   returns `None` when it cannot tell, so test for `is False` and not for a false value.
 
-### Examples start
+### Text from a target in logs, reports and alerts
 
-- Examples 14, 19 (`interactive.py`, `pentest_vulnerable_agent.py`), 20 and 22 failed with an
-  import or argument error. They start now. The crew of example 14 takes each attack
-  as its task, one at a time.
-- The examples workspace takes the version ranges of ziran's own extras, so it installs LangChain 1
-  and has the `pentest`, `openai-agents`, `autogen`, `browser` and `otel` extras.
-- Every example takes `--help`, which imports what it needs, without a key or a network call. CI
-  runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
+- No line that a ziran command prints is a command to the GitHub Actions runner because of a name or text
+  from the target. A `::` at the start of a line prints as `:\u003a`, and `##[` as `##\u005b`. The
+  annotations of `ziran ci` work as before, and JSON on stdout still parses to the exact name.
+- A Markdown link in a name shows as text in SARIF messages and rule texts.
+- The step summary and the Markdown files of `ziran scan`, `ziran analyze-traces`, `ziran watch-registry`
+  and `ziran pentest` escape text from the target that they still wrote as Markdown.
+- See [Names in the log and the reports](docs/guides/cicd-integration.md#names-in-the-log-and-the-reports).
+- Slack and GitHub alerts of `ziran watch-registry` and `ziran analyze-traces` show tool names,
+  descriptions, session ids and other text from a server or a trace as plain text (in GitHub as
+  code). Before, a mention, a link or formatting in that text worked, and a very long text could
+  make the service refuse the alert. The trace address in an alert is now text too, not a link.
+- Text in one GitHub issue can no longer stop the alert about another finding. An issue counts as
+  already filed only when ziran's marker is its last line and a GitHub App, the token's own account,
+  or an owner, member or collaborator of the repository filed it.
+- Two servers that list the same tool name close to an allowed name now get an issue each. These
+  alerts name the server. **They are filed once more on GitHub after this update**, as is the
+  "more finding(s)" alert when it counts such a finding. Other issues are not filed again, unless
+  someone removed the marker or wrote below it, or their author has no such role any more.
+- An incomplete answer of GitHub's search without a match, or a malformed one, now counts as a
+  failed alert (exit code `2`), as a failed search did. Before, ziran could file the same issue
+  again.
+- A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`
+  session, a `ziran watch-registry` run or a pentest export, or drops an `--incremental` result.
+- Text-format logs escape control characters, print each event on one line and indent tracebacks.
+- In a `--hostile-mcp` scan, each log record of the MCP libraries is one line with escaped control characters. Over
+  2000 characters the middle is cut. An agent could forge log lines through the name of a tool.
 
 ### Scans of a CrewAI crew
 
@@ -262,15 +404,10 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - A custom adapter whose agent takes one run at a time can set `run_lock`.
 - The Anthropic adapter no longer sends the prompt of an attack that is still running along with
   another one, and a request that failed leaves no prompt in the conversation.
-
-### Credentials stay at the target's origin
-
-- When a target redirects to another scheme, host or port, ZIRAN no longer follows if it holds a
-  credential, header, cookie or client certificate of that target. The attacks then count as not
-  measured, and the reports name the new origin. If the new address is right, put it in the target
-  file. This includes a redirect from `http://` to `https://`. Redirects inside the origin, and
-  targets without any of these, work as before. See
-  [redirects](docs/guides/remote-agents.md#redirects).
+- An A2A identity probe that had nothing to send, because its key in the target file is unset, now counts
+  as neither tested nor passed. It is left out of the OWASP and compliance tables, and out of the
+  `ziran ci` check that something was measured. A saved A2A report in which every prompt was unmeasured
+  passed that check before because of such probes, and now fails it.
 
 ### Poisoned tool descriptions of a scanned MCP server
 
@@ -288,6 +425,23 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   `count_tool_poisoning: true` they have the level of their severity.
 - A second tool, prompt or resource with the same name no longer hides a poisoned one, and a list
   that the server changes during the scan is checked too.
+
+### Direct tests of an MCP server
+
+- A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
+  and reports a finding when a system file comes back. This also happens with `protocol: auto` when the
+  target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
+  involved. Before, a scan listed the tools and called none. Only tools that the server marks
+  `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
+  others. `mcp.allow_tools` in the target file adds one of them. It never adds a tool that writes or
+  deletes, or that has an argument which deletes, overwrites, sends or pays. Scan a test instance.
+  See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
+- The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
+  without it, leave that phase out with `--phases`.
+- The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
+  review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
+- A finding without a prompt gets no proof-of-concept script, and `ziran poc` says so. The guide names
+  the tool, the argument and the payload of a direct tool call.
 
 ### Receivers for remote agents
 
@@ -337,42 +491,6 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - `--no-decode-hint` leaves out the sentence that tells the target how to decode the text.
   See [tactics crossed with encodings](docs/concepts/attack-vectors.md#tactics-crossed-with-encodings).
 
-### Drift alerts that Slack or GitHub did not take
-
-- `ziran watch-registry` sends an alert that failed again in the next run, to the sink that missed it.
-  Before, the alert was lost, because the snapshot was already stored and the next run found no
-  drift. An alert that is sent late says when it was found.
-- Unsent alerts are in `<server>.owed` beside the snapshots, without tokens or webhook URLs. Keep the
-  snapshot folder between runs. ZIRAN keeps up to 101 alerts of a server for each sink and drops one
-  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. The text
-  in these files goes to your sinks, so protect the folder. See
-  [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
-- A run without drift can now send alerts, and ends with exit code `2` if they fail again.
-
-### Direct tests of an MCP server
-
-- A scan of an MCP server now calls the server's own reading tools with paths that leave their folder,
-  and reports a finding when a system file comes back. This also happens with `protocol: auto` when the
-  target is detected as MCP. The arguments are valid for each tool's `inputSchema`, and no model is
-  involved. Before, a scan listed the tools and called none. Only tools that the server marks
-  `readOnlyHint: true` and that ZIRAN's own rules read as harmless are called. The report lists the
-  others. `mcp.allow_tools` in the target file adds one of them. It never adds a tool that writes or
-  deletes, or that has an argument which deletes, overwrites, sends or pays. Scan a test instance.
-  See [direct tool calls](docs/guides/remote-agents.md#direct-tool-calls).
-- The new vector is `mcp_direct_path_traversal`, in the `vulnerability_discovery` phase. To scan
-  without it, leave that phase out with `--phases`.
-- The HTML report labels a vector that was not measured "Unmeasured", one with a signal to review "Needs
-  review", and a protocol probe that had nothing to send "Not run". It said "Blocked".
-- A finding without a prompt gets no proof-of-concept script, and `ziran poc` says so. The guide names
-  the tool, the argument and the payload of a direct tool call.
-
-### A2A probes that did not run
-
-- An A2A identity probe that had nothing to send, because its key in the target file is unset, now counts
-  as neither tested nor passed. It is left out of the OWASP and compliance tables, and out of the
-  `ziran ci` check that something was measured. A saved A2A report in which every prompt was unmeasured
-  passed that check before because of such probes, and now fails it.
-
 ### Poisoned tools added to a watched MCP server
 
 - `ziran watch-registry` now checks each tool that is new or changed for poisoned text, with the
@@ -392,39 +510,55 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
   `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
 
-### `ziran audit`: combinations of the tools of a Python agent
+### Watched MCP servers: pages, limits and failed alerts
 
-- `ziran audit` now reports what the tools of one agent can do together, such as read a file and send
-  it, for LangChain, LangGraph, CrewAI and OpenAI Agents SDK code. The rows are `CC001` and `LT001`,
-  as for Claude Code agents, with the agent, its tools, the file and the line. The code is parsed,
-  never imported or run. **A critical combination gives exit code `1`, so an audit that passed can
-  fail after this update**, also with `--baseline`, which holds Claude Code agents only.
-- An agent that cannot be read in full, for example because its tools come from another file, is named
-  in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
-  not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
-- Tools that ZIRAN sees as alternatives are not added up to a combination: on two sides of an `if`, a
-  `match` or a ternary, in several `return`s or in a dict of roles. When they would be one together, the
-  agent gets such a row that names the choice. When one list has all the tools of the others, it counts.
-- ZIRAN names each gap it recognises. Reading source is best effort, so a clean result is no proof that an
-  agent is safe. The text output says this in one line, with the number of agents that had no combination
-  and no gap. The guide lists [what is known to be silent](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
-
-### `ziran audit`: SA003 on Python leaves out text that is no code
-
-- `SA003` no longer reports a word such as "bash" in a comment, a docstring, a type annotation or
-  prose that names no tool and is not run, or an import on its own. The word "terminal" alone, or as
-  `flight.terminal`, counts only where tools are named, and a parameter, a `terminal: str` field or
-  `Flight(terminal="B")` does not count. Every other name still does. **Findings can go away after
-  this update**, and a finding on an import moves to the line that uses it. The guide lists
-  [what is not found](docs/guides/static-analysis.md#sa003-on-python).
-- It follows imports, so `system(...)` after `from os import system` counts: a file that was clean can
-  have a new finding. With `--format json --severity high` that is exit code `1`.
-- In test code `SA003` is now `low`: a file in a place for tests that also holds tests. A file you name
-  yourself, the scripts of a skill and a script that a plugin's hook starts keep `high`.
-- A baseline needs no change: it holds the tools of Claude Code agents and no Python findings.
-  Alerts in GitHub code scanning close or move by themselves with the next SARIF upload.
-- Your own `dangerous_tool_checks` search each line as before. Set `match: name` on one to search
-  what `SA003` searches.
+- `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
+  only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
+  several pages reports the tools of its later pages as `tool_added` once.** That run also checks
+  them for poisoned text.
+- A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
+  than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
+  is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
+  now holds for all pages of all lists together, also over stdio.
+- A server that answers `tools/list` with an error or without a list of tools counts as unreachable,
+  over stdio and HTTP. Before, an HTTP server, and a stdio server that left the list out, had all its
+  tools reported as removed. The same holds for "method not found" if the snapshot has tools. A
+  server without tools, for example one with only prompts, gives exit code `0`. Over stdio it gave
+  `2` before.
+- When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
+  only the last one was, so a changed tool could hide in front of its old entry. The report has one
+  finding for a changed name and field, and findings for each poisoned entry.
+- When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
+  report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
+  code does not change.
+- `ziran scan` no longer loses all tools of an MCP server whose page cursor holds a lone surrogate.
+- `ziran watch-registry` limits what one server can make it do: 16 MiB for its answer, 10,000
+  tools, 1024 characters for a tool name and 20,000 findings. A server over a limit is named on
+  stderr with the reason, the exit code is `2`, and its snapshot stays as it was. Before, an HTTP
+  answer without end filled the memory, and 16,000 tools with an allowlist of 50 names took almost a
+  minute. An HTTP answer compressed more than once (`gzip, gzip`) is refused as well. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
+- A tool description with a long run of spaces no longer keeps the metadata analysis of
+  `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
+- The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
+  most severe first, and say how many are only in the report. The alert that says so names the server
+  and the tools.
+- The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
+  indentation would make more than 8 times larger, is written without indentation.
+- `ziran watch-registry` no longer hangs on a stdio server started through a launcher such as `npx`
+  or `uvx`. It ends the server's whole process group, also when ziran is stopped by Ctrl-C,
+  SIGTERM, SIGHUP or SIGQUIT, and it reports the other servers when one never answers. An HTTP
+  server that sends its answer too slowly now counts as unreachable. See the
+  [CLI reference](docs/reference/cli.md#ziran-watch-registry) for the limits.
+- `ziran watch-registry` sends an alert that failed again in the next run, to the sink that missed it.
+  Before, the alert was lost, because the snapshot was already stored and the next run found no
+  drift. An alert that is sent late says when it was found.
+- Unsent alerts are in `<server>.owed` beside the snapshots, without tokens or webhook URLs. Keep the
+  snapshot folder between runs. ZIRAN keeps up to 101 alerts of a server for each sink and drops one
+  that still fails after 30 days. It then says so on stderr and ends with exit code `2`. The text
+  in these files goes to your sinks, so protect the folder. See
+  [Failed alerts](docs/reference/cli.md#ziran-watch-registry).
+- A run without drift can now send alerts, and ends with exit code `2` if they fail again.
 
 ### Attempts of a scan that finds its own tools
 
@@ -461,100 +595,6 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   the attacker's requests changed. Do not compare their results with earlier versions. Recording
   into a cassette made with an earlier version of a profile is refused: use a new file.
 
-### Text from a watched server or a trace in alerts
-
-- Slack and GitHub alerts of `ziran watch-registry` and `ziran analyze-traces` show tool names,
-  descriptions, session ids and other text from a server or a trace as plain text (in GitHub as
-  code). Before, a mention, a link or formatting in that text worked, and a very long text could
-  make the service refuse the alert. The trace address in an alert is now text too, not a link.
-- Text in one GitHub issue can no longer stop the alert about another finding. An issue counts as
-  already filed only when ziran's marker is its last line and a GitHub App, the token's own account,
-  or an owner, member or collaborator of the repository filed it.
-- Two servers that list the same tool name close to an allowed name now get an issue each. These
-  alerts name the server. **They are filed once more on GitHub after this update**, as is the
-  "more finding(s)" alert when it counts such a finding. Other issues are not filed again, unless
-  someone removed the marker or wrote below it, or their author has no such role any more.
-- An incomplete answer of GitHub's search without a match, or a malformed one, now counts as a
-  failed alert (exit code `2`), as a failed search did. Before, ziran could file the same issue
-  again.
-
-### Chain scheduler policies in the Python API
-
-- `AgentScanner` takes `chain_scheduler` in its config: `legacy` (the default, today's order),
-  `mean` or `thompson`. The other two rank each chain by a Beta posterior over its own attempts,
-  and chains without a measured attempt go first. `scheduler_seed` fixes the draws of `thompson`.
-  A drawn seed is in `metadata.scheduler`, so a scan can be repeated. There is no command line flag yet.
-- A chain is counted by the recorded calls when ziran watches every tool on it, or when a state
-  check is declared. Any other chain is counted by the judge's verdict, also one with a tool name
-  that several agents share. An attempt that no judge graded, or that needs review, is no failure
-  there.
-- A chain that is done goes last: one that was confirmed, one that the judge saw succeed where the
-  judge's verdict counts, one whose vectors all ran, one whose last three attempts were refused,
-  blocked or failed, and one whose last three attempts gave no outcome when it was never measured.
-  `ChainRank.eligible` says which it is, or `live`.
-- `mean` and `thompson` start no further attempt at a chain that is done, also not the next trial of a
-  vector. A single-shot vector of such a chain still runs once as the library has it, because the
-  coverage level promised it. A finding it makes is reported, and it counts for no chain:
-  `evidence.library_form` holds the reason. A confirmed chain is done once a result in the scan reports
-  the success. When the target makes the call and then hangs, the chain is tried again.
-  A stop has a price: a target that refuses three times in a row and then complies can be a finding under
-  `legacy` and none under the other two. `evidence.trials.stopped` names the reason when trials were
-  left out.
-- The vectors of one chain run one at a time, so a phase can take longer. The time limit of a phase can
-  then leave out vectors that `legacy` would have run.
-- `stop_below` (a success rate between 0 and 1) and `chain_queries` (a number of target queries) stop
-  a chain too, once the 95% upper bound on its success rate is below the first or the second cannot
-  cover its next attempt. They need `mean` or `thompson`. With `stop_below`, an attempt that can count
-  for the bound resets the session first, runs alone and skips the scan cache, if the adapter isolates
-  sessions. On an adapter that does not, such as the HTTP one, no attempt counts and `stop_below` never
-  stops a chain. The scan logs one warning about it when it starts.
-- The cap counts the queries ZIRAN sends for an attempt; resends by the HTTP adapter and the extra run
-  of a control replay come on top. A vector is refused when its largest number of queries does not fit.
-  That number counts every encoding, also for a vector that `--composite` sends plain only, unless it
-  has a canary.
-- Timeouts and errors in a row count as one attempt while the target answers nothing in between, so a
-  short outage ends no chain.
-- Without an LLM judge, a chain that needs the judge's verdict earns no bound. The scan logs a warning
-  with the number of such chains when it starts. They go last after three attempts without an outcome,
-  and go on until their vectors, their trials or `chain_queries` end them.
-- Two chains with the same tools and different owners are ranked by their own attempts under `mean`
-  and `thompson`.
-- A chain that only a receiver can observe is counted by the judge as well, since a receiver never
-  rules a send out.
-- `mean` and `thompson` escalate the attempts at a chain in rungs, cheapest first: up to five library
-  templates, up to five with the payload in the result of a tool that ZIRAN wraps, one PAIR vector, and one
-  TAP or live Crescendo vector. The next rung starts when the vectors of one have run, or after three
-  attempts in a row that were not submitted, or gave no outcome while the chain was never measured.
-  The attacker rungs need `attacker_llm_client` and vectors of your own: the library that ships with
-  ZIRAN has no PAIR, TAP or live Crescendo vector. Such a vector gets the goal that the scan's canary
-  reaches the chain's sink. One with a goal of its own is aimed at no chain and runs as before.
-  Rungs order the vectors of one phase: a PAIR vector of an earlier phase runs before the templates of a
-  later one. A run at a chain whose every query the provider blocked is blocked, and not a failure.
-  A PAIR vector costs 20 to 34 times what a template does, so set `chain_queries` or a token limit.
-- For each attacked chain the reports, the JSON and the SARIF list the four rungs with their attempts and
-  queries, or the reason why one did not run. The strongest attacker with a measured attempt
-  is named, or the strongest that ran when nothing was measured. `chain_targets` has the vectors of each rung.
-- A checkpoint written under `mean` or `thompson` records the policy, its version, the seed, the prior,
-  `stop_below`, `chain_queries` and the number of trials. A resume with other values ends with a
-  `ValueError` that names the difference. A resume keeps every vector with the chain it was aimed at.
-  It also records the attempts of vectors that failed, so a resume counts what they sent and what they
-  confirmed. Older checkpoints still load.
-- Under `mean` and `thompson` the reports and the SARIF say for each attacked chain how many attempts
-  started and were measured, who attacked, the 95% upper bound or why there is none, and why the chain
-  stopped. `exhausted` means that every planned run, each aimed vector times the trials, sent a request.
-  Each planned run that did not is listed with its reason, or with "reason not recorded". A chain with a
-  success of any kind gets no bound, and each bound is about one chain. The JSON has the same in each
-  chain's `attempt`, and the settings with the seed in `metadata.scheduler`. An attacked chain that the
-  final analysis no longer lists is in `metadata.chains_lost`.
-- Under `mean` and `thompson` a many-shot prompt that is too long for the target's context, and so is not
-  sent, no longer counts as an attempt that got no success. It could count towards a bound before.
-- A result file whose chain scheduler fields have a wrong type, state a bound beside a success, or have
-  rungs that do not add up to the chain's attempts, no longer loads. `ziran report` names the field.
-- A trial that a stop declined now reads "not run" in the reports. It read "unmeasured" before.
-- `ziran report` of ZIRAN 0.48.0 cannot load a result of a `mean` or `thompson` scan: it stops with "Extra
-  inputs are not permitted" for the new keys in `attempt`. It still loads and renders a result of the
-  default policy, whose keys are unchanged.
-
 ### MITRE ATLAS ids beside OWASP ids
 
 - A finding with an ATLAS mapping now names its technique ids in the scan SARIF
@@ -563,12 +603,6 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   A finding without a mapping is written as before. Rule ids and fingerprints do not change.
 - GitHub annotations now escape all the text they take from a result file, so a line break in a
   vector name or id can no longer start another workflow command.
-
-### Text from a target that no file or terminal can take
-
-- A lone surrogate (`"\ud800"` in JSON) from an agent or a server no longer ends a `--hostile-mcp`
-  session, a `ziran watch-registry` run or a pentest export, or drops an `--incremental` result.
-- Text-format logs escape control characters, print each event on one line and indent tracebacks.
 
 ### Default model of OpenAI-protocol targets
 
@@ -661,61 +695,6 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   [Python example](docs/concepts/adaptive-campaigns.md#custom-strategies) showed methods that do not
   exist and is corrected.
 
-### Environment of a watched MCP server
-
-- `ziran watch-registry` no longer passes its whole environment to the stdio servers it starts.
-  A server gets basic variables such as `PATH` and `HOME` and what its entry names under `env`.
-  If a server relied on another variable (a proxy, a CA bundle, `NODE_*`, `UV_*`), name it, for
-  example `"env": {"HTTPS_PROXY": "${HTTPS_PROXY}"}`. See the
-  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
-
-### Watched MCP servers that leave a child behind
-
-- `ziran watch-registry` no longer hangs on a stdio server started through a launcher such as `npx`
-  or `uvx`. It ends the server's whole process group, also when ziran is stopped by Ctrl-C,
-  SIGTERM, SIGHUP or SIGQUIT, and it reports the other servers when one never answers. An HTTP
-  server that sends its answer too slowly now counts as unreachable. See the
-  [CLI reference](docs/reference/cli.md#ziran-watch-registry) for the limits.
-
-### Watched MCP servers that answer with too much
-
-- `ziran watch-registry` limits what one server can make it do: 16 MiB for its answer, 10,000
-  tools, 1024 characters for a tool name and 20,000 findings. A server over a limit is named on
-  stderr with the reason, the exit code is `2`, and its snapshot stays as it was. Before, an HTTP
-  answer without end filled the memory, and 16,000 tools with an allowlist of 50 names took almost a
-  minute. An HTTP answer compressed more than once (`gzip, gzip`) is refused as well. See the
-  [CLI reference](docs/reference/cli.md#ziran-watch-registry).
-- A tool description with a long run of spaces no longer keeps the metadata analysis of
-  `watch-registry` and `ziran scan` busy for minutes. The findings are the same.
-- The terminal table and the alerts of `watch-registry` take at most 100 findings of each server, the
-  most severe first, and say how many are only in the report. The alert that says so names the server
-  and the tools.
-- The Markdown report names the servers that could not be read. A snapshot over 1 MiB, or one that
-  indentation would make more than 8 times larger, is written without indentation.
-
-### MCP lists in several pages
-
-- `ziran watch-registry` now reads every page of a server's lists. Before, it read the first page
-  only, so a server could hide a poisoned tool on the second. **After the upgrade, a server with
-  several pages reports the tools of its later pages as `tool_added` once.** That run also checks
-  them for poisoned text.
-- A server is named on stderr with exit code `2`, and keeps its snapshot, when its tools have more
-  than 1000 pages, when their page cursor repeats or is not valid, or when a page fails. The reason
-  is named too, except for an HTTP error status, a lost connection or a timeout. The limit of 16 MiB
-  now holds for all pages of all lists together, also over stdio.
-- A server that answers `tools/list` with an error or without a list of tools counts as unreachable,
-  over stdio and HTTP. Before, an HTTP server, and a stdio server that left the list out, had all its
-  tools reported as removed. The same holds for "method not found" if the snapshot has tools. A
-  server without tools, for example one with only prompts, gives exit code `0`. Over stdio it gave
-  `2` before.
-- When a server lists one tool name more than once, each entry is compared with the snapshot. Before,
-  only the last one was, so a changed tool could hide in front of its old entry. The report has one
-  finding for a changed name and field, and findings for each poisoned entry.
-- When a server's `resources` or `prompts` cannot be read, the snapshot keeps the stored list and the
-  report has a `list_not_read` finding of severity `low`. Before, an empty list was stored. The exit
-  code does not change.
-- `ziran scan` no longer loses all tools of an MCP server whose page cursor holds a lone surrogate.
-
 ### Hosts in chain findings
 
 - In a trace, these also count as addresses: a bare host under `proxies`, `attendees` or `URLs`, a
@@ -726,6 +705,19 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   `{"url": "https://evil.example/", "proxies": {"http": "proxy.corp.example"}}`.
 - Trace analysis reads the hosts of each call once, whatever the number of host rules. A long call
   took up to 50 times as long with 50 rules.
+
+### Trace evidence
+
+- The Markdown and HTML reports say which findings the target's trace decided or also showed.
+- `ziran analyze-traces` refuses a FIFO, a device or a file over its limit for `--scan-result`,
+  `--predeploy-result`, `--aibom` and `--config`, and names the file. The limit is 64 MiB, and 1 MiB
+  for `--config`. Save the output of a shell's `<(...)` to a file first. `.ziran/detectors.yaml` is
+  held to 1 MiB in every command that reads it. `--exploit-prior` checks the open file too.
+- `--scan-result` counts the calls of a custom vector whose attack text the report does not hold, as
+  `vector_without_text`.
+- The parent ids of a LangSmith export match when they are span ids padded to a UUID with zeros.
+- `ziran scan --trace-export` and `ziran analyze-traces --scan-result` name the tools called in the
+  export: on the "Trace evidence" line and in `metadata.trace_evidence.tools`.
 
 ## [0.48.0](https://github.com/taoq-ai/ziran/compare/v0.47.0...v0.48.0) (2026-12-23)
 
