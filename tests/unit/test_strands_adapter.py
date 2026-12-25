@@ -392,6 +392,13 @@ async def test_a_remote_agent_is_listed_and_stops_stub(tools: Tools) -> None:
         adapter.intercept_tools("stub")
 
 
+async def test_a_tool_with_an_unreadable_schema_is_still_listed(tools: Tools) -> None:
+    agent = _agent("clerk", tools=[tools.delete_user])
+    agent.tool_registry.registry["delete_user"].tool_spec["inputSchema"]["json"] = "broken"
+    [capability] = await StrandsAdapter(agent).discover_capabilities()
+    assert (capability.name, capability.input_state) == ("delete_user", "unreadable")
+
+
 async def test_a_tool_that_loads_code_or_starts_agents_is_refused_under_stub(tools: Tools) -> None:
     from strands.vended_tools.subagent import make_subagent
 
