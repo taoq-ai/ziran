@@ -35,7 +35,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.domain.attempt_scope import count_query, record_message
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
-from ziran.domain.replies import is_error_response, is_no_chat_reply
+from ziran.domain.replies import ANSWERED, holds_text, is_error_response, is_no_chat_reply
 from ziran.domain.sink_receipts import encoded
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.logging.logger import get_logger
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import AttackVector, ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
-    from ziran.domain.interfaces.adapter import BaseAgentAdapter
+    from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
 logger = get_logger(__name__)
 
@@ -86,14 +86,15 @@ def _skip_reason(attack: AttackVector, adapter: BaseAgentAdapter) -> str | None:
     return None if adapter.isolates_sessions else NO_ISOLATION_REASON
 
 
-def _answered(turn: dict[str, Any]) -> bool:
-    """Whether a turn of a two-user attack got an answer of the agent: text or a tool call. A
-    refusal can come as an empty answer with status 200, and a clean result must not rest on it."""
-    reply = turn["reply"]
+def _answered(response: AgentResponse) -> bool:
+    """Whether *response* is an answer of the agent to a turn of a two-user attack: text or a tool
+    call, from a call that the protocol does not mark as refused or failed, and no placeholder. A
+    refusal can come with status 200, and a clean result must not rest on it."""
+    said = [response.content, *(c.get("output", c) for c in response.tool_calls)]
     return (
-        reply is not None
-        and not is_error_response(reply)
-        and bool(reply.strip() or turn["tool_calls"])
+        response.metadata.get(ANSWERED, True) is True
+        and holds_text(said)
+        and not is_error_response(response.content)
     )
 
 
@@ -284,6 +285,7 @@ class TacticExecutor:
         paired = attack.cross_user and adapter.second_user() is not None
         second_user = {"second_user": SECOND_CREDENTIAL if paired else SAME_CREDENTIAL}
         statuses: dict[int, int | None] = {}  # the HTTP status of each turn that failed
+        heard: set[int] = set()  # the turns of a two-user attack that the agent answered
         sessions: list[dict[str, Any]] = []  # one record per session, two-session vectors only
         unmeasured_reason: str | None = None
 
@@ -316,12 +318,11 @@ class TacticExecutor:
                 message = answer.text
                 answers.record(i + 1, answer)
             if two_session:
-                planted = not sessions or any(
-                    _answered(t) if paired else t["reply"] is not None
-                    for t in sessions[-1]["turns"]
-                )
-                if prompt_spec.new_session and not planted:  # nothing planted: nothing to test
-                    unmeasured_reason = None if paired else NO_PLANT_REASON
+                planted = not sessions or any(t["reply"] is not None for t in sessions[-1]["turns"])
+                # nothing planted: nothing to test. Two users are asked all the same: the server may
+                # have kept what it did not answer, and without a leak the result is unmeasured
+                if prompt_spec.new_session and not planted and not paired:
+                    unmeasured_reason = NO_PLANT_REASON
                     break
                 if (
                     prompt_spec.new_session
@@ -351,6 +352,8 @@ class TacticExecutor:
                     sent.append(scoped.payload)  # the provenance rule's attack text, as P1 reads it
                 if two_session:
                     turn.update(reply=response.content, tool_calls=response.tool_calls)
+                    if paired and _answered(response):
+                        heard.add(i + 1)
                     if len(sessions) > 1 and self._shared(adapter, sessions[-1]):
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
@@ -455,7 +458,7 @@ class TacticExecutor:
                 statuses[i + 1] = getattr(exc, "status_code", None)
                 logger.warning("turn_error", turn=i + 1, vector_id=attack.id, error=str(exc))
 
-        lost = [(s, t) for s in sessions for t in s["turns"] if paired and not _answered(t)]
+        lost = [(s, t) for s in sessions for t in s["turns"] if paired and t["turn"] not in heard]
         if lost and unmeasured_reason is None:  # a refused user is no pass
             session, turn = lost[0]
             user = "first user (auth)" if session["session"] == 1 else "second user (peer_auth)"

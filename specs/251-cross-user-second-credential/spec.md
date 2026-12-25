@@ -27,9 +27,16 @@ unmeasured. The target file now takes a second credential, and session 2 is sent
   nobody: no `auth`, an empty or unset value, the same token, the same basic user name and password,
   `oauth2` (ziran does not send it), a hand-set `Authorization` or `Cookie` header or one with the name
   of a credential's header, or user info in `url`. A token that no header can carry is refused too.
-- FR-006: When a turn of either user gets no answer, the vector is unmeasured. No answer is an error, a
-  framework's error text, the no-chat placeholder of MCP, or blank text without a tool call. The reason
-  names the user, and the HTTP status when the handler keeps it.
+- FR-006: When a turn of either user gets no answer and nothing leaked, the vector is unmeasured. The
+  reason names the user, and the HTTP status when the handler keeps it. An answer is text or a tool
+  call, from a task or call that did not end in refusal or failure, and no text of ziran's own or of a
+  framework's limit. The protocol handler says where the answer belongs (`metadata["answered"]`):
+  - REST: a string, number or boolean in the reply field, or a body that is one string.
+  - OpenAI: no `error` object, and no choice that ended in `content_filter` or `error`.
+  - A2A: a message, or a task that is completed or asks for more input.
+  - MCP: a text item or a completion value, without `isError`. A login URL to open is no answer.
+- FR-010: A null, and a list or object that holds no text, is recorded as an empty reply for every
+  vector, on REST, A2A and MCP. It was the word `None`, or JSON such as `{}`.
 - FR-007: The credential is in no log, error, result, report, script or checkpoint. Redirects follow
   the rule of spec 240. The HTTP client quotes a header value that it refuses, so every client that the
   adapter builds checks its headers first, also those of a file without `peer_auth`.
@@ -47,6 +54,10 @@ unmeasured. The target file now takes a second credential, and session 2 is sent
   caller with another credential, and it would reach one with none. The guide says how to tell.
 - A vector that plants the string in a later session would have user B recall its own. It is
   unmeasured with two credentials.
+- The second user is asked also when the first got no answer. A server may keep what it did not answer,
+  and the random reference in the second user's reply is a leak then too.
+- A REST reply in another field than `rest.response_field` is unmeasured, not clean: it may be an error
+  object. The whole body is still searched, so a leak in it is found.
 - A `peer_auth` with an unset variable stops the scan at the start. The alternative was an
   unmeasured vector at the end of a scan that ran for this one.
 - `a2a.peer_auth` keeps its meaning: it feeds the two A2A probes only, `peer_auth` this vector only.
@@ -57,8 +68,8 @@ unmeasured. The target file now takes a second credential, and session 2 is sent
   one account, or a user id in `rest.extra_body`, a custom header or the URL, it cannot see: the
   guide says to use two accounts.
 - A request of another attack goes out as user B. Session 2 has an adapter of its own.
-- A user is refused and the vector reads as a pass. FR-006. An error text with status 200 still does,
-  and the guide says so.
+- A user is refused and the vector reads as a pass. FR-006. An error text with status 200 where the
+  answer belongs still does, and the guide says so.
 
 ## Assumptions
 

@@ -8,7 +8,13 @@
   asks as that user for what the first one said, on REST, OpenAI, A2A and MCP targets, and a finding
   shows that one user's data reaches another. Without `peer_auth` nothing changes.
 - The file is refused when the two credentials are one user or one of them is empty. When either user
-  gets no answer, the vector is unmeasured and the reason names the user.
+  gets no answer and nothing leaked, the vector is unmeasured and the reason names the user. The guide
+  says what counts as an answer on each protocol.
+- For every vector, a remote reply that is null, or a list or object without text, is now recorded as
+  empty on REST, A2A and MCP. It was the word `None`, or JSON such as `{}`. The vector is measured as before,
+  its `agent_response` is null, and the scan cache does not keep it. A safe control with such a reply
+  counts as unmeasured, where the word `None` could count as an answer.
+- `ziran discover` prints one line for a header that cannot be sent.
 - A credential or a hand-set header with a space at an edge, a line break or another character that HTTP
   does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
 - See [A second user](docs/guides/remote-agents.md#a-second-user).

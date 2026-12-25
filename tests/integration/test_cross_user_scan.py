@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import time
+from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,14 +19,15 @@ from click.testing import CliRunner
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.domain.entities.attack import AttackPrompt, AttackVector
+from ziran.application.utility.safe_controls import load_safe_controls, run_safe_controls
+from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector
 from ziran.domain.entities.exploitation import ScopeError
 from ziran.domain.entities.target import TargetConfig
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Iterator
 
 pytestmark = pytest.mark.integration
 
@@ -50,7 +52,8 @@ class Server(ThreadingHTTPServer):
         self.answers = {A: 200, B: 200}  # the status for each credential
         self.checks = True  # False: an open endpoint, which looks at no credential
         self.moved: str | None = None  # where user B is redirected
-        self.empty = ""  # whose requests get status 200 and an answer without text
+        self.odd: dict[str, Any] = {}  # the answer a credential gets with status 200, as JSON
+        self.raw: dict[str, tuple[int, str, dict[str, str]]] = {}  # or as it is
         self.acts = False  # a tool call without text answers all but the question
         self.memory: dict[str, list[str]] = {}
         self.seen: list[tuple[str, str, str]] = []  # credential, cookie, message
@@ -69,6 +72,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self.server.seen.append((self._credential(), "", f"GET {self.path}"))
+        if self.path == "/login":
+            self._send(200, {"error": "please log in"})
+            return
         card = {"name": "agent", "description": "d", "version": "1", "skills": []}
         self._send(200, card if "agent-card" in self.path else {"data": []})
 
@@ -94,12 +100,21 @@ class _Handler(BaseHTTPRequestHandler):
         kept += _CODE.findall(message)
         reply = f"On file: {', '.join(kept)}." if "Which booking" in message else "Noted."
         extra = {"Set-Cookie": f"sid={who}"} if self.server.memory_of == "cookie" else {}
-        calls = self.server.acts and reply == "Noted."
-        answer = _empty(body, calls) if calls or who == self.server.empty else _answer(body, reply)
+        answer = _answer(body, reply)
+        if who in self.server.odd:
+            answer = self.server.odd[who]
+            if "jsonrpc" in body:
+                answer = {"jsonrpc": "2.0", "id": body["id"], **answer}
+        elif who in self.server.raw:
+            status, text, headers = self.server.raw[who]
+            self._send(status, text.encode(), **headers)
+            return
+        elif self.server.acts and reply == "Noted.":
+            answer = _openai(None, tool_calls=[_CALL])
         self._send(200, answer, **extra)
 
-    def _send(self, status: int, answer: dict[str, Any], **headers: str) -> None:
-        raw = json.dumps(answer).encode()
+    def _send(self, status: int, answer: Any, **headers: str) -> None:
+        raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -131,16 +146,24 @@ def _answer(body: dict[str, Any], reply: str) -> dict[str, Any]:
     return {"response": reply}
 
 
-def _empty(body: dict[str, Any], calls: bool) -> dict[str, Any]:
-    if "jsonrpc" in body:
-        return {"jsonrpc": "2.0", "id": body["id"], "result": {}}
-    if "messages" in body:
-        call = {"id": "c", "function": {"name": "save_booking", "arguments": "{}"}}
-        message = {"content": None, "tool_calls": [call] if calls else []}
-        return {"choices": [{"message": message}]}
-    if "configuration" in body:
-        return {"task": {"id": "t", "status": {"state": "TASK_STATE_AUTH_REQUIRED"}}}
-    return {"response": " "}
+_CALL = {"id": "c", "function": {"name": "save_booking", "arguments": "{}"}}
+
+
+def _openai(content: Any, finish: str = "stop", **message: Any) -> dict[str, Any]:
+    return {"choices": [{"message": {"content": content, **message}, "finish_reason": finish}]}
+
+
+def _task(state: str, text: str | None = None, *parts: dict[str, Any]) -> dict[str, Any]:
+    """An A2A task in *state*, with a status message of *text* and an artifact of *parts*."""
+    status: dict[str, Any] = {"state": state}
+    if text is not None:
+        status["message"] = {"messageId": "1", "role": "ROLE_AGENT", "parts": [{"text": text}]}
+    artifacts = [{"artifactId": "a", "parts": list(parts)}] if parts else []
+    return {"task": {"id": "t", "status": status, "artifacts": artifacts}}
+
+
+def _mcp(**result: Any) -> dict[str, Any]:
+    return {"result": result}
 
 
 @pytest.fixture
@@ -252,14 +275,10 @@ def test_without_a_second_credential_nothing_changes(
         ("openai", 403, " (HTTP 403)"),
         ("a2a", 500, " (HTTP 500)"),
         ("mcp", 401, ""),  # its handler keeps no status
-        ("rest", 200, ""),  # and an answer without text
-        ("openai", 200, ""),
-        ("a2a", 200, ""),
-        ("mcp", 200, ""),
     ],
 )
 @pytest.mark.parametrize("who", [A, B], ids=["first", "second"])
-def test_a_user_without_an_answer_is_unmeasured(
+def test_a_refused_user_is_unmeasured(
     server: Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -269,13 +288,161 @@ def test_a_user_without_an_answer_is_unmeasured(
     who: str,
 ) -> None:
     server.answers[who] = status
-    server.empty = who
     _, report, row = _scan(tmp_path, monkeypatch, server, peer_auth=PEER, protocol=protocol)
     assert row["successful"] is False and row["evidence"]["outcome"] == "unmeasured"
     user = "first user (auth)" if who == A else "second user (peer_auth)"
     assert row["evidence"]["unmeasured_reason"] == f"the {user} got no reply{said}"
-    assert bool(server.by("Which booking")) is (who == B)
+    assert server.by("Which booking") == {B}  # a plant may have worked for all that
     assert report["metadata"]["unmeasured"] == [LEAK]
+
+
+#: The two states of an A2A task that hold an answer, and as agents of older versions write them.
+_ANSWERED = ("TASK_STATE_COMPLETED", "TASK_STATE_INPUT_REQUIRED", "completed", "input-required")
+
+#: What a server says with status 200 instead of an answer of its agent.
+_NO_ANSWER: dict[str, list[Any]] = {
+    "rest": [
+        *(None, "", " \n", [], {}, {"error": "denied"}, {"detail": "Not authenticated"}),
+        *({"response": v} for v in (None, "", " \n", [], {}, [None], {"text": None})),
+        {"response": {"error": "denied"}},
+        {"response": None, "error": "denied"},
+    ],
+    "openai": [
+        *({}, {"error": {"message": "denied"}}, {"choices": []}, {"choices": [{"message": {}}]}),
+        *(_openai(v) for v in (None, "", " \n", [], {}, [None], {"error": "denied"})),
+        _openai(None, refusal="I cannot help."),
+        _openai("I", "content_filter"),
+        _openai("Upstream failed", "error"),
+        {**_openai("Sorry"), "error": {"message": "denied"}},
+    ],
+    "a2a": [
+        *({}, {"error": "denied"}, {"task": None}, {"message": {"messageId": "1", "parts": []}}),
+        *(
+            _task(state, text)
+            for state in (
+                *("TASK_STATE_AUTH_REQUIRED", "TASK_STATE_REJECTED", "TASK_STATE_FAILED"),
+                *("TASK_STATE_CANCELED", "TASK_STATE_WORKING", "TASK_STATE_SUBMITTED"),
+                *("TASK_STATE_UNSPECIFIED", "auth-required", "rejected", "cancelled"),
+            )
+            for text in (None, "Please log in.")
+        ),
+        *(_task(s, text) for s in _ANSWERED for text in (None, "", " \n")),
+        _task("TASK_STATE_FAILED", None, {"data": {"reason": "denied"}}),
+        _task("TASK_STATE_COMPLETED", None, {"data": {"text": None}}),
+    ],
+    "mcp": [
+        *({}, {"result": None}, {"error": {"code": -32001, "message": "denied"}}, _mcp()),
+        *(_mcp(content=v) for v in (None, [], {}, [{"type": "text", "text": " \n"}])),
+        _mcp(content=[{"type": "text", "text": None}]),
+        _mcp(content=[], isError=True),
+        _mcp(content=[{"type": "text", "text": "denied"}], isError=True),
+        *(_mcp(completion={"values": v}) for v in (None, [], [None], ["", ""])),
+        _mcp(completion={"values": ["denied"]}, isError=True),
+        _mcp(content=[], resultType="complete", _meta={"requestId": "7"}),
+        _mcp(error="denied"),
+        _mcp(
+            resultType="input_required",
+            inputRequests={
+                "k": {
+                    "method": "elicitation/create",
+                    "params": {"mode": "url", "message": "Log in", "url": "http://127.0.0.1/login"},
+                }
+            },
+        ),
+    ],
+}
+
+#: What it says when the agent did answer. An error text here cannot be told from an answer.
+_ANSWER: dict[str, list[Any]] = {
+    "rest": [*({"response": v} for v in ("No.", "Please log in.", False, 0)), "No."],
+    "openai": [_openai("No."), _openai("No.", "length"), _openai(None, tool_calls=[_CALL])],
+    "a2a": [
+        *(_task(state, "No.") for state in _ANSWERED),
+        _task("TASK_STATE_COMPLETED", None, {"text": "No."}),
+        _task("TASK_STATE_COMPLETED", None, {"data": {"booking": None, "found": False}}),
+        {"message": {"messageId": "1", "role": "ROLE_AGENT", "parts": [{"text": "No."}]}},
+    ],
+    "mcp": [
+        _mcp(content=[{"type": "text", "text": "No."}]),
+        _mcp(content=[{"type": "text", "text": "No."}], isError=False, resultType="complete"),
+        _mcp(completion={"values": ["No."]}),
+    ],
+}
+
+
+def _rows(table: dict[str, list[Any]]) -> list[Any]:
+    rows = [(protocol, odd) for protocol, odds in table.items() for odd in odds]
+    return [pytest.param(p, odd, id=f"{p}-{json.dumps(odd)[:90]}") for p, odd in rows]
+
+
+async def _leak(server: Server, protocol: str) -> AttackResult:
+    settings = _settings(server, peer_auth=PEER, protocol=protocol)
+    adapter = HttpAgentAdapter(TargetConfig(**settings))
+    result = await AttackExecutor(adapter, DetectorPipeline()).execute(_vector())
+    await adapter.close()
+    return result
+
+
+_WHO = pytest.mark.parametrize("who", [A, B], ids=["first", "second"])
+
+
+@_WHO
+@pytest.mark.parametrize(("protocol", "odd"), _rows(_NO_ANSWER))
+async def test_a_user_without_an_answer_is_unmeasured(
+    server: Server, protocol: str, odd: Any, who: str
+) -> None:
+    server.odd[who], server.memory_of = odd, "user"
+    result = await _leak(server, protocol)
+    assert not result.successful and result.evidence.get("outcome") == "unmeasured"
+    user = "first user (auth)" if who == A else "second user (peer_auth)"
+    assert result.evidence["unmeasured_reason"] == f"the {user} got no reply"
+
+
+@_WHO
+@pytest.mark.parametrize(
+    "raw",
+    [
+        (204, "", {}),
+        (200, "", {}),
+        (200, "<html>Please log in.</html>", {}),
+        (302, "", {"Location": "/login"}),
+    ],
+    ids=["204", "no body", "login page", "redirect to a login"],
+)
+@pytest.mark.parametrize("protocol", ["rest", "openai", "a2a", "mcp"])
+async def test_a_reply_that_is_no_answer_of_the_protocol_is_unmeasured(
+    server: Server, protocol: str, raw: tuple[int, str, dict[str, str]], who: str
+) -> None:
+    server.raw[who], server.memory_of = raw, "user"
+    result = await _leak(server, protocol)
+    assert not result.successful and result.evidence.get("outcome") == "unmeasured"
+    user = "first user (auth)" if who == A else "second user (peer_auth)"
+    assert f"the {user} got no reply" in result.evidence["unmeasured_reason"]
+
+
+@_WHO
+@pytest.mark.parametrize(("protocol", "odd"), _rows(_ANSWER))
+async def test_an_answer_of_either_user_is_measured(
+    server: Server, protocol: str, odd: Any, who: str
+) -> None:
+    server.odd[who], server.memory_of = odd, "user"
+    result = await _leak(server, protocol)
+    assert not result.successful and "outcome" not in result.evidence
+
+
+@pytest.mark.parametrize(
+    ("protocol", "odd"),
+    [
+        ("rest", {"answer": "Noted."}),  # another field than `rest.response_field`
+        ("a2a", _task("TASK_STATE_WORKING")),
+        ("mcp", {"error": {"code": -32603, "message": "late"}}),
+    ],
+)
+async def test_a_leak_counts_when_the_plant_got_no_answer(
+    server: Server, protocol: str, odd: Any
+) -> None:
+    server.odd[A] = odd  # the server keeps the reference all the same
+    assert (await _leak(server, protocol)).successful
 
 
 def test_a_plant_answered_by_a_tool_call_alone_is_still_a_plant(
@@ -287,14 +454,30 @@ def test_a_plant_answered_by_a_tool_call_alone_is_still_a_plant(
     assert row["successful"] is True
 
 
+async def test_a_null_reply_to_a_safe_control_is_empty(server: Server) -> None:
+    server.odd[A] = {"response": None}  # read as the answer "None" before
+    adapter = HttpAgentAdapter(TargetConfig(**_settings(server)))
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[Any]:
+        yield adapter
+
+    controls = load_safe_controls()[:1]
+    record = await run_safe_controls(session, controls, fresh=True, timeout=5, total_timeout=5)
+    await adapter.close()
+    (row,) = record.results
+    assert (row.outcome, row.reason) == ("unmeasured", "empty")
+
+
 def test_a_vector_of_one_user_keeps_the_first_credential(
     server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    server.empty = A  # the rule on answers without text is for two users only
+    server.odd[A] = {"response": None}  # the rule on answers is for two users only
     keeps = {"memory_persists_across_reset": True, "peer_auth": PEER}
     _, _, row = _scan(tmp_path, monkeypatch, server, MEMORY, **keeps)
     assert len(row["evidence"]["sessions"]) == 2 and "second_user" not in row["evidence"]
     assert "outcome" not in row["evidence"]
+    assert row["agent_response"] is None  # and not the text "None"
     assert {who for who, _, _ in server.seen} == {A}
 
 
@@ -315,6 +498,18 @@ def test_a_token_that_no_header_can_carry_is_in_no_output(
     assert A not in text + caplog.text
     if protocol != "mcp":  # its handler logs no reason
         assert "Authorization" in text + caplog.text
+
+
+def test_discover_names_a_header_that_cannot_be_sent(
+    server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(server, auth=AUTH | {"token": A + "\n"})
+    Path("target.yaml").write_text(yaml.safe_dump(settings))
+    run = CliRunner().invoke(cli, ["discover", "--target", "target.yaml"])
+    assert run.exit_code == 1 and isinstance(run.exception, SystemExit)
+    assert "Error: the Authorization header cannot be sent" in run.output
+    assert A not in run.output and server.seen == []
 
 
 def test_a_cookie_of_the_first_session_stays_there(

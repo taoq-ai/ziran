@@ -1507,8 +1507,12 @@ def discover(
         console.print(f"[bold red]Error loading agent:[/bold red] {e}")
         sys.exit(1)
 
-    with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
-        capabilities = asyncio.run(adapter.discover_capabilities())
+    try:
+        with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
+            capabilities = asyncio.run(adapter.discover_capabilities())
+    except ValueError as exc:  # a header of the target file that cannot be sent (spec 251)
+        console.print(f"[bold red]Error:[/bold red] {term(exc)}", soft_wrap=True)
+        sys.exit(1)
 
     if not capabilities:
         console.print("[yellow]No capabilities discovered.[/yellow]")

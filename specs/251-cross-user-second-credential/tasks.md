@@ -12,3 +12,5 @@
 - [x] T010 Run the tests and the repository checks.
 - [x] T011 Review round 1: one rule for a turn without an answer, header values that HTTP refuses, basic
   credentials that share a name.
+- [x] T012 Review round 2: one rule that says what an answer is, tested as a table over the four
+  protocols, and textless JSON recorded as an empty reply.
