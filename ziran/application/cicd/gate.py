@@ -36,6 +36,7 @@ from ziran.domain.entities.ci import (
     attack_fingerprint,
     chain_content_hash,
     chain_fingerprint,
+    left_out,
     tool_poisoning_content_hash,
     tool_poisoning_fingerprint,
 )
@@ -295,8 +296,7 @@ class QualityGate:
                     message=(
                         "Chain analysis was incomplete "
                         f"({', '.join(map(str, chain_analysis.get('reasons') or ['unknown']))}): "
-                        f"{chain_analysis.get('dropped', 'an unknown number of')} chain(s) "
-                        "were left out of the result"
+                        f"{left_out(chain_analysis, 'chain(s) were left out of the result')}"
                     ),
                     severity="high",
                 )

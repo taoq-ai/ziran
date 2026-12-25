@@ -17,7 +17,7 @@ import hashlib
 import itertools
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, Any
@@ -83,6 +83,7 @@ from ziran.application.knowledge_graph.trifecta import tool_legs, tool_scopes
 from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.entities.chain_flow import ANYONE, FlowLabel, LabelSeed, principals
+from ziran.domain.entities.ci import left_out
 from ziran.domain.tool_classifier import classify_tool
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
@@ -94,6 +95,9 @@ MAX_EXPOSURES = 3  # trigger exposures listed per finding; ``count`` has them al
 MAX_CANDIDATE_PAIRS = 250_000  # pattern pairs per analysis (spec 182)
 MAX_CYCLES = 10_000  # cycles enumerated per analysis
 MAX_CYCLE_LENGTH = 8  # nodes per enumerated cycle
+_EXFIL = re.compile("exfil|leak")
+Pair = tuple[str | None, str | None]  # the owners of a chain's source and sink
+GroupKey = frozenset[tuple[str, str | None]]  # the tools with a guard that counts, by owner
 _DESTINATION_REASONS = frozenset(
     {"unknown_audience", "allowlisted_destination", "destination_conflict"}
 )
@@ -354,9 +358,21 @@ class ToolChainAnalyzer:
         chains.extend(self._find_unrestricted_execution(tool_nodes))
         if blocked:
             chains = [c for c in chains if blocked.isdisjoint(c.graph_path)]
+
+        @cache
+        def code_egress_of(owner: str | None, tool: str) -> tuple[int, str | None]:
+            """How weak the egress of *owner*'s code tool is (0: evidenced), and its support."""
+            if not (proofs := scopes.get(owner, {}).get(tool, {}).get("egress")):
+                return 2, None
+            fact = role_fact(tool, proofs[0])
+            return int(fact.strength == "possible"), fact.supported_by
+
         bound: list[DangerousChain] = []
+        scoped: defaultdict[tuple[str, ...], dict[str, GroupKey]] = defaultdict(dict)
         for i, c in enumerate(chains):  # len(bound) - i rows were added by splitting so far
-            bound.extend(self._bind_owners(c, scopes, room=MAX_ENDPOINTS - (len(bound) - i)))
+            room = MAX_ENDPOINTS - (len(bound) - i)
+            taken = scoped[c.vulnerability_type, *c.tools]
+            bound.extend(self._bind_owners(c, scopes, code_egress_of, taken, room=room))
         chains = bound
 
         # A flat graph can reuse the same frozen operation fact in thousands of pairs.
@@ -411,7 +427,7 @@ class ToolChainAnalyzer:
         if not self.graph.chain_analysis["complete"]:
             warnings.append(
                 f"Chain analysis incomplete ({', '.join(self.graph.chain_analysis['reasons'])}): "
-                f"{self.graph.chain_analysis['dropped']} findings left out"
+                f"{left_out(self.graph.chain_analysis, 'findings left out')}"
             )
         return ChainAnalysis(
             evidenced,
@@ -422,9 +438,15 @@ class ToolChainAnalyzer:
         )
 
     def _bind_owners(
-        self, chain: DangerousChain, scopes: dict[str | None, dict[str, Proofs]], *, room: int
+        self,
+        chain: DangerousChain,
+        scopes: dict[str | None, dict[str, Proofs]],
+        code_egress_of: Callable[[str | None, str], tuple[int, str | None]],
+        taken: dict[str, GroupKey],
+        *,
+        room: int,
     ) -> list[DangerousChain]:
-        """One row per owner pair when a guard of one agent reads a tool of *chain*.
+        """One row per group of owner pairs that the same agents' guards read at the same tools.
 
         Past *room* added rows the row stays whole, with no agent's guard, and the analysis is
         incomplete.
@@ -443,7 +465,9 @@ class ToolChainAnalyzer:
         for n in dict.fromkeys([*chain.tools, *path]):
             held = [o for o, tools in scopes.items() if n in tools]
             holders[n] = [o for o in held if o in path] or held or [callers.get(n)]
-        if not any(g.agent in holders[n] and guard_matches(g, n) for g in guards for n in holders):
+        guarded = {n: {g.agent for g in guards if guard_matches(g, n)} for n in holders}
+        guarded = {n: found for n, found in guarded.items() if not found.isdisjoint(holders[n])}
+        if not guarded:
             return [chain]
         src, tgt = chain.evidence.get("_operations", (chain.tools[0], chain.tools[-1]))
         if opened is not None:
@@ -451,19 +475,38 @@ class ToolChainAnalyzer:
         else:
             pairs = list(itertools.product(holders[src], holders[tgt]))
             pairs = [(a, b) for a, b in pairs if a == b] or pairs
-        rows = []
-        pairs = list(dict.fromkeys(pairs))
-        if len(pairs) - 1 > room:
+        exfil = _EXFIL.search(chain.vulnerability_type)
+
+        def owners_of(pair: Pair, nodes: Iterable[str]) -> dict[str, str | None]:
+            ends = dict(zip((src, tgt), pair, strict=True))
+            return {
+                n: ends[n]
+                if n in ends
+                else next((o for o in pair if o in holders[n]), holders[n][0])
+                for n in nodes
+            }
+
+        groups: dict[GroupKey, list[Pair]] = {}
+        for pair in dict.fromkeys(pairs):
+            bound = {(n, o) for n, o in owners_of(pair, guarded).items() if o in guarded[n]}
+            support = code_egress_of(pair[1], tgt)[1] if exfil else None
+            # a guard without an agent counts too: another owner can have another support
+            if support and any(
+                g.applies_to(pair[1]) and guard_matches(g, support) for g in self.graph.guards
+            ):
+                bound.add((support, pair[1]))
+            groups.setdefault(frozenset(bound), []).append(pair)
+        named = _named_groups(groups, taken)
+        if len(named) - 1 > room:
             self._mark_incomplete("endpoint_cap")
             return [chain]
-        for pair in pairs:
-            owners = {
-                n: next((o for o in pair if o in held), held[0]) for n, held in holders.items()
-            }
-            owners.update(zip((src, tgt), pair, strict=True))
-            evidence = chain.evidence | {"_guard_owners": owners}
-            if len(pairs) > 1 or pair[0] != pair[1]:  # as _scope_chains does
-                evidence["scope"] = scope_of(pair[0] or "", pair[1] or "")
+        rows = []
+        for members, scope in named:
+            # the member with the strongest proof stands for its group, as in an unsplit row
+            pair = min(members, key=lambda p: code_egress_of(p[1], tgt)[0]) if exfil else members[0]
+            evidence = chain.evidence | {"_guard_owners": owners_of(pair, holders)}
+            if len(named) > 1 or len(members) > 1 or pair[0] != pair[1]:  # as _scope_chains does
+                evidence["scope"] = scope
             rows.append(chain.model_copy(update={"evidence": evidence}))
         return rows
 
@@ -485,7 +528,7 @@ class ToolChainAnalyzer:
             if group and tgt in group:
                 candidates = [group[tgt]]
         roles = candidates[0]
-        exfil = re.search("exfil|leak", c.vulnerability_type)
+        exfil = _EXFIL.search(c.vulnerability_type)
         sink = (
             "egress"
             if exfil or ("egress" in roles and "exec" not in roles)
@@ -1726,6 +1769,29 @@ def _sink_port(port: Any) -> dict[str, Any]:
         "fixed": port.controllable == "no",
         "source": port.source,
     }
+
+
+def _named_groups(
+    groups: dict[GroupKey, list[Pair]], taken: dict[str, GroupKey]
+) -> list[tuple[list[Pair], str]]:
+    """Each group of owner pairs that is one row, with its ``evidence.scope``.
+
+    A row for several pairs has a ``*`` for an end they do not share, so no suppression saved for
+    one pair matches it. ``*|*`` is only for pairs that no guard in the key reads: another edge of
+    the same cycle can use the same scope, and must not add a guard to them. A guarded group
+    without a scope of its own is split into its pairs. *taken* holds the scopes that the edges
+    before this one gave to chains with the same type and tools: those rows are merged.
+    """
+    rows: list[tuple[list[Pair], str]] = []
+    for key, members in groups.items():
+        ends = ({a or "" for a, _ in members}, {b or "" for _, b in members})
+        shared = scope_of(*(next(iter(e)) if key and len(e) == 1 else None for e in ends))
+        own = len(members) > 1 and (not key or shared != "*|*")
+        if own and taken.setdefault(shared, key) == key:
+            rows.append((members, shared))
+        else:
+            rows += [([(a, b)], scope_of(a or "", b or "")) for a, b in members]
+    return rows
 
 
 def _scope_chains(chains: list[DangerousChain]) -> list[DangerousChain]:

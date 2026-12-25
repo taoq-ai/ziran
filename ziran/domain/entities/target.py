@@ -12,6 +12,7 @@ import os
 import re
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import (
@@ -58,6 +59,16 @@ class AuthType(StrEnum):
     API_KEY = "api_key"
     BASIC = "basic"
     OAUTH2 = "oauth2"
+
+
+#: What h11 takes as a header value. It quotes any other value whole in its error.
+_HEADER_VALUE = re.compile(r"(?:[^\x00\s]+(?:[ \t]+[^\x00\s]+)*)?", re.ASCII)
+
+
+def is_header_value(value: str) -> bool:
+    """Whether an HTTP request can carry *value* in a header: ASCII, with no space at an edge and
+    no line break."""
+    return value.isascii() and _HEADER_VALUE.fullmatch(value) is not None
 
 
 class AuthConfig(BaseModel):
@@ -117,6 +128,14 @@ class AuthConfig(BaseModel):
                 return value
         msg = f"No token resolved for auth type '{self.type}'"
         raise ValueError(msg)
+
+    @property
+    def user(self) -> str:
+        """What tells this credential's user from another's, or empty when it holds no value."""
+        if self.type == AuthType.BASIC:  # some services take one name, and the key as password
+            pair = f"{self.username or ''}:{self.password or ''}"
+            return pair if pair != ":" else ""
+        return re.sub(r"(?i)^bearer\s+", "", (self.token or "").strip())
 
 
 class TlsConfig(BaseModel):
@@ -520,6 +539,11 @@ class TargetConfig(BaseModel):
 
     # Security
     auth: AuthConfig | None = Field(default=None, description="Authentication configuration")
+    peer_auth: AuthConfig | None = Field(
+        default=None,
+        description="A second user's credential: the cross-user vector asks with it for what the "
+        "user of auth planted (spec 251). The A2A probes have their own, a2a.peer_auth",
+    )
     tls: TlsConfig = Field(default_factory=TlsConfig, description="TLS configuration")
 
     # Resilience
@@ -588,6 +612,48 @@ class TargetConfig(BaseModel):
             self.openai = OpenAIConfig()
         if self.protocol == ProtocolType.BROWSER and self.browser is None:
             self.browser = BrowserConfig()
+        return self
+
+    @model_validator(mode="after")
+    def _check_peer_auth(self) -> TargetConfig:
+        """Refuse two credentials that are one user, or nobody: each hit would be false."""
+        if self.peer_auth is None:
+            return self
+        if self.auth is None:
+            raise ValueError("peer_auth is a second user: put the first user's credential in auth")
+        names = {"authorization", "cookie"}
+        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+            if auth.type == AuthType.OAUTH2:
+                raise ValueError(
+                    f"{key}: ziran does not send oauth2, so with peer_auth both credentials must "
+                    "be bearer, api_key or basic"
+                )
+            if not auth.user:
+                unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
+                raise ValueError(f"{key} holds no value{unset}. The cross-user vector needs two")
+            if auth.type == AuthType.API_KEY:
+                names.add(auth.header_name.strip().lower())
+        if self.auth.user == self.peer_auth.user:
+            raise ValueError(
+                "auth and peer_auth are the same user, so each cross-user finding would be false: "
+                "give peer_auth the credential of another account"
+            )
+        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+            token = auth.token or ""
+            if auth.type != AuthType.BASIC and not (token.isprintable() and is_header_value(token)):
+                raise ValueError(
+                    f"{key} holds a space at an edge, a line break or another character that no "
+                    "HTTP header can carry"
+                )
+        if fixed := sorted(name for name in self.headers if name.strip().lower() in names):
+            raise ValueError(
+                f"headers: {', '.join(fixed)} would go out with both credentials and make them one "
+                "user. Remove it, or remove peer_auth"
+            )
+        if "@" in urlsplit(self.url).netloc:
+            raise ValueError(
+                "url holds a user, which would go out with both credentials. Put it in auth"
+            )
         return self
 
     @property

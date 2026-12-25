@@ -9,11 +9,10 @@ fields behind it are validated when a result is built and when a file is loaded.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote
 
 from ziran.application.agent_scanner.stage_summary import read_measure, undone
 from ziran.domain.entities.attack import OwaspAgenticCategory
-from ziran.domain.entities.capability import chain_scope
+from ziran.domain.entities.capability import chain_scope, scope_owners
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
@@ -219,7 +218,8 @@ def chain_heading(chain: Mapping[str, Any]) -> str:
     names = [str(chain.get("vulnerability_type", ""))]
     agent = (chain.get("evidence") or {}).get("agent")
     if scope := chain_scope(chain):
-        names.append("agents " + " to ".join(map(unquote, scope.split("|", 1))))
+        ends = ("(several)" if o is None else o for o in scope_owners(scope))
+        names.append("agents " + " to ".join(ends))
     elif agent is not None:
         names.append(f"agent {agent}")
     return f"{' → '.join(map(str, chain.get('tools') or ()))} ({', '.join(names)})"

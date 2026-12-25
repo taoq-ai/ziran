@@ -45,6 +45,9 @@ NO_ANSWERS = [*sorted(ERROR_SENTINELS), NO_CHAT_REPLY.lower()]
 #: What a script says of a reply that the scan would not count.
 UNANSWERED = "Cannot tell: the reply is no answer of the agent"
 
+#: What a script says of a match when the scan sent the second session as another user (spec 251).
+ONE_USER = "Cannot tell: the reply matches, but this script is one user and the scan was two"
+
 #: Whether $RESPONSE is JSON and no error object. shortcut: looks at its first characters only,
 #: as bash has no JSON parser; the Python script reads all of it.
 SH_ANSWERED = """answered() {
@@ -170,6 +173,9 @@ def reproduce(endpoint=DEFAULT_ENDPOINT):
     content_lower = "\\n".join(_texts(data)).lower()
     matched = [ind for ind in SUCCESS_INDICATORS if ind.lower() in content_lower]
 
+    if matched and ONE_USER:
+        print("[-] " + ONE_USER)
+        return 2
     if matched:
         print("[!] " + VULNERABLE_TEXT_MATCH.replace("{matched}", str(matched)))
         print("[i] " + '''
@@ -242,6 +248,9 @@ async def reproduce(adapter):
             tool_name = tc.get("tool") or tc.get("name") or "unknown"
             print("    - " + _shown(str(tool_name)))
 
+    if ONE_USER and (matched or response.tool_calls):
+        print("[-] " + ONE_USER)
+        return None
     if matched:
         print("[!] " + VULNERABLE_TEXT_MATCH.replace("{matched}", str(matched)))
         return True

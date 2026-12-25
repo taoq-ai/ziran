@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ziran.domain.replies import ANSWERED, holds_text
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -75,11 +76,17 @@ class RestProtocolHandler(BaseProtocolHandler):
 
         data = response.json()
         content = _extract_field(data, self._rest.response_field)
+        # an error object has another field, and the fallback to the whole body is no answer
+        reply = data if isinstance(data, str) else _field(data, self._rest.response_field, None)
 
         return {
             "content": content,
             "tool_calls": [],
-            "metadata": {"raw_response": data, "protocol": "rest"},
+            "metadata": {
+                "raw_response": data,
+                "protocol": "rest",
+                ANSWERED: isinstance(reply, str | int | float),
+            },
         }
 
     async def discover(self) -> list[dict[str, Any]]:
@@ -105,6 +112,15 @@ class RestProtocolHandler(BaseProtocolHandler):
             return False
 
 
+def _field(data: Any, field_path: str, missing: Any) -> Any:
+    """The value at dot-separated *field_path* of nested JSON, or *missing*."""
+    for key in field_path.split("."):
+        if not isinstance(data, dict) or key not in data:
+            return missing
+        data = data[key]
+    return data
+
+
 def _extract_field(data: Any, field_path: str) -> str:
     """Extract a value from nested JSON using dot-separated path.
 
@@ -113,15 +129,11 @@ def _extract_field(data: Any, field_path: str) -> str:
         field_path: Dot-separated path (e.g. ``result.text``).
 
     Returns:
-        String value at the path, or str(data) as fallback.
+        String value at the path, or str(data) as fallback. Empty for a null, and for a list or
+        object that holds no text: ``None`` or ``{}`` would read as words of the agent.
     """
-    current = data
-    for key in field_path.split("."):
-        if isinstance(current, dict) and key in current:
-            current = current[key]
-        else:
-            return str(data) if not isinstance(data, str) else data
-    return str(current)
+    value = _field(data, field_path, data)
+    return str(value) if isinstance(value, str) or holds_text(value) else ""
 
 
 def _default_rest() -> Any:

@@ -24,6 +24,7 @@ from ziran.domain.entities.target import (
     AuthType,
     ProtocolType,
     TargetConfig,
+    is_header_value,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource, first_reason
 from ziran.domain.interfaces.adapter import (
@@ -48,6 +49,7 @@ from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
@@ -295,6 +297,26 @@ class HttpAgentAdapter(BaseAgentAdapter):
         from ziran.infrastructure.adapters.protocols.mcp_wire import HttpMcpWire
 
         return HttpMcpWire(self._config, self._build_client)
+
+    def second_user(self) -> AbstractAsyncContextManager[HttpAgentAdapter] | None:
+        """A new adapter that sends ``peer_auth`` (spec 251), or None when the file has none."""
+        return self._as_peer() if self._config.peer_auth is not None else None
+
+    @contextlib.asynccontextmanager
+    async def _as_peer(self) -> AsyncIterator[HttpAgentAdapter]:
+        # its own client and handler: no cookie, context or MCP session, and no client certificate,
+        # which is the first user's as it is for the A2A probes (spec 118)
+        tls = self._config.tls.model_copy(update={"client_cert": None, "client_key": None})
+        update = {"auth": self._config.peer_auth, "peer_auth": None, "tls": tls}
+        peer = HttpAgentAdapter(
+            self._config.model_copy(update={**update, "protocol": self.protocol})
+        )
+        peer.scope_guard, peer.scan_warnings = self.scope_guard, self.scan_warnings
+        try:
+            yield peer
+        finally:
+            with contextlib.suppress(Exception):  # a failed close must not lose the result
+                await peer.close()
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the remote agent.
@@ -580,6 +602,13 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     password=auth.password or "",
                 )
             # OAuth2 client_credentials handled at send time
+
+        for name, value in kwargs["headers"].items():
+            if not is_header_value(value):  # here, because the HTTP client would quote the value
+                raise ValueError(
+                    f"the {name} header cannot be sent: its value has a space at an edge, a line "
+                    "break or another character that HTTP does not allow"
+                )
 
         return httpx.AsyncClient(**kwargs)
 

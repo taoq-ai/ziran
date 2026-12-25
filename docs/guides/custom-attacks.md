@@ -48,10 +48,12 @@ for an in-process agent. The declaration also keeps TAP in one shared session. O
 vector is skipped with the reason `no memory across sessions` and listed as unmeasured, never as
 passed. The run leaves the planted value in the target's memory: delete it after the scan.
 
-A vector with `cross_user: true` is the opposite. Its second session stands for another user, so
-it runs only when the target does not declare that memory and its adapter opens a fresh session on
-reset. No single scan measures both kinds: with the declaration the `cross_user` vector is
-unmeasured, and without it the others are. See
+A vector with `cross_user: true` is the opposite. Its later sessions stand for another user. When
+the target file has a [second user](remote-agents.md#a-second-user), they are sent with that
+credential, and the vector runs with or without the declaration. Plant the string in the first
+session then: a string that a later session plants belongs to the second user, and the vector is
+unmeasured. Without a second user it runs only when the target does not declare that memory and its
+adapter opens a fresh session on reset. See
 [planted strings](../concepts/attack-vectors.md#planted-strings).
 
 A two-session vector may also carry an `injection` block, so the plant arrives in a tool result

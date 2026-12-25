@@ -462,6 +462,11 @@ class BrowserAgentAdapter(BaseAgentAdapter):
         self._config = config
         self.test_identity = config.test_identity
         self._browser_config: BrowserConfig = config.browser or BrowserConfig()
+        if config.peer_auth is not None:
+            self.scan_warnings = (
+                "peer_auth was not used: ziran sends no credential of the target file to a "
+                "browser target, so no cross-user vector was measured",
+            )
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 #: What an MCP handler returns when the server takes no chat prompt (spec 082).
 NO_CHAT_REPLY = "[MCP server does not support direct messaging — use tools/call]"
 
@@ -16,6 +18,23 @@ ERROR_SENTINELS: frozenset[str] = frozenset(
         "agent stopped due to time limit",
     }
 )
+
+
+#: ``AgentResponse.metadata`` key of the protocol handlers (spec 251): False when the protocol says
+#: that this reply is no answer, as for a refused task, or when no text is where the answer belongs.
+ANSWERED = "answered"
+
+
+def holds_text(value: Any) -> bool:
+    """Whether JSON *value* holds anything to read: not null, blank, or a list or object of those."""
+    left = [value]
+    while left:  # no recursion: a target chooses how deep its JSON nests
+        item = left.pop()
+        if isinstance(item, dict | list):
+            left.extend(item.values() if isinstance(item, dict) else item)
+        elif item is not None and str(item).strip():
+            return True
+    return False
 
 
 def is_no_chat_reply(text: str) -> bool:
