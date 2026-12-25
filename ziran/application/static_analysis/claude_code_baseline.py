@@ -252,11 +252,13 @@ def apply_baseline(
     """
     # Skills are not in the baseline schema (spec 125): their rows are never accepted. A chain
     # that crosses from a skill's file to the session is a session row, which is not gated (#663).
+    # A baseline holds no Python agent, so a chain of one is never accepted either (spec 229).
     skill_files = {s.file for s in scan.skills} | {b.path for s in scan.skills for b in s.bundled}
     kept = [
         dataclasses.replace(f, severity="critical") if f.check_id == "CC000" else f
         for f in findings
         if (f.file_path in skill_files and "agents" not in f.evidence)
+        or f.file_path.lower().endswith(".py")
         or (f.check_id not in (CHAIN_RULE_ID, LT001) and not _accepted(f, baseline))
     ]
     violations: list[StaticFinding] = []
