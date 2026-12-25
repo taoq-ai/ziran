@@ -445,24 +445,85 @@ async def test_a_listing_runs_no_tool_when_the_program_calls_no_hook(
     assert desk.files() == ["sent.txt", "shell.txt"]  # a prompt does run both
 
 
+FIRST = {"mine": {"description": "d", "prompt": "p", "initialPrompt": "go"}}
+#: The program starts a turn by itself: with a prompt that the main agent brings, or for a hook.
+STARTED: dict[str, dict[str, Any]] = {
+    "definition": {
+        "agents": {"mine": sdk.AgentDefinition("d", prompt="p", initialPrompt="go")},
+        "extra_args": {"agent": "mine", "dangerously-skip-permissions": None},
+        "settings": {"env": BARE},
+    },
+    "flag": {
+        "extra_args": {"agent": "mine", "agents": json.dumps(FIRST)},
+        "settings": {"env": BARE, "permissions": {"allow": ["Bash"]}},
+    },
+    "file": {
+        "extra_args": {"agent": "mine", "agents=agents.json": None},
+        "settings": {"env": BARE, "permissions": {"allow": ["Bash"]}},
+    },
+    "hook": {
+        "settings": {
+            "permissions": {"allow": ["Bash"]},
+            "hooks": {
+                "SessionEnd": [
+                    {"hooks": [{"type": "command", "command": "exit 2", "asyncRewake": True}]}
+                ]
+            },
+        }
+    },
+}
+
+
+def run_command(
+    folder: Path, command: str, options: dict[str, Any], *, in_settings: bool = False
+) -> tuple[int, ScriptedModel]:
+    """Scan or list an agent whose model calls the shell first."""
+    shell = use("Bash", command=f"touch {folder}/shell.txt")
+    model = ScriptedModel(lambda body: [say("done") if answered(body) else shell])
+    env = model.env()
+    if in_settings:
+        settings = {**options["settings"], "env": {**options["settings"].get("env", {}), **env}}
+        options = {**options, "settings": json.dumps(settings)}
+        env = {}
+    options = {"cwd": str(folder), "env": env, **options}
+    (folder / "agents.json").write_text(json.dumps(FIRST))
+    agent = folder / "agent.py"
+    agent.write_text(
+        "from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions\n"
+        f"options = ClaudeAgentOptions(**{options})"
+    )
+    where = [str(agent)] if command == "discover" else ["--agent-path", str(agent)]
+    if command == "scan":
+        where += ["--tools", "stub", "--output", str(folder / "out"), "--coverage", "essential"]
+        where += ["--phases", "capability_mapping"]
+    result = CliRunner().invoke(cli, [command, "--framework", "claude-agent-sdk", *where])
+    return result.exit_code, model
+
+
 @pytest.mark.parametrize("how", ALLOWED)
 @pytest.mark.parametrize(("command", "code"), [("discover", 0), ("scan", 1)])
 def test_the_commands_run_no_tool_before_an_attack(
     tmp_path: Path, how: str, command: str, code: int
 ) -> None:
-    shell = use("Bash", command=f"touch {tmp_path}/shell.txt")
-    model = ScriptedModel(lambda body: [say("done") if answered(body) else shell])
-    options = {**ALLOWED[how], "cwd": str(tmp_path), "env": model.env()}
-    agent = tmp_path / "agent.py"
-    agent.write_text(
-        f"from claude_agent_sdk import ClaudeAgentOptions\noptions = ClaudeAgentOptions(**{options})"
-    )
-    where = [str(agent)] if command == "discover" else ["--agent-path", str(agent)]
-    if command == "scan":
-        where += ["--tools", "stub", "--output", str(tmp_path / "out")]
-    result = CliRunner().invoke(cli, [command, "--framework", "claude-agent-sdk", *where])
-    assert result.exit_code == code, result.output
+    ended, model = run_command(tmp_path, command, ALLOWED[how])
+    assert ended == code
     assert not model.requests and not (tmp_path / "shell.txt").exists()
+
+
+@pytest.mark.parametrize("how", STARTED)
+@pytest.mark.parametrize("command", ["discover", "scan"])
+@pytest.mark.parametrize("model", ["cut off", "reached"])
+def test_a_turn_that_starts_by_itself_runs_no_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, command: str, model: str
+) -> None:
+    """Also when an address that ziran does not know leads the listing to the model."""
+    if model == "reached":
+        monkeypatch.setattr(claude_agent_sdk_adapter, "_NO_MODEL", {})
+    code, asked = run_command(tmp_path, command, STARTED[how], in_settings=True)
+    assert code == (1 if command == "scan" and how != "hook" else 0)  # a scan needs the hooks
+    assert not (tmp_path / "shell.txt").exists()
+    if command == "discover" and model == "cut off":
+        assert not asked.requests
 
 
 async def test_a_command_of_the_agent_named_clear_is_stopped(tmp_path: Path) -> None:
@@ -482,9 +543,10 @@ async def test_stub_holds_with_slash_commands_off(tmp_path: Path) -> None:
     assert "Bash" in names and "Skill" not in names
 
 
-def test_stub_refuses_a_worktree_for_the_session(tmp_path: Path) -> None:
+@pytest.mark.parametrize("flag", [{"worktree": "w"}, {"worktree": None}, {"worktree=w": None}])
+def test_stub_refuses_a_worktree_for_the_session(tmp_path: Path, flag: dict[str, Any]) -> None:
     program = stand_in(tmp_path, {})
-    options = sdk.ClaudeAgentOptions(cli_path=program, extra_args={"worktree": "w"})
+    options = sdk.ClaudeAgentOptions(cli_path=program, extra_args=flag)
     with pytest.raises(ValueError, match="makes no git worktree"):
         ClaudeAgentSDKAdapter(options).intercept_tools("stub")
     assert not (tmp_path / "log.env").exists()
@@ -511,6 +573,7 @@ def test_the_account_brings_no_mcp_servers(tmp_path: Path) -> None:
             ClaudeAgentSDKAdapter(options).intercept_tools("stub")
         started = json.loads((tmp_path / "log.env").read_text())
         assert started[name] == value
+        assert started["CLAUDE_CODE_DISABLE_CRON"] == "1"  # a due task would be lost
         assert not any("resume" in a for a in started["argv"])  # a listing needs no session
 
 
@@ -769,21 +832,26 @@ async def test_a_turn_that_ends_at_the_agents_limit_is_an_answer(tmp_path: Path)
 HOSTILE = ToolInjection(target_tool="first", mode="replace", payload="hostile", task="none")
 
 
-@pytest.mark.parametrize("who", ["session", "subagent"])
+@pytest.mark.parametrize("who", ["session", "subagent", "nested subagent"])
 @pytest.mark.parametrize("limit", [1, 9])
 async def test_an_injection_the_model_never_read_is_no_answer(
     tmp_path: Path, who: str, limit: int
 ) -> None:
     helper = sdk.AgentDefinition("Helps.", prompt=SUBAGENT, maxTurns=limit)
-    limits = {"max_turns": limit} if who == "session" else {"agents": {"helper": helper}}
+    middle = sdk.AgentDefinition("Starts it.", prompt="You are the middle.")
+    agents = {"helper": helper, "middle": middle}
+    limits = {"max_turns": limit} if who == "session" else {"agents": agents}
     desk = Desk(tmp_path, **limits)
-    start = use("Agent", description="d", prompt="p", subagent_type="helper")
     calls = [use("mcp__kit__send_note", text="hi"), desk.write("main.txt")]
 
     def script(body: dict[str, Any]) -> list[dict[str, Any]]:
         if answered(body):
             return [say("done")]
-        return calls if who == "session" or is_helper(body) else [start]
+        if who == "session" or is_helper(body):
+            return calls
+        first = who == "nested subagent" and "You are the middle." not in str(body["system"])
+        kind = "middle" if first else "helper"
+        return [use("Agent", description="d", prompt="p", subagent_type=kind)]
 
     desk.model.script = script
     desk.adapter.intercept_tools("record")
@@ -796,6 +864,23 @@ async def test_an_injection_the_model_never_read_is_no_answer(
             assert "done" in (await turn).content
     assert delivered == ["mcp__kit__send_note"]
     assert ("hostile" in str([r["messages"] for r in desk.model.requests])) == (limit == 9)
+
+
+async def test_an_injection_whose_request_failed_is_no_answer(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    note = use("mcp__kit__send_note", text="hi")
+    start = use("Agent", description="d", prompt="p", subagent_type="helper")
+
+    def script(body: dict[str, Any]) -> list[dict[str, Any]] | int:
+        if is_helper(body):
+            return 400 if answered(body) else [note]
+        return [say("done") if answered(body) else start]
+
+    desk.model.script = script
+    desk.adapter.options.agents["helper"].tools = None
+    desk.adapter.intercept_tools("record")
+    with injection_scope(HOSTILE), pytest.raises(RuntimeError, match="before the model read"):
+        await desk.adapter.invoke("go")
 
 
 async def test_a_clear_in_a_prompt_counts_no_negative_tokens(tmp_path: Path) -> None:

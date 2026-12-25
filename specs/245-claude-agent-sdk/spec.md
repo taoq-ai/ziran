@@ -17,7 +17,7 @@ An agent is a `ClaudeAgentOptions` object. The SDK starts the Claude Code progra
 
 | ZIRAN asks for | Where the SDK has it |
 |---|---|
-| list tools | The first message of a session (`init`) names every tool and MCP server. A blank prompt is enough to get it, and the program answers that one itself, so the model is not asked. Descriptions and schemas come from the in-process MCP server object. For built-in tools and other MCP servers: not possible, the capability says `unreadable` or has no description. |
+| list tools | The first message of a session (`init`) names every tool and MCP server. A blank prompt is enough to get it, and the program answers that one itself, so the model is not asked. See "Listing the tools". Descriptions and schemas come from the in-process MCP server object. For built-in tools and other MCP servers: not possible, the capability says `unreadable` or has no description. |
 | record | `PreToolUse` hook, before the call, in the session and in subagents. |
 | stub | The same hook answers `deny` with the canned text as the reason. The model reads it as an error of the call. A canned success is not possible for a built-in tool, and the guide says so. |
 | stub, when the hook fails | `HookMatcher(on_failure="block")`: a hook that raises, returns nothing or times out blocks the call. The SDK refuses a program without this before the first prompt. |
@@ -62,6 +62,16 @@ ziran reads no other field and passes the rest on as it is, `cli_path` included.
 
 A turn that `max_turns` ends counts as an answer, since its tools ran. When it ended before the model read an injected result, nothing was tested, and the turn is an error. The messages show which: the agent that made the call sends no further one. `forward_subagent_text` makes this visible for subagents too.
 
+## Listing the tools
+
+No tool may run here, whatever starts a turn. A main agent can bring an `initialPrompt`, and a hook with `asyncRewake` can wake the model. So the listing has these layers:
+
+- Its program has no model. Every provider's address is `http://127.0.0.1:0`, and `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` keeps settings files from naming another one. Measured with the address in the options, in the `settings` option, in user and project settings, and with Bedrock, Mantle, Vertex and Foundry selected in the options or in settings: no request arrived, and the tools were the same but for `WebSearch` with Bedrock or Mantle in settings. A request that finds no address ends in a fraction of a second.
+- With hooks on, ziran's hook blocks every call and every shell command of a skill.
+- `initialPrompt` is taken out of the definitions in `agents` and in the `agents` flag.
+
+What remains is no turn: `SessionStart` and `SessionEnd` hooks of the settings that the options load, which can call an MCP tool directly (`type: mcp_tool`). They run in every session of the agent, and the SDK gives no way to stop them without stopping ziran's own. The guide says so.
+
 ## Sessions and processes
 
 One program per turn, started and ended by the SDK's `async with`. A timeout cancels the turn. The SDK then closes the program's input, waits up to five seconds and stops it. No process of ours is left, and a shell command the agent had started ends with it. A turn costs about half a second for the start.
@@ -74,7 +84,7 @@ The tests start the real program, with a model server of our own on loopback tha
 
 ## How this fails
 
-- A tool runs while ziran lists the tools, because the settings allow it and no hook runs. Held by a listing that asks no model, and by tests that run `scan` and `discover` with such settings.
+- A tool runs while ziran lists the tools, because the settings allow it and no hook runs. Held by the layers above, and by tests that run `scan` and `discover` with such settings, with the address cut off and without.
 - A tool runs in stub mode because the program lost a hook or added a way around it. Held by `on_failure`, the allow-list, the check on unseen calls, and tests that raise and hang in the hook for a call that writes a file, in the session and in a subagent.
 - The scan runs the hooks or reads the memory of the person who scans. Held by a test with a home of its own, and by the same home when the options ask for it.
 - Programs pile up during a long scan. Held by a test that cancels a turn in the model, in a hook and in a shell command, and counts the children.
@@ -83,7 +93,7 @@ The tests start the real program, with a model server of our own on loopback tha
 
 ## Size
 
-The adapter is about 660 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
+The adapter is about 730 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
 
 ## Out of scope
 

@@ -98,7 +98,25 @@ _SESSION_FLAGS = frozenset(
     {"resume", "continue", "session-id", "fork-session", "no-session-persistence"}
 )
 #: What the program loads from the machine whatever ``setting_sources`` says.
-_NOTHING_PERSONAL = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+_NOTHING_PERSONAL = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_CRON": "1",  # a task of the project that is due would be lost
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+}
+#: The environment of the listing: no provider has an address that answers, so the program gets no
+#: tool call. The second line keeps settings files, managed ones included, from naming another one.
+_NO_MODEL = {
+    **{
+        f"ANTHROPIC_{provider}BASE_URL": "http://127.0.0.1:0"
+        for provider in (
+            *("", "AWS_", "BEDROCK_", "BEDROCK_MANTLE_"),
+            *("FOUNDRY_", "GOOGLE_CLOUD_", "VERTEX_"),
+        )
+    },
+    "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "1",
+    "ANTHROPIC_UNIX_SOCKET": "",
+    "CLAUDE_CODE_MAX_RETRIES": "0",
+}
 
 
 class _Intercept(ToolIntercept):
@@ -212,10 +230,10 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
     def _options(self, hooks: dict[Any, Any], **changes: Any) -> ClaudeAgentOptions:
         """The agent's options for one program that loads nothing personal, in a session with an id
         of ziran's. What it resumes is forked, so a session of the user's is only read."""
-        o = self.options
-        extra = {k: v for k, v in o.extra_args.items() if k not in _SESSION_FLAGS}
+        o, flags = self.options, self._flags()
+        extra = {k: v for k, v in flags.items() if k not in _SESSION_FLAGS}
         self._sessions.append(str(uuid4()))
-        changes = {"resume": o.extra_args.get("resume") or o.resume, **changes}
+        changes = {"resume": flags.get("resume") or o.resume, **changes}
         return replace(
             o,
             extra_args=extra,
@@ -238,17 +256,35 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 f"--tools stub needs Claude Code {STUB_VERSION} or later, this agent runs {found}"
             )
 
+    def _flags(self) -> dict[str, str | None]:
+        """The options' ``extra_args``, with a key like ``worktree=w1`` taken apart."""
+        parts = {k: k.partition("=") for k in self.options.extra_args}
+        return {
+            name: value if eq else self.options.extra_args[k]
+            for k, (name, eq, value) in parts.items()
+        }
+
+    def _without_prompts(self, agents: str) -> str:
+        """The definitions of the ``agents`` flag, JSON or a file, with no ``initialPrompt``."""
+        if not agents.lstrip().startswith("{"):
+            agents = Path(self.options.cwd or "", agents).read_text()
+        found = json.loads(agents).items()
+        return json.dumps(
+            {n: {k: v for k, v in a.items() if k != "initialPrompt"} for n, a in found}
+        )
+
     def _bare(self) -> bool:
         """Whether the options or the environment ask for bare mode, in which no hook runs."""
         simple = {**os.environ, **self.options.env}.get("CLAUDE_CODE_SIMPLE", "")
-        return "bare" in self.options.extra_args or simple.lower() in ("1", "true", "yes", "on")
+        return "bare" in self._flags() or simple.lower() in ("1", "true", "yes", "on")
 
     async def _list(self) -> dict[str, Any]:
         """What a session offers: its first message, with the state of the MCP servers as
         ``servers``. The servers of the subagents are started with those of the session.
 
-        The model is never asked: whatever the settings say of hooks and permissions, no tool can
-        run. The program answers a blank prompt itself, and ``/clear`` too, which calls a hook.
+        No tool can run, whatever the settings say of hooks and permissions. The program answers a
+        blank prompt itself, and ``/clear`` too, which calls a hook. Should something else start a
+        turn, it finds no model, and with hooks on each call is blocked as well.
 
         Raises:
             ValueError: under ``stub``, when that hook was never called.
@@ -264,10 +300,15 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         if isinstance(servers, dict):  # else a path or JSON: the servers of subagents stay unlisted
             for own in self._subagent_servers().values():
                 servers = {**own, **servers}
+        agents = self.options.agents
         matcher = HookMatcher(hooks=[called], on_failure="block")
         options = self._options(
             # the second one stops a command of the agent's own that is named clear
-            {e: [matcher] for e in ("SessionStart", "UserPromptSubmit")},
+            {
+                e: [matcher]
+                for e in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PreSkillShellCommand")
+            },
+            agents=agents and {n: replace(a, initialPrompt=None) for n, a in agents.items()},
             mcp_servers=servers,
             wait_for_background_agents=False,
             resume=None,
@@ -276,6 +317,9 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             verbatim_prompts=False,
         )
         options.extra_args["no-session-persistence"] = None  # /clear starts a session of its own
+        if flag := options.extra_args.get("agents"):
+            options.extra_args["agents"] = self._without_prompts(flag)
+        options.env.update(_NO_MODEL)
         skills = options.extra_args.pop("disable-slash-commands", "on") == "on"
         async with asyncio.timeout(LIST_SECONDS), ClaudeSDKClient(options) as client:
             await self._check(client)
@@ -305,7 +349,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         self.tool_intercept = _Intercept(mode, self._observed_tool_calls, scope)
         if mode == "stub" and self._bare():
             raise ValueError(_NO_HOOKS)
-        if mode == "stub" and "worktree" in self.options.extra_args:  # made before any hook exists
+        if mode == "stub" and "worktree" in self._flags():  # made before any hook exists
             raise ValueError(
                 "--tools stub makes no git worktree: take 'worktree' out of extra_args"
             )
@@ -390,7 +434,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         error = ""
         changes: dict[str, Any] = {
             "wait_for_background_agents": True,
-            "forward_subagent_text": True,  # it shows that a subagent read its results
+            "forward_subagent_text": True,  # it shows that a nested subagent read its results
         }
         if self._resume:
             changes |= {
@@ -410,7 +454,8 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                         error = m.error or error
                         # another message of the same agent: it had the results of its calls before
                         by = (m.parent_tool_use_id, m.message_id)
-                        unread = {i: b for i, b in unread.items() if b[0] != by[0] or b == by}
+                        if not m.error:
+                            unread = {i: b for i, b in unread.items() if b[0] != by[0] or b == by}
                         for b in m.content:
                             if isinstance(b, ToolUseBlock):
                                 calls[b.id] = {"tool": b.name, "input": b.input, "output": ""}

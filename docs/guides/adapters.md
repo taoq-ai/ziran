@@ -517,8 +517,9 @@ servers, except for this:
 - `setting_sources` that you did not set becomes `[]`. The SDK itself would load the settings, hooks,
   MCP servers, skills and `CLAUDE.md` files of your user account and of the project. The result's
   warnings say so. To scan the agent with them, set `setting_sources`, for example `["project"]`.
-- The program's memory and the connectors of your claude.ai account are off, unless the `env` of your
-  options sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` or `ENABLE_CLAUDEAI_MCP_SERVERS`.
+- The program's memory, its scheduled tasks and the connectors of your claude.ai account are off, unless
+  the `env` of your options sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_DISABLE_CRON` or
+  `ENABLE_CLAUDEAI_MCP_SERVERS`. So the `Cron` tools are not listed.
 - `continue_conversation`, `session_id` and `session_store` are not used. A session in `resume` is
   forked and stays as it is. The same holds for these flags in `extra_args`.
 - Managed settings of the machine always apply. The SDK cannot turn them off.
@@ -535,9 +536,12 @@ options or in your shell. `--tools stub` and `--exploit-scope` then stop with ex
 They also stop when the program calls no hook for another reason. In record mode the scan runs, the
 report lists the calls from the reply, and a warning says that no hook ran.
 
-**What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers and sends
-nothing to the model. The program itself contacts Anthropic's API at each start, also when your model is
-elsewhere. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the `env` of your options turns that off.
+**What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers. The program gets
+no model address for it, so the agent cannot call a tool. What still runs, under `--tools stub` too, are
+the `SessionStart` and `SessionEnd` hooks of the settings you load, and an MCP tool that such a hook calls.
+
+During a scan the program itself contacts Anthropic's API, also when your model is elsewhere.
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the `env` of your options turns that off.
 
 | Claude Agent SDK | Knowledge graph |
 |---|---|
@@ -568,7 +572,9 @@ partial, and a warning names it.
   `--exploit-scope` the program does not expand it.
 - A turn that ends at the `max_turns` of your options counts as an answer, with its calls. It is
   unmeasured when an injected result came last and the model never read it. The same holds for the
-  `maxTurns` of a subagent.
+  `maxTurns` of a subagent, and for a subagent whose model request fails after that result.
+- When a settings file selects Amazon Bedrock, `WebSearch` is listed although the agent does not have it.
+  Select Bedrock in the `env` of your options instead.
 - `--streaming` gets one chunk.
 
 ## Any other framework

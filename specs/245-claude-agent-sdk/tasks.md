@@ -20,4 +20,5 @@
 - [x] Hold `isolation` in a subagent's definition with a `WorktreeCreate` hook.
 - [x] Take the extra out of `all` and name it in CI.
 - [x] List the tools and check the hooks without asking the model.
+- [x] Give the listing no model address, and block every call in it.
 - [x] Keep a turn unmeasured when the model never read the injected result.
