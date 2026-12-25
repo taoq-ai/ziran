@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Tools of a Python agent in another file
+
+- `ziran audit` on a folder follows the imports of an agent to the files of that folder, as in the usual
+  `agent.py` and `tools.py` of LangGraph or `crew.py` and `tools/custom_tool.py` of CrewAI. The agent is
+  judged as if its tools stood in its own file, and the row names the other file. Before, such an agent
+  was only named as not read in full.
+- So an audit that passed can now exit `1`, when an agent has a critical combination of imported tools.
+- A baseline that was recorded before has a gap where the audit now sees tools, so an unchanged agent can
+  fail once. Review the rows and record again with `--write-baseline`.
+- Files outside the audited folder are not opened. `ziran audit agent.py`, on one file, follows nothing.
+- See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
+
 ### Google ADK agents
 
 - `ziran scan --framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit

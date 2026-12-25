@@ -10,15 +10,16 @@ import ast
 import itertools
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ziran.application.static_analysis.python_imports import Folder, ImportedNames
 from ziran.application.static_analysis.python_names import _dotted
 from ziran.application.static_analysis.python_scopes import (
     _NOWHERE,
     AGAIN,
     Bound,
     Function,
-    Names,
     When,
     _is_field,
     _is_property,
@@ -90,15 +91,26 @@ def uses_sdk(tree: ast.Module) -> bool:
     )
 
 
-def find_agents(tree: ast.Module, fallback: str) -> list[PythonAgent]:
+def find_agents(
+    tree: ast.Module, fallback: str, folder: Folder | None = None, path: Path = Path()
+) -> list[PythonAgent]:
     """The agents of a file; *fallback* names one that nothing names.
 
     A LangGraph model and its ``ToolNode`` get the same tools, so an agent without a name of its
     own is left out when another one has exactly its tools. Tools that are not known are the same
-    in one function only.
+    in one function only. With a *folder* the file at *path* is followed into the others there.
     """
-    file = SourceFile(tree)
-    found = [a for call in file.calls if (a := file.agent(call, fallback))]
+    file = SourceFile(tree, folder, path)
+    calls = [(call, a) for call in file.calls if (a := file.agent(call, fallback))]
+    file.close()
+    if file.followed and any(a.too_large for _, a in calls):
+        # a limit fails the audit, but not for what stands in other files: that is only a gap
+        alone = SourceFile(tree)
+        for call, agent in calls:
+            if agent.too_large:
+                again = alone.agent(call, fallback)
+                agent.too_large = again is not None and again.too_large
+    found = [a for _, a in calls]
     kept: dict[object, PythonAgent] = {}
     for agent in sorted(found, key=lambda a: not a.named):
         same = frozenset(map(id, agent.tools)), tuple(agent.gaps), agent.scope if agent.gaps else 0
@@ -107,11 +119,11 @@ def find_agents(tree: ast.Module, fallback: str) -> list[PythonAgent]:
     return sorted(kept.values(), key=lambda a: a.line)
 
 
-class SourceFile(Names):
+class SourceFile(ImportedNames):
     """The names of a file, and the agents and the tools built from them."""
 
-    def __init__(self, tree: ast.Module) -> None:
-        super().__init__(tree)
+    def __init__(self, tree: ast.Module, folder: Folder | None = None, path: Path = Path()) -> None:
+        super().__init__(tree, folder, path)
         self._made: dict[int, PythonTool] = {}
         self._taken: set[tuple[int, When]] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
@@ -128,8 +140,10 @@ class SourceFile(Names):
             return []
         held = []
         for one in self.origins(node.value):
-            if isinstance(one.node, ast.ClassDef) and one.kind == "definition":
+            if isinstance(one.node, ast.ClassDef | ast.Module) and one.kind == "definition":
                 held += self.member(one.node, parts[-1])
+                if isinstance(one.node, ast.Module):  # tools.TOOLS.append(search)
+                    held += [Bound("added", v) for v in self._fields.get(".".join(parts), ())]
             elif one.kind in ("import", "parameter"):
                 held.append(one)
         return held
@@ -227,7 +241,8 @@ class SourceFile(Names):
             if key == "config" and isinstance(value, ast.Subscript):  # self.agents_config["x"]
                 value = value.slice
             elif isinstance(value, ast.Name) and (bound := self.find(value, [value.id])):
-                value = bound[0].node
+                # a name from another file is left out, since a baseline knows an agent by it
+                value = bound[0].node if self._tree(bound[0].node) is self._module else None
             if name := self._text(value):
                 agent.name, agent.named = name, True
                 return
@@ -246,7 +261,7 @@ class SourceFile(Names):
     def _collect(self, agent: PythonAgent, node: ast.AST, depth: int) -> None:
         """Add the tools *node* stands for: a list of them, a variable, a call or one tool."""
         self.spend()
-        line = getattr(node, "lineno", agent.line)
+        line = self.line(node)
         if depth > _MAX_DEPTH:
             agent.gap(f"the tools at line {line} are nested too deep", node)
             return
@@ -344,7 +359,7 @@ class SourceFile(Names):
     ) -> None:
         name = self.name(name)
         if not (tool := self._made.get(id(node))):
-            tool = PythonTool(name, node.lineno, gaps=[why])
+            tool = PythonTool(name, self.line(node), gaps=[why])
             self._made[id(node)] = tool
         self._give(agent, tool)
 
@@ -494,7 +509,9 @@ class SourceFile(Names):
             base, parts = self.names(node)
             bound = [] if base else self.find(node, parts)
             fixed = bound and all(b.kind in ("definition", "import") for b in bound)
-            return (parts, bound) if fixed else node  # another name can change
+            # by what it is and not by its import, since two files can import it
+            what = [(b.path or b.node, parts[1 + b.passed :]) for b in bound]
+            return what if fixed else node  # another name can change
 
         wanted = member(key)
         same = [k for k in items if isinstance(k, ast.expr) and member(k) == wanted]
@@ -543,7 +560,7 @@ class SourceFile(Names):
         """The tool that a definition, a call or an imported name stands for."""
         if not (tool := self._made.get(id(node))):
             cut, self.cut = self.cut, False
-            tool = PythonTool(self._stated_name(node) or name, getattr(node, "lineno", 1))
+            tool = PythonTool(self._stated_name(node) or name, self.line(node))
             self._made[id(node)] = tool
             read_tool(tool, node, self)
             self.cut = cut

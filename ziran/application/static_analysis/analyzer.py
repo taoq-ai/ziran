@@ -46,6 +46,7 @@ from ziran.application.static_analysis.config import (
     InputValidationCheck,
     StaticAnalysisConfig,
 )
+from ziran.application.static_analysis.python_imports import Folder
 from ziran.application.static_analysis.python_names import decode_python, parse_python, read_python
 from ziran.application.static_analysis.python_tools import SDK
 
@@ -165,13 +166,16 @@ class StaticAnalyzer:
         self.config = config or StaticAnalysisConfig.default()
         self.python_agents: list[PythonAgent] = []  # over all files that this one has read
 
-    def analyze_file(self, path: Path, *, test_code: bool = False) -> list[StaticFinding]:
+    def analyze_file(
+        self, path: Path, *, test_code: bool = False, folder: Folder | None = None
+    ) -> list[StaticFinding]:
         """Analyse a single source file.
 
         Args:
             path: Path to the file to analyse.
             test_code: The file stands where a project keeps its tests. When it also holds
                 tests, checks with ``match: name`` and combinations are reported as low.
+            folder: The audited folder around it, in which an agent's imports are followed.
 
         Returns:
             List of findings from this file. A row with ``tier`` ``possible`` is no finding yet:
@@ -234,7 +238,7 @@ class StaticAnalyzer:
         findings.extend(_check_input_validation(self.config.input_validation, content, file_str))
         if path.suffix.lower() == ".py":
             note = note if test_code else ""
-            findings.extend(_agent_findings(path, source, note, self.python_agents))
+            findings.extend(_agent_findings(path, source, note, self.python_agents, folder))
 
         return findings
 
@@ -255,12 +259,13 @@ class StaticAnalyzer:
         report = AnalysisReport()
         skip = set(self.config.skip_directories)
         excluded = set(exclude)
+        folder = Folder(directory, skip)
         started = "\n".join(commands)
         for path in sorted(directory.rglob("*.py")):
             if _should_skip(path, skip) or path in excluded:
                 continue
             test_code = path.stem not in started and _is_test_path(path.relative_to(directory))
-            file_findings = self.analyze_file(path, test_code=test_code)
+            file_findings = self.analyze_file(path, test_code=test_code, folder=folder)
             report.add(file_findings)
             report.files_analyzed += 1
         return report
@@ -299,7 +304,7 @@ def _run_check(
 
 
 def _agent_findings(
-    path: Path, source: bytes, test_note: str, agents: list[PythonAgent]
+    path: Path, source: bytes, test_note: str, agents: list[PythonAgent], folder: Folder | None
 ) -> list[StaticFinding]:
     """The combinations of tools of each agent in a Python file (spec 229)."""
     from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread
@@ -309,7 +314,7 @@ def _agent_findings(
     try:
         tree, cut, _ = parse_python(source)
         if tree is not None and uses_sdk(tree):
-            rows = python_agent_findings(tree, path, agents)
+            rows = python_agent_findings(tree, path, agents, folder)
             if cut:
                 why = "an import has a name of 500 parts or more"
                 rows.append(unread(path, None, path.stem, why, large=True))

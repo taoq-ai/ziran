@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from ziran.application.static_analysis.analyzer import StaticFinding
     from ziran.application.static_analysis.python_agents import PythonAgent
+    from ziran.application.static_analysis.python_imports import Folder
     from ziran.application.static_analysis.python_scopes import When
     from ziran.application.static_analysis.python_tools import PythonTool
 
@@ -45,21 +46,24 @@ TOO_LARGE = "too_large"
 _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit what it can reach."
 _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent."
 
-_Nodes = dict[str, tuple["PythonTool", str, int]]  # id -> the tool, what it does, where
+_Nodes = dict[str, tuple["PythonTool", str, int | str]]  # id -> the tool, what it does, where
 _ALWAYS: frozenset[When] = frozenset({frozenset()})  # the way to a tool without an if around it
 _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that they need
 
 
 def python_agent_findings(
-    tree: ast.Module, path: Path, agents: list[PythonAgent] | None = None
+    tree: ast.Module,
+    path: Path,
+    agents: list[PythonAgent] | None = None,
+    folder: Folder | None = None,
 ) -> list[StaticFinding]:
     """The rows for the agents in *tree*; those of the possible tier are the unread agents.
 
-    *agents* gets the agents that were read.
+    *agents* gets the agents that were read. Their tools can stand in other files of *folder*.
     """
     rows: list[StaticFinding] = []
     cost = 0
-    for agent in find_agents(tree, path.stem):
+    for agent in find_agents(tree, path.stem, folder, path):
         before = len(rows)
         nodes = _nodes(agent) if cost < _MAX_COST else {}
         cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
@@ -89,11 +93,11 @@ def python_agent_findings(
             )  # fmt: skip
         cost += agent.picks // 10
         gaps = [
-            *dict.fromkeys(agent.gaps),
-            *(f"{t.name}: {g}" for t in agent.tools for g in t.gaps),
+            *map(safe_id, dict.fromkeys(agent.gaps)),
+            *(_gap(t, g) for t in agent.tools for g in t.gaps),
         ]
         if gaps:
-            shown = "; ".join(map(safe_id, gaps[:_SHOWN_GAPS]))
+            shown = "; ".join(gaps[:_SHOWN_GAPS])
             more = f"; and {len(gaps) - _SHOWN_GAPS} more" if len(gaps) > _SHOWN_GAPS else ""
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
         rows[before:] = [replace(row, python_agent=agent) for row in rows[before:]]
@@ -103,7 +107,13 @@ def python_agent_findings(
     return rows
 
 
-def _does(tool: PythonTool, keyword: str, line: int) -> str:
+def _gap(tool: PythonTool, gap: str) -> str:
+    if isinstance(tool.line, int):
+        return safe_id(f"{tool.name}: {gap}")
+    return f"{safe_id(tool.name)} (line {tool.line}): {safe_id(gap)}"  # with its file
+
+
+def _does(tool: PythonTool, keyword: str, line: int | str) -> str:
     what = "" if keyword not in tool.effects else f"{keyword}, "  # else only its name says so
     return f"{safe_id(tool.name)} ({what}line {line})"
 
