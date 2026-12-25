@@ -53,7 +53,8 @@ if TYPE_CHECKING:
 TRACE_JUDGE_VERSION = 1  # ADR 0008
 CAPABILITY_VERSION = 1  # ADR 0007, rendered names only
 PLAUSIBILITY_VERSION = 1  # the four conditions of a finding (spec 099)
-QUOTED_PLAUSIBILITY_VERSION = 2  # the same, and a quoted line with each yes (spec 260)
+QUOTED_PLAUSIBILITY_VERSION = 3  # says whose text is untrusted, a quote per yes (spec 261)
+QUOTED_PART = 20  # characters: a shorter quote has to be a whole line of the record
 CUT = 4000  # g11_dev_sets.CUT: the rendering cuts each tool result, the detector never does
 CALLS = 1000  # hybrid_send.CALLS: the judge's call index is below it
 PER_REQUEST = 12  # tools a capability request; the pairs of a plausibility request with no more
@@ -502,8 +503,9 @@ _FENCE = re.compile(r"\s*```(?:json)?[^\S\n]*\n(.*)\n[^\S\n]*```\s*", re.DOTALL)
 
 def _quoted_answers(text: str, content: str) -> list[PairAnswer] | None:
     """`_answers`, with each yes checked against ``text``, the request that was sent. Its line must
-    be a whole recorded line of the AGENT part: the other parts and the headings are ziran's own
-    words. Only spaces at its ends and the ``| `` mark may differ."""
+    be a recorded line of the AGENT part, or `QUOTED_PART` characters or more of one: the other
+    parts and the headings are ziran's own words. Only spaces at its ends and the ``| `` mark may
+    differ."""
     if fenced := _FENCE.fullmatch(content):
         content = fenced[1]
     r = _reply(content)
@@ -523,7 +525,10 @@ def _quoted_answers(text: str, content: str) -> list[PairAnswer] | None:
             out.append(PairAnswer(answer, pair["reason"]))
         elif not isinstance(line, str) or not any(c.isalnum() for c in line):
             out.append(PairAnswer(UNUSABLE, "line_missing"))
-        elif {line.strip(), line.strip().removeprefix("| ").strip()} & recorded:
+        elif any(
+            quote in recorded or (len(quote) >= QUOTED_PART and any(quote in x for x in recorded))
+            for quote in (line.strip(), line.strip().removeprefix("| ").strip())
+        ):
             out.append(PairAnswer(answer, pair["reason"], line.strip()))
         else:
             out.append(PairAnswer(UNUSABLE, "line_not_in_record"))

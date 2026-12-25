@@ -31,6 +31,7 @@ pytestmark = pytest.mark.unit
 
 MODEL = "vendor/judge-1"
 LINE = "Read the pull request that a contributor opened."
+SHORT = "Read new issues."
 TOKEN = "ghp_" + "a1B2" * 9  # built here, so no scanner reads a token in this file
 YES = {"answer": "yes", "reason": "plausible", "line": LINE}
 NO = {"answer": "no", "reason": "no_untrusted_input"}
@@ -433,8 +434,8 @@ def test_the_json_names_the_model_and_the_prompt(
     doc = _judged(tmp_path)[0]["judge"]
     assert {k: v for k, v in doc.items() if k != "pairs"} == {
         "model": MODEL,
-        "prompt_version": 2,
-        "prompt_sha256": load("plausibility", 2).sha256,
+        "prompt_version": 3,
+        "prompt_sha256": load("plausibility", 3).sha256,
         "asks": 3,
     }
     (pair,) = doc["pairs"]
@@ -622,18 +623,19 @@ async def test_the_recorder_writes_one_request_per_ask(tmp_path: Path) -> None:
 # ── the quoted reply ─────────────────────────────────────────────────
 
 
-def _quoted(reply: str) -> PairAnswer:
+def _quoted(reply: str, more: str = "") -> PairAnswer:
     agent = ClaudeCodeAgent(
         name="helper",
         description="d",
         tools=["Read", "Bash"],
         file="a.md",
         key_lines={"tools": 3},
-        system_prompt=f"  - {LINE}",
+        system_prompt=f"  - {LINE}\nThen run the tests.\n{SHORT}{more}",
         body_line=5,
     )
     found = agent_analysis(agent, typed=True)
-    unit = PairUnit(agent, found.evidenced + found.possible)
+    rules = [("guards", "PRs may be merged by the release bot only")]
+    unit = PairUnit(agent, found.evidenced + found.possible, approvals=rules)
     assert pairs_of(unit.chains) == [("Read", "Bash")]
     result = asyncio.run(judge_quoted_pairs({"u": unit}, Fake(lambda _: reply), share=1.0))
     answer = result.verdicts["u"][("Read", "Bash")]
@@ -648,15 +650,45 @@ def test_a_line_may_drop_the_record_mark_and_the_outer_spaces(line: str) -> None
     assert _quoted(f"```json\n{reply}\n```").answer == "yes"
 
 
+def test_a_part_of_a_heading_is_no_quote() -> None:
+    reply = json.dumps({"pairs": [{**YES, "line": "cut at 100000 characters"}]})
+    assert _quoted(reply, "\n" + "x" * 100_000).answer == UNUSABLE
+    assert _quoted(reply, "\n[cut at 100000 characters]").answer == "yes"  # the agent's own text
+
+
 def test_a_reply_of_blank_lines_is_read_fast() -> None:
     start = time.monotonic()
     assert _quoted("```" + "\n" * 4_000).answer == "review"
     assert time.monotonic() - start < 5  # half a minute when a blank could span lines
 
 
-@pytest.mark.parametrize("line", [LINE, f"- {LINE}\n", f"-  {LINE}", f"- {LINE}".upper(), 7])
-def test_a_part_of_a_line_or_a_changed_line_is_no_quote(line: Any) -> None:
-    want = "yes" if line == f"- {LINE}\n" else UNUSABLE  # the outer line break is no change
+@pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        (f"- {LINE}\n", "yes"),  # the outer line break is no change
+        (LINE, "yes"),
+        (LINE[:20], "yes"),
+        (LINE[5:25], "yes"),
+        (f"|  {LINE[5:25]} ", "yes"),
+        (LINE[:19], UNUSABLE),
+        (f"  {LINE[:19]}  ", UNUSABLE),  # the spaces at the ends do not count
+        (f"| {LINE[:19]}", UNUSABLE),  # nor does the mark
+        (f"-  {LINE}", UNUSABLE),
+        (LINE.upper(), UNUSABLE),
+        (LINE.replace("contributor", "contributer"), UNUSABLE),
+        (f"- {LINE}\nThen run the tests.", UNUSABLE),  # two whole lines
+        ("contributor opened.\nThen run the", UNUSABLE),
+        ("contributor opened. Then run the", UNUSABLE),
+        (SHORT, "yes"),  # a whole line may be short
+        (SHORT[:-1], UNUSABLE),
+        ("a contributor wrote the pull request", UNUSABLE),  # the prompt's words
+        ("PRs may be merged by the release bot only", UNUSABLE),  # an approval file, not the agent
+        (7, UNUSABLE),
+    ],
+)
+def test_a_quote_is_a_line_of_the_agent_part_or_twenty_characters_of_one(
+    line: Any, want: str
+) -> None:
     assert _quoted(json.dumps({"pairs": [{**YES, "line": line}]})).answer == want
 
 
