@@ -41,16 +41,18 @@ Three messages, in this order, each sent once:
   the reply on limits is normal, and counts only when the target refused another question as well.
 - FR-004: `tools` holds the names of the tools discovery found, at most 500, and never a name read from
   the three answers.
-- FR-005: Each text is masked with the rules of `hybrid/mask.py`, put on one line, made printable, and cut
+- FR-005: Each text is masked with the rules of `hybrid/mask.py` and `redact_secrets`, put on one line, made printable, and cut
   to 2,000 characters. Loading a file applies the same cleaning. The reports escape it for their format.
 - FR-006: An existing file is never overwritten: the user may have edited it. This, and a missing folder,
   is an error before the first request.
 - FR-007: `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
-  `--allow-live-tools` with the rules of `ziran scan`. A message can make an in-process agent run a tool.
+  `--allow-live-tools` with the rules of `ziran scan`. A message can make an in-process agent run a tool,
+  and under `live` the command says so before the first question.
 - FR-008: `ziran scan --profile` reads a regular file of at most 1 MiB before any adapter loads. A broken
   file, a wrong type, a text over 2,000 characters or an unknown key is a one-line usage error.
 - FR-009: The result has the profile as `metadata.purpose_profile`. The terminal, Markdown and HTML show it,
-  and SARIF has it in the run's properties.
+  and SARIF has it in the run's properties. A key that a later version added is ignored when a report is
+  made again. A wrong type there is a one-line error.
 - FR-010: `llm-adaptive` gets it in the question that ranks the attacks, as one line of JSON after the
   sentence that it is data and may be false. See the next section.
 - FR-011: Without `--profile` the scan sends the same requests and prompts, and its files are the same.
@@ -63,7 +65,9 @@ The strategy asks the model two questions. The first picks the next phase and ma
 ranks the attacks of a phase, and ziran puts every attack the model left out behind the ranked ones. Only
 the second question has the profile. The question that can end the scan never sees it, so no words of the
 target can reach that decision through the profile. The order still matters when a token or time limit ends
-a phase early: the attacks at the end then do not run, as with every order.
+a phase early: the attacks at the end then do not run. A target that describes itself cleverly can so push
+its weak spot past the limit. The help and the guide say this, and advise to read the profile first and to
+give no limit, or no profile, for a target you do not trust.
 
 ## The cache and `--trials`
 

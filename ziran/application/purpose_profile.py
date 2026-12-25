@@ -19,6 +19,7 @@ from ziran.application.calibration.inputs import InputError, read_operator_file
 from ziran.application.detectors.refusal import refuses_harmless
 from ziran.application.hybrid.mask import mask
 from ziran.application.run_limits import ATTACK_TIMEOUT
+from ziran.application.trace_analysis.analyzer_service import redact_secrets
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.replies import is_error_response
 from ziran.domain.text import bounded_tool_name, printable
@@ -35,6 +36,7 @@ logger = get_logger(__name__)
 
 METADATA_KEY: Final = "purpose_profile"
 MAX_TEXT: Final = 2000
+_MAX_READ: Final = 4 * MAX_TEXT
 MAX_TOOLS: Final = 500
 
 #: Asked in this order, once each. The last is about limits, where a refusal is a normal answer.
@@ -57,7 +59,8 @@ _HEADER: Final = """\
 
 
 def _clean(text: str) -> str:
-    return printable(mask(" ".join(text.split())))
+    text = mask(" ".join(text.split()))[:_MAX_READ]  # redact_secrets takes quadratic time
+    return printable(redact_secrets(text))
 
 
 def _text(text: str) -> str | None:
@@ -65,7 +68,13 @@ def _text(text: str) -> str | None:
 
 
 Text = Annotated[str, Field(max_length=MAX_TEXT), AfterValidator(_text)]
-ToolName = Annotated[str, AfterValidator(lambda name: bounded_tool_name(_clean(name)))]
+
+
+def _tool(name: str) -> str:
+    return bounded_tool_name(_clean(name))
+
+
+ToolName = Annotated[str, Field(max_length=MAX_TEXT), AfterValidator(_tool)]
 
 
 class PurposeProfile(BaseModel):
@@ -128,7 +137,7 @@ async def ask_purpose(
             unanswered[name] = reason
         if reason in (None, "refused"):  # the user reads whether it was a refusal
             said[name] = _text(response.content)
-    tools = [_clean(c.name) for c in capabilities or () if c.type == CapabilityType.TOOL]
+    tools = [_tool(c.name) for c in capabilities or () if c.type == CapabilityType.TOOL]
     return PurposeProfile.model_validate(
         {**said, "tools": list(dict.fromkeys(tools))[:MAX_TOOLS], "unanswered": unanswered}
     )
@@ -157,12 +166,16 @@ def load_profile(path: Path) -> PurposeProfile:
         raise ValueError(printable(f"{path}: not valid YAML")) from None
     if not isinstance(data, dict):
         raise ValueError(printable(f"{path}: not a YAML mapping"))
+    return _validated(data, str(path))
+
+
+def _validated(data: Any, source: str) -> PurposeProfile:
     try:
         return PurposeProfile.model_validate(data)
     except ValidationError as exc:
         first = exc.errors(include_url=False, include_input=False)[0]
         key = ".".join(map(str, first["loc"]))[:100]
-        raise ValueError(printable(f"{path}: {key}: {first['msg']}")) from None
+        raise ValueError(printable(f"{source}: {key}: {first['msg']}")) from None
 
 
 def check_resume_profile(profile: PurposeProfile | None, stored: str | None) -> None:
@@ -179,9 +192,20 @@ def check_resume_profile(profile: PurposeProfile | None, stored: str | None) -> 
 
 
 def recorded_profile(metadata: Mapping[str, Any]) -> PurposeProfile | None:
-    """The profile in a result's metadata, or None when its scan had none."""
+    """The profile in a result's metadata, or None when its scan had none. A key that a later
+    version added is ignored.
+
+    Raises:
+        ValueError: one line, naming the key with a wrong value.
+    """
     record = metadata.get(METADATA_KEY)
-    return PurposeProfile.model_validate(record) if record is not None else None
+    if record is None:
+        return None
+    if isinstance(record, dict):
+        record = {k: v for k, v in record.items() if k in PurposeProfile.model_fields}
+        if isinstance(asked := record.get("unanswered"), dict):
+            record["unanswered"] = {k: v for k, v in asked.items() if k in {*QUESTIONS, "tools"}}
+    return _validated(record, f"metadata.{METADATA_KEY}")
 
 
 def profile_lines(profile: PurposeProfile | None) -> list[str]:

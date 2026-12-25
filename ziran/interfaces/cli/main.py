@@ -636,7 +636,9 @@ _live_tools_option = click.option(
     default=None,
     help="A purpose profile that 'ziran discover --profile' wrote and you have read. The result "
     "records it and the reports show it. --strategy llm-adaptive sends it to its model to order "
-    "the attacks; it drops none. No finding depends on it.",
+    "the attacks; it drops none. With a query, token or phase limit, a target's own words can push "
+    "its weak spot past the limit: read the profile first, and give no limit or leave --profile out "
+    "when you do not trust the target.",
 )
 @calibration_cli.option
 @safe_controls_cli.option
@@ -1578,6 +1580,11 @@ def discover(
             logger.warning("discovery_failed", error=type(exc).__name__)
             console.print("[yellow]Discovery failed; the profile says so.[/yellow]")
         asked = adapter
+        if not has_remote and tools == "live":
+            console.print(
+                "[yellow]The questions can make the agent run its tools for real; "
+                "--tools stub prevents that.[/yellow]"
+            )
         if has_remote:  # a connection of its own: no cookie or conversation of discovery
             resolved = getattr(adapter, "protocol", None)
             asked, config = load_remote_adapter(str(target), resolved or protocol)
@@ -1782,6 +1789,7 @@ def report(result_file: str, fmt: str, include_payloads: bool) -> None:
         for radius in result.blast_radius.values():  # reports parse each; fail here, not mid-render
             BlastRadius.model_validate(radius)
         over_refusal(result.metadata)
+        purposes.recorded_profile(result.metadata)
     except (FileNotFoundError, json.JSONDecodeError) as e:
         console.print(f"[bold red]Error loading result:[/bold red] {e}")
         sys.exit(1)
@@ -2795,6 +2803,7 @@ def ci(
             data = json.load(f)
         from_sarif = isinstance(data, dict) and "runs" in data
         result = campaign_from_sarif(data) if from_sarif else CampaignResult.model_validate(data)
+        purposes.recorded_profile(result.metadata)
     except (OSError, ValueError) as e:
         console.print(
             f"Error loading result: {printable(str(e))}",
