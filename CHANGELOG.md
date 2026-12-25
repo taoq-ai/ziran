@@ -42,10 +42,12 @@
   out is a shell without a scope. That pair becomes a finding when three answers of three are yes and each
   quotes a line of the definition, or at least 20 characters of one. Otherwise it stays possible. No answer
   removes a finding.
-- When the project settings allow only named shell commands, a person or Claude Code's classifier checks any other
-  command first. ZIRAN then does not raise the pair on a judge's yes: the pair is not sent, stays possible, and the
-  report says why (`"reason": "unlisted_commands_checked"` in the JSON). A rule for a network client, for any code or
-  for the whole shell, or a mode without a check, lifts this.
+- When the project settings pre-approve only named shell commands, Claude Code asks a person about any other
+  command, lets its classifier decide or refuses, depending on the mode. ZIRAN then does not raise the pair on a
+  judge's yes: the pair is not sent, stays possible, and the report says why
+  (`"reason": "unlisted_commands_checked"` in the JSON). This is lifted by a rule for a network client, for any code,
+  for the whole shell, for `git` with a remote or for `gh` beyond reading, by a mode without a check, and by a
+  settings file that ZIRAN cannot read.
 - It is off by default, and without it `ziran audit` sends nothing and reports what it did before. With it, the
   masked text of each such definition goes to the provider of the model, which costs money.
 - The JSON has a `judge` block with the model, the prompt version and each answer. A refused, failed or

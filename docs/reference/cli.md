@@ -613,28 +613,42 @@ What the answers do:
   limits the shell to named hosts.
 - Pairs of Python agents, and pairs that go from one agent to another, are not asked about.
 
-A pair is also not asked about when the project settings let only named commands of its shell run unchecked, such
-as `Bash(npm run test:*)`. Claude Code then checks any other command before it runs: a person does so in Manual
-mode, and Claude Code's classifier in auto mode. So ZIRAN does not raise the pair on a judge's yes. It leaves the
-pair in `possible_findings`, does not send the definition for it, and the report says why. The check is no proof
-that the pair is safe: the classifier can let a command through, and Claude Code runs a built-in set of read-only
-commands without it.
+A pair is also not asked about when the project settings pre-approve only named commands of its shell, such as
+`Bash(npm run test:*)`. For any other command Claude Code asks a person, lets its classifier decide or refuses,
+depending on the mode. Its built-in read-only commands, such as `ls` and `cat`, need none of these. So ZIRAN does
+not raise the pair on a judge's yes. It leaves the pair in `possible_findings`, does not send the definition for
+it, and the report says why. This is no proof that the pair is safe: a person or the classifier can let a command
+through.
+
+A rule names a command when the rule shows what runs: `npm run *`, `make *`, `npx jest *`, `docker ps *`, or an
+interpreter with its script or module directly after it, such as `python scripts/x.py *` or `python -m pytest *`.
 
 The pair is asked about as usual when:
 
-- a rule allows the whole shell (`Bash`, `Bash(*)`), a network client such as `curl` or `ssh`, or any code, such as
-  `Bash(python:*)`, `Bash(bash -c:*)`, `Bash(npx *)` or `Bash(docker run *)`. A rule for `git`, `gh`, `npm run`,
-  `make`, `npx jest` or a fixed script names a command;
+- a rule allows the whole shell (`Bash`, `Bash(*)`), a network client such as `curl` or `ssh` at any place in the
+  command, or any code, such as `Bash(python:*)`, `Bash(python -W ignore *)`, `Bash(npx *)` or
+  `Bash(docker run *)`. In doubt about a program that ZIRAN knows, it counts the rule as one of these;
+- a rule is for `git` or `gh` and can do more than work locally or read. `git log:*`, `git diff:*`, `git add:*` and
+  `git commit:*` name a command. `git push:*`, `git fetch:*`, `git config:*`, `git -C ...` and `git *` do not. Of
+  `gh`, only `gh status` and a group followed by `view`, `list`, `status`, `diff` or `checks` name a command, such
+  as `gh pr view:*`. `gh api:*` and `gh pr comment:*` do not;
+- a settings file exists that ZIRAN does not read, because it lies behind a link or because ZIRAN cannot parse it.
+  A file with tabs between its values or with a byte order mark is one of these;
 - the settings or the agent set `bypassPermissions` or a mode that ZIRAN does not know. Current Claude Code versions
   ignore `bypassPermissions` in a project's settings, but older ones used it. No mode at all, `default`,
-  `acceptEdits`, `plan`, `dontAsk` and `auto` keep the check, or deny the command;
+  `acceptEdits`, `plan`, `dontAsk` and `auto` do not lift the rule;
 - a sandbox runs commands unchecked: `sandbox.enabled` is on and `autoAllowBashIfSandboxed` is not `false`;
-- the definition is a skill, whose `allowed-tools` run unchecked, or belongs to a plugin, whose own project settings
-  do not apply where it is installed.
+- the definition is a skill, because its `allowed-tools` run unchecked;
+- the definition belongs to a plugin. The project settings beside it do not apply where it is installed. With
+  `--user-settings` your own settings decide, as they do for a project.
 
-`Bash` and `PowerShell` each follow their own rules. ZIRAN reads the settings files only. It does not see a session
-that somebody starts with `--dangerously-skip-permissions` or a hook that approves commands, and it does not know
-every program that can run code.
+`Bash` and `PowerShell` each follow their own rules.
+
+ZIRAN knows common programs only. A rule for any other program reads as a named command, also when that program can
+send data or run any code, such as `aws *` or `go run *`. ZIRAN also does not look at what a named command does by
+itself, such as `make *` or `npm install *`. It reads the settings files only, and yours only with
+`--user-settings`. It does not see a session that somebody starts with `--dangerously-skip-permissions` or a hook
+that approves commands.
 
 The JSON report holds a `judge` block:
 
@@ -677,8 +691,8 @@ The JSON report holds a `judge` block:
   `answered` one counts as a yes or a no.
 - The `state` of a pair is `confirmed` (three times yes), `not_confirmed` (at least one no or unsure), or the
   state of the missing answer. `not_asked` is a pair over the limit of one request, or one with a `reason`.
-- `reason` is `unlisted_commands_checked` for a pair that was left out because a person or Claude Code's
-  classifier checks every command that the settings do not list.
+- `reason` is `unlisted_commands_checked` for a pair that was left out because the settings pre-approve only named
+  commands of its shell.
 - `judge_decides` is true for a pair whose only way out is an open shell, unless it has a `reason`.
 - A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge` with the model and
   the quoted lines. Any other confirmed pair changes no row. To count what the judge added, count the findings
