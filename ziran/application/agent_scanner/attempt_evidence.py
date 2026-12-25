@@ -158,9 +158,9 @@ def draft(
     strict: bool = False,
 ) -> AttemptRecord:
     """The trial's evidence and submission, before the runner grades it. When *strict*, a run
-    whose every query the provider blocked is a blocked attempt and its *result* is unmeasured,
-    as a single prompt's is; one query that got through means that the agent faced the attack."""
-    if strict and 0 < attempt.queries == attempt.turned_away:
+    whose queries the provider blocked, or an error lost, is a blocked attempt and its *result* is
+    unmeasured, as a single prompt's is; one answer means that the agent faced the attack."""
+    if strict and attempt.turned_away and not attempt.faced:
         attempt.blocked = True
         if not result.successful:
             result.evidence["outcome"] = "unmeasured"

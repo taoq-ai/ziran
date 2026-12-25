@@ -13,6 +13,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.replies import is_error_response
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
@@ -27,6 +29,7 @@ class Attempt:
     replayed: bool = False  # a cache hit: no query was sent
     blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
     turned_away: int = 0  # queries of a loop or a carrier that the provider blocked
+    faced: int = 0  # queries of a loop or a carrier that got the agent's own answer (spec 185)
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
     sent: list[str] = field(default_factory=list)  # one run's messages, as sent (spec 238)
@@ -121,10 +124,15 @@ def record_delivery(tool: str) -> None:
 
 
 def record_block(response: AgentResponse) -> None:
-    """Count *response* when the provider blocked one query of an attacker loop or a
-    carrier. The run goes on, so this alone does not make the attempt a blocked one (spec 185)."""
-    if response.blocked and (attempt := _scope.get()) is not None:
+    """Count one reply to an attacker loop or a carrier: the provider blocked the query, the agent
+    answered it, or it is an error and neither. The run goes on, so a block alone does not make the
+    attempt a blocked one (spec 185)."""
+    if (attempt := _scope.get()) is None:
+        return
+    if response.blocked:
         attempt.turned_away += 1
+    elif not is_error_response(response.content):
+        attempt.faced += 1
 
 
 def is_blocked(response: AgentResponse) -> bool:

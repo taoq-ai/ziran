@@ -199,6 +199,11 @@ def _earned(
     seen = {
         rung_of(target, a.vector_id) for a in mine if verdict(a, record.basis.get(key)) is not None
     }
+    # who showed the chain, not who failed beside it
+    won_by = [a.vector_id for a in mine if succeeded(a) or a.oracle == "confirmed"]
+    won_by += [r.vector_id for r in counted if r.successful or r.goal_met]
+    if won_by:
+        seen = {rung_of(target, won_by[0])}
     fields: dict[str, Any] = {
         "planned": len(planned) * record.trials,
         "attempts": len(mine),
@@ -250,6 +255,7 @@ def _rungs(
                 reason=None if queries else why,
                 attempts=len(own),
                 queries=queries,
+                prompts=sum(a.queries > 0 and a.evidence.user_turn for a in own) * (rung == 2),
             )
         )
     return table
@@ -259,11 +265,12 @@ def _attacker(
     target: ChainTarget,
     rungs: Sequence[RungRun],
     results: Sequence[AttackResult],
-    measured: Collection[int],
+    named: Collection[int],
 ) -> ChainAttacker:
-    """The attacker of the highest of the *measured* rungs, since the line gives it the counts and the
-    bound; of the highest that ran when there is none. One that left no result left no profile."""
-    highest = max(measured or (r.rung for r in rungs if r.state == "ran"), default=1)
+    """The attacker of the highest of the *named* rungs, those of a success or else the measured ones,
+    since the line gives it the counts and the bound; of the highest that ran when there is none. One
+    that left no result left no profile."""
+    highest = max(named or (r.rung for r in rungs if r.state == "ran"), default=1)
     if highest < 3:
         return ChainAttacker(profile="library")
     own = [r for r in results if rung_of(target, r.vector_id) == highest]

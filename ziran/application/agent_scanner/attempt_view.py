@@ -81,7 +81,10 @@ def _rung(r: Mapping[str, Any]) -> str:
         text += f" ({r['reason']})"
     if not r["attempts"]:
         return text
-    return f"{text}, {_n(r['attempts'], 'attempt')}, {_n(r['queries'], 'query', 'queries')}"
+    text += f", {_n(r['attempts'], 'attempt')}, {_n(r['queries'], 'query', 'queries')}"
+    if asked := r.get("prompts"):
+        text += f"; {asked} of them in the user's prompt, since no tool was wrapped"
+    return text
 
 
 def _missing(n: Mapping[str, Any]) -> str:
