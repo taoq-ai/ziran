@@ -1,0 +1,23 @@
+# Plan
+
+| File | Change |
+|---|---|
+| `ziran/infrastructure/adapters/pydantic_ai_adapter.py` | new: runs, sessions, inventory, warnings |
+| `ziran/infrastructure/adapters/pydantic_ai_seam.py` | new: the capability that sees each call |
+| `ziran/infrastructure/adapters/pydantic_ai_layout.py` | new: agents, output functions and provider tools, read without a run |
+| `ziran/application/factories.py` | one row in `FRAMEWORKS` and its loader |
+| `pyproject.toml`, `uv.lock` | the extra `pydantic-ai`, also in `all` |
+| `tests/unit/test_pydantic_ai_adapter.py`, `tests/unit/test_adapter_contract.py` | tests on real agents with the library's test and function models |
+| `docs/`, `CHANGELOG.md` | the guide, the command reference and the lists of frameworks |
+
+There is no example folder: the guide has a complete agent file.
+
+## Assumptions
+
+- The agent file names the agent `agent` and its dependencies `deps`. A common other name in Pydantic AI's own examples would overturn this.
+- A function or class in `deps` is called once for each conversation. A user whose real `deps` value is itself a function would overturn this.
+- A call that waits for approval is denied and the scan goes on. A warning gives the number of such calls.
+- Under stub, an external tool that can act is answered by ziran before the application's own handler sees it.
+- When an output function is stubbed, the reply is what the model gave it, so that detectors can still read the answer.
+- With a capability that is not the library's, the sessions are not called separate, since it can hold a memory.
+- Reading a tool's code for agents it makes can miss one made through `importlib` or `exec`. The guide names other limits of this kind.

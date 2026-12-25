@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Pydantic AI agents
+
+- `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
+  `pydantic-ai`). It lists the function tools, toolsets, MCP tools and output functions of the agent and
+  of the agents that its tools call.
+- Every tool call is recorded, and stubbed with `--tools stub`. A tool that runs at the model provider
+  stops a stub scan at the start. A tool that runs an agent out of ZIRAN's sight does not run under stub.
+- See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
+
 ### TypeScript agents
 
 - A new guide, [TypeScript agents](docs/guides/typescript-agents.md), and example 33 scan a Vercel AI SDK

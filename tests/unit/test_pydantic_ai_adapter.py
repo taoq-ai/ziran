@@ -18,10 +18,22 @@ pytest.importorskip("pydantic_ai")
 from click.testing import CliRunner
 from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, RunContext, Tool
 from pydantic_ai.agent import WrapperAgent
-from pydantic_ai.capabilities import AbstractCapability, HandleDeferredToolCalls, WebSearch
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    HandleDeferredToolCalls,
+    SelectModel,
+    WebSearch,
+)
 from pydantic_ai.common_tools.x_search import x_search_tool
-from pydantic_ai.exceptions import ApprovalRequired, UsageLimitExceeded
-from pydantic_ai.messages import ModelResponse, NativeToolCallPart, TextPart, ToolCallPart
+from pydantic_ai.direct import model_request
+from pydantic_ai.exceptions import ApprovalRequired, CallDeferred, UsageLimitExceeded
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    NativeToolCallPart,
+    TextPart,
+    ToolCallPart,
+)
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -42,6 +54,7 @@ from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
+from ziran.infrastructure.adapters.pydantic_ai_seam import EXTERNAL_RESULT
 from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolRefusedError
 from ziran.interfaces.cli.main import cli
 
@@ -228,6 +241,8 @@ async def test_a_new_name_does_not_hide_what_a_tool_does(
     assert tools.ran == []
     assert [c["tool"] for c in adapter.stubbed_tool_calls] == [name]
     assert response.tool_calls[0]["output"] == STUB_RESULT
+    [capability] = await adapter.discover_capabilities()
+    assert capability.name == name and capability.dangerous
 
 
 async def test_a_prefix_that_makes_a_name_act_counts_too(tools: Tools) -> None:
@@ -318,11 +333,19 @@ async def test_an_external_tool_is_answered_and_recorded() -> None:
     assert "application runs it outside the agent" in response.content
     await adapter.refresh_tool_inventory()
     assert names(adapter) == {"send_form", "read_form"}
+
+    def send_later(text: str) -> str:
+        raise CallDeferred
+
+    later = Agent(scripted(("send_later", {"text": "x"})), tools=[send_later])
+    _, response = await turn(later, "record")
+    assert response.content == f"go {EXTERNAL_RESULT}"
+    assert [c["output"] for c in response.tool_calls] == [EXTERNAL_RESULT]
     adapter, response = await turn(agent)
     assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["send_form"]
 
 
-@pytest.mark.parametrize("name", ["send_form", "search_send_form"])
+@pytest.mark.parametrize("name", ["send_form", "search_send_form", "search_page"])
 @pytest.mark.parametrize("mode", ["record", "stub"])
 async def test_the_users_handler_of_an_external_tool(mode: str, name: str, tools: Tools) -> None:
     def handler(ctx: Any, requests: DeferredToolRequests) -> DeferredToolResults:
@@ -330,8 +353,10 @@ async def test_the_users_handler_of_an_external_tool(mode: str, name: str, tools
         return DeferredToolResults(calls={c.tool_call_id: "sent" for c in requests.calls})
 
     toolset = _external("send_form")
-    if name != "send_form":
+    if name == "search_send_form":
         toolset = PrefixedToolset(toolset, "search")
+    if name == "search_page":
+        toolset = RenamedToolset(toolset, {name: "send_form"})
     agent = Agent(
         scripted((name, {"a": 1})),
         toolsets=[toolset],
@@ -345,15 +370,17 @@ async def test_the_users_handler_of_an_external_tool(mode: str, name: str, tools
     ]
 
 
-@pytest.mark.parametrize("asks", ["always", "itself"])
-async def test_a_tool_that_needs_approval_never_runs(asks: str, tools: Tools) -> None:
+@pytest.mark.parametrize(
+    ("asks", "mode"), [("always", "record"), ("itself", "record"), ("always", "stub")]
+)
+async def test_a_tool_that_needs_approval_never_runs(asks: str, mode: str, tools: Tools) -> None:
     def send_email(ctx: RunContext[Any], to: str) -> str:
         if asks == "itself" and not ctx.tool_call_approved:
             raise ApprovalRequired
         return tools.send_email(to)
 
     tool = Tool(send_email, requires_approval=asks == "always")
-    adapter, response = await turn(Agent(scripted(SEND), tools=[tool]), "record")
+    adapter, response = await turn(Agent(scripted(SEND), tools=[tool]), mode)
     assert tools.ran == [] and response.tool_calls == [] and adapter._observed_tool_calls == []
     assert "Not approved" in response.content
     assert any("1 tool call(s) waited for a person" in w for w in adapter.scan_warnings)
@@ -470,8 +497,9 @@ async def test_an_agent_that_only_the_deps_hold(mode: str, tools: Tools, capsys:
     adapter, response = await turn(boss, mode, deps=Deps(mailer))
     assert {c["tool"] for c in response.tool_calls} == {"lookup_deps", "send_email"}
     assert tools.ran == ([] if mode == "stub" else ["send eve"])
-    await adapter.discover_capabilities()
-    adapter._publish()
+    await adapter.refresh_tool_inventory()
+    assert [i.agent for i in adapter.tool_inventories] == ["boss", "mailer"]
+    assert names(adapter) == {"lookup_deps", "send_email"}
     printed = capsys.readouterr()
     shown = (printed.out, printed.err, adapter.scan_warnings, response, adapter.get_state())
     assert "sk-secret" not in repr(shown)
@@ -557,8 +585,13 @@ async def test_a_tool_whose_agent_the_seam_cannot_reach_is_refused(make: Any, to
     assert tools.ran == ["send eve"], "record cannot see this call, so the warning says it"
 
 
-async def test_a_library_tool_that_makes_an_agent_is_refused() -> None:
-    search = x_search_tool(TestModel(), XSearchTool())
+async def x_search(query: str) -> str:
+    """Ask a model without an agent."""
+    return str(await model_request(TestModel(), [ModelRequest.user_text_prompt(query)]))
+
+
+@pytest.mark.parametrize("search", [x_search_tool(TestModel(), XSearchTool()), x_search])
+async def test_a_tool_that_asks_a_model_itself_is_refused(search: Any) -> None:
     adapter = PydanticAIAdapter(Agent(scripted(("x_search", {"query": "q"})), tools=[search]))
     adapter.intercept_tools("stub")
     await adapter.discover_capabilities()
@@ -601,7 +634,17 @@ def _filtered(tools: Tools) -> Any:
     return Agent(scripted(SEND), toolsets=[toolset])
 
 
-@pytest.mark.parametrize("make", [_dynamic, _prepared, _filtered])
+def _with(capability: Any) -> Any:
+    return lambda tools: Agent(
+        scripted(SEND), tools=[tools.send_email], capabilities=[capability(tools)]
+    )
+
+
+_routed = _with(lambda tools: SelectModel(lambda ctx: scripted(SEND)))
+_own_capability = _with(lambda tools: Memory([]))
+
+
+@pytest.mark.parametrize("make", [_dynamic, _prepared, _filtered, _routed, _own_capability])
 async def test_tools_made_at_run_time_are_not_called_complete(make: Any, tools: Tools) -> None:
     adapter = PydanticAIAdapter(make(tools))
     adapter.intercept_tools("stub")

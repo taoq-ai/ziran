@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -82,10 +81,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._deps = deps
         self._makes_deps = inspect.isroutine(deps) or isinstance(deps, type)
         self._layout = layout.Layout(agent)
-        self._seen: dict[int, _Seen] = {id(n.agent): _Seen() for n in self._layout.nodes.values()}
+        self._seen: dict[int, _Seen] = {key: _Seen() for key in self._layout.nodes}
         self.held = 0  # calls that waited for a person
-        # A `def` tool that hangs must not hold the turn: the library waits for its own threads
-        self._threads = ThreadPoolExecutor(thread_name_prefix="pydantic-ai-tool")
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._start_conversation()
 
@@ -116,7 +113,6 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
     async def _run(self, agent: Any, message: str, seam: Seam, **kwargs: Any) -> Any:
         """Run *agent* with *seam* on it and on every agent that its code could call."""
         with ExitStack() as stack:
-            stack.enter_context(Agent.using_thread_executor(self._threads))
             for one in layout.live_agents():
                 root = getattr(one, "effective_root_capability", one.root_capability)
                 stack.enter_context(one.override(capabilities=[*root.capabilities, seam]))
@@ -252,8 +248,12 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
     # ── discovery ────────────────────────────────────────────────────────────
 
     def see(self, agent: Any, offered: dict[str, Any], tools: Any, hosted: list[str]) -> None:
-        """Keep the tools of one step. A later step of a run can offer others."""
-        seen = self._seen.setdefault(id(agent), _Seen())
+        """Keep the tools of one step. A later step can offer others, and a tool can run an agent that no
+        code names, such as one in the deps."""
+        if id(agent) not in self._seen:
+            self._layout.add(agent)
+            self._seen = {key: self._seen.get(key, _Seen()) for key in self._layout.nodes}
+        seen = self._seen[id(agent)]
         records = seen.records
         for name, tool in {**tools, **offered}.items():
             definition = getattr(tool, "tool_def", tool)
@@ -340,7 +340,7 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self.tool_inventories = tuple(inventories)
 
     async def refresh_tool_inventory(self) -> None:
-        """Add the tools that later steps offered."""
+        """Add the tools and agents that the runs showed."""
         self._publish()
 
     async def discover_structure(self) -> MultiAgentTopology:

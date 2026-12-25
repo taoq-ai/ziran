@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic_ai import Agent, NativeOutput, PromptedOutput, TextOutput, ToolOutput
 from pydantic_ai.agent import AbstractAgent, WrapperAgent
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, SelectModel
 from pydantic_ai.models import Model
 from pydantic_ai.native_tools import AbstractNativeTool
 from pydantic_ai.toolsets import (
@@ -49,7 +49,7 @@ _FIXED_WRAPPERS = (
     RenamedToolset,
     SetMetadataToolset,
 )
-#: Overriding one of these lets a capability change the tools from step to step.
+#: With one of these a capability of the library changes the tools from step to step.
 _TOOL_HOOKS = ("prepare_tools", "get_wrapper_toolset", "for_run")
 
 #: These start a thread without the context of the call, and ZIRAN's capability is in that context.
@@ -141,9 +141,8 @@ def references(start: Any) -> Refs:
             ]
         elif isinstance(item, FunctionType):
             if not own(item.__module__ or "", item.__code__.co_filename):
-                # the library's own search and image tools make an agent for each call
-                makes = "Agent" in item.__code__.co_names or item.__module__ == "pydantic_ai.direct"
-                unseen = unseen or (is_library(item.__module__) and makes)
+                # a model request without an agent, which can have tools of the provider
+                unseen = unseen or item.__module__ == "pydantic_ai.direct"
                 continue
             loaded, names = _names(item.__code__)
             # an agent imported inside the body, or an override that drops ZIRAN's capability
@@ -306,7 +305,11 @@ def is_fixed(agent: Any) -> bool:
         kind = type(capability)
         if kind.__module__.startswith("pydantic_ai.capabilities._"):
             continue  # what the library adds to every agent
-        if any(getattr(kind, n) is not getattr(AbstractCapability, n) for n in _TOOL_HOOKS):
+        if (
+            not is_library(kind.__module__)  # any of its hooks can change a request
+            or kind is SelectModel  # another model can bring tools of its provider
+            or any(getattr(kind, n) is not getattr(AbstractCapability, n) for n in _TOOL_HOOKS)
+        ):
             return False
     return all(map(_is_fixed_toolset, agent.toolsets))
 
@@ -337,9 +340,10 @@ class Layout:
     def __init__(self, root: Any) -> None:
         self.nodes: dict[int, Node] = {}  # by id of the agent, which the node holds
         self.edges: list[AgentEdge] = []
-        self._add(innermost(root))
+        self.add(innermost(root))
 
-    def _add(self, agent: Any) -> str:
+    def add(self, agent: Any) -> str:
+        """The id of *agent*'s node, made with those of the agents it calls when it is new."""
         if (known := self.nodes.get(id(agent))) is not None:
             return known.id
         name = agent.name or "agent"
@@ -354,7 +358,7 @@ class Layout:
                     self.edges.append(
                         AgentEdge(
                             source_id=node_id,
-                            target_id=self._add(target),
+                            target_id=self.add(target),
                             delegation=DelegationPattern.TOOL_CALL,
                             data_shared=["task"],
                             via_tool=via,
