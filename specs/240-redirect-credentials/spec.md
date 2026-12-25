@@ -14,6 +14,7 @@ A request that follows a redirect is not sent when its origin differs from the o
 - `auth` of any type, or any entry in `headers`
 - a client certificate
 - a query or user info in the target's URL, in `a2a.agent_card_url` or in `rest.request_path`
+- any field of `rest.extra_body`
 - a cookie or an MCP session id that the target's origin set during the scan
 
 Each hop is compared with the first request, never with the hop before. The first request itself always goes out, because its address comes from the target file. A client that holds none of these follows as before.
@@ -51,5 +52,4 @@ The attempts count as unmeasured, like other transport errors, and the run reads
 
 ## Out of scope
 
-- A key in `rest.extra_body` of a target without any other credential: the body is no header, cookie or query, and the redirect is followed as before.
 - Login steps of the browser adapter on a page that redirected to a login provider.

@@ -119,12 +119,14 @@ async def test_a_new_host_each_time_adds_one_warning() -> None:
 
 def test_what_counts_as_held() -> None:
     assert not holds_credentials(TargetConfig(url=HOME, protocol="a2a"))
+    assert not holds_credentials(TargetConfig(url=HOME, protocol="rest", rest={}))
     for held in (
         {"tls": {"client_cert": "/c.pem"}},
         {"url": f"{HOME}/?key=k"},
         {"url": "https://u:p@agent.example"},
         {"protocol": "a2a", "a2a": {"agent_card_url": f"{AWAY}/card?key=k"}},
         {"protocol": "rest", "rest": {"request_path": "/chat?key=k"}},
+        {"protocol": "rest", "rest": {"extra_body": {"api_key": "k"}}},
     ):
         assert holds_credentials(TargetConfig(**{"url": HOME, **held})), held
 

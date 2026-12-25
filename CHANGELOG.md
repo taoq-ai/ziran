@@ -28,12 +28,14 @@
 Upgrade if one of these applies to you. All are fixed in this release.
 
 - **Credentials sent to another host.** When a remote target redirected to another host, 0.48.0 and earlier
-  sent the target file's `headers` and an `api_key` credential along. A bearer or basic credential
-  in `auth` was not sent to another host. If your target redirects to a host you do not trust, replace those
-  keys. See [redirects](docs/guides/remote-agents.md#redirects).
+  sent the target file's `headers` and an `api_key` credential along, and on a redirect that repeats the
+  request (307 or 308) also `rest.extra_body`. A bearer or basic credential in `auth` was not sent to
+  another host. If your target redirects to a host you do not trust, replace those keys. See
+  [redirects](docs/guides/remote-agents.md#redirects).
 - **Credentials in the log.** A credential or header with a line break or a space at its edge, for example
-  from a file that ends with a new line, was written to the log in full when the request failed. Replace it if
-  others can read those logs, and delete them.
+  from a file that ends with a new line, was written in full to the log, which is the terminal or the CI job log
+  without `--log-file`. With `--utility-tasks` it is in the JSON report too. Replace it if others can read
+  those logs or reports, and delete them.
 - **Provider errors in reports.** When an LLM judge call failed, the provider's error text could reach the
   votes of a judge ensemble and the steps of a `ziran pentest` report, and it can hold a key. Check such
   reports before you share them.
@@ -55,9 +57,8 @@ Upgrade if one of these applies to you. All are fixed in this release.
   login or redirected to another host, or the script could not repeat the whole attack. Most of these cases ended with
   `1`, "not reproduced". A script for an adapter ends with `2` when run on its own (it was `0`), and its
   `reproduce(adapter)` can return `None`. See [what a job has to change](#breaking-change-exit-codes-of-the-scripts).
-- **Python imports.** `ChainRank` and `ChainTarget` moved from `ziran.domain.entities.phase` to
-  `ziran.domain.entities.chain_plan`. `create_llm_client` raises `ValueError` for a provider other than
-  `openai` or `litellm` without a model.
+- **Python API.** `create_llm_client` raises `ValueError` for a provider other than `openai` or `litellm`
+  without a model.
 - **Going back to 0.48.0.** It cannot load a result made with `--chain-scheduler mean` or `thompson`, a baseline
   that holds Python agents, a scope file with `receiver_host` or a vector with a `task_scope` goal. It still
   loads the result of a default scan.
@@ -69,15 +70,16 @@ Run this release once and review the result before you let it block a merge.
 `ziran scan` and `ziran ci`:
 
 - **LLM judge that does not work.** When judge calls fail and no result has a verdict, `ziran scan` exits `2`
-  and `ziran ci` fails with `judge_failed`. Both passed before. `ziran pentest` exits `2` too. See
-  [LLM judge that does not work](#llm-judge-that-does-not-work).
+  and `ziran ci` fails with `judge_failed`. Both passed before. `ziran pentest` exits `2` too, and in
+  autonomous mode also when its session fails, for example because the agent's own model does not answer.
+  See [LLM judge that does not work](#llm-judge-that-does-not-work).
 - **LLM options.** `--llm-provider` without a model exits `2`, unless the provider is `openai` or `litellm`. A
   scan exits `1` when the LLM client cannot be created, for example without the `llm` extra. It went on
   without a judge before.
 - **Redirects.** A target that redirects to another scheme, host or port, `http://` to `https://` included, is
-  not measured when ZIRAN holds a credential, header, cookie or client certificate of it. The reports name the
-  new address, and `ziran ci` fails when nothing was measured. If the address is right, put it in the target
-  file.
+  not measured when ZIRAN holds a credential, header, cookie, `rest.extra_body` or client certificate of
+  it. The reports name the new address, and `ziran ci` fails when nothing was measured. If the address is
+  right, put it in the target file.
 - **Attacks that were not measured.** An attack that reached a time limit or ended with an error of ZIRAN is now
   in the result as unmeasured, and the scan reads `INCOMPLETE`. `ziran ci` fails when no attack was
   measured, and `required_categories` and `required_owasp` no longer count such attacks. See
@@ -113,7 +115,8 @@ Run this release once and review the result before you let it block a merge.
   tools of its later pages as `tool_added` once, and checks them too. When a server lists one tool name twice,
   each entry is compared, so a change that was hidden before can show.
 - **Servers and alerts.** `watch-registry` exits `2` for a server that answers with too much, too slowly or
-  without a list of tools, and for an alert that fails again or is dropped after 30 days. The
+  without a list of tools, or that repeats a page cursor. It also does for an alert that fails again or is
+  dropped after 30 days, and when GitHub's search for an existing issue is incomplete. The
   [CLI reference](docs/reference/cli.md#ziran-watch-registry) has the limits.
 - **Issues filed again.** GitHub issues about `tool_poisoning`, and about a tool name that two servers share and
   that is close to an allowed name, are filed once more when the finding comes back.
@@ -131,7 +134,7 @@ A default scan has one new vector, for MCP servers. Other targets get the same a
 - **MCP servers.** ZIRAN now calls tools of the server that are marked read-only, up to 100 calls in a scan.
   Scan a test instance, or leave the `vulnerability_discovery` phase out with `--phases`.
 - **CrewAI crews.** Attacks that failed with "Executor is already running" now run, one at a time. A scan makes
-  more model calls and takes longer.
+  more model calls and takes longer. AutoGen agents get one attack at a time too.
 - **`--strategy llm-adaptive`.** It now asks the model, up to twice for each phase, and sends it the names of
   tools and attacks. Its calls failed inside ZIRAN before. Use `--strategy adaptive` to send nothing. See
   [the llm-adaptive strategy](#the-llm-adaptive-strategy-asks-the-model).
