@@ -73,6 +73,7 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 | 18 | [AgentCore Scan](18-agentcore-scan/) | Scan an AgentCore-deployed agent in-process (mock included) | `--extra agentcore` |
 | 26 | [OpenAI Agents Scan](26-openai-agents-scan/) | OpenAI Agents SDK support agent with a billing handoff | `--extra openai-agents` |
 | 27 | [AutoGen Agent](27-autogen-agent/) | AutoGen AgentChat code-writer team: a coder with tools and a reviewer | `--extra autogen` |
+| 34 | [Strands Agent](34-strands-agent/) | Strands Agents graph: a clerk hands over to a mailer (no key needed) | `--extra strands` |
 | 35 | [Claude Agent SDK Scan](35-claude-agent-sdk-scan/) | Claude Agent SDK support agent with a billing subagent | `--extra claude-agent-sdk` |
 
 ---

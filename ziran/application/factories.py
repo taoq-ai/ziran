@@ -267,6 +267,12 @@ FRAMEWORKS: dict[str, Framework] = {
     "autogen": Framework(
         "autogen-agentchat", "autogen", "autogen_adapter:AutoGenAdapter", _exposed("team", "agent")
     ),
+    "strands": Framework(
+        "strands-agents",
+        "strands",
+        "strands_adapter:StrandsAdapter",
+        _exposed("graph", "swarm", "agent"),
+    ),
     "claude-agent-sdk": Framework(
         "claude-agent-sdk",
         "claude-agent-sdk",
