@@ -117,6 +117,8 @@ _NO_MODEL = {
     "ANTHROPIC_UNIX_SOCKET": "",
     "CLAUDE_CODE_MAX_RETRIES": "0",
 }
+#: The settings of the listing: no hook of the agent's settings, which can call a tool. The SDK's run.
+_QUIET = {"disableAllHooks": True}
 
 
 class _Intercept(ToolIntercept):
@@ -264,14 +266,12 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             for k, (name, eq, value) in parts.items()
         }
 
-    def _without_prompts(self, agents: str) -> str:
-        """The definitions of the ``agents`` flag, JSON or a file, with no ``initialPrompt``."""
-        if not agents.lstrip().startswith("{"):
-            agents = Path(self.options.cwd or "", agents).read_text()
-        found = json.loads(agents).items()
-        return json.dumps(
-            {n: {k: v for k, v in a.items() if k != "initialPrompt"} for n, a in found}
-        )
+    def _loaded(self, value: str) -> dict[str, Any]:
+        """The *value* of a flag that takes JSON or the path of a JSON file."""
+        text = str(value).strip()
+        if not text.startswith("{"):
+            text = Path(self.options.cwd or "", text).read_text("utf-8-sig")
+        return dict(json.loads(text))
 
     def _bare(self) -> bool:
         """Whether the options or the environment ask for bare mode, in which no hook runs."""
@@ -284,7 +284,8 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
 
         No tool can run, whatever the settings say of hooks and permissions. The program answers a
         blank prompt itself, and ``/clear`` too, which calls a hook. Should something else start a
-        turn, it finds no model, and with hooks on each call is blocked as well.
+        turn, it finds no model, and with hooks on each call is blocked as well. The hooks of the
+        settings do not run.
 
         Raises:
             ValueError: under ``stub``, when that hook was never called.
@@ -317,8 +318,11 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             verbatim_prompts=False,
         )
         options.extra_args["no-session-persistence"] = None  # /clear starts a session of its own
+        settings = options.extra_args.pop("settings", None) or options.settings
+        options.settings = json.dumps({**(self._loaded(settings) if settings else {}), **_QUIET})
         if flag := options.extra_args.get("agents"):
-            options.extra_args["agents"] = self._without_prompts(flag)
+            silent = {n: {**a, "initialPrompt": ""} for n, a in self._loaded(flag).items()}
+            options.extra_args["agents"] = json.dumps(silent)
         options.env.update(_NO_MODEL)
         skills = options.extra_args.pop("disable-slash-commands", "on") == "on"
         async with asyncio.timeout(LIST_SECONDS), ClaudeSDKClient(options) as client:

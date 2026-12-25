@@ -537,8 +537,7 @@ They also stop when the program calls no hook for another reason. In record mode
 report lists the calls from the reply, and a warning says that no hook ran.
 
 **What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers. The program gets
-no model address for it, so the agent cannot call a tool. What still runs, under `--tools stub` too, are
-the `SessionStart` and `SessionEnd` hooks of the settings you load, and an MCP tool that such a hook calls.
+no model address for it and runs no hook of your settings, so no tool can run.
 
 During a scan the program itself contacts Anthropic's API, also when your model is elsewhere.
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the `env` of your options turns that off.
@@ -575,6 +574,8 @@ partial, and a warning names it.
   `maxTurns` of a subagent, and for a subagent whose model request fails after that result.
 - When a settings file selects Amazon Bedrock, `WebSearch` is listed although the agent does not have it.
   Select Bedrock in the `env` of your options instead.
+- In an attack the hooks of the settings you load run, under `--tools stub` too. An MCP tool that such a
+  hook calls (`type: mcp_tool`) runs for real, and ZIRAN does not see it.
 - `--streaming` gets one chunk.
 
 ## Any other framework

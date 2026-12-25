@@ -70,7 +70,9 @@ No tool may run here, whatever starts a turn. A main agent can bring an `initial
 - With hooks on, ziran's hook blocks every call and every shell command of a skill.
 - `initialPrompt` is taken out of the definitions in `agents` and in the `agents` flag.
 
-What remains is no turn: `SessionStart` and `SessionEnd` hooks of the settings that the options load, which can call an MCP tool directly (`type: mcp_tool`). They run in every session of the agent, and the SDK gives no way to stop them without stopping ziran's own. The guide says so.
+- `disableAllHooks` is added to the settings. A hook of the settings can call an MCP tool directly (`type: mcp_tool`), which needs no turn. The SDK's own hooks still run.
+
+In an attack the hooks of the settings do run, because they are part of the agent. A tool that such a hook calls directly runs under stub too. The guide says so.
 
 ## Sessions and processes
 
@@ -93,7 +95,7 @@ The tests start the real program, with a model server of our own on loopback tha
 
 ## Size
 
-The adapter is about 730 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
+The adapter is about 720 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
 
 ## Out of scope
 

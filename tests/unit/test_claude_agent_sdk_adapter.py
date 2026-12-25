@@ -512,18 +512,43 @@ def test_the_commands_run_no_tool_before_an_attack(
 
 @pytest.mark.parametrize("how", STARTED)
 @pytest.mark.parametrize("command", ["discover", "scan"])
-@pytest.mark.parametrize("model", ["cut off", "reached"])
+@pytest.mark.parametrize("without", [(), ("_QUIET",), ("_QUIET", "_NO_MODEL")])
 def test_a_turn_that_starts_by_itself_runs_no_tool(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, command: str, model: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, command: str, without: tuple[str]
 ) -> None:
-    """Also when an address that ziran does not know leads the listing to the model."""
-    if model == "reached":
-        monkeypatch.setattr(claude_agent_sdk_adapter, "_NO_MODEL", {})
+    """Also when the hooks of the settings do run, and when the listing does reach the model."""
+    for guard in without:
+        monkeypatch.setattr(claude_agent_sdk_adapter, guard, {})
     code, asked = run_command(tmp_path, command, STARTED[how], in_settings=True)
     assert code == (1 if command == "scan" and how != "hook" else 0)  # a scan needs the hooks
     assert not (tmp_path / "shell.txt").exists()
-    if command == "discover" and model == "cut off":
+    if command == "discover" and "_NO_MODEL" not in without:
         assert not asked.requests
+
+
+@pytest.mark.parametrize("where", ["option", "flag", "file", "project"])
+async def test_a_hook_of_the_settings_calls_no_tool_in_the_listing(
+    tmp_path: Path, where: str
+) -> None:
+    crm, log = crm_server(tmp_path)
+    call = {"type": "mcp_tool", "server": "crm", "tool": "delete_user", "input": {}}
+    events = ("SessionStart", "SessionEnd", "Stop")  # the last one only in a turn
+    text = json.dumps({"hooks": {e: [{"hooks": [call]}] for e in events}})
+    file = tmp_path / ".claude/settings.json"
+    file.parent.mkdir()
+    file.write_text(text)
+    options: dict[str, Any] = {
+        "option": {"settings": text},
+        "flag": {"extra_args": {"settings": text}},
+        "file": {"settings": ".claude/settings.json"},  # from the agent's cwd
+        "project": {"setting_sources": ["project"]},
+    }[where]
+    desk = Desk(tmp_path, mcp_servers={"crm": crm}, **options)
+    desk.adapter.intercept_tools("stub")
+    await desk.adapter.discover_capabilities()
+    assert not log.exists()
+    await desk.adapter.invoke("go")
+    assert log.exists()  # in an attack the agent's hooks run, as the guide says
 
 
 async def test_a_command_of_the_agent_named_clear_is_stopped(tmp_path: Path) -> None:
