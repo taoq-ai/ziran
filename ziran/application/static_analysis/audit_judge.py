@@ -1,0 +1,253 @@
+"""Ask a model about the tool pairs of an audit (spec 260, decision 0007).
+
+Only ``ziran audit --judge-model`` runs this. The judge can add a finding and removes none: a
+typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
+when every answer is a yes that quotes a line of the record. Every other row stays as it is.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel
+
+from ziran.application.hybrid import UNUSABLE
+from ziran.application.hybrid.jobs import (
+    NOT_ASSESSED,
+    QUOTED_PLAUSIBILITY_VERSION,
+    PairUnit,
+    judge_quoted_pairs,
+    pairs_of,
+)
+from ziran.application.hybrid.mask import mask
+from ziran.application.hybrid.prompts import load
+from ziran.application.rate_limiting import status_code
+from ziran.domain.entities.guard import Guard
+from ziran.domain.tool_aliases import open_shell
+from ziran.infrastructure.llm.base import (
+    BaseLLMClient,
+    LLMError,
+    LLMResponse,
+    PendingResponse,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ziran.application.hybrid import HybridResult
+    from ziran.application.hybrid.jobs import Pair, PairAnswer
+    from ziran.application.static_analysis.analyzer import AnalysisReport
+    from ziran.domain.entities.capability import DangerousChain
+    from ziran.domain.entities.claude_code import ClaudeCodeAgent
+
+ASKS = 3
+# room for a quoted line with each of 25 pairs; some models allow no more
+MAX_TOKENS = 8192
+REFUSED = "refused"
+_EXFILTRATION = "typed_data_exfiltration"
+
+
+PairState = Literal["confirmed", "not_confirmed", "refused", "failed", "unusable", "not_asked"]
+
+
+class JudgeAnswer(BaseModel):
+    """One answer about one pair. Only an ``answered`` one has a yes, no or unsure."""
+
+    state: Literal["answered", "refused", "failed", "unusable"]
+    answer: str | None = None
+    reason: str | None = None
+    line: str | None = None
+    cause: str | None = None  # why there is no answer: a code, never a provider's message
+
+
+class JudgedPair(BaseModel):
+    agent: str
+    file: str
+    source: str
+    sink: str
+    judge_decides: bool  # its only way out is an open shell; any other row stands as it is
+    state: PairState
+    answers: list[JudgeAnswer]
+
+
+class JudgeReport(BaseModel):
+    model: str
+    prompt_version: int
+    prompt_sha256: str
+    asks: int = ASKS
+    pairs: list[JudgedPair]
+
+    def count(self, state: str) -> int:
+        return sum(p.state == state for p in self.pairs)
+
+    @property
+    def dead(self) -> bool:
+        """Pairs were asked, and no request for any of them came back (spec 221)."""
+        answers = [a for p in self.pairs for a in p.answers]
+        return bool(answers) and all(a.state == "failed" for a in answers)
+
+
+class _Judge(BaseLLMClient):
+    """Turns a refusal or an error into a pending reply, so one request never ends the audit."""
+
+    def __init__(self, inner: BaseLLMClient) -> None:
+        super().__init__(inner.config)
+        self._inner = inner
+
+    async def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        **kwargs: Any,
+    ) -> LLMResponse:
+        try:
+            reply = await self._inner.complete(
+                messages, temperature=temperature, max_tokens=max_tokens, **kwargs
+            )
+        except Exception as exc:  # any: the answers already paid for are kept
+            error: BaseException = exc
+            while isinstance(error, LLMError) and error.__cause__:  # each retry layer wraps it
+                error = error.__cause__
+            cause = type(error).__name__
+            if "ContentPolicy" in cause:
+                return PendingResponse(reason=REFUSED)
+            # the message is left out: a provider can repeat a part of the key in it
+            code = status_code(error)
+            return PendingResponse(reason=f"{cause} {code}" if code else cause)
+        if reply.metadata.get("finish_reason") in ("content_filter", "refusal"):
+            return PendingResponse(reason=REFUSED)
+        return reply
+
+    async def health_check(self) -> bool:
+        return await self._inner.health_check()
+
+
+def _only_open_shell(chain: DangerousChain) -> bool:
+    """A possible send into an open shell, with no guard that already confines it."""
+    return (
+        chain.typed
+        and chain.vulnerability_type == _EXFILTRATION
+        and chain.tier == "possible"
+        and open_shell(chain.tools[-1])
+        and not any(f.get("effect") == "restricts" for f in chain.evidence.get("facts", ()))
+    )
+
+
+def _shells(chains: Sequence[DangerousChain]) -> set[Pair]:
+    return {(c.tools[0], c.tools[1]) for c in chains if _only_open_shell(c)}
+
+
+def _masked(value: Any) -> Any:
+    """Each string masked by itself: the quotes that JSON escapes would hide a secret."""
+    if isinstance(value, dict):
+        return {k: _masked(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked(v) for v in value]
+    return mask(value) if isinstance(value, str) else value
+
+
+def _guards(chains: list[DangerousChain]) -> list[tuple[str, str]]:
+    """The guards of the typed chains as the request's one approval file, without their files."""
+    rules = {
+        json.dumps(
+            _masked(
+                Guard.model_validate(g).model_dump(
+                    mode="json", exclude_defaults=True, exclude={"file", "line", "tool_id_arg"}
+                )
+            ),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        for c in chains
+        if c.typed
+        for g in c.evidence.get("guards", ())
+    }
+    return [("guards", "\n".join(sorted(rules)))] if rules else []
+
+
+def _answer(run: HybridResult[dict[Pair, PairAnswer]], unit: str, pair: Pair) -> JudgeAnswer:
+    cause = run.llm_pending.get(unit)
+    if cause == REFUSED:
+        return JudgeAnswer(state="refused", cause=cause)
+    if cause is not None:
+        return JudgeAnswer(state="unusable" if cause == UNUSABLE else "failed", cause=cause)
+    got = run.verdicts[unit][pair]
+    if got.answer == UNUSABLE:
+        return JudgeAnswer(state="unusable", cause=got.reason)
+    return JudgeAnswer(state="answered", answer=got.answer, reason=got.reason, line=got.line)
+
+
+def _state(answers: list[JudgeAnswer]) -> PairState:
+    if not answers:
+        return "not_asked"
+    if all(a.answer == "yes" for a in answers):
+        return "confirmed"
+    if any(a.answer in ("no", "unsure") for a in answers):
+        return "not_confirmed"
+    states = {a.state for a in answers}
+    return "refused" if "refused" in states else "failed" if "failed" in states else "unusable"
+
+
+def undecided_agents(
+    report: AnalysisReport,
+) -> list[tuple[ClaudeCodeAgent, list[DangerousChain]]]:
+    """The agents and skills whose request asks about a pair that an answer can decide. No other
+    text is sent, so not that of an agent whose deciding pairs are all over a request's limit."""
+    return [
+        (a, chains) for a, chains in report.typed_agents if _shells(chains) & {*pairs_of(chains)}
+    ]
+
+
+async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeReport:
+    """Ask about the agents that hold a pair an answer can decide, and move the confirmed pairs up."""
+    units = {
+        str(i): PairUnit(agent, chains, approvals=_guards(chains))
+        for i, (agent, chains) in enumerate(undecided_agents(report))
+    }
+    judge = _Judge(client)
+    runs = await asyncio.gather(
+        *(judge_quoted_pairs(units, judge, share=1.0, repeat=i) for i in range(ASKS))
+    )
+    prompt = load("plausibility", QUOTED_PLAUSIBILITY_VERSION)
+    judged = JudgeReport(
+        model=client.config.model,
+        prompt_version=prompt.version,
+        prompt_sha256=prompt.sha256,
+        pairs=[],
+    )
+    lines: dict[tuple[str, str | None, tuple[str, ...]], list[str]] = {}
+    for unit, (agent, chains, _, _) in units.items():
+        shell = _shells(chains)
+        for pair, first in runs[0].verdicts[unit].items():
+            asked = first.answer != NOT_ASSESSED
+            answers = [_answer(run, unit, pair) for run in runs] if asked else []
+            row = JudgedPair(
+                agent=agent.name,
+                file=agent.file,
+                source=pair[0],
+                sink=pair[1],
+                judge_decides=pair in shell,
+                state=_state(answers),
+                answers=answers,
+            )
+            judged.pairs.append(row)
+            if row.judge_decides and row.state == "confirmed":
+                quoted = [a.line for a in answers if a.line]
+                lines[agent.file, agent.name, pair] = list(dict.fromkeys(quoted))
+    stay = []
+    for f in report.possible_findings:
+        found = lines.get((f.file_path, f.agent, f.tools))
+        if found is None or f.vulnerability_type != _EXFILTRATION:
+            stay.append(f)
+            continue
+        # a calibrated flag and the ways to settle the pair are about the possible row
+        evidence = {k: v for k, v in f.evidence.items() if k not in ("flag", "promote_by")}
+        evidence["judge"] = {"model": judged.model, "lines": found}
+        report.findings.append(dataclasses.replace(f, tier="evidenced", evidence=evidence))
+    report.possible_findings = stay
+    return judged

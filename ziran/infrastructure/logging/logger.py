@@ -143,8 +143,8 @@ def setup_logging(
 
     logging.getLogger("ziran").setLevel(level)
 
-    # Quiet noisy third-party loggers.
-    for noisy_logger in ("httpx", "httpcore", "urllib3", "asyncio"):
+    # Quiet noisy third-party loggers. LiteLLM prints INFO to stdout, into a JSON report.
+    for noisy_logger in ("httpx", "httpcore", "urllib3", "asyncio", "LiteLLM"):
         logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
 
