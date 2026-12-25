@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Google ADK agents
+
+- `ziran scan --framework google-adk` runs an agent, workflow or `App` of Google's Agent Development Kit
+  (`google-adk` 2.14 or later, extra `google-adk`). It lists the tools of each agent, and shows the
+  sub-agents and workflow agents as the structure.
+- The tool calls of every agent are recorded, and stubbed with `--tools stub`, also in a run that a tool's
+  own code starts. What acts without a tool call in this process, such as `google_search`, a
+  `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
+- See [Google ADK](docs/guides/adapters.md#google-adk).
+
 ### Pydantic AI agents
 
 - `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra

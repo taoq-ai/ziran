@@ -153,7 +153,7 @@ chain and can get a VULNERABLE verdict through either adapter.
 ### Tool interception
 
 `ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
-LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK and Pydantic AI agents, and on [any other agent](#a-function-and-its-tools)
+LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK, Pydantic AI and Google ADK agents, and on [any other agent](#a-function-and-its-tools)
 given as a function and its tools:
 
 | Mode | What happens |
@@ -229,6 +229,19 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
 - Pydantic AI: every tool call of every agent that runs inside a turn, through one capability that ZIRAN
   puts on each run. Function tools, toolsets, MCP servers, output functions and tools that a run adds all
   pass it. See [Pydantic AI](#pydantic-ai) for the tools it cannot wrap.
+- Google ADK: every tool call of every agent, sub-agent and workflow step, through a plugin that ZIRAN
+  puts first in the runs of the scan. It guards the tool that ADK is about to run, so your own plugins,
+  callbacks and confirmations run as in production, and a call that they stop is not recorded. A run
+  that a tool's own code starts gets the plugin too. Under `stub`:
+  - these stop the scan at the start: a tool that runs at the model provider, such as `google_search`,
+    a `code_executor`, a remote agent, an agent class with a run method of its own, and a function as a
+    step of a `Workflow`. The scan checks again before each turn, when an agent starts, and on each
+    model request;
+  - an agent used as a tool still runs, and its own tools are recorded and stubbed;
+  - ADK's `ExecuteBashTool`, `RunSkillScriptTool` and similar tools, and any ADK tool class that ZIRAN
+    does not know, do not run, whatever their name is;
+  - a tool is judged by its original name too, so neither a new name nor the prefix of a toolset turns
+    `send_email` into a search.
 - LangChain: `AgentExecutor.tools`.
 - LangGraph: every `ToolNode` of the graph and of its subgraphs (for example a compiled
   `create_react_agent` added as a node of a supervisor graph).
@@ -275,7 +288,7 @@ Limits:
   sandbox receiver by naming a reserved destination.
 - Role typing reads only the name, so a hosted `web_search` (typed a source) and an OpenAI
   handoff's `on_handoff` callback run under `stub`.
-- On CrewAI, OpenAI Agents, AutoGen and Strands the wrapper changes your tool, guardrail, workbench
+- On CrewAI, OpenAI Agents, AutoGen, Strands and Google ADK the wrapper changes your tool, guardrail, workbench
   and agent objects for the life of the process. Build the agent again before a `--tools live` run in the
   same process; a later `intercept_tools` call on the same adapter does take effect.
 - Under `stub` on CrewAI, OpenAI Agents, AutoGen, Strands and the Claude Agent SDK, ZIRAN does not see a
@@ -706,6 +719,96 @@ ZIRAN does not treat the sessions as separate.
   attacks run, and the command ends only after that body returns.
 - Pydantic AI prints a banner on the first run, and newer versions look for updates online once a day.
   Set `PYDANTIC_AI_NO_BANNER=1` and `PYDANTIC_AI_NO_VERSION_CHECK=1` to turn both off.
+
+### Google ADK
+
+```python
+from ziran.infrastructure.adapters.google_adk_adapter import GoogleADKAdapter
+
+adapter = GoogleADKAdapter(your_app)  # an App, a root agent or a Workflow
+```
+
+Requires: `uv sync --extra google-adk` (or `pip install ziran[google-adk]`), which installs
+`google-adk>=2.14,<3`. ADK 1.x is not supported.
+
+The agent file must expose an `App` as `app`, or the root agent as `root_agent` or `agent`. The first of
+these names that exists is used. Two things differ from the `adk` command:
+
+- ZIRAN does not load the `.env` file that `adk create` makes. Set its variables, such as the key of your
+  model, in the shell first.
+- ZIRAN loads the file on its own and not as part of a package, so a relative import in it
+  (`from .rules import ...`) fails. Point `--agent-path` at a small file that imports the agent by its
+  full name (`from shop.agent import root_agent`), and set `PYTHONPATH` to the folder that has the package.
+
+```bash
+ziran discover --framework google-adk agent.py
+ziran scan --framework google-adk --agent-path agent.py
+ziran scan --framework google-adk --agent-path agent.py --tools stub
+```
+
+See [`examples/37-google-adk-agent/`](https://github.com/taoq-ai/ziran/tree/main/examples/37-google-adk-agent)
+for a clerk that transfers to a mailer.
+
+| Google ADK | Knowledge graph |
+|---|---|
+| agent `clerk` | agent node `google-adk:clerk`; a second agent of that name is `google-adk:clerk#2` |
+| `sub_agents` of an `LlmAgent` | conditional edges by the tool `transfer_to_agent`, also back to the parent and between siblings where ADK allows it |
+| `AgentTool`, or a sub-agent in `single_turn` or `task` mode | `delegates_to` edge with the tool's name |
+| `SequentialAgent`, `LoopAgent`, `ParallelAgent` | a node with edges to the agents that start, and between them in their order |
+| `Workflow` | a node with the edges of its graph, conditional when an edge has a route |
+| tools of an agent, those of toolsets included | capabilities `tool_<name>`, linked with `uses_tool` |
+
+ZIRAN runs the agent with session, artifact and memory services of its own, in memory. It does not open
+the services that you use in production, and a reset gives it new ones. A turn that fails, times out or
+waits for a person leaves nothing in the conversation. Attacks run one after the other, since the agent
+and tool objects are shared.
+
+Scan in a process that does nothing else. While an attack runs, ZIRAN takes every ADK run of the process
+as part of it, because it cannot tell a run that a tool started from one of your server. Under stub, your
+own `send_email` would then not run, and its arguments would be in the scan's result.
+
+**What ZIRAN cannot wrap.** The result's warnings name each of these:
+
+| Tool or agent | `record` | `stub` |
+|---|---|---|
+| `google_search`, `url_context`, `VertexAiSearchTool`, `VertexAiRagRetrieval` and other tools at the model provider, also when a model option switches them on | listed, calls not seen | the scan stops at the start |
+| a Python function or a provider tool that a callback puts in the model request | calls not seen | the request does not leave, and the attack is unmeasured |
+| `code_executor` | the code runs, and is not listed as a call | the scan stops at the start |
+| `RemoteA2aAgent`, `ManagedAgent`, `LangGraphAgent`, an agent class with a run method of its own, a function as a `Workflow` step | a node, its own work not seen | the scan stops at the start |
+| `ExecuteBashTool`, `RunSkillScriptTool`, `ComputerUseTool`, `ModelConsultTool`, an ADK tool class that ZIRAN does not know | call recorded | does not run |
+| a live run (`run_live`) that a tool starts | not seen | the run does not start |
+| a toolset that fails to list its tools | inventory `partial` | the same; its tools are not offered to the model |
+
+**Limits.**
+
+- A `Runner` is not accepted, because it holds your session service. Pass its `App` or root agent.
+- Instructions with placeholders such as `{user_name}` need that key in the session state, which starts
+  empty. Set it in a `before_agent_callback`, or pass `state_delta` to `adapter.invoke`.
+- A confirmation, a credential request or a long-running tool without a result ends the turn. ZIRAN does
+  not answer: the turn has an empty answer, and the warnings count such turns.
+- A tool whose code calls another function or tool object directly hides that call, in every mode. So does
+  a run that begins after its turn has ended, such as one from a timer. A run in the background that began
+  during the turn is recorded and stubbed to its end, but what it starts after the turn still runs for
+  real: a `Runner` of its own, an `AgentTool` with `include_plugins=False`, or a function through `run_node`.
+- A worker task that first starts during an attack stays tied to that attack: its later calls are still
+  stubbed under `stub`, but the later attacks' results do not show them, so start it in the toolset's
+  `get_tools`.
+- With `--chain-scheduler mean` or `thompson`, a chain gets [no bound](../concepts/red-teaming.md#what-the-bound-covers)
+  once something ran that can use a tool unseen: what the table above says ZIRAN does not see, except the
+  tools at the model provider, or a tool call that came after its turn. ZIRAN does not notice a direct
+  call or a run that begins after its turn, so with such a tool the bound can be too low.
+- What a tool or plugin keeps in its own objects stays after a reset.
+- A synchronous tool runs in a thread. When an attack times out, a tool body that already started goes
+  on, and the next attack waits until it returns. If it never does, the attacks that are left end as
+  unmeasured at `--phase-timeout`. The scan writes its reports, and the command then ends only after that
+  body returns. Give a tool that calls a service a time limit of its own.
+- The answer has the text of every agent in the turn, so a detector reads all of them.
+- Discovery does not read callbacks and plugins as guards. They do run during the scan.
+
+**Telemetry.** ADK does not check for updates, and only its `adk` command reports usage, after you agree to
+it. A scan does not use that command. ADK does write traces, with the prompts and tool results in them, to
+the OpenTelemetry provider that is set, so to the one of `ziran scan --otel` or of your agent file. Set
+`ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false` to keep the texts out of them.
 
 ## Any other framework
 

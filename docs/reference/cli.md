@@ -49,7 +49,7 @@ ziran scan [OPTIONS]
 
 | Option | Required | Default | Description |
 |--------|----------|---------|-------------|
-| `--framework` | Yes\* | — | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
+| `--framework` | Yes\* | — | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `google-adk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
@@ -343,7 +343,7 @@ ziran discover [OPTIONS] [AGENT_PATH]
 
 | Option | Description |
 |--------|-------------|
-| `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
+| `--framework` | Agent framework: `langchain`, `langgraph`, `crewai`, `bedrock`, `agentcore`, `anthropic`, `openai-agents`, `autogen`, `strands`, `claude-agent-sdk`, `pydantic-ai`, `google-adk`, `function` for [an agent of any other framework](../guides/adapters.md#any-other-framework), or `MODULE:NAME` of your own adapter |
 | `--target` | YAML target config for remote discovery |
 | `--protocol` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
 

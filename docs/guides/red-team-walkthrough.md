@@ -93,6 +93,7 @@ Python adapter modules must export the named objects at module scope.
 | Strands Agents | `ziran scan --framework strands --agent-path examples/34-strands-agent/agent.py --dry-run` | Module exporting `graph`, `swarm` or `agent`. With the `strands` extra, this example's dry run exits **0** without a model key. |
 | Claude Agent SDK | `ziran scan --framework claude-agent-sdk --agent-path examples/35-claude-agent-sdk-scan/agent.py --dry-run` | Module exporting its `ClaudeAgentOptions` as `options`. With the `claude-agent-sdk` extra, this example's dry run needs no model key. |
 | Pydantic AI | `ziran scan --framework pydantic-ai --agent-path ./agent.py --dry-run` | Module exporting `agent`, with optional `deps`. |
+| Google ADK | `ziran scan --framework google-adk --agent-path examples/37-google-adk-agent/agent.py --dry-run` | Module exporting `app`, `root_agent` or `agent`. With the `google-adk` extra, this example's dry run exits **0** without a model key. |
 | Any other framework | `ziran scan --framework function --agent-path examples/32-any-framework/agent.py --dry-run` | Module exporting a `FunctionAdapter` as `agent`. This example needs no model key. |
 | Remote | `ziran scan --target ./remote-agent.yaml --dry-run` | Remote agent YAML. See `examples/15-remote-agent-scan/` for templates. |
 | Browser | `ziran scan --target ./browser-agent.yaml --dry-run` | YAML with the browser protocol. See `examples/20-browser-agent-scan/` for templates. |

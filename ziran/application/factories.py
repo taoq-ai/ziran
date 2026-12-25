@@ -288,6 +288,12 @@ FRAMEWORKS: dict[str, Framework] = {
     "pydantic-ai": Framework(
         "pydantic-ai-slim", "pydantic-ai", "pydantic_ai_adapter:PydanticAIAdapter", _pydantic_ai
     ),
+    "google-adk": Framework(
+        "google-adk",
+        "google-adk",
+        "google_adk_adapter:GoogleADKAdapter",
+        _exposed("app", "root_agent", "agent"),
+    ),
     "function": Framework("ziran", "all", "function_adapter:FunctionAdapter", _function),
 }
 
