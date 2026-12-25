@@ -591,7 +591,7 @@ ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
 What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
 the permission rules, hooks and other guards that apply to those tools, and its pairs with their roles, at most 25 pairs that could send data out. No
 other definition is sent, because no answer could change its rows. That includes a definition whose open-shell
-pairs are all over that limit or have an approval step before the shell. With `--user-settings` this can include rules of your own settings file. The
+pairs are all over that limit or left out for the settings, as described below. With `--user-settings` this can include rules of your own settings file. The
 location of the definition and settings files is left out, but a path that is written in a rule or in the
 definition is sent.
 Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
@@ -613,21 +613,28 @@ What the answers do:
   limits the shell to named hosts.
 - Pairs of Python agents, and pairs that go from one agent to another, are not asked about.
 
-A pair is also not asked about when your settings show an approval step before the shell. Claude Code asks
-before a shell command that no rule in `permissions.allow` covers. So when the project settings pre-approve only
-named commands, such as `Bash(npm run test:*)`, the pair stays possible, its definition is not sent for it, and
-the report says why. The pair is asked about as usual when:
+A pair is also not asked about when the project settings let only named commands of its shell run unchecked, such
+as `Bash(npm run test:*)`. Claude Code then checks any other command before it runs: a person does so in Manual
+mode, and Claude Code's classifier in auto mode. So ZIRAN does not raise the pair on a judge's yes. It leaves the
+pair in `possible_findings`, does not send the definition for it, and the report says why. The check is no proof
+that the pair is safe: the classifier can let a command through, and Claude Code runs a built-in set of read-only
+commands without it.
 
-- a rule allows the whole shell (`Bash`, `Bash(*)`), a network client such as `curl` or `ssh`, or any code, such
-  as `Bash(python:*)` or `Bash(bash -c:*)`. A rule for `git`, `gh`, `npm run x` or a fixed script is a named command;
-- the settings or the agent set the mode `auto`, `plan` or `bypassPermissions`, or a sandbox runs commands without
-  asking. `default`, `acceptEdits` and `dontAsk` keep the approval step;
-- the definition is a skill, whose `allowed-tools` run without asking, or belongs to a plugin, whose own project
-  settings do not apply where it is installed.
+The pair is asked about as usual when:
 
-`Bash` and `PowerShell` each follow their own rules. ZIRAN reads the settings files only: a session that somebody
-starts in auto mode has no such approval step, and neither has one with a hook that approves commands. ZIRAN also
-does not know every program that can run code, `npx` and `docker` for example.
+- a rule allows the whole shell (`Bash`, `Bash(*)`), a network client such as `curl` or `ssh`, or any code, such as
+  `Bash(python:*)`, `Bash(bash -c:*)`, `Bash(npx *)` or `Bash(docker run *)`. A rule for `git`, `gh`, `npm run`,
+  `make`, `npx jest` or a fixed script names a command;
+- the settings or the agent set `bypassPermissions` or a mode that ZIRAN does not know. Current Claude Code versions
+  ignore `bypassPermissions` in a project's settings, but older ones used it. No mode at all, `default`,
+  `acceptEdits`, `plan`, `dontAsk` and `auto` keep the check, or deny the command;
+- a sandbox runs commands unchecked: `sandbox.enabled` is on and `autoAllowBashIfSandboxed` is not `false`;
+- the definition is a skill, whose `allowed-tools` run unchecked, or belongs to a plugin, whose own project settings
+  do not apply where it is installed.
+
+`Bash` and `PowerShell` each follow their own rules. ZIRAN reads the settings files only. It does not see a session
+that somebody starts with `--dangerously-skip-permissions` or a hook that approves commands, and it does not know
+every program that can run code.
 
 The JSON report holds a `judge` block:
 
@@ -658,7 +665,7 @@ The JSON report holds a `judge` block:
       "sink": "Bash",
       "judge_decides": false,
       "state": "not_asked",
-      "reason": "approval_step",
+      "reason": "unlisted_commands_checked",
       "answers": []
     }
   ]
@@ -670,8 +677,9 @@ The JSON report holds a `judge` block:
   `answered` one counts as a yes or a no.
 - The `state` of a pair is `confirmed` (three times yes), `not_confirmed` (at least one no or unsure), or the
   state of the missing answer. `not_asked` is a pair over the limit of one request, or one with a `reason`.
-- `reason` is `approval_step` for a pair that was left out because its shell asks first.
-- `judge_decides` is true for a pair whose only way out is an open shell without such an approval step.
+- `reason` is `unlisted_commands_checked` for a pair that was left out because a person or Claude Code's
+  classifier checks every command that the settings do not list.
+- `judge_decides` is true for a pair whose only way out is an open shell, unless it has a `reason`.
 - A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge` with the model and
   the quoted lines. Any other confirmed pair changes no row. To count what the judge added, count the findings
   with `evidence.judge`.

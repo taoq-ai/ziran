@@ -25,7 +25,8 @@ gets a possible chain, and the tool list alone cannot settle it.
 - A pair whose only way out is an open shell becomes a finding when three answers of three are yes, each with
   a quote that is in the masked record. Any other answer leaves it possible.
 - A pair with a declared network path is reported whatever the judge says.
-- A pair is not sent when the project settings show an approval step before its shell (amended, see below).
+- A pair is not sent when the project settings let only named commands of its shell run unchecked (amended,
+  see below).
 - An answer that failed, was refused or cannot be read is shown as that. It counts as neither yes nor no.
 - `static_analysis/audit_judge.py` is the one module outside the hybrid package that may import it, and
   the audit command is the one that may import that module. A test holds both.
@@ -41,28 +42,29 @@ gets a possible chain, and the tool list alone cannot settle it.
 - Two runs can differ, because a model answers. The report names the model and the prompt version with its hash.
 - A new wording is a new prompt version. A judge that can remove a finding needs a new decision.
 
-## Amendment 2026-12-25: the approval step (spec 264)
+## Amendment 2026-12-25: unlisted commands are checked (spec 264)
 
-Claude Code asks before a shell command that no allow rule covers. Settings that pre-approve only named commands
-therefore show an approval step before every other command, and a yes about an open shell there is wrong whatever
-the agent reads. The judge cannot see this well: the request holds deny and ask rules, and no allow rules.
+Claude Code checks a shell command that no allow rule covers before it runs. In Manual mode a person does, in auto
+mode its classifier. So when the settings allow only named commands, the shell is not open in the way that the
+question to the judge assumes. The request does not show this: it holds deny and ask rules, and no allow rules.
 
 | Option | For | Against |
 | --- | --- | --- |
-| Show the allow rules to the judge | No new rule in ziran | Sends more text, and a model has to know how Claude Code asks |
+| Show the allow rules to the judge | No new rule in ziran | Sends more text, and a model has to know how Claude Code checks commands |
 | Drop such pairs from the audit | Shorter report | Removes a possible row that the audit lists without the judge |
-| Leave such pairs out of the request | Sends less, and the row stays | Needs a list of programs that undo the approval |
+| Leave such pairs out of the request | Sends less, and the row stays | Needs a list of programs that run any code |
 
-The third is chosen. The pair stays possible, and the report gives the reason. A rule for a network client, for any
-code or for the whole shell undoes the approval step, and so do the modes `auto`, `plan` and `bypassPermissions`
-and a sandbox that runs commands without asking. In doubt the pair is asked about.
+The third is chosen. ziran does not raise such a pair on a judge's yes. The pair stays possible, and the report gives
+the reason. A rule for a network client, for any code or for the whole shell lifts this. So do `bypassPermissions`, a
+mode that ziran does not know, and a sandbox that runs commands unchecked. In doubt the pair is asked about.
 
 The prompt is now version 3, which says whose text is untrusted. A quote may be a part of one recorded line from
 20 characters on.
 
 Consequences:
 
-- The rule reads the settings, not the session. Somebody who works in auto mode has no approval step, and then a
-  pair stays possible that the judge might have confirmed.
+- A check is no proof of safety. The classifier can let a command through, and a person can too. That is why the pair
+  is still listed.
+- The rule reads the settings, not the session. A session that somebody starts without checks looks the same.
 - A stranger's repository can carry an allow rule that keeps the judge away. The audit then says what it says
   without the judge, and names the reason.
