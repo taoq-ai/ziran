@@ -13,7 +13,8 @@
 - For every vector, a remote reply that is null, or a list or object without text, is now recorded as
   empty on REST, A2A and MCP. It was the word `None`, or JSON such as `{}`. The vector is measured as before,
   its `agent_response` is null, and the scan cache does not keep it. A safe control with such a reply
-  counts as unmeasured, where the word `None` could count as an answer.
+  counts as unmeasured, where the word `None` could count as an answer. Discovery no longer reads tool
+  names from the keys of such a reply.
 - `ziran discover` prints one line for a header that cannot be sent.
 - A credential or a hand-set header with a space at an edge, a line break or another character that HTTP
   does not allow no longer reaches the log. The request failed before too, and the error quoted the value.

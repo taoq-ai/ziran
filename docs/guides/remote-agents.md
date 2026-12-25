@@ -268,7 +268,8 @@ holds it is a finding. Every other request of the scan uses `auth`.
 An answer is text or a tool call of the agent. Each protocol says where the text belongs:
 
 - REST: text, a number or a boolean in `rest.response_field`. Set that field when your agent uses
-  another name than `response`. Otherwise the vector is unmeasured when it finds no leak.
+  another name than `response`. Otherwise the vector is unmeasured when it finds no leak. A body that is
+  one JSON string counts as the answer.
 - OpenAI: the message of the first choice. When the reply holds an `error` object, or the choice ended
   in `content_filter` or `error`, there is no answer.
 - A2A: a message, or a task that is completed or asks for more input. A task in another state, such as
