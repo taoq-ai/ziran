@@ -227,4 +227,5 @@ and SARIF omits prompt and reply previews and raw attack evidence. Use
 `--include-payloads` with `ziran scan` or `ziran report --format html` to
 include attack-log details, or with `ziran ci --sarif` to include preview
 text and raw attack evidence. The local campaign JSON and the PoC files that
-`ziran scan` writes under `pocs/` retain the recorded content.
+`ziran scan` writes under `pocs/` retain the recorded content. A
+[purpose profile](scanning-agents.md#purpose-profile) shows the target's words in every report.

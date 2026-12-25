@@ -33,6 +33,7 @@ from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT00
 from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
+from ziran.application.purpose_profile import METADATA_KEY, recorded_profile
 from ziran.domain.entities.attack import (
     CORROBORATION_RANK,
     OWASP_LLM_DESCRIPTIONS,
@@ -191,6 +192,8 @@ def generate_sarif(
             "overrides": overrides(record, include_payloads=include_payloads),
             "disclosure": [url for _, url in DISCLOSURE_LINKS],
         }
+    if profile := recorded_profile(result.metadata):  # spec 256
+        properties[METADATA_KEY] = profile.model_dump(mode="json")
     budgets = [
         {"vector_id": ar.get("vector_id"), "attacker_budgets": ar["attacker_budgets"]}
         for ar in result.attack_results

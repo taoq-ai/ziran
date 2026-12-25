@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.remote_receiver import arrival_label
+from ziran.application.purpose_profile import profile_lines, recorded_profile
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
@@ -354,11 +355,12 @@ def build_html_report(
     chains = result_data.get("dangerous_tool_chains", [])
     from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
 
-    possible_html += "".join(  # spec 182: labelled paths and the assumption ledger
+    possible_html += "".join(  # specs 256 and 182: labelled paths and the assumption ledger
         f'<div class="section"><h3>{title}</h3><ul>'
         + "".join(f"<li><code>{_esc(x)}</code></li>" for x in block)
         + "</ul></div>"
         for title, block in (
+            ("Purpose profile: what the target says", profile_lines(recorded_profile(metadata))),
             ("Flow paths", flow_path_lines(chains + result_data.get("possible_tool_chains", []))),
             ("Chain assumptions", assumption_lines(result_data.get("chain_assumptions") or [])),
         )
