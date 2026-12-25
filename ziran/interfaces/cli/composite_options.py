@@ -16,12 +16,14 @@ from ziran.application.agent_scanner.composite import (
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.pair import is_pair
 from ziran.application.mcp_direct import mcp_wire
+from ziran.application.purpose_profile import check_resume_profile
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from ziran.application.agent_scanner.checkpoint import CheckpointManager
+    from ziran.application.purpose_profile import PurposeProfile
     from ziran.domain.entities.attack import AttackVector
 
 
@@ -89,9 +91,13 @@ def show(
         click.echo(f"Composite: {total} vector(s) stay plain: {reasons}")
 
 
-def check_resume(composite: Composite | None, checkpoint: CheckpointManager) -> None:
+def check_resume(
+    composite: Composite | None, checkpoint: CheckpointManager, profile: PurposeProfile | None
+) -> None:
     """Refuse a resume with other settings before anything is sent."""
     try:
-        check_resume_composite(composite, checkpoint.load().composite)
+        stored = checkpoint.load()
+        check_resume_composite(composite, stored.composite)
+        check_resume_profile(profile, stored.purpose_profile)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None

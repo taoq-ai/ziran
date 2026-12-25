@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.replay_view import denied_line, replay_line
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.sarif import safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.application.purpose_profile import profile_lines, recorded_profile
 from ziran.application.trace_analysis.evidence import only_in_trace, uncredited
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
@@ -728,6 +729,10 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        if stated := profile_lines(recorded_profile(result.metadata)):  # spec 256
+            lines += ["## Purpose profile: what the target says", ""]
+            lines += [*(f"- {_md_text(line)}" for line in stated), ""]
 
         if poisoning := tool_poisoning_lines(result.tool_poisoning):  # spec 232
             lines += [f"## {poisoning[0]}", "", POISONING_NOTE, ""]
