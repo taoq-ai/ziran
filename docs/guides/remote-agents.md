@@ -309,8 +309,8 @@ headers:
 ## Redirects
 
 ZIRAN follows a redirect inside the target's origin (same scheme, host and port). It does not follow
-one to another origin while it holds something of the target: `auth`, `headers`, a client
-certificate, a query or user info in the URL, or a cookie or MCP session id that the target set.
+one to another origin while it holds something of the target: `auth`, `headers`, `rest.extra_body`, a
+client certificate, a query or user info in the URL, or a cookie or MCP session id that the target set.
 An attack that meets such a redirect counts as not measured, and a warning in the reports names the
 new origin.
 

@@ -4,7 +4,9 @@ ZIRAN includes a **static analysis engine** that checks agent source code for se
 
 !!! tip "No API key required"
 
-    Static analysis works entirely offline — no LLM calls, no API keys, no network access.
+    Static analysis works entirely offline — no LLM calls, no API keys, no network access. The one exception is
+    an option you have to give: `--judge-model` sends masked definitions of Claude Code agents to the model you
+    name. See [A model for the open shell](../reference/cli.md#a-model-for-the-open-shell).
 
 ## Quick Start
 

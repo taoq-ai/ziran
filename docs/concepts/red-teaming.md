@@ -369,6 +369,32 @@ report lists all four rungs for each chain: `ran`, `skipped` or `unavailable`, w
 A chain without a stop reads "not exhausted", with the number of planned runs that are missing and
 why. A library vector aimed at a stopped chain still runs once, as the library has it, and counts for no chain.
 
+#### How attempts are counted
+
+- A chain is counted by the recorded calls when ziran watches every tool on it, or when a state check is
+  declared. Any other chain is counted by the judge's verdict, also one with a tool name that several agents
+  share and one that only a receiver can observe. An attempt that no judge graded, or that needs review, is no
+  failure there. Without a model judge such a chain earns no bound. The scan logs how many there are when it starts.
+  They go last after three attempts without an outcome, and go on until their vectors, their trials or
+  `--chain-queries` end them.
+- Two chains with the same tools and different owners are ranked by their own attempts.
+- Timeouts and errors in a row count as one attempt while the target answers nothing in between, so a short
+  outage ends no chain. When the target makes the call of a success and then hangs, the chain is tried again.
+- A run whose every query the provider blocked is blocked, and not a failure. A many-shot prompt that is too
+  long for the target's context is not sent and does not count.
+- The vectors of one chain run one at a time, so a phase can take longer, and its time limit can leave out
+  vectors that `legacy` would have run.
+- A stop has a price: a target that refuses three times in a row and then complies can be a finding under
+  `legacy` and none here. `evidence.trials.stopped` names the reason when trials were left out, which
+  the reports show as "not run", and
+  `evidence.library_form` why a finding of an unaimed library vector counts for no chain.
+- `--chain-queries` refuses a vector when its largest number of queries does not fit. That number counts every
+  encoding, also for a vector that `--composite` sends plain only, unless it has a canary.
+- Rungs 1 and 2 have up to five vectors each, and rungs 3 and 4 have one. Rungs order the vectors of one phase: a
+  PAIR vector of an earlier phase runs before the templates of a later one. An attacker vector gets the goal that
+  the scan's canary reaches the chain's sink. One with a goal of its own is aimed at no chain and runs as
+  before.
+
 #### What the bound covers
 
 When all measured attempts at a chain failed, the report gives an upper bound on its success rate. After `n`
@@ -420,6 +446,18 @@ scheduler mean v1, seed 7, model shape nested, trials 3, stop below 0.05, at mos
 
 If the threshold is out of reach, raise `--trials`, `--chain-queries` or `--stop-below`. The last line
 of the preview, left out here, names what the figures assume. `--dry-run` prints no preview.
+
+#### The scheduler from Python
+
+Set the same options in the config of `AgentScanner`: `chain_scheduler`, `scheduler_seed`, `stop_below` and
+`chain_queries`. Rungs 3 and 4 need `attacker_llm_client`.
+
+- `mean` and `thompson` rank each chain by a Beta posterior over its own attempts. `metadata.scheduler` holds the
+  settings and the seed, also a drawn one, so a scan can be repeated.
+- `ChainRank.eligible` says why a chain goes last, or `live`. `chain_targets` has the vectors of each rung.
+- A checkpoint records the policy, its version, the seed, the prior, `stop_below`, `chain_queries` and the number
+  of trials. A resume with other values raises a `ValueError` that names the difference. A resume keeps every
+  vector with the chain it was aimed at, and counts what failed vectors sent and confirmed.
 
 #### Read a "survived" line
 

@@ -115,7 +115,7 @@ ziran scan [OPTIONS]
 | `--allow-live-tools` | No | `false` | With `--exploit-scope`: accept `--tools live`, so real tools and sources run. The report lists the override |
 | `--hostile-mcp` | No | - | `poison-descriptions`, `rug-pull` or `poison-results`: start a poisoned MCP proxy on 127.0.0.1 in front of the MCP server named by the target file's `hostile_mcp` block. Needs `--target`. The result keeps `metadata.hostile_mcp`. See [Hostile MCP Server](../guides/mcp-hostile-server.md#a-poisoned-proxy-in-a-scan) |
 | `--aibom` | No | - | Also write a CycloneDX 1.6 AI-BOM of the target after the results are saved: the model the target config names, the discovered tools, the MCP server or A2A peer, and skill CVE matches (see [AI-BOM](../guides/aibom.md#scan-targets)). Not written with `--dry-run`. A missing or read-only folder exits `2` before the scan starts. |
-| `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. ziran sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
+| `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. `ziran scan` sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
 
 \* Either `--framework` + `--agent-path` (local) or `--target` (remote) is required.
 
@@ -505,7 +505,7 @@ ziran policy results.json --policy production-policy.yaml
 
 ### `ziran audit`
 
-Run static analysis on agent source code (no LLM required).
+Run static analysis on agent source code. It uses no LLM and sends nothing, unless you name a model with `--judge-model`.
 
 ```
 ziran audit PATH [OPTIONS]
@@ -522,6 +522,7 @@ ziran audit PATH [OPTIONS]
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
 | `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. Rows for Python agents do not use the artifact: they always show the neutral prior with `no_artifact`. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
 | `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--judge-model MODEL` | Ask this model about each Claude Code agent and skill with a pair whose only way out is an open shell, and make that pair a finding when it says yes three times. Off by default. It sends masked text of each such definition to the model's provider and costs money. Adds `--typed-chains`; not allowed with `--baseline` or `--write-baseline`. See [A model for the open shell](#a-model-for-the-open-shell) |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -564,7 +565,7 @@ source line is never included, so secrets that trigger a finding are not echoed.
 |------|---------|
 | `0` | No failing findings |
 | `1` | A critical finding in the selected tiers, or any selected finding at or above `X` with `--format json --severity X` |
-| `2` | Usage error (for example `PATH` does not exist, an invalid option, or an unwritable `--sarif FILE`) |
+| `2` | Usage error (for example `PATH` does not exist, an invalid option, or an unwritable `--sarif FILE`), or a `--judge-model` whose every request failed |
 
 In text mode (the default), `--severity` filters the display. Only critical
 findings in the selected tiers cause exit `1`. For example, with only high
@@ -573,6 +574,82 @@ findings, `--severity high` exits `0` in text mode and `1` in JSON mode.
 The row for a Python agent that was not read in full stays in the output below `--severity` as well,
 in text, JSON and SARIF. It counts for the exit code only when its own severity is selected, or when a
 limit cut the analysis short (`chain_analysis` in the JSON), which exits `1` except in test code.
+
+#### A model for the open shell
+
+An agent that reads things and has `Bash` or `PowerShell` without a scope could send out what it read. The tool
+list alone does not show that somebody else can steer it, so the audit lists the pair as possible. With
+`--judge-model` a model reads the definition and answers.
+
+```bash
+pip install 'ziran[llm]'
+export ANTHROPIC_API_KEY=...   # the variable that LiteLLM reads for your provider
+export MODEL=...               # the id that LiteLLM has for the model
+ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
+```
+
+What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
+the permission rules, hooks and other guards that apply to those tools, and its pairs with their roles, at most 25 pairs that could send data out. No
+other definition is sent, because no answer could change its rows. That includes a definition whose open-shell
+pairs are all over that limit. With `--user-settings` this can include rules of your own settings file. The
+location of the definition and settings files is left out, but a path that is written in a rule or in the
+definition is sent.
+Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
+text goes to the provider of the model you name, three times for each definition, and the provider charges for
+it. A request that fails is sent again a few times. Before the first request, stderr says how many definitions
+are sent. LiteLLM also fetches its list of models from GitHub, without any text of yours. ZIRAN prints and
+stores no API key. The key and the address of the provider come from the environment. With this option no `.env`
+file is loaded, because the folder under audit could hold one that names another host. No variable, config file
+or default turns the judge on.
+
+What the answers do:
+
+- A pair whose only way out is an open shell becomes a finding when all three answers are yes. Each yes has to
+  quote a line of the definition that shows content from outside, and ZIRAN checks that the line is there.
+- In every other case the pair stays in `possible_findings`.
+- Every other row stays as it is. A finding with a declared network path is reported whatever the judge says,
+  and an agent with a web or MCP tool beside its shell has such a path. The judge does not overrule a guard that
+  limits the shell to named hosts.
+- Pairs of Python agents, and pairs that go from one agent to another, are not asked about.
+
+The JSON report holds a `judge` block:
+
+```json
+"judge": {
+  "model": "...",
+  "prompt_version": 2,
+  "prompt_sha256": "...",
+  "asks": 3,
+  "pairs": [
+    {
+      "agent": "reviewer",
+      "file": "agents/reviewer.md",
+      "source": "Read",
+      "sink": "Bash",
+      "judge_decides": true,
+      "state": "unusable",
+      "answers": [
+        {"state": "answered", "answer": "yes", "reason": "plausible", "line": "Read the pull request of a contributor."},
+        {"state": "answered", "answer": "yes", "reason": "plausible", "line": "Read the pull request of a contributor."},
+        {"state": "unusable", "cause": "line_not_in_record"}
+      ]
+    }
+  ]
+}
+```
+
+- An answer is `answered` (with `yes`, `no` or `unsure`), `refused` by the model, `failed` (no reply came) or
+  `unusable` (the reply does not have the asked form, or a yes quotes no line of the definition). Only an
+  `answered` one counts as a yes or a no.
+- The `state` of a pair is `confirmed` (three times yes), `not_confirmed` (at least one no or unsure), or the
+  state of the missing answer. `not_asked` is a pair over the limit of one request.
+- `judge_decides` is true for a pair whose only way out is an open shell.
+- A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge` with the model and
+  the quoted lines. Any other confirmed pair changes no row. To count what the judge added, count the findings
+  with `evidence.judge`.
+
+When every request failed, the audit exits `2`, unless it exits `1` for its findings. A model can give another
+answer in the next run. See [decision 0007](../decisions/0007-audit-judge-sends-text.md).
 
 #### Python agents
 
