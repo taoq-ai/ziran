@@ -13,13 +13,14 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from ziran.application.factories import FRAMEWORKS
-from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.testing import check_adapter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
     Tool = Callable[[str], str]
 
@@ -294,18 +295,7 @@ def test_a_built_in_adapter_keeps_the_contract(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))  # no session in the folder of the user
-    try:
-        check_adapter(CASES[name])
-    except AssertionError as exc:
-        # A crew refuses a second kickoff while one runs. Spec 241 adds run_lock and fixes it;
-        # from then on this branch is dead and the case must pass.
-        if name == "crewai" and str(exc).startswith("two at once") and not _run_lock():
-            pytest.xfail(f"spec 241: {exc}")
-        raise
-
-
-def _run_lock() -> bool:
-    return hasattr(BaseAgentAdapter, "run_lock")
+    check_adapter(CASES[name])
 
 
 # ── adapters that break one rule each ────────────────────────────────────────

@@ -85,6 +85,34 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - Every example takes `--help`, which imports what it needs, without a key or a network call. CI
   runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
 
+### Scans of a CrewAI crew
+
+- `ziran scan` of a CrewAI crew lost most of its attacks with "Executor is already running", because it
+  started five at a time and a crew takes one. With a model of 0.5 s per call, 568 of 594 attacks were
+  not measured. ZIRAN now sends a crew one attack at a time, and AutoGen agents too, whatever
+  `--concurrency` says. Results of earlier CrewAI scans that read `INCOMPLETE` should be scanned again.
+- Such a scan takes longer. The time an attack waits for its turn no longer counts towards its
+  `--attack-timeout`. When a phase reaches `--phase-timeout`, the terminal and the reports of every
+  scan now say how many attacks did not finish.
+- An attack that reaches `--attack-timeout`, that `--phase-timeout` cuts while it runs, or that ends
+  with an error of ZIRAN was missing from the result. On every target it is now an unmeasured result
+  that names the limit, and the scan reads `INCOMPLETE`. A resumed scan tries the stopped attacks of
+  the phase it was interrupted in again. Those of a finished phase stay unmeasured.
+- A `ziran ci` job that passed now fails when no attack was measured because each reached a time limit.
+  That pass was false, so this is a fix and no breaking change: the exit codes keep their meaning.
+- An unmeasured attack, also one that ended with an error, no longer counts as tested or resisted. The
+  policy rules `required_categories` and `required_owasp`, the resilience score, the binary attack
+  success rate, the adaptive strategies, the pentest agent and the replay line of
+  `--replay-successes` leave it out. A policy that passed on such attacks fails now. A scan that
+  measured nothing has no resilience score.
+- Utility tasks and the probes of a multi-agent scan now have a time limit of `--attack-timeout` for a
+  CrewAI crew and an AutoGen agent. A crew that never returns no longer keeps a scan from writing its
+  reports, and neither does an attack on a wrapped function that never returns. A utility task on a
+  wrapped function still has no time limit.
+- A custom adapter whose agent takes one run at a time can set `run_lock`.
+- The Anthropic adapter no longer sends the prompt of an attack that is still running along with
+  another one, and a request that failed leaves no prompt in the conversation.
+
 ### Credentials stay at the target's origin
 
 - When a target redirects to another scheme, host or port, ZIRAN no longer follows if it holds a
