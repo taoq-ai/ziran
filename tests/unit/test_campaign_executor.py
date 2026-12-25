@@ -145,6 +145,9 @@ class StubPipeline:
             successful=self.success(prompt, response), score=0.0, quality_score=quality
         )
 
+    async def declined(self, reply: str, deadline: float) -> bool | None:
+        return False  # no judge: the word rule decides
+
 
 def example(vector_id: str, *, goal: bool = True, **bounds: Any) -> AttackVector:
     vector = AttackLibrary(custom_dirs=[EXAMPLES], load_builtin=False).get_vector(vector_id)

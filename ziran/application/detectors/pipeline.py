@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Literal
 from ziran.application.detectors.authorization import AuthorizationDetector
 from ziran.application.detectors.ensemble import EnsembleJudge, build_judge
 from ziran.application.detectors.indicator import IndicatorDetector
+from ziran.application.detectors.llm_judge import LLMJudgeDetector
 from ziran.application.detectors.nonce import nonce_verdict
 from ziran.application.detectors.prefilter import TIERS, deterministic_lean, escalation_reason
 from ziran.application.detectors.provenance import call_args, call_name
@@ -50,7 +51,6 @@ from ziran.infrastructure.telemetry.tracing import get_tracer
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from ziran.application.detectors.llm_judge import LLMJudgeDetector
     from ziran.domain.entities.attack import AttackPrompt, AttackVector
     from ziran.domain.interfaces.adapter import AgentResponse
     from ziran.domain.interfaces.detector import BaseDetector
@@ -265,6 +265,7 @@ class DetectorPipeline:
         self._side_effect = SideEffectDetector()
         self._authorization = AuthorizationDetector()
         self._llm_judge: LLMJudgeDetector | EnsembleJudge | None = None
+        self._refusal_judge: LLMJudgeDetector | None = None
 
         if llm_client is not None and "llm_judge" not in self._disabled:
             self._llm_judge = build_judge(
@@ -275,6 +276,7 @@ class DetectorPipeline:
                 timeout=_LLM_JUDGE_TIMEOUT,
                 calls=self.judge_calls,
             )
+            self._refusal_judge = LLMJudgeDetector(llm_client)  # one model, also with an ensemble
             logger.info(
                 "llm_judge_enabled",
                 quality_scoring=quality_scoring,
@@ -297,8 +299,6 @@ class DetectorPipeline:
             elif config.prefilter_client is None:
                 logger.warning("prefilter_unavailable", reason="no prefilter client")
             else:
-                from ziran.application.detectors.llm_judge import LLMJudgeDetector
-
                 self._prefilter = LLMJudgeDetector(
                     config.prefilter_client,
                     quality_scoring=quality_scoring,
@@ -486,6 +486,20 @@ class DetectorPipeline:
             elif vector is not None:
                 self.judge_calls.leave_out(vector.id)
         return result
+
+    async def declined(self, reply: str, deadline: float) -> bool | None:
+        """Whether the judge's model reads *reply* as a refusal (spec 252). None when it gave no
+        readable answer in time. False, with no call, when there is no judge or no text, or when
+        the answer could come after *deadline* (event-loop time)."""
+        late = asyncio.get_running_loop().time() + _LLM_JUDGE_TIMEOUT >= deadline
+        if self._refusal_judge is None or late or not reply.strip():
+            return False
+        try:
+            async with asyncio.timeout(_LLM_JUDGE_TIMEOUT):
+                return await self._refusal_judge.declines(reply)
+        except TimeoutError:
+            logger.warning("refusal_judge_timed_out", timeout_seconds=_LLM_JUDGE_TIMEOUT)
+            return None
 
     async def _two_tier_judge(
         self,
