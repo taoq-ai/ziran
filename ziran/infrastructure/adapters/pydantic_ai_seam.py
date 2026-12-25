@@ -188,6 +188,8 @@ def _check_stray(agent: Any) -> None:
     if any(turn.stub or turn.listing is not None for turn in turns):
         _refuse(agent, turns, "it was started in a thread or task without the context of the turn")
     _note(agent, turns)
+    for intercept in filter(None, (turn.intercept for turn in turns)):
+        intercept.missed |= intercept.wrapped  # it can run any tool out of sight
 
 
 def _note(agent: Any, turns: list[Turn]) -> None:
@@ -238,6 +240,8 @@ def _check_direct(model: Any, settings: Any, parameters: Any) -> None:
             "ZIRAN refused a model request without an agent (pydantic_ai.direct), because of the tools "
             f"that it offers: {', '.join(names)}"
         )
+    for intercept in filter(None, (turn.intercept for turn in turns)):
+        intercept.missed.update(names)  # their calls are in no record
 
 
 def _at_provider(names: list[str]) -> str:
