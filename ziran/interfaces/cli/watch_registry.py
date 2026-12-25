@@ -402,7 +402,7 @@ def _write_markdown_report(
 ) -> None:
     lines = ["# Registry Watch Report\n"]
     if unreachable:
-        lines.append(f"**Could not reach server(s):** {', '.join(map(md_code, unreachable))}\n")
+        lines.append(f"**Could not reach server(s):** {', '.join(map(md_text, unreachable))}\n")
     if not findings:
         where = " on the servers that could be read" if unreachable else ""
         lines.append(f"No drift detected{where}.\n")

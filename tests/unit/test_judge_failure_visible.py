@@ -250,7 +250,7 @@ def test_a_judge_that_fails_on_19_of_20_is_no_pass(
         assert "INCOMPLETE (19 without a judge verdict)" in text
         assert "PASSED" not in text
         assert "CLEAR" not in text
-        assert f"{left[0]}, {left[1]}, " in text
+        assert f"{left[0]}, {left[1]}, " in text or md_text(f"{left[0]}, {left[1]}, ") in text
         assert "and 9 more" in text
     assert texts[1].count("No judge verdict</span>") == 19
     assert '<div class="phase-card phase-incomplete">' in texts[1]
