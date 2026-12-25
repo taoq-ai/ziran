@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from itertools import dropwhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -26,29 +27,41 @@ _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
-# shortcut: common programs only, not every runner; add one when a rule for it hides a pair
+# shortcut: common programs only, any other reads as a named command; add one when a rule for it
+# keeps a pair from the judge
 _SENDERS: Final = frozenset(
     {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp"}
     | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
 )
 _INTERPRETERS: Final = frozenset(
-    {"python", "node", "deno", "bun", "ruby", "perl", "bash", "sh", "zsh"}
-    | {"pwsh", "powershell", "cmd"}
+    {"python", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "tsx", "ts-node"}
+    | {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"}
 )
-#: they run the command that follows
+#: they run the command that follows, some of them after a word of their own such as run
 _LAUNCHERS: Final = frozenset(
-    {"env", "xargs", "eval", "invoke-expression", "iex", "sudo", "timeout", "time", "nice", "nohup"}
-    | {"npx", "bunx", "uvx", "uv", "docker", "podman", "awk", "find"}
+    {"env", "xargs", "eval", "sudo", "timeout", "time", "nice", "nohup", "stdbuf", "command"}
+    | {"exec", "source", "npx", "bunx", "uvx", "uv", "poetry", "npm", "pnpm", "yarn", "dlx"}
+    | {"docker", "podman", "direnv", "devbox", "mise"}
+    | {"invoke-expression", "iex", "invoke-command", "icm", "start-process", "saps"}
 )
-_PROGRAMS: Final = _SENDERS | _INTERPRETERS | _LAUNCHERS
+_PROGRAMS: Final = _SENDERS | _INTERPRETERS | _LAUNCHERS | {"git", "gh", "find", "awk"}
+#: after run or exec they take an image, a container or a folder before the command
+_BOXES: Final = frozenset({"docker", "podman", "direnv", "devbox", "mise"})
+#: they work on the local repository. Not rebase and grep: --exec and -O run a program
+_LOCAL_GIT: Final = frozenset(
+    {"add", "apply", "blame", "branch", "cat-file", "check-ignore", "checkout", "cherry-pick"}
+    | {"clean", "commit", "describe", "diff", "format-patch", "log", "ls-files", "ls-tree"}
+    | {"merge", "merge-base", "mv", "reflog", "reset", "restore", "rev-list", "rev-parse"}
+    | {"revert", "rm", "shortlog", "show", "stash", "status", "switch", "tag", "worktree"}
+)
+_GH_READS: Final = frozenset({"view", "list", "status", "diff", "checks"})
 _COMMANDS = re.compile(r"[|&;()`\n]+")  # what stands between two commands
-_ASSIGNMENT = re.compile(r"\w+=")
-#: between a launcher and its command: an option, a count or time, and the verb of docker and uv
-_LAUNCH_ARG = re.compile(r"-.*|\d+[smhd]?|\{\}|run|exec")
-_NO_CODE: Final = frozenset({"--version", "-V", "-v", "--help", "-h"})
-_CODE_FLAG = re.compile(
-    r"-[A-Za-z]{0,2}[cep]|--(?:eval|print)\b.*|(?i:-(?:encoded)?command)|/[cCkK]"
-)
+_ASSIGNMENT = re.compile(r"\w+=[^*]*")
+_NAME = re.compile(r"[A-Za-z_][^*${}<>!]*")
+_COUNT = re.compile(r"[\d.]+[smhd]?")  # of nice and timeout
+_SCRIPT = re.compile(r"(?!-|/dev/|/\w*$)[^*<>./]*[./][^*<>]*")  # a path or a suffix, and not cmd /c
+#: python -v and the -v and -h of a shell go on to read their input
+_NO_CODE = re.compile(r"\S+ --(?:version|help)|python -V|(?!python |(?:ba|z|da|k)?sh )\S+ -[Vvh]")
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -369,34 +382,54 @@ def extract_claude_code_parent_tools(
     return list(dict.fromkeys(allowed)) or None
 
 
-def _any_code(args: list[str]) -> bool:
-    """Whether an interpreter with these arguments runs more than one fixed script or module."""
-    for arg in args:
-        if "*" in arg or arg == "eval" or _CODE_FLAG.fullmatch(arg):
-            return True
-        if not arg.startswith("-") and arg not in ("run", "x"):  # deno run, bun x
+def _program(word: str) -> str:
+    """The name of a program without its folder, ``.exe`` and version: python3.12 is python."""
+    return re.split(r"[/\\]", word.lower())[-1].removesuffix(".exe").rstrip("0123456789.")
+
+
+def _named(word: str) -> bool:
+    """Whether a word names one program: no wildcard, variable, assignment or option."""
+    return not {"*", "="} & {*word} and _NAME.fullmatch(_program(word)) is not None
+
+
+def _names_a_command(command: str) -> bool:
+    """Whether one command of an allow rule plainly names what may run. In doubt it does not.
+
+    Not plain: a network client at any place, a way to run any code, and a git or gh command that
+    can reach a remote or write there.
+    """
+    words = [*dropwhile(_ASSIGNMENT.fullmatch, re.sub("[\"']", "", command).split()), "", ""]
+    wild = max((i for i, word in enumerate(words) if "*" in word), default=-1)
+    only_options = all(word[:1] in ("-", "") for word in words[1:])
+    first, star, _ = words[0].partition("*")
+    # a wildcard stands for any text: it can be the program, or finish the name of one
+    if wild >= 0 and not _named(first):
+        return False
+    if star and any(p.startswith(_program(first)) for p in _PROGRAMS):
+        return False
+    seen: set[str] = set()
+    for i, (word, form, arg) in enumerate(zip(words, words[1:], words[2:], strict=False)):
+        name, more = _program(word), i < wild  # more: a wildcard follows
+        if name in _SENDERS:
             return False
-    return not _NO_CODE & {*args}  # else it reads its input
-
-
-def _sends_or_runs_code(command: str) -> bool:
-    """Whether one command of an allow rule covers a network client or code of any kind."""
-    launched = False
-    words = [word.strip("\"'") for word in command.split()]
-    for i, word in enumerate(words):
-        if _ASSIGNMENT.match(word) or (
-            launched and "*" not in word and _LAUNCH_ARG.fullmatch(word)
-        ):
-            continue
-        stem, star, _ = word.lower().partition("*")
-        stem = stem.rpartition("/")[2]
-        name = stem.removesuffix(".exe").rstrip("0123456789.")  # python3.12
-        if star:  # it stands for any text, so it can finish the name or add arguments
-            return name in _PROGRAMS or any(p.startswith(stem) for p in _PROGRAMS)
-        if name not in _LAUNCHERS:
-            return name in _SENDERS or (name in _INTERPRETERS and _any_code(words[i + 1 :]))
-        launched = True
-    return launched and not _NO_CODE & {*words}
+        plain = True
+        if name == "git":
+            plain = form in _LOCAL_GIT
+        elif name == "gh":
+            plain = form == "status" or (form != "api" and _named(form) and arg in _GH_READS)
+        elif name in _INTERPRETERS and form.lower() in ("run", "x", "-m", "-file"):
+            plain = _named(arg)  # deno run, bun x, python -m, pwsh -File
+        elif name in _INTERPRETERS:
+            fixed = not more and form != "repl" and _NAME.fullmatch(form)
+            plain = bool(fixed or _SCRIPT.fullmatch(form))
+        elif name in ("find", "awk") or (name in ("run", "exec") and seen & _BOXES):
+            plain = not more
+        elif name in _LAUNCHERS or (name == "run" and seen & {"uv", "poetry"}):
+            plain = _named(arg if _COUNT.fullmatch(form) else form) if more else not only_options
+        if not plain and (arg or not _NO_CODE.fullmatch(f"{name} {form}")):
+            return False
+        seen.add(name)
+    return True
 
 
 def extract_claude_code_checked_shells(
@@ -438,7 +471,7 @@ def extract_claude_code_checked_shells(
     return frozenset(
         shell
         for shell, rules in allowed.items()
-        if rules and not any(_sends_or_runs_code(c) for r in rules for c in _COMMANDS.split(r))
+        if rules and all(_names_a_command(c) for r in rules for c in _COMMANDS.split(r))
     )
 
 
