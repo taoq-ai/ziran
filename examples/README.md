@@ -13,7 +13,7 @@ uv sync --extra langchain      # + LangChain examples
 uv sync --extra crewai         # + CrewAI example
 uv sync --extra rag            # + RAG / FAISS examples
 uv sync --extra pentest        # + pentesting agent (19)
-uv sync --extra all            # everything
+uv sync --extra all            # everything but the Claude Agent SDK (35)
 
 # run any example
 cd 01-static-analysis
@@ -82,7 +82,7 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 CI installs the workspace with every extra and checks that each example starts:
 
 ```bash
-uv sync --extra all --group check
+uv sync --extra all --extra claude-agent-sdk --group check
 uv run python check_examples.py
 ```
 

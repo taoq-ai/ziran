@@ -65,7 +65,7 @@ jobs:
 
       # No lock file on purpose: this installs what a fresh clone installs today.
       - name: Install the examples workspace
-        run: uv sync --extra all --group check
+        run: uv sync --extra all --extra claude-agent-sdk --group check
 
       - name: The check fails on a broken import and a wrong argument
         run: uv run --no-sync python check_examples.py --self-test

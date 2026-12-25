@@ -100,7 +100,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-http>=1.23,<2",
 ]
 all = [
-    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,claude-agent-sdk,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
+    "ziran[langchain,crewai,a2a,bedrock,agentcore,anthropic,openai-agents,autogen,llm,pentest,browser,promptfoo,otel,streaming,langfuse,mcp]",
 ]
 
 [project.scripts]
