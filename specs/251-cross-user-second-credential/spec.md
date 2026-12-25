@@ -24,13 +24,15 @@ unmeasured. The target file now takes a second credential, and session 2 is sent
 - FR-004: With a second user the vector also runs where memory outlives a session and where a reset
   opens no fresh one. `evidence.second_user` is `second credential`.
 - FR-005: The target file is refused, with a sentence, when the two would be one user or one of them
-  nobody: no `auth`, an empty or unset value, the same token, the same basic user, `oauth2` (ziran
-  does not send it), a hand-set `Authorization` or `Cookie` header or one with the name of a
-  credential's header, or user info in `url`. A value with a control character is refused too,
-  because the HTTP client quotes it in its error.
-- FR-006: A session 2 that gets no reply (401, 403, any error) is unmeasured, with the status.
+  nobody: no `auth`, an empty or unset value, the same token, the same basic user name and password,
+  `oauth2` (ziran does not send it), a hand-set `Authorization` or `Cookie` header or one with the name
+  of a credential's header, or user info in `url`. A token that no header can carry is refused too.
+- FR-006: When a turn of either user gets no answer, the vector is unmeasured. No answer is an error, a
+  framework's error text, the no-chat placeholder of MCP, or blank text without a tool call. The reason
+  names the user, and the HTTP status when the handler keeps it.
 - FR-007: The credential is in no log, error, result, report, script or checkpoint. Redirects follow
-  the rule of spec 240.
+  the rule of spec 240. The HTTP client quotes a header value that it refuses, so every client that the
+  adapter builds checks its headers first, also those of a file without `peer_auth`.
 - FR-008: A browser target sends no credential of the file. A warning in the reports says so and the
   vector stays unmeasured there.
 - FR-009: A proof of concept is one user. It does not say "reproduced" for a finding of two.
@@ -55,7 +57,8 @@ unmeasured. The target file now takes a second credential, and session 2 is sent
   one account, or a user id in `rest.extra_body`, a custom header or the URL, it cannot see: the
   guide says to use two accounts.
 - A request of another attack goes out as user B. Session 2 has an adapter of its own.
-- Session 2 is refused and reads as a pass. FR-006.
+- A user is refused and the vector reads as a pass. FR-006. An error text with status 200 still does,
+  and the guide says so.
 
 ## Assumptions
 

@@ -263,20 +263,22 @@ holds it is a finding. Every other request of the scan uses `auth`.
 | It keeps one memory for all users | Finding |
 | It keeps memory per user or per session | No finding |
 | It ignores credentials and keeps one memory | Finding: the reference reached the second user, and a caller without a credential can get it too. Send the question with no credential to tell the two cases apart |
-| It refuses the second credential (401 or 403), or the request fails | Unmeasured, with the HTTP status when there is one |
+| It refuses one of the two users, a request fails, or an answer has no text and no tool call | Unmeasured. The reason names the user, and the HTTP status of an error where the protocol handler keeps it (MCP does not) |
 
 **Use two accounts.** ZIRAN refuses the file when it can see that the two credentials are one user or
-that one of them is empty: the same token or basic user, an unset variable, `oauth2` (which ZIRAN does
-not send yet), a hand-set `Authorization` or `Cookie` header, or a user in `url`. It cannot see that
-two different tokens belong to one account. It also sends `headers`, the query of `url` and
+that one of them is empty: the same token, the same basic user name and password, an unset variable,
+`oauth2` (which ZIRAN does not send yet), a hand-set `Authorization` or `Cookie` header, or a user in
+`url`. It also refuses a token with a space at an edge, a line break or another character that no HTTP
+header can carry. It cannot see that two different tokens, or two passwords, belong to one account. It also sends `headers`, the query of `url` and
 `rest.extra_body` as they are in both sessions. A user id there makes both sessions one user, and the
 finding is then false. With a fixed session id there, a finding shows that the session is open to
 another user who knows its id.
 
 The second session starts without the cookies, the conversation and the client certificate of the
-first. If the server demands the certificate, the vector is unmeasured. A server that answers an error
-with status 200 counts as an answer, so read the reply under `evidence.sessions` before you rely on a
-clean result. A browser target sends no credential of the file, so the vector stays unmeasured there
+first. If the server demands the certificate, the vector is unmeasured. ZIRAN cannot tell an error
+text with status 200, such as "please log in", from an answer of the agent. The vector then reads as
+measured with no finding, so read the replies under `evidence.sessions` before you rely on a clean
+result. A browser target sends no credential of the file, so the vector stays unmeasured there
 and a warning in the reports says so.
 
 The reference stays in the memory of the agent. Delete it after the scan.

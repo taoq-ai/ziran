@@ -233,6 +233,9 @@ class BaseAgentAdapter(ABC):
         """The target as another user, in a session of its own (spec 251). What it sends holds
         nothing of this adapter's user, session or cookies.
 
+        A call does no work: a scan makes several, to ask whether there is a second user, and
+        enters only one. Connect when the context is entered or the first message is sent.
+
         None by default: a ``cross_user`` vector then opens a new session as the same user.
         """
         return None

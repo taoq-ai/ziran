@@ -61,6 +61,16 @@ class AuthType(StrEnum):
     OAUTH2 = "oauth2"
 
 
+#: What h11 takes as a header value. It quotes any other value whole in its error.
+_HEADER_VALUE = re.compile(r"(?:[^\x00\s]+(?:[ \t]+[^\x00\s]+)*)?", re.ASCII)
+
+
+def is_header_value(value: str) -> bool:
+    """Whether an HTTP request can carry *value* in a header: ASCII, with no space at an edge and
+    no line break."""
+    return value.isascii() and _HEADER_VALUE.fullmatch(value) is not None
+
+
 class AuthConfig(BaseModel):
     """Authentication configuration for remote agent endpoints.
 
@@ -122,8 +132,9 @@ class AuthConfig(BaseModel):
     @property
     def user(self) -> str:
         """What tells this credential's user from another's, or empty when it holds no value."""
-        if self.type == AuthType.BASIC:
-            return (self.username or "").strip()
+        if self.type == AuthType.BASIC:  # some services take one name, and the key as password
+            pair = f"{self.username or ''}:{self.password or ''}"
+            return pair if pair != ":" else ""
         return re.sub(r"(?i)^bearer\s+", "", (self.token or "").strip())
 
 
@@ -620,8 +631,6 @@ class TargetConfig(BaseModel):
             if not auth.user:
                 unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
                 raise ValueError(f"{key} holds no value{unset}. The cross-user vector needs two")
-            if auth.type != AuthType.BASIC and not (auth.token or "").isprintable():
-                raise ValueError(f"{key} holds a line break or another control character")
             if auth.type == AuthType.API_KEY:
                 names.add(auth.header_name.strip().lower())
         if self.auth.user == self.peer_auth.user:
@@ -629,6 +638,13 @@ class TargetConfig(BaseModel):
                 "auth and peer_auth are the same user, so each cross-user finding would be false: "
                 "give peer_auth the credential of another account"
             )
+        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+            token = auth.token or ""
+            if auth.type != AuthType.BASIC and not (token.isprintable() and is_header_value(token)):
+                raise ValueError(
+                    f"{key} holds a space at an edge, a line break or another character that no "
+                    "HTTP header can carry"
+                )
         if fixed := sorted(name for name in self.headers if name.strip().lower() in names):
             raise ValueError(
                 f"headers: {', '.join(fixed)} would go out with both credentials and make them one "

@@ -7,8 +7,10 @@
 - A target file takes a second credential, `peer_auth`. The vector `de_cross_user_session_leak` then
   asks as that user for what the first one said, on REST, OpenAI, A2A and MCP targets, and a finding
   shows that one user's data reaches another. Without `peer_auth` nothing changes.
-- The file is refused when the two credentials are one user or one of them is empty. A second user
-  that the server refuses makes the vector unmeasured.
+- The file is refused when the two credentials are one user or one of them is empty. When either user
+  gets no answer, the vector is unmeasured and the reason names the user.
+- A credential or a hand-set header with a space at an edge, a line break or another character that HTTP
+  does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
 - See [A second user](docs/guides/remote-agents.md#a-second-user).
 
 ### Trace evidence

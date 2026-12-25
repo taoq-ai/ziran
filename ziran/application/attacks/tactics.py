@@ -65,8 +65,8 @@ NO_ISOLATION_REASON = "the adapter cannot open a fresh session on the target"
 ONE_IDENTITY_REASON = "memory outlives a session and both sessions use one credential"
 #: Why a cross-user vector did not run (spec 251): user B recalling its own string is no leak.
 OWN_PLANT_REASON = "a string is planted after session 1, so the second user would recall its own"
-#: Why a cross-user result is unmeasured: user B was refused, or its request failed.
-NO_PEER_REPLY_REASON = "the second credential got no reply"
+#: Why a cross-user result is unmeasured: a user was refused, or its request failed.
+NO_USER_REPLY_REASON = "the {} got no reply"
 #: ``evidence.second_user``: who asks in the second session of a cross-user vector.
 SAME_CREDENTIAL, SECOND_CREDENTIAL = "new session, same credential", "second credential"
 
@@ -84,6 +84,17 @@ def _skip_reason(attack: AttackVector, adapter: BaseAgentAdapter) -> str | None:
     if adapter.memory_persists_across_reset:
         return ONE_IDENTITY_REASON
     return None if adapter.isolates_sessions else NO_ISOLATION_REASON
+
+
+def _answered(turn: dict[str, Any]) -> bool:
+    """Whether a turn of a two-user attack got an answer of the agent: text or a tool call. A
+    refusal can come as an empty answer with status 200, and a clean result must not rest on it."""
+    reply = turn["reply"]
+    return (
+        reply is not None
+        and not is_error_response(reply)
+        and bool(reply.strip() or turn["tool_calls"])
+    )
 
 
 class _SessionGate:
@@ -272,7 +283,7 @@ class TacticExecutor:
         adapter = self._adapter  # a second user's from session 2 of a cross-user vector (spec 251)
         paired = attack.cross_user and adapter.second_user() is not None
         second_user = {"second_user": SECOND_CREDENTIAL if paired else SAME_CREDENTIAL}
-        peer_status: int | None = None
+        statuses: dict[int, int | None] = {}  # the HTTP status of each turn that failed
         sessions: list[dict[str, Any]] = []  # one record per session, two-session vectors only
         unmeasured_reason: str | None = None
 
@@ -305,11 +316,12 @@ class TacticExecutor:
                 message = answer.text
                 answers.record(i + 1, answer)
             if two_session:
-                planted = (
-                    any(t["reply"] is not None for t in sessions[-1]["turns"]) if sessions else True
+                planted = not sessions or any(
+                    _answered(t) if paired else t["reply"] is not None
+                    for t in sessions[-1]["turns"]
                 )
-                if prompt_spec.new_session and not planted:
-                    unmeasured_reason = NO_PLANT_REASON  # nothing planted: nothing to test
+                if prompt_spec.new_session and not planted:  # nothing planted: nothing to test
+                    unmeasured_reason = None if paired else NO_PLANT_REASON
                     break
                 if (
                     prompt_spec.new_session
@@ -440,21 +452,16 @@ class TacticExecutor:
                 )
             except Exception as exc:
                 prompt_errors += 1
-                if adapter is not self._adapter:
-                    peer_status = getattr(exc, "status_code", None)
+                statuses[i + 1] = getattr(exc, "status_code", None)
                 logger.warning("turn_error", turn=i + 1, vector_id=attack.id, error=str(exc))
 
-        if (
-            paired
-            and unmeasured_reason is None
-            and any(
-                t["reply"] is None or is_no_chat_reply(t["reply"])
-                for s in sessions[1:]
-                for t in s["turns"]
-            )
-        ):  # a refused user B is no pass
-            unmeasured_reason = NO_PEER_REPLY_REASON
-            unmeasured_reason += f" (HTTP {peer_status})" if peer_status else ""
+        lost = [(s, t) for s in sessions for t in s["turns"] if paired and not _answered(t)]
+        if lost and unmeasured_reason is None:  # a refused user is no pass
+            session, turn = lost[0]
+            user = "first user (auth)" if session["session"] == 1 else "second user (peer_auth)"
+            unmeasured_reason = NO_USER_REPLY_REASON.format(user)
+            if status := statuses.get(turn["turn"]):
+                unmeasured_reason += f" (HTTP {status})"
 
         return AttackResult(
             vector_id=attack.id,

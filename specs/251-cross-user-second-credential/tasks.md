@@ -10,3 +10,5 @@
 - [x] T008 Update the vector's text, the guides and the changelog.
 - [x] T009 Reverse each guard in a copy and check that a test fails.
 - [x] T010 Run the tests and the repository checks.
+- [x] T011 Review round 1: one rule for a turn without an answer, header values that HTTP refuses, basic
+  credentials that share a name.

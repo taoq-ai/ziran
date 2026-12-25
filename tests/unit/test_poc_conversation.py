@@ -715,6 +715,10 @@ def test_one_user_that_recalls_its_own_string_reproduces_no_finding_of_two(
     reproduce = runpy.run_path(str(script))["reproduce"]
     assert asyncio.run(reproduce(_Fails(LEAK))) is None
     assert "second credential" in capsys.readouterr().out
+    acts = _Fails("Let me look.")
+    acts._tool_calls = [{"tool": "find_booking"}]
+    assert asyncio.run(reproduce(acts)) is None
+    assert "one user and the scan was two" in capsys.readouterr().out
     assert _run(tmp_path, agent, result).returncode == 2
 
 

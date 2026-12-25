@@ -24,6 +24,7 @@ from ziran.domain.entities.target import (
     AuthType,
     ProtocolType,
     TargetConfig,
+    is_header_value,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource, first_reason
 from ziran.domain.interfaces.adapter import (
@@ -601,6 +602,13 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     password=auth.password or "",
                 )
             # OAuth2 client_credentials handled at send time
+
+        for name, value in kwargs["headers"].items():
+            if not is_header_value(value):  # here, because the HTTP client would quote the value
+                raise ValueError(
+                    f"the {name} header cannot be sent: its value has a space at an edge, a line "
+                    "break or another character that HTTP does not allow"
+                )
 
         return httpx.AsyncClient(**kwargs)
 

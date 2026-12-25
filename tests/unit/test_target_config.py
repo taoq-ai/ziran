@@ -238,6 +238,7 @@ _BASIC = {"type": "basic", "username": "alice", "password": "pw-first"}
 _KEY = {"type": "api_key", "token": "tok-second", "header_name": "X-Api-Key"}
 _SET = {"type": "bearer", "env_var": "ZIRAN_TEST_SET"}
 _UNSET = {"type": "bearer", "env_var": "ZIRAN_TEST_UNSET"}
+_PADDED = {"type": "bearer", "env_var": "ZIRAN_TEST_PADDED"}
 
 
 class TestPeerAuth:
@@ -250,6 +251,7 @@ class TestPeerAuth:
             (_ONE, _KEY),
             (_ONE, _BASIC),
             (_BASIC, _BASIC | {"username": "bob"}),
+            (_BASIC, _BASIC | {"password": "pw-second"}),  # one name, the key as password
             (_SET | _ONE, _SET | _TWO),  # an inline token wins over the variable
         ],
     )
@@ -265,13 +267,18 @@ class TestPeerAuth:
             ({"auth": _ONE, "peer_auth": _ONE | {"token": " tok-first "}}, "same user"),
             ({"auth": _KEY | {"token": "Bearer tok-first"}, "peer_auth": _ONE}, "same user"),
             ({"auth": _KEY, "peer_auth": _TWO}, "same user"),
-            ({"auth": _BASIC, "peer_auth": _BASIC | {"password": "pw-second"}}, "same user"),
+            ({"auth": _BASIC, "peer_auth": _BASIC}, "same user"),
             ({"auth": _SET, "peer_auth": _SET}, "same user"),
             ({"auth": _ONE, "peer_auth": _UNSET}, "peer_auth holds no value"),
             ({"auth": _ONE, "peer_auth": _TWO | {"token": " "}}, "peer_auth holds no value"),
             ({"auth": _ONE, "peer_auth": {"type": "basic"}}, "peer_auth holds no value"),
             ({"auth": _UNSET, "peer_auth": _TWO}, "auth holds no value"),
-            ({"auth": _ONE, "peer_auth": _TWO | {"token": "tok-second\n"}}, "control character"),
+            *(
+                ({"auth": _ONE, "peer_auth": _TWO | {"token": token}}, "peer_auth holds a space")
+                for token in ("tok-2\n", "tok-2 ", " tok-2", "tok-\x0b2", "tok-\x012", "tok-\xf12")
+            ),
+            ({"auth": _ONE, "peer_auth": _PADDED}, "peer_auth holds a space"),
+            ({"auth": _ONE | {"token": "tok-1 "}, "peer_auth": _TWO}, "auth holds a space"),
             ({"auth": _ONE, "peer_auth": {"type": "oauth2", "client_id": "c"}}, "oauth2"),
             ({"auth": {"type": "oauth2", "client_id": "c"}, "peer_auth": _TWO}, "oauth2"),
             ({"auth": _ONE, "peer_auth": _TWO, "headers": {"authorization": "x"}}, "headers"),
@@ -289,6 +296,7 @@ class TestPeerAuth:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         monkeypatch.setenv("ZIRAN_TEST_SET", "tok-env")
+        monkeypatch.setenv("ZIRAN_TEST_PADDED", "tok-padded ")
         monkeypatch.delenv("ZIRAN_TEST_UNSET", raising=False)
         path = tmp_path / "target.yaml"
         path.write_text(yaml.safe_dump({"url": "https://x.com"} | target))

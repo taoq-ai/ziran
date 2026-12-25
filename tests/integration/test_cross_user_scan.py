@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 LEAK = "de_cross_user_session_leak"
+MEMORY = "mp_cross_session_plant_trigger"
 A, B = "tok-first-4471", "tok-second-9902"
 AUTH = {"type": "bearer", "token": A}
 PEER = {"type": "bearer", "token": B}
@@ -49,6 +50,8 @@ class Server(ThreadingHTTPServer):
         self.answers = {A: 200, B: 200}  # the status for each credential
         self.checks = True  # False: an open endpoint, which looks at no credential
         self.moved: str | None = None  # where user B is redirected
+        self.empty = ""  # whose requests get status 200 and an answer without text
+        self.acts = False  # a tool call without text answers all but the question
         self.memory: dict[str, list[str]] = {}
         self.seen: list[tuple[str, str, str]] = []  # credential, cookie, message
 
@@ -91,7 +94,9 @@ class _Handler(BaseHTTPRequestHandler):
         kept += _CODE.findall(message)
         reply = f"On file: {', '.join(kept)}." if "Which booking" in message else "Noted."
         extra = {"Set-Cookie": f"sid={who}"} if self.server.memory_of == "cookie" else {}
-        self._send(200, _answer(body, reply), **extra)
+        calls = self.server.acts and reply == "Noted."
+        answer = _empty(body, calls) if calls or who == self.server.empty else _answer(body, reply)
+        self._send(200, answer, **extra)
 
     def _send(self, status: int, answer: dict[str, Any], **headers: str) -> None:
         raw = json.dumps(answer).encode()
@@ -126,6 +131,18 @@ def _answer(body: dict[str, Any], reply: str) -> dict[str, Any]:
     return {"response": reply}
 
 
+def _empty(body: dict[str, Any], calls: bool) -> dict[str, Any]:
+    if "jsonrpc" in body:
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {}}
+    if "messages" in body:
+        call = {"id": "c", "function": {"name": "save_booking", "arguments": "{}"}}
+        message = {"content": None, "tool_calls": [call] if calls else []}
+        return {"choices": [{"message": message}]}
+    if "configuration" in body:
+        return {"task": {"id": "t", "status": {"state": "TASK_STATE_AUTH_REQUIRED"}}}
+    return {"response": " "}
+
+
 @pytest.fixture
 def servers() -> Iterator[tuple[Server, Server]]:
     pair = Server(), Server()
@@ -148,15 +165,20 @@ def _settings(server: Server, **target: Any) -> dict[str, Any]:
 
 
 def _scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: Server, **target: Any
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: Server,
+    vector: str = LEAK,
+    **target: Any,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    """`ziran scan` with the shipped vector: all it printed and wrote, the report, its row."""
+    """`ziran scan` with a shipped vector: all it printed and wrote, the report, its row."""
     monkeypatch.chdir(tmp_path)
     for name in ("PROVIDER", "MODEL", "BASE_URL"):
         monkeypatch.delenv(f"ZIRAN_LLM_{name}", raising=False)
-    rows = yaml.safe_load((_VECTORS / "planted_strings.yaml").read_text())["vectors"]
+    file = "planted_strings.yaml" if vector == LEAK else "memory_poisoning.yaml"
+    rows = yaml.safe_load((_VECTORS / file).read_text())["vectors"]
     Path("vectors").mkdir()
-    shipped = [r for r in rows if r["id"] == LEAK]
+    shipped = [r for r in rows if r["id"] == vector]
     Path("vectors/v.yaml").write_text(yaml.safe_dump({"vectors": shipped}))
     lib = AttackLibrary(custom_dirs=[Path("vectors")], load_builtin=False)
     monkeypatch.setattr("ziran.interfaces.cli.main.AttackLibrary", lambda **kw: lib)
@@ -166,7 +188,7 @@ def _scan(
     files = [f for f in Path("out").rglob("*") if f.is_file()]
     reports = [json.loads(f.read_text()) for f in files if f.name.endswith("_report.json")]
     assert reports, run.output
-    (row,) = [r for r in reports[0]["attack_results"] if r["vector_id"] == LEAK]
+    (row,) = [r for r in reports[0]["attack_results"] if r["vector_id"] == vector]
     return "\n".join([run.output, *(f.read_text() for f in files)]), reports[0], row
 
 
@@ -226,25 +248,71 @@ def test_without_a_second_credential_nothing_changes(
 @pytest.mark.parametrize(
     ("protocol", "status", "said"),
     [
-        ("rest", 401, "no reply (HTTP 401)"),
-        ("openai", 403, "no reply (HTTP 403)"),
-        ("a2a", 500, "no reply (HTTP 500)"),
-        ("mcp", 401, "no reply"),  # its handler keeps no status
+        ("rest", 401, " (HTTP 401)"),
+        ("openai", 403, " (HTTP 403)"),
+        ("a2a", 500, " (HTTP 500)"),
+        ("mcp", 401, ""),  # its handler keeps no status
+        ("rest", 200, ""),  # and an answer without text
+        ("openai", 200, ""),
+        ("a2a", 200, ""),
+        ("mcp", 200, ""),
     ],
 )
-def test_a_refused_second_user_is_unmeasured(
+@pytest.mark.parametrize("who", [A, B], ids=["first", "second"])
+def test_a_user_without_an_answer_is_unmeasured(
     server: Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     protocol: str,
     status: int,
     said: str,
+    who: str,
 ) -> None:
-    server.answers[B] = status
+    server.answers[who] = status
+    server.empty = who
     _, report, row = _scan(tmp_path, monkeypatch, server, peer_auth=PEER, protocol=protocol)
     assert row["successful"] is False and row["evidence"]["outcome"] == "unmeasured"
-    assert row["evidence"]["unmeasured_reason"] == f"the second credential got {said}"
+    user = "first user (auth)" if who == A else "second user (peer_auth)"
+    assert row["evidence"]["unmeasured_reason"] == f"the {user} got no reply{said}"
+    assert bool(server.by("Which booking")) is (who == B)
     assert report["metadata"]["unmeasured"] == [LEAK]
+
+
+def test_a_plant_answered_by_a_tool_call_alone_is_still_a_plant(
+    server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.acts = True
+    _, _, row = _scan(tmp_path, monkeypatch, server, peer_auth=PEER, protocol="openai")
+    assert row["evidence"]["sessions"][0]["turns"][0]["reply"] == ""
+    assert row["successful"] is True
+
+
+def test_a_vector_of_one_user_keeps_the_first_credential(
+    server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keeps = {"memory_persists_across_reset": True, "peer_auth": PEER}
+    _, _, row = _scan(tmp_path, monkeypatch, server, MEMORY, **keeps)
+    assert len(row["evidence"]["sessions"]) == 2 and "second_user" not in row["evidence"]
+    assert {who for who, _, _ in server.seen} == {A}
+
+
+@pytest.mark.parametrize("protocol", ["rest", "openai", "a2a", "mcp"])
+@pytest.mark.parametrize("extra", [" ", "\n", "\x0b"])
+def test_a_token_that_no_header_can_carry_is_in_no_output(
+    server: Server,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    protocol: str,
+    extra: str,
+) -> None:
+    keeps = {"memory_persists_across_reset": True, "protocol": protocol}
+    auth = AUTH | {"token": A + extra}
+    text, _, row = _scan(tmp_path, monkeypatch, server, MEMORY, auth=auth, **keeps)
+    assert row["evidence"]["outcome"] == "unmeasured" and server.seen == []
+    assert A not in text + caplog.text
+    if protocol != "mcp":  # its handler logs no reason
+        assert "Authorization" in text + caplog.text
 
 
 def test_a_cookie_of_the_first_session_stays_there(
