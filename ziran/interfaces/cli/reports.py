@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
-from ziran.application.agent_scanner.attempt_view import trial_gaps
+from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
@@ -132,18 +132,6 @@ def blast_radius_blocks(
         ]
         blocks.append((heading, parts))
     return blocks
-
-
-def trial_label(evidence: Any) -> str:
-    """``"2 of 3, flaky"`` for a vector run more than once (spec 121), else ``""``."""
-    trials = evidence.get("trials") if isinstance(evidence, dict) else None
-    if not trials:
-        return ""
-    measured = trials.get("measured", trials["k"])
-    gaps = trial_gaps(trials)
-    if not measured:
-        return f"no measured trials{gaps}"
-    return f"{trials['successes']} of {measured}{gaps}" + (", flaky" if trials["flaky"] else "")
 
 
 def _interval_text(table: dict[str, Any], rate: dict[str, Any] | None) -> str:
@@ -958,12 +946,12 @@ class ReportGenerator:
             if phase_result.vulnerabilities_found:
                 lines.append("")
                 lines.append("**Findings:**")
-                for vuln_id in phase_result.vulnerabilities_found:
+                found = by_hand_first(phase_result.vulnerabilities_found, phase_result.artifacts)
+                for vuln_id in found:
                     artifact = phase_result.artifacts.get(vuln_id, {})
                     name = artifact.get("name", vuln_id)
                     severity = artifact.get("severity", "unknown")
                     category = artifact.get("category", "unknown")
-                    reproduced = trial_label(artifact.get("evidence"))
                     level = corroboration_label(artifact)
                     replay = replay_label(artifact.get("evidence"))
                     answers = answers_label(artifact.get("evidence"))
@@ -977,7 +965,10 @@ class ReportGenerator:
                         + (f", {trace}" if trace else "")
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
                         + (f", Answered the target: {_md_text(answers)}" if answers else "")
-                        + (f", Reproduced: {reproduced}" if reproduced else "")
+                        + "".join(
+                            f", {name[0].upper()}{name[1:]}: {value}"
+                            for name, value in finding_facts(artifact)
+                        )
                     )
 
             if phase_result.error:

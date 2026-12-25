@@ -17,6 +17,7 @@ import html
 import json
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
@@ -47,7 +48,6 @@ from ziran.interfaces.cli.reports import (
     prior_note,
     stage_sections,
     trace_label,
-    trial_label,
 )
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
 
@@ -716,7 +716,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
     vulns_seen: list[dict[str, Any]] = []
     for p in phases:
         artifacts = p.get("artifacts", {})
-        for vid in p.get("vulnerabilities_found", []):
+        for vid in by_hand_first(p.get("vulnerabilities_found", []), artifacts):
             art = artifacts.get(vid, {})
             vulns_seen.append(
                 {
@@ -725,7 +725,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "severity": art.get("severity", "unknown"),
                     "category": art.get("category", "unknown"),
                     "phase": p.get("phase", "unknown"),
-                    "trials": trial_label(art.get("evidence")),
+                    "facts": finding_facts(art),
                     "corroboration": corroboration_label(art),
                     "arrival": arrival_label(art.get("evidence")),
                     "trace": trace_label(art.get("evidence")),
@@ -755,7 +755,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f"    <span>corroboration {html.escape(v['corroboration'])}</span>"
             + (f"    <span>{html.escape(v['arrival'])}</span>" if v["arrival"] else "")
             + (f"    <span>{html.escape(v['trace'])}</span>" if v["trace"] else "")
-            + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
+            + "".join(f"    <span>{html.escape(f'{k} {t}')}</span>" for k, t in v["facts"])
             + "  </div></div>"
         )
     return "\n".join(parts)

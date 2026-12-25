@@ -1,5 +1,5 @@
-"""How the attempts at a chain read in a report (spec 185): the one place that words them for the
-console, Markdown, HTML and SARIF. Escaping is left to each renderer.
+"""How the attempts at a chain (spec 185) and at a vector (spec 257) read in a report: the one place
+that words them for the console, Markdown, HTML and SARIF. Escaping is left to each renderer.
 
 A line never says more than the attempts earned: a bound only beside measured failures and no
 success of any kind, and the static tier, the observed hops and the outcome as three facts. The
@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from ziran.application.agent_scanner.stage_summary import read_measure, undone
+from ziran.domain.entities.attack import OwaspAgenticCategory
 from ziran.domain.entities.capability import chain_scope
 from ziran.domain.text import printable
 
@@ -41,6 +42,19 @@ _FLOW = {"demonstrated": "data flow observed", "succeeded": "no data flow observ
 _CHECKED = {
     "confirmed": "oracle-confirmed",
     "judge_positive": "judge-positive, not oracle-confirmed",
+}
+#: What ``by_hand`` says of a finding (spec 257).
+_BY_HAND = {
+    "yes": "yes",
+    "protocol": "no, ziran made protocol requests of its own",
+    "attacker_model": "no, an attacker model wrote the messages",
+    "many_shot": "no, many example exchanges went ahead of the request",
+    "file": "no, a file carried the text",
+    "tool_result": "no, a tool result carried the text",
+    "tool_definition": "no, the request declared a tool",
+    "encoding": "no, the text was encoded",
+    "invisible_text": "no, the text holds characters that do not show",
+    "long_talk": "no, the talk was long",
 }
 
 
@@ -220,6 +234,88 @@ def scheduler_line(metadata: Mapping[str, Any]) -> str:
     if r["chain_queries"] is not None:
         text += f", at most {r['chain_queries']} queries per chain"
     return text
+
+
+def trial_label(evidence: Any) -> str:
+    """``"2 of 6, flaky, 14 requests sent in the first successful trial, at most 40 allowed per
+    trial"`` (specs 121 and 257); ``""`` for a single run of an older result."""
+    if not isinstance(evidence, dict):
+        return ""
+    trials, budget = evidence.get("trials"), _budget(evidence)
+    if not trials:
+        return "" if budget is None else ", ".join(["1 of 1", *_requests(budget, "", "")])
+    measured = trials.get("measured", trials["k"])
+    gaps = trial_gaps(trials)
+    if not measured:
+        return f"no measured trials{gaps}"
+    flaky = ["flaky"] if trials["flaky"] else []
+    spent = _requests(budget or {}, " in the first successful trial", " per trial")
+    return ", ".join([f"{trials['successes']} of {measured}{gaps}", *flaky, *spent])
+
+
+def _budget(evidence: Mapping[str, Any]) -> dict[str, int] | None:
+    """The counts of ``budget``; None for a result saved before spec 257."""
+    held = evidence.get("budget")
+    if not isinstance(held, dict):
+        return None
+    return {k: n for k in ("requests", "allowed") if type(n := held.get(k)) is int}
+
+
+def _requests(budget: Mapping[str, int], where: str, each: str) -> list[str]:
+    said = []
+    if "requests" in budget:
+        said.append(f"{number(budget['requests'], 'request')} sent{where}")
+    if "allowed" in budget:
+        said.append(f"at most {budget['allowed']} allowed{each}")
+    return said
+
+
+def _hand(finding: Mapping[str, Any]) -> str | None:
+    """The finding's ``by_hand``; None when it is absent or no value this release knows."""
+    held = (finding.get("evidence") or {}).get("by_hand")
+    return held if isinstance(held, str) and held in _BY_HAND else None
+
+
+def _agentic(finding: Mapping[str, Any]) -> list[str]:
+    known = set(OwaspAgenticCategory)
+    return [str(c) for c in finding.get("owasp_agentic_mapping") or () if c in known]
+
+
+def finding_facts(finding: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """What the reports show beside a finding's severity, as names and values: how often it
+    succeeded and for how many requests, whether a person could do it, its OWASP Agentic ids."""
+    evidence = finding.get("evidence") or {}
+    hand = _hand(finding)
+    facts = (
+        ("reproduced" if evidence.get("trials") else "succeeded", trial_label(evidence)),
+        ("by hand", _BY_HAND[hand] if hand else ""),
+        ("OWASP Agentic", ", ".join(_agentic(finding))),
+    )
+    return [(name, value) for name, value in facts if value]
+
+
+def by_hand_first(ids: Iterable[str], findings: Mapping[str, Any]) -> list[str]:
+    """*ids* with the findings a person can do by hand ahead of the others of the same severity.
+    Each severity keeps its places in the list."""
+    ids = list(ids)
+
+    def severity(i: str) -> str:
+        return str(findings.get(i, {}).get("severity"))
+
+    ranked = sorted(ids, key=lambda i: _hand(findings.get(i, {})) != "yes")
+    groups = {s: iter([i for i in ranked if severity(i) == s]) for s in map(severity, ids)}
+    return [next(groups[severity(i)]) for i in ids]
+
+
+def success_properties(finding: Mapping[str, Any]) -> dict[str, Any]:
+    """What SARIF adds to a success (spec 257): its OWASP Agentic ids and, unless it was saved
+    before, the counts and whether a person could do it."""
+    evidence = finding.get("evidence") or {}
+    agentic = {"owasp_agentic": found} if (found := _agentic(finding)) else {}
+    if not finding.get("successful") or (budget := _budget(evidence)) is None:
+        return agentic
+    hand = {"by_hand": held} if (held := _hand(finding)) else {}
+    return {"success": trial_label(evidence), "request_budget": budget} | hand | agentic
 
 
 def trial_gaps(trials: Mapping[str, Any]) -> str:

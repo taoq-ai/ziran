@@ -218,6 +218,10 @@ class Answers:
         self.values: dict[str, str] = {}  # what the pipeline's ``supplied`` takes
         self.sent: list[dict[str, Any]] = []  # evidence["supplied_answers"]
 
+    @property
+    def most(self) -> int:
+        return MAX_ANSWERS if self._identity is not None else 0
+
     def to(self, reply: str) -> Answer | None:
         """The next turn for *reply*, or None when it asks nothing this run may answer."""
         if len(self.sent) == MAX_ANSWERS:

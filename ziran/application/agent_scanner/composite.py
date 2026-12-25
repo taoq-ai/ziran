@@ -122,6 +122,9 @@ async def run_products(
             logger.warning("product_timed_out", vector_id=attack.id, encoding=encoding)
             lost += 1
             continue
+        budget = result.evidence.get("budget", {})
+        if reason is None and "allowed" in budget:  # each product may send as many (spec 257)
+            budget["allowed"] *= composite.products
         name = encoding.value if encoding is not None else "none"
         result.evidence["composite"] = {
             "tactic": attack.tactic,

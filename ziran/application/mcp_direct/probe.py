@@ -26,7 +26,7 @@ from ziran.application.mcp_direct.safety import (
     takes_path,
 )
 from ziran.application.mcp_direct.schema import UNFILLED, InputSchema, SchemaError, declared
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import allow_queries, count_query
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import McpConfig
 from ziran.domain.interfaces.mcp_wire import McpReply, McpWire
@@ -307,6 +307,7 @@ async def run_mcp_probe(
 
 
 async def _run(wire: McpWire, seconds: float) -> tuple[bool, dict[str, Any]]:
+    allow_queries(MAX_CALLS)
     caller = _Caller(wire, time.monotonic() + seconds)
     tools, gap = await wire.list_tools(seconds / 2)
     rows: list[dict[str, Any]] = []

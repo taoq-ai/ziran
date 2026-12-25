@@ -916,5 +916,6 @@ def _build_result(
             "flaky": trials["flaky"],
             **attempt_view.trial_properties(trials),
         }
+    sarif_result["properties"] |= attempt_view.success_properties(ar)
 
     return sarif_result

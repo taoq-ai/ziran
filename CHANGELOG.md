@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### What a success took
+
+- Each finding in the console, Markdown, HTML and SARIF reports says out of how many trials it came,
+  how many requests it took and how many were allowed. The JSON has the counts in the finding's evidence.
+- Each finding says whether a person could do it by hand or it needs a program, and why. This orders
+  the findings of one severity. It changes no severity, exit code or gate.
+- The same reports show each finding's OWASP Agentic ids. SARIF has all of this in the result's properties:
+  fingerprints, messages, rules and levels stay. See
+  [What a success took](docs/guides/interpreting-results.md#what-a-success-took).
+
 ### Chain scheduler
 
 - `ziran scan --chain-scheduler mean` or `thompson` decides attempt by attempt which chain to attack
