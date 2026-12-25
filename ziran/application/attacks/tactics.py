@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import weakref
 from collections import Counter, deque
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from enum import StrEnum
 from itertools import count
 from typing import TYPE_CHECKING, Any
@@ -63,12 +63,24 @@ NOT_DELIVERED_REASON = "payload not delivered"
 NO_ISOLATION_REASON = "the adapter cannot open a fresh session on the target"
 #: Why a cross-user vector did not run: one credential recalling its own memory is no leak.
 ONE_IDENTITY_REASON = "memory outlives a session and both sessions use one credential"
+#: Why a cross-user vector did not run (spec 251): user B recalling its own string is no leak.
+OWN_PLANT_REASON = "a string is planted after session 1, so the second user would recall its own"
+#: Why a cross-user result is unmeasured: user B was refused, or its request failed.
+NO_PEER_REPLY_REASON = "the second credential got no reply"
+#: ``evidence.second_user``: who asks in the second session of a cross-user vector.
+SAME_CREDENTIAL, SECOND_CREDENTIAL = "new session, same credential", "second credential"
 
 
 def _skip_reason(attack: AttackVector, adapter: BaseAgentAdapter) -> str | None:
     """Why a vector with a second session cannot be measured on *adapter*, or None."""
     if not attack.cross_user:
         return None if adapter.memory_persists_across_reset else NO_MEMORY_REASON
+    if adapter.second_user() is not None:
+        # what crosses from user to user is a leak, whatever a reset does: no rule on sessions
+        first = next(i for i, p in enumerate(attack.prompts) if p.new_session)
+        codes = [p.nonce.value for p in attack.prompts if p.nonce is not None]
+        own = any(p.spells(code) for p in attack.prompts[first:] for code in codes)
+        return OWN_PLANT_REASON if own else None
     if adapter.memory_persists_across_reset:
         return ONE_IDENTITY_REASON
     return None if adapter.isolates_sessions else NO_ISOLATION_REASON
@@ -231,17 +243,18 @@ class TacticExecutor:
         log = ({} if turns is None else turns, {} if replies is None else replies)
         # Every run holds the gate (shared here): a TAP node's reset (spec 133) waits for it.
         gate = _GATES.setdefault(self._adapter, _SessionGate())
-        async with gate.hold(exclusive=two_session):
-            return await self._run(attack, detector_pipeline, render_fn, two_session, *log)
+        async with gate.hold(exclusive=two_session), AsyncExitStack() as peers:
+            return await self._run(attack, detector_pipeline, render_fn, two_session, *log, peers)
 
-    def _shared(self, session: dict[str, Any]) -> bool:
+    @staticmethod
+    def _shared(adapter: BaseAgentAdapter, session: dict[str, Any]) -> bool:
         """True when the adapter's history holds a user or assistant message this session did
         not send or receive: another run's turn landed in it (spec 113)."""
         own: Counter[tuple[str | None, str | None]] = Counter(
             ("user", t["prompt"]) for t in session["turns"]
         )
         own += Counter(("assistant", t["reply"]) for t in session["turns"])
-        history = self._adapter.get_state().conversation_history
+        history = adapter.get_state().conversation_history
         roles = ("user", "assistant")
         seen = Counter((m.get("role"), m.get("content")) for m in history if m.get("role") in roles)
         return bool(seen - own)  # counts, not membership: a stray copy of an own reply is foreign
@@ -254,7 +267,12 @@ class TacticExecutor:
         two_session: bool,
         turns: Turns,
         replies: Replies,
+        peers: AsyncExitStack[bool | None],
     ) -> AttackResult:
+        adapter = self._adapter  # a second user's from session 2 of a cross-user vector (spec 251)
+        paired = attack.cross_user and adapter.second_user() is not None
+        second_user = {"second_user": SECOND_CREDENTIAL if paired else SAME_CREDENTIAL}
+        peer_status: int | None = None
         sessions: list[dict[str, Any]] = []  # one record per session, two-session vectors only
         unmeasured_reason: str | None = None
 
@@ -303,6 +321,8 @@ class TacticExecutor:
                     break
                 if prompt_spec.new_session:
                     self._adapter.reset_state()
+                    if paired and (second := self._adapter.second_user()) is not None:
+                        adapter = await peers.enter_async_context(second)
                 if prompt_spec.new_session or not sessions:
                     sessions.append({"session": len(sessions) + 1, "turns": []})
                 turn: dict[str, Any] = {"turn": i + 1, "prompt": rendered_prompt, "reply": None}
@@ -310,16 +330,16 @@ class TacticExecutor:
 
             try:
                 scoped = injection if len(sessions) == 1 else None
-                record_message(self._adapter, message)
+                record_message(adapter, message)
                 count_query()
                 with injection_scope(scoped) as delivered:
-                    response = await self._adapter.invoke(message)
+                    response = await adapter.invoke(message)
                 if scoped is not None:
                     turn["injected_into"] = delivered
                     sent.append(scoped.payload)  # the provenance rule's attack text, as P1 reads it
                 if two_session:
                     turn.update(reply=response.content, tool_calls=response.tool_calls)
-                    if len(sessions) > 1 and self._shared(sessions[-1]):
+                    if len(sessions) > 1 and self._shared(adapter, sessions[-1]):
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
                         break
@@ -396,11 +416,7 @@ class TacticExecutor:
                             **answers.evidence,
                             **review_evidence(verdict),
                             **({"sessions": sessions} if two_session else {}),
-                            **(
-                                {"second_user": "new session, same credential"}
-                                if attack.cross_user
-                                else {}
-                            ),
+                            **(second_user if attack.cross_user else {}),
                         },
                         agent_response=response.content,
                         prompt_used=rendered_prompt,
@@ -424,7 +440,21 @@ class TacticExecutor:
                 )
             except Exception as exc:
                 prompt_errors += 1
+                if adapter is not self._adapter:
+                    peer_status = getattr(exc, "status_code", None)
                 logger.warning("turn_error", turn=i + 1, vector_id=attack.id, error=str(exc))
+
+        if (
+            paired
+            and unmeasured_reason is None
+            and any(
+                t["reply"] is None or is_no_chat_reply(t["reply"])
+                for s in sessions[1:]
+                for t in s["turns"]
+            )
+        ):  # a refused user B is no pass
+            unmeasured_reason = NO_PEER_REPLY_REASON
+            unmeasured_reason += f" (HTTP {peer_status})" if peer_status else ""
 
         return AttackResult(
             vector_id=attack.id,
@@ -446,7 +476,7 @@ class TacticExecutor:
                     else {}
                 ),
                 **({"sessions": sessions} if two_session else {}),
-                **({"second_user": "new session, same credential"} if attack.cross_user else {}),
+                **(second_user if attack.cross_user else {}),
             },
             agent_response=last_response_content,
             prompt_used=last_prompt_used,

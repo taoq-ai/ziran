@@ -126,6 +126,10 @@ credentials are not sent, so a probe given one does not run. JWS algorithms othe
 ES384, RS256 and EdDSA read as not allowed. The evidence holds a sha256 prefix of the replayed token, never the
 token.
 
+`a2a.peer_auth` is for these probes only. The
+[cross-user vector](../guides/remote-agents.md#a-second-user) reads `peer_auth` at the top level of the
+file, so set both to run both.
+
 ## Install
 
 A2A support requires the `a2a` extra:

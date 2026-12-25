@@ -18,6 +18,7 @@ from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
@@ -220,6 +221,14 @@ class BaseAgentAdapter(ABC):
         False unless the adapter declares it: TAP then keeps one shared session and says so.
         """
         return False
+
+    def second_user(self) -> AbstractAsyncContextManager[BaseAgentAdapter] | None:
+        """The target as another user, in a session of its own (spec 251). What it sends holds
+        nothing of this adapter's user, session or cookies.
+
+        None by default: a ``cross_user`` vector then opens a new session as the same user.
+        """
+        return None
 
     @property
     def sent_history(self) -> list[dict[str, str]] | None:

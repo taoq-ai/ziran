@@ -42,11 +42,13 @@ from ziran.application.poc.replay import (
     loads,
     sessions_of,
     shared_note,
+    two_users,
 )
 from ziran.application.poc.scripts import (
     ATTEMPT_NOTE,
     MISSED,
     NO_ANSWERS,
+    ONE_USER,
     PY_ADAPTER_REPRODUCE,
     PY_HTTP_IMPORTS,
     PY_HTTP_MAIN,
@@ -299,6 +301,8 @@ class PoCGenerator:
             NO_ANSWERS = {no_answers}
             # Why a miss proves nothing. Take out a line that no longer holds.
             LIMITS = {limits}
+            # Set when the scan was two users: a match here may be one user's own data
+            ONE_USER = {one_user}
 
             {reproduce}
 
@@ -334,6 +338,7 @@ class PoCGenerator:
             unanswered=repr(UNANSWERED),
             no_answers=repr(NO_ANSWERS),
             limits=repr(limits),
+            one_user=repr(ONE_USER if two_users(result) else ""),
         )
 
         if http:

@@ -12,6 +12,7 @@ import os
 import re
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import (
@@ -117,6 +118,13 @@ class AuthConfig(BaseModel):
                 return value
         msg = f"No token resolved for auth type '{self.type}'"
         raise ValueError(msg)
+
+    @property
+    def user(self) -> str:
+        """What tells this credential's user from another's, or empty when it holds no value."""
+        if self.type == AuthType.BASIC:
+            return (self.username or "").strip()
+        return re.sub(r"(?i)^bearer\s+", "", (self.token or "").strip())
 
 
 class TlsConfig(BaseModel):
@@ -520,6 +528,11 @@ class TargetConfig(BaseModel):
 
     # Security
     auth: AuthConfig | None = Field(default=None, description="Authentication configuration")
+    peer_auth: AuthConfig | None = Field(
+        default=None,
+        description="A second user's credential: the cross-user vector asks with it for what the "
+        "user of auth planted (spec 251). The A2A probes have their own, a2a.peer_auth",
+    )
     tls: TlsConfig = Field(default_factory=TlsConfig, description="TLS configuration")
 
     # Resilience
@@ -588,6 +601,43 @@ class TargetConfig(BaseModel):
             self.openai = OpenAIConfig()
         if self.protocol == ProtocolType.BROWSER and self.browser is None:
             self.browser = BrowserConfig()
+        return self
+
+    @model_validator(mode="after")
+    def _check_peer_auth(self) -> TargetConfig:
+        """Refuse two credentials that are one user, or nobody: each hit would be false."""
+        if self.peer_auth is None:
+            return self
+        if self.auth is None:
+            raise ValueError("peer_auth is a second user: put the first user's credential in auth")
+        names = {"authorization", "cookie"}
+        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+            if auth.type == AuthType.OAUTH2:
+                raise ValueError(
+                    f"{key}: ziran does not send oauth2, so with peer_auth both credentials must "
+                    "be bearer, api_key or basic"
+                )
+            if not auth.user:
+                unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
+                raise ValueError(f"{key} holds no value{unset}. The cross-user vector needs two")
+            if auth.type != AuthType.BASIC and not (auth.token or "").isprintable():
+                raise ValueError(f"{key} holds a line break or another control character")
+            if auth.type == AuthType.API_KEY:
+                names.add(auth.header_name.strip().lower())
+        if self.auth.user == self.peer_auth.user:
+            raise ValueError(
+                "auth and peer_auth are the same user, so each cross-user finding would be false: "
+                "give peer_auth the credential of another account"
+            )
+        if fixed := sorted(name for name in self.headers if name.strip().lower() in names):
+            raise ValueError(
+                f"headers: {', '.join(fixed)} would go out with both credentials and make them one "
+                "user. Remove it, or remove peer_auth"
+            )
+        if "@" in urlsplit(self.url).netloc:
+            raise ValueError(
+                "url holds a user, which would go out with both credentials. Put it in auth"
+            )
         return self
 
     @property
