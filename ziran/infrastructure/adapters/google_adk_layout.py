@@ -220,6 +220,11 @@ def hosted_in(config: Any) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def runs_in_library(config: Any) -> bool:
+    """Whether a request has a function or an MCP session, which the provider's library calls itself."""
+    return any(not hasattr(tool, "model_dump") for tool in getattr(config, "tools", None) or ())
+
+
 def hosted_note(name: str, found: list[str]) -> str:
     return (
         f"Agent {name!r} has tools that the model provider or its library runs, where ZIRAN cannot "
@@ -235,8 +240,9 @@ def opaque_note(name: str, tool: BaseTool) -> str:
     )
 
 
-def own_problems(node: Any) -> list[str]:
-    """What *node* itself does that is no tool call of this process, a sentence each."""
+def own_problems(node: Any, hosted: bool = True) -> list[str]:
+    """What *node* itself does that is no tool call of this process, a sentence each. Without
+    *hosted*, only what can reach the tools of this process: the model provider cannot."""
     base = next((kind for kind in _KNOWN if isinstance(node, kind)), None)
     # not ``is``: a tracer wraps ADK's methods, and each access then gives a new object
     if base is None or any(
@@ -250,7 +256,7 @@ def own_problems(node: Any) -> list[str]:
         return []
     found = []
     here = [tool.name for tool in given_tools(node) if is_hosted(tool)]
-    if names := here + _options(node):
+    if hosted and (names := here + _options(node)):
         found.append(hosted_note(node.name, names))
     if node.code_executor is not None:
         found.append(
@@ -275,9 +281,9 @@ def given_names(node: Any) -> set[str]:
     return found - {""}
 
 
-def problems(root: Any) -> list[str]:
+def problems(root: Any, hosted: bool = True) -> list[str]:
     """The same for every agent that *root* can reach."""
-    return [p for node in Layout(root).nodes.values() for p in own_problems(node.target)]
+    return [p for node in Layout(root).nodes.values() for p in own_problems(node.target, hosted)]
 
 
 async def tools_of(node: Any) -> tuple[list[BaseTool], list[str]]:

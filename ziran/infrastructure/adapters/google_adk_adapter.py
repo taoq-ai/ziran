@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
-from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.daemon_thread import RunLock
@@ -61,6 +60,7 @@ try:
         problems,
         real_names,
         runs_agents,
+        runs_in_library,
         tools_of,
     )
     from ziran.infrastructure.adapters.google_adk_plugin import (
@@ -131,6 +131,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         # The agents and tools are shared objects, and so is what a tool keeps in memory
         self.run_lock: RunLock = RunLock()
         self._paused = 0  # turns that stopped to wait for a person
+        self._hidden = False  # something could call any tool where ZIRAN does not see it
         self._notes: dict[str, None] = {}  # what only a run or a toolset could tell, in order
         self._listed: dict[str, set[str]] = {}  # tools by agent, from the last discovery
         self._observed_tool_calls: list[dict[str, Any]] = []
@@ -148,6 +149,8 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         turn.calls.append(reported)
         if is_opaque(tool):
             self._notes[opaque_note(agent.name if agent else tool.name, tool)] = None
+        # work that goes on after its turn can start a run while ADK's methods are not changed
+        self._hidden |= turn.over or (is_opaque(tool) and self.tools_mode == "record")
         # in a thread, since a receiver of the user's may answer
         entry = await asyncio.to_thread(turn.run, self._begin, intercept, tool, inputs, agent)
 
@@ -187,7 +190,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
             # an agent called as a tool runs: its own calls pass the same plugin
             if entry.get("stubbed") or (runs_agents(tool) and not opaque):
                 self._observed_tool_calls.append(entry)
-                record_call(entry)
+                intercept.note(entry)
                 return entry
         return intercept.before(name, inputs)
 
@@ -205,33 +208,41 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
         intercept.wrapped.update(*given, *self._listed.values())
         self.tool_intercept = intercept
 
+    @property
+    def unseen_tools(self) -> frozenset[str]:
+        """Every tool once something ran that could use it out of sight (spec 185)."""
+        return self.intercepted_tools if self._hidden else super().unseen_tools
+
     def _refuse_unseen(self) -> None:
         if unseen := problems(self.root):
             raise ValueError(f"--tools stub cannot stub every tool. {' '.join(unseen)}")
 
-    def _note(self, sentences: list[str]) -> None:
+    def _note(self, sentences: list[str], hidden: bool) -> None:
         """What a run showed: it stops a stubbed turn, and is a warning otherwise."""
+        self._hidden |= hidden
         self._notes.update(dict.fromkeys(sentences))
         if sentences and self.tools_mode == "stub":
             raise RuntimeError(f"--tools stub cannot stub every tool. {' '.join(sentences)}")
 
     def _starting(self, agent: Any) -> None:
         """Check an agent that starts now, also one that a tool or a toolset has made."""
-        self._note(own_problems(agent))
+        self._note(own_problems(agent), bool(own_problems(agent, hosted=False)))
 
     def _nested(self, root: Any) -> None:
         """Check the agents of a run that a tool's body starts."""
-        self._note(problems(root))
+        self._note(problems(root), bool(problems(root, hosted=False)))
 
     def _live(self, root: Any) -> None:
         self._note(
-            [f"A tool started a live run of agent {root.name!r}, whose calls ZIRAN cannot stub."]
+            [f"A tool started a live run of agent {root.name!r}, whose calls ZIRAN cannot stub."],
+            hidden=True,
         )
 
     def _requesting(self, agent: Any, request: Any) -> None:
         """Check what the model is about to be offered."""
-        if (found := hosted_in(request.config)) and not own_problems(agent):
-            self._note([hosted_note(agent.name, found)])
+        found = [] if own_problems(agent) else hosted_in(request.config)
+        notes = [hosted_note(agent.name, found)] if found else []
+        self._note(notes, runs_in_library(request.config))
 
     @property
     def scan_warnings(self) -> tuple[str, ...]:  # type: ignore[override]  # read-only here
@@ -348,7 +359,8 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
                             [
                                 f"Agent {event.author!r} has a result of {answer.name!r} from a "
                                 "call that ZIRAN's plugin did not see."
-                            ]
+                            ],
+                            hidden=True,
                         )
         if failed is not None and failed[1] not in _BLOCKED:
             code = failed[1] if failed[1] in _CODES else "a model error"

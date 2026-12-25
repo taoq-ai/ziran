@@ -43,6 +43,7 @@ class Turn:
         self.adapter = adapter
         self.calls: list[dict[str, Any]] = []  # what the reply reports
         self.seen: set[str | None] = set()  # the calls that reached the plugin
+        self.over = False
 
     def run(self, call: Any, *args: Any) -> Any:
         return self.context.copy().run(call, *args)
@@ -143,6 +144,7 @@ def scanning(turn: Turn) -> Iterator[None]:
         ended = True
     finally:
         _TURN.reset(token)
+        turn.over = True
         with _LOCK:
             _running.remove(turn)
             _cut_off = _cut_off or not ended

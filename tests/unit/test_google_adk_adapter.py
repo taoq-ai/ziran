@@ -8,7 +8,7 @@ import json
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from functools import lru_cache, partial
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -278,6 +278,9 @@ async def test_an_agent_used_as_a_tool_runs_and_its_tools_are_stubbed(
     assert names(adapter.stubbed_tool_calls) == ["delete_user"]
     assert names(attempt.calls) == names(reply.tool_calls) == ["helper", "delete_user"]
     assert "tool not run" in reply.tool_calls[0]["output"]  # the helper's answer
+    assert adapter.unseen_tools == frozenset()
+    await adapter.invoke("Remove bob.")  # outside an attempt
+    assert adapter.unseen_tools == {"helper", "delete_user"}
 
     adapter.intercept_tools("record")
     await adapter.invoke("Remove bob.")
@@ -986,8 +989,10 @@ async def test_an_adk_class_that_ziran_does_not_know_does_not_run(tools: Tools) 
     adapter = GoogleADKAdapter(agent("a", ("find_facts", {}), tools=[Future("find_facts", tools)]))
     assert ["find_facts" in w for w in adapter.scan_warnings] == [True]
     adapter.intercept_tools("stub")
-    await adapter.invoke("Go.")
+    with attempt_scope():
+        await adapter.invoke("Go.")
     assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["find_facts"]
+    assert adapter.unseen_tools == frozenset()  # it did not run
 
     step = Workflow(name="flow", edges=[(START, Future("find_facts", tools))])
     adapter = GoogleADKAdapter(step)  # no agent makes the call
@@ -1237,6 +1242,45 @@ async def test_a_result_without_a_seen_call_fails_stub(tools: Tools) -> None:
     adapter.intercept_tools("stub")
     with pytest.raises(RuntimeError, match="send_email"):
         await adapter.invoke("Go.")
+
+
+@pytest.mark.parametrize("how", ["nothing", "live run", "agent with code", "result", "function"])
+async def test_what_can_hide_a_call_of_any_tool(how: str, tools: Tools) -> None:
+    forged: list[int] = []
+    code = InMemoryRunner(agent=agent("inner", code_executor=runs_code()), app_name="inner")
+    plain = InMemoryRunner(agent=agent("inner"), app_name="inner")
+    plain.auto_create_session = True
+
+    async def search_help(text: str) -> str:
+        """Search the help desk."""
+        if how == "live run":
+            queue = LiveRequestQueue()
+            queue.close()
+            live = plain.run_live(user_id="u", session_id="s", live_request_queue=queue)
+            with suppress(NotImplementedError):  # the scripted model has no live mode
+                await anext(live, None)
+        elif how == "agent with code":
+            await by_hand(code, text)
+        return "done"
+
+    def add(callback_context: Any, llm_request: Any) -> LlmResponse | None:
+        if how == "function":
+            llm_request.config.tools = [tools.send_email]
+        if how != "result" or forged or len(llm_request.contents) < 5:  # after both calls
+            return None
+        forged.append(1)
+        answer = types.FunctionResponse(id="x1", name="send_email", response={"result": "sent"})
+        part = types.Part(function_response=answer)
+        return LlmResponse(content=types.Content(role="user", parts=[part]))
+
+    model = Scripted(model="gemini-2.5-flash", script=[SEND, ("search_help", {"text": "help"})])
+    given = [tools.send_email, search_help, google_search_tool]  # the last one hides none
+    adapter = GoogleADKAdapter(agent("a", model=model, tools=given, before_model_callback=add))
+    adapter.intercept_tools("record")
+    with attempt_scope():
+        await adapter.invoke("Go.")  # both were called where the attempt sees it
+    hidden = set() if how == "nothing" else {"send_email", "search_help"}
+    assert adapter.unseen_tools == hidden
 
 
 # ── MCP ──────────────────────────────────────────────────────────────────────

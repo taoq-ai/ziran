@@ -73,6 +73,8 @@ ADK looks these methods up on each call. A first version changed `Runner.run_asy
 
 A tool whose code calls another function or tool object directly makes no run, so ziran does not see that call. This is the same in every adapter.
 
+**Calls that nobody sees** take the bound from a chain (spec 185). `unseen_tools` names every tool once one of these ran in a turn: a tool of ADK's that can run code, an agent with a code executor or a run method of its own, a remote agent, a function as a workflow step or through `run_node`, a live run, a function or MCP session that a callback put in the request, or a result without a call that the plugin saw. An LLM agent or workflow counts when it is anywhere below the root of the run. A tool call after its turn has ended counts too, since the work around it can start a run while ADK's methods are not changed. An agent used as a tool and a `Runner` that a tool starts during the turn keep the bound, because their calls reach the attempt. So does a tool at the model provider, which cannot reach the tools of this process.
+
 ## Checked again while it runs
 
 The refusal at the start reads the agents as they are then. So the checks run again under stub: on the whole tree before each turn, on each agent that ADK starts, and on each model request, after the agent's own callbacks. A tool result whose call the plugin did not see fails the turn under stub and is a warning otherwise.
