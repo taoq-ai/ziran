@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 from pydantic import ValidationError
 
+from ziran.application.calibration.inputs import InputError, read_operator_file
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.domain.entities.guard import Guard, GuardRule
 from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
@@ -57,9 +58,9 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
         return DetectorThresholds(), []
 
     try:
-        text = config_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise DetectorConfigError(f"{config_path}: cannot read file ({exc})") from exc
+        text = read_operator_file(config_path)
+    except InputError as exc:  # it names the file
+        raise DetectorConfigError(f"cannot read file: {exc}") from exc
 
     try:
         doc = yaml.compose(text, Loader=yaml.SafeLoader)

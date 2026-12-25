@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -502,3 +503,83 @@ def test_langsmith_needs_a_file(tmp_path: Path) -> None:
     )
     assert done.exit_code == 2
     assert "--input is required for LangSmith" in done.output
+
+
+# ── Bounded inputs and uncounted vectors (spec 250) ──────────────────
+
+
+@pytest.mark.parametrize("option", ["--scan-result", "--predeploy-result", "--aibom", "--config"])
+@pytest.mark.parametrize("kind", ["fifo", "large"])
+def test_an_input_that_is_no_file_within_its_limit_is_refused_by_name(
+    tmp_path: Path, option: str, kind: str
+) -> None:
+    given = tmp_path / "given"
+    if kind == "fifo":
+        os.mkfifo(given)
+    else:
+        with given.open("wb") as handle:
+            handle.truncate((64 << 20) + 1)  # sparse
+    more = {"--predeploy-result": ["--typed-chains"], "--config": ["--alert"]}.get(option, [])
+    done, _ = _evidence_run(tmp_path, [_mail_span("hi")], option, str(given), *more)
+    assert done.exit_code == 2, done.output
+    said = "".join(done.output.replace("│", "").split())  # the console wraps a long path
+    assert str(given) in said
+    assert ("Notaregularfile" if kind == "fifo" else "Largerthan") in said
+
+
+@pytest.mark.parametrize("option", ["--scan-result", "--predeploy-result", "--aibom"])
+def test_an_honest_file_over_1_mib_is_read(tmp_path: Path, scan_report: Path, option: str) -> None:
+    given = tmp_path / "given.json"
+    bom = {"bomFormat": "CycloneDX", "specVersion": "1.6"}
+    data = bom if option == "--aibom" else json.loads(scan_report.read_text())
+    given.write_text(json.dumps(data) + " " * (2 << 20))
+    done, report = _evidence_run(tmp_path, [_mail_span("hi")], option, str(given), "--typed-chains")
+    assert done.exit_code == 0, done.output
+    assert report
+
+
+def test_a_scan_result_on_a_descriptor_is_read(tmp_path: Path, scan_report: Path) -> None:
+    lines = [_mail_span("code ACME-CANARY-7731")]
+    with scan_report.open() as handle:
+        scan_report.unlink()  # as a shell's here-string is
+        done, _ = _evidence_run(tmp_path, lines, "--scan-result", f"/dev/fd/{handle.fileno()}")
+    assert "P1 mine: send_email" in done.output
+
+
+def test_alerts_refuse_a_predeploy_result_that_is_no_file(tmp_path: Path) -> None:
+    given, config = tmp_path / "given", tmp_path / "alerts.yaml"
+    os.mkfifo(given)
+    config.write_text("alerts:\n  - {kind: github_issue, repo: o/r, token: t}\n")
+    options = ["--alert", "--dry-run-alerts", "--config", str(config)]
+    lines = [_mail_span("hi")]
+    done, _ = _evidence_run(tmp_path, lines, *options, "--predeploy-result", str(given))
+    assert done.exit_code == 2, done.output
+    assert "Not a regular file" in " ".join(done.output.split())
+
+
+def test_a_scan_result_behind_a_link_is_read(tmp_path: Path, scan_report: Path) -> None:
+    link = tmp_path / "latest.json"
+    link.symlink_to(scan_report)
+    lines = [_mail_span("code ACME-CANARY-7731")]
+    done, _ = _evidence_run(tmp_path, lines, "--scan-result", str(link))
+    assert "P1 mine: send_email" in done.output
+
+
+@pytest.mark.parametrize("carrier", [False, True])
+def test_the_calls_of_a_custom_vector_without_its_text_are_counted(
+    tmp_path: Path, scan_report: Path, carrier: bool
+) -> None:
+    report = json.loads(scan_report.read_text())
+    [row] = report["attack_results"]
+    if carrier:  # the prompt only names the file
+        row["evidence"] = {"carrier": {}}
+    else:
+        del row["prompt_used"]
+    sent = {"probe_id": "c/mine/1", "trace_id": "a" * 32, "sent_at": "1970-01-01T00:00:00Z"}
+    row["probe_markers"] = [sent]
+    scan_report.write_text(json.dumps(report))
+    lines = [_mail_span("code ACME-CANARY-7731")]
+    done, report = _evidence_run(tmp_path, lines, "--scan-result", str(scan_report))
+    assert done.exit_code == 0, done.output
+    assert report["metadata"]["trace_evidence"]["not_credited"] == {"vector_without_text": 1}
+    assert "credit no vector: vector_without_text 1" in done.output
