@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.replay_view import denied_line, replay_line
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.sarif import safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.application.trace_analysis.evidence import only_in_trace, uncredited
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
@@ -56,6 +57,7 @@ from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.entities.stage import STAGES
 from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
 from ziran.domain.entities.tool_poisoning import tool_poisoning_lines
+from ziran.domain.text import md_cell as _md_cell
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
@@ -255,6 +257,15 @@ def corroboration_label(artifact: dict[str, Any]) -> str:
     return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
 
 
+def trace_label(evidence: Any) -> str:
+    """Whether the target's trace decided a finding or only shows it too (spec 250), else ``""``."""
+    if not isinstance(evidence, dict) or not evidence.get("trace_evidence"):
+        return ""
+    alone = only_in_trace(evidence) and not arrival_label(evidence)
+    how = "decided by" if alone else "also shown by"
+    return f"{how} the target's trace"
+
+
 COMPLIANCE_NAMES = {
     ComplianceFramework.NIST_AI_RMF.value: "NIST AI RMF",
     ComplianceFramework.EU_AI_ACT.value: "EU AI Act",
@@ -383,8 +394,6 @@ def trace_evidence_line(record: dict[str, Any], tool: Callable[[str], str] = pri
         "carry an attack value"
     )
     if left := record.get("not_credited"):
-        from ziran.application.trace_analysis.evidence import uncredited
-
         line += f"; {uncredited(left)}"
     if tools := record.get("tools"):
         line += f"; tools called: {', '.join(tool(safe_id(t)) for t in tools[:20])}"
@@ -646,13 +655,13 @@ class ReportGenerator:
         # Header
         lines.append("# ZIRAN Security Scan Report")
         lines.append("")
-        lines.append(f"**Campaign ID:** `{result.campaign_id}`")
-        lines.append(f"**Target Agent:** `{result.target_agent}`")
+        lines.append(f"**Campaign ID:** {_md_code(result.campaign_id)}")
+        lines.append(f"**Target Agent:** {_md_code(result.target_agent)}")
         lines.append(f"**Generated:** {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append("")
         lines.extend(map(_md_text, calibration_report.lines(result.calibration)))
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
-            lines.extend([f"> **Warning:** {printable(warning)}", ""])
+            lines.extend([f"> **Warning:** {_md_text(warning)}", ""])
 
         # Summary
         lines.append("## Summary")
@@ -924,7 +933,8 @@ class ReportGenerator:
             for ar in result.attack_results:
                 if ar.get("vector_id") in review:
                     signals = ", ".join(ar.get("evidence", {}).get("signals", [])) or "judge"
-                    lines.append(f"| `{ar.get('vector_id')}` | {signals} |")
+                    vector = _md_code(str(ar.get("vector_id"))).replace("|", "\\|")
+                    lines.append(f"| {vector} | {_md_cell(signals)} |")
             lines.append("")
 
         if goals:  # side-effect goals (specs 116, 124): unmeasured is never not met
@@ -958,11 +968,13 @@ class ReportGenerator:
                     replay = replay_label(artifact.get("evidence"))
                     answers = answers_label(artifact.get("evidence"))
                     arrival = arrival_label(artifact.get("evidence"))
+                    trace = trace_label(artifact.get("evidence"))
                     lines.append(
-                        f"- **{name}** (`{vuln_id}`) — "
+                        f"- **{_md_text(name)}** ({_md_code(vuln_id)}) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
                         + (f" ({arrival})" if arrival else "")
+                        + (f", {trace}" if trace else "")
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
                         + (f", Answered the target: {_md_text(answers)}" if answers else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")
@@ -1008,7 +1020,7 @@ class ReportGenerator:
             lines.append("|------|------|-------|-------------|")
             for chain in result.dangerous_tool_chains:
                 risk = chain.get("risk_level", "unknown")
-                vtype = chain.get("vulnerability_type", "unknown")
+                vtype = _md_text(chain.get("vulnerability_type", "unknown"))
                 tools = _md_code(" → ".join(chain.get("tools", [])))
                 desc = _md_text(chain.get("exploit_description", ""))
                 desc += calibration_report.flag_label(chain.get("evidence"))

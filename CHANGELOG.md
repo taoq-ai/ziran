@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Trace evidence
+
+- The Markdown and HTML reports say which findings the target's trace decided or also showed.
+- `ziran analyze-traces` refuses a FIFO, a device or a file over its limit for `--scan-result`,
+  `--predeploy-result`, `--aibom` and `--config`, and names the file. The limit is 64 MiB, and 1 MiB
+  for `--config`. Save the output of a shell's `<(...)` to a file first. `.ziran/detectors.yaml` is
+  held to 1 MiB in every command that reads it. `--exploit-prior` checks the open file too.
+- `--scan-result` counts the calls of a custom vector whose attack text the report does not hold, as
+  `vector_without_text`.
+- The parent ids of a LangSmith export match when they are span ids padded to a UUID with zeros.
+
 ### Strands agents
 
 - `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
@@ -28,6 +39,16 @@
   ziran never searches installed packages for one.
 - `ziran.testing.check_adapter` checks an adapter against the rules a scan relies on.
 - All three are provisional. See [Any other framework](docs/guides/adapters.md#any-other-framework).
+
+### Names from a target in CI logs and reports
+
+- No line that a ziran command prints is a command to the GitHub Actions runner because of a name or text
+  from the target. A `::` at the start of a line prints as `:\u003a`, and `##[` as `##\u005b`. The
+  annotations of `ziran ci` work as before, and JSON on stdout still parses to the exact name.
+- A Markdown link in a name shows as text in SARIF messages and rule texts.
+- The step summary and the Markdown files of `ziran scan`, `ziran analyze-traces`, `ziran watch-registry`
+  and `ziran pentest` escape text from the target that they still wrote as Markdown.
+- See [Names in the log and the reports](docs/guides/cicd-integration.md#names-in-the-log-and-the-reports).
 
 ### Proofs of concept that send the whole attack
 

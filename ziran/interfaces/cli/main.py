@@ -71,7 +71,7 @@ from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli import composite_options as composite_cli
 from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
-from ziran.interfaces.cli._text import term
+from ziran.interfaces.cli._text import guard_streams, print_command, term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
     ReportGenerator,
@@ -162,6 +162,7 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
         ziran library --list
     """
     ctx.ensure_object(dict)
+    guard_streams()  # before the log handler takes its stream
 
     level = "DEBUG" if verbose else "INFO"
     setup_logging(level=level, log_file=log_file, log_format=cast("LogFormat | None", log_format))
@@ -2808,7 +2809,7 @@ def ci(
     if github_annotations:
         annotations = emit_annotations(result, gate_result)
         for ann in annotations:
-            print(ann)
+            print_command(ann)
 
     # 7. GitHub step summary
     if github_summary:
