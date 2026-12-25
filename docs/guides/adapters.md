@@ -853,6 +853,11 @@ mode runs the tools for real and its result says `live`, and `--tools stub` stop
 before anything is sent. `FunctionAdapter` and the built-in adapters use `InterceptsTools` and
 `ToolIntercept` from `ziran.infrastructure.adapters.tool_intercept`.
 
+An `intercept_tools` of your own should also give `unseen_tools`: the names of wrapped tools of which a call
+may have been missed, because one came outside an attempt or the agent may hold another copy. A
+[chain scheduler](../concepts/red-teaming.md#what-the-bound-covers) then gives no bound for a chain with such a
+tool. The default is empty, which claims that every call was seen. `InterceptsTools` gives the property for you.
+
 If your adapter cannot see part of what the agent does, say so in `scan_warnings`, a tuple or list of
 sentences. It is read once, when the scan ends, and every report shows it.
 

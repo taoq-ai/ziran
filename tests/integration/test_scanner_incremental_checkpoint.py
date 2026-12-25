@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 from tests.conftest import MockAgentAdapter
 from tests.unit.application.test_exploit_prior import _artifact
@@ -243,6 +244,36 @@ class TestSchedulerRecord:
         with pytest.raises(ValueError, match=f"different chain scheduler {field}"):
             await _scan(tmp_path, then, resume=True)
         assert CheckpointManager(tmp_path).path.read_bytes() == before
+
+    @pytest.mark.parametrize("held", ["a result", "no result"])
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            {"trial": "x"},
+            {"oracle": "negative", "submission": "error"},
+            {"oracle": "negative", "submission": "submitted", "queries": 0},
+        ],
+        ids=["type", "a failure of an error", "a failure without a query"],
+    )
+    async def test_a_checkpoint_that_contradicts_itself_is_refused_as_a_bad_one(
+        self, tmp_path: Path, edit: dict[str, Any], held: str
+    ) -> None:
+        """Before anything is sent: such a record would fail the result at the end of the scan."""
+        await _scan(tmp_path, SEEDED, stop=True)
+        path = CheckpointManager(tmp_path).path
+        data = json.loads(path.read_text())
+        found = next(r["attempts"][0] for r in data["attack_results"] if r["attempts"])
+        record = found if held == "a result" else json.loads(json.dumps(found))
+        stages = record["stages"] | {"submission": edit.get("submission", "submitted")}
+        record.update({k: v for k, v in edit.items() if k != "submission"}, stages=stages)
+        if held == "no result":
+            data["scheduler"]["unmeasured"]["v@execution"] = [record]
+        path.write_text(json.dumps(data))
+        with patch.object(_Adapter, "invoke") as sent:
+            with pytest.raises(ValueError, match="Failed to load checkpoint from") as refused:
+                await _scan(tmp_path, SEEDED, resume=True)
+            sent.assert_not_called()
+        assert not isinstance(refused.value, ValidationError)
 
     async def test_a_blocked_target_without_vectors_survives(self, tmp_path: Path) -> None:
         await _scan(tmp_path, SEEDED, stop=True)

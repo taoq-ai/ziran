@@ -348,12 +348,14 @@ A reader sees, for every chain without a success, how hard it was attacked and b
   `chain_queries`, the trials, the model shape, the counting basis per chain, the prior's digest and the
   Python version. The checkpoint holds the same record plus the phase occurrence counter, the open
   reservations, whether the scan has a judge, the attempt records that no result holds, the vectors
-  planned against each chain and why planned runs did not happen.
+  planned against each chain, why planned runs did not happen and the tools of which a call may be missed.
 - **FR-012**: at scan start the CLI prints, for the targeted chains and the budget, the tightest
   bound each chain can reach, the measured attempts `--stop-below` needs, and the assumptions
   behind the figures.
 - **FR-013**: no fitted prior enters `upper_bound`. The bound uses that chain's own bound stream
-  only.
+  only. There is none (`calls_not_seen`) when the adapter may have missed a call of a tool that decides the
+  chain, since a success could be among the missed ones. So it is when no call reached the tool: the agent
+  may use another copy.
 - **FR-014**: `benchmarks/chain_schedule.py` runs the larger synthetic suite of
   `contracts/simulation.md` and reports paired differences with intervals; it is the evidence
   for any later change of default.
