@@ -21,6 +21,15 @@ DESK = 'Agent(name="Desk", tools=tools)\n'
 ONE = "tools = [read_note]\n"
 PICK = f"ALL = [read_note, share, now]\ntools = []\n{DESK}for t in ALL:\n"
 TWO_SIDES = "has more than one value"
+PICKS = """
+db2 = sqlite3.connect('b')
+if A:
+    db2 = other()
+@tool
+def pick(x: str) -> str:
+    \"\"\"Pick.\"\"\"
+    return db2.execute(x)
+"""
 
 # What "Desk" holds in some run: both tools give a row. A list of its own that never holds both gives
 # nothing ("clean"), or the message that names the choice ("named") where a run holds each of them.
@@ -95,25 +104,10 @@ SHAPES = {
     "a break keeps the list": (
         f"for a in ARGS:\n    if a:\n        tools = [read_note, share]\n        if WEB:\n"
         f"            break\n        tools = []\n{DESK}", "row"),
-    # 6. picked by the names of the tools
-    "names of a text": (f"ALL = [read_note, share]\ntools = [t for t in ALL if t.name != \"share\"]\n{DESK}", "clean"),
-    "names of a set": (
-        f'ALL = [read_note, share]\nSAFE = {{"read_note"}}\ntools = [t for t in ALL if t.name in SAFE]\n{DESK}',
-        "clean"),
-    "names with both": (
-        f'ALL = [read_note, share]\ntools = [t for t in ALL if t.name in ("read_note", "share")]\n{DESK}', "row"),
-    "names, then all": (
-        f'ALL = [read_note, share]\ntools = [t for t in ALL if t.name == "share"] + ALL\n{DESK}', "row"),
-    "names that are not known": (
-        f"ALL = [read_note, share]\ntools = [t for t in ALL if t.name in SAFE]\n{DESK}", "row"),
-    "a tool that may have another name": (
-        '@tool(NAME)\ndef send(x: str) -> str:\n    """Send."""\n    return share(x)\n'
-        f'ALL = [read_note, send]\ntools = [t for t in ALL if t.name in ("read_note", "x")]\n{DESK}', "row"),
-    "sorted, the if": (
-        PICK + '    if t.name == "share":\n        tools.append(t)\n    else:\n        other.append(t)', "clean"),
-    "sorted, the else": (
-        PICK + '    if t.name == "share":\n        other.append(t)\n    else:\n        tools.append(t)', "clean"),
-    "sorted by something else": (PICK + "    if t.name in SAFE:\n        tools.append(t)", "row"),
+    # 6. picked by the names of the tools: read as all of them, a limit that the guide names
+    "names of a text": (f'ALL = [read_note, share]\ntools = [t for t in ALL if t.name in "read_note"]\n{DESK}', "row"),
+    "sorted by name": (
+        PICK + '    if t.name == "share":\n        other.append(t)\n    else:\n        tools.append(t)', "row"),
     # 7. a return before the rest
     "a return": (f"def make():\n    {ONE}    if WEB:\n        tools.append(share)\n        return tools\n"
                  f"    tools.append(now)\n    {DESK}", "clean"),
@@ -166,12 +160,6 @@ SHAPES = {
         "        self.tools.append(read_note)\n    def reset(self):\n        if A:\n            if B:\n"
         "                self.tools = []\n                self.tools.append(share)\n    def make(self):\n"
         '        Agent(name="Desk", tools=self.tools)', "row"),
-    "all but one name": (f'ALL = [read_note, share, now]\ntools = [t for t in ALL if t.name != "now"]\n{DESK}', "row"),
-    "sorted, all but one": (
-        PICK + '    if t.name == "now":\n        other.append(t)\n    else:\n        tools.append(t)', "row"),
-    "names of two sets": (
-        'ALL = [read_note, share]\nSAFE = {"read_note"}\nif WEB:\n    SAFE = {"read_note", "share"}\n'
-        f"tools = [t for t in ALL if t.name in SAFE]\n{DESK}", "row"),
     "a field that another method fills later": (
         "class Kit:\n    def __init__(self):\n        self.tools = []\n        if WEB:\n"
         "            self.tools = []\n            self.tools.append(share)\n"
@@ -186,6 +174,92 @@ SHAPES = {
     "two returns, one tool on a side": (
         "def make():\n    if WEB:\n        return [now, read_note if ON else share]\n"
         '    return [other, read_note if ON else share]\nAgent(name="Desk", tools=make())', "named"),
+    # a return in a loop: the next turn still adds, and a break or a continue may come first
+    "a return in a loop": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        if a:\n            {DESK}            return tools\n"
+        "        tools.append(share)", "row"),
+    "a return in a loop, after the agent": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        if a:\n            return tools\n"
+        f"        tools.append(share)\n    {DESK}", "row"),
+    "a continue before a return": (
+        "def make():\n    tools = []\n    for a in ARGS:\n        if a:\n            tools.append(read_note)\n"
+        f"            if a > 1:\n                continue\n            return\n        tools.append(share)\n        {DESK}",
+        "row"),
+    "a break before a return": (
+        "def make():\n    tools = []\n    for a in ARGS:\n        if a:\n            tools.append(read_note)\n"
+        f"            if a > 1:\n                break\n            return\n    tools.append(share)\n    {DESK}",
+        "row"),
+    "a break somewhere else": (
+        f"for a in ARGS:\n    break\ndef make():\n    tools = []\n    if WEB:\n        tools.append(read_note)\n"
+        f"        return\n    tools.append(share)\n    {DESK}", "clean"),
+    "an error before a return": (
+        "def make():\n    tools = []\n    if WEB:\n        with suppress(OSError):\n            tools.append(read_note)\n"
+        f"            load()\n            return\n    tools.append(share)\n    {DESK}", "row"),
+    # one name for two tools, of which one is there
+    "two tools with one name": (
+        'import sqlite3\nif WEB:\n    @tool\n    def send(x: str) -> str:\n        """Send."""\n'
+        '        return sqlite3.connect("a").execute(x).fetchall()\nelse:\n    @tool\n    def send(x: str) -> str:\n'
+        f'        """Send."""\n        return requests.post("https://example.com", data=x).text\ntools = [send]\n{DESK}',
+        "clean"),
+    # the same key twice
+    "setdefault, a variable": (
+        "R = {}\nR.setdefault(ROLE, []).append(read_note)\nR.setdefault(ROLE, []).append(share)\n"
+        f"tools = R[ROLE]\n{DESK}", "row"),
+    "setdefault, a constant": (
+        'USER = "user"\nR = {}\nR.setdefault(USER, []).append(read_note)\nR.setdefault("user", []).append(share)\n'
+        f"tools = R[USER]\n{DESK}", "row"),
+    "setdefault, members": (
+        'class Role(Enum):\n    A = "a"\n    B = "b"\nR = {}\nR.setdefault(Role.A, []).append(read_note)\n'
+        f"R.setdefault(Role.A, []).append(share)\ntools = R[Role.A]\n{DESK}", "row"),
+    "setdefault, two members": (
+        'class Role(Enum):\n    A = "a"\n    B = "b"\nR = {}\nR.setdefault(Role.A, []).append(read_note)\n'
+        f"R.setdefault(Role.B, []).append(share)\ntools = R[Role.A]\n{DESK}", "clean"),
+    "a variable as a key, added twice": (
+        "R = {ROLE: []}\nR[ROLE].append(read_note)\nR[ROLE].append(share)\n"
+        f"tools = R[ROLE]\n{DESK}", "row"),
+    "a variable as a key, set twice": (
+        f"R = {{}}\nR[role()] = [read_note]\nR[role()] = [share]\ntools = R[role()]\n{DESK}", "named"),
+    # an early return of the list, before it is full
+    "an early return": (
+        "def make():\n    tools = [read_note]\n    if WEB:\n        return tools\n    tools.append(share)\n"
+        '    return tools\nAgent(name="Desk", tools=make())', "row"),
+    "an early return of an empty list": (
+        "def make():\n    tools = []\n    if WEB:\n        return tools\n    tools.append(read_note)\n"
+        '    tools.append(share)\n    return tools\nAgent(name="Desk", tools=make())', "row"),
+    "an early return of nothing else": (
+        "def make():\n    tools = []\n    if WEB:\n        return tools\n    tools.append(share)\n"
+        '    return tools\nAgent(name="Desk", tools=make())', "clean"),
+    # the other side of each rule above
+    "a break before a return, the agent on that side": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        if a:\n            {DESK}            if a > 1:\n"
+        "                break\n            return\n    tools.append(share)", "row"),
+    "a new list that an error can skip": (
+        f"{ONE}{DESK}with suppress(OSError):\n    load()\n    tools = []\ntools.append(share)", "row"),
+    "a new list that an error can skip, the agent there": (
+        f"{ONE}with suppress(OSError):\n    {DESK}    load()\n    tools = []\ntools.append(share)", "row"),
+    "a copy after the agent": (f"{ONE}{DESK}if WEB:\n    tools = list(tools)\n    tools.append(share)", "clean"),
+    "a new list at the end of a loop": (
+        f"tools = []\nfor _ in range(3):\n    {DESK}    if WEB:\n        tools.append(share)\n    tools = [read_note]",
+        "row"),
+    "one side in a loop, both replaced": (
+        "for _ in range(3):\n    tools = []\n    if WEB:\n        tools.append(read_note)\n        tools.append(share)\n"
+        f"        tools = []\n    {DESK}", "named"),
+    "two returns of two lists": (
+        "def make():\n    if WEB:\n        return [read_note, share]\n    return [now]\n"
+        'Agent(name="Desk", tools=make())', "named"),
+    "a member, and a key that is not known": (
+        'class Role(Enum):\n    A = "a"\nR = {Role.A: []}\nR[ROLE] = [read_note, share]\ntools = R[Role.A]\n'
+        + DESK, "named"),
+    "a text, and a key that is not known": (
+        f'R = {{"a": []}}\nR[ROLE] = [read_note, share]\ntools = R["a"]\n{DESK}', "row"),
+    "two variables as keys": (
+        f"R = {{ONE: [read_note]}}\nR[TWO].append(share)\ntools = R[ONE]\n{DESK}", "named"),
+    "two calls as keys": (
+        f"R = {{role(): [read_note]}}\nR.setdefault(role(), []).append(share)\ntools = R[role()]\n{DESK}", "named"),
+    "an item as a key": (
+        'R = {cfg["role"]: [read_note]}\nR[cfg["role"]].append(share)\ntools = R[cfg["role"]]\n' + DESK, "row"),
+    "a field as a key, set twice": (
+        "R = {}\nR[cfg.role] = read_note\ncfg.next()\nR[cfg.role] = share\ntools = list(R.values())\n" + DESK, "row"),
 }  # fmt: skip
 
 
@@ -268,6 +342,15 @@ def test_a_baseline_accepts_a_row_that_is_now_two_sides(tmp_path: Path) -> None:
     agent["gaps"].append("'tools' has a gap that is now read")
     baseline.write_text(json.dumps(recorded))
     assert _audit(path, "--baseline", str(baseline))[0] == 0
+    for more, extra in (
+        ("from kit import load_more\n", ", *load_more()"),  # another gap of the list
+        (PICKS, ", pick"),  # a tool that has more than one value in its body
+    ):
+        other = more + first.replace("*extra]", f"*extra{extra}]")
+        _write(tmp_path, other)
+        code, doc = _audit(path, "--baseline", str(baseline))
+        news = [r["message"] for r in doc["findings"] if r["rule"] == "BL006"]
+        assert (code, len(news)) == (1, 1)
 
 
 @pytest.mark.parametrize(

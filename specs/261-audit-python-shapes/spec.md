@@ -19,8 +19,8 @@ In our words: the guide listed shapes of ordinary code for which `ziran audit` r
 | 3. `setdefault(key, []).append(x)`, `update(key=[x])` once for each role | false row | read right |
 | 4. A key set a second time | false row | read right, named when an `if` sets it |
 | 5. Added to, then replaced on one side; replaced by a `case` or an `if` in an `if` | false row, some were named | named |
-| 6. A list filtered by `t.name`, a loop that sorts by `t.name` | false row | read right for texts in the file |
-| 7. A `return` in an `if` before the rest | false row | read right for an agent in the function, named for a function with two `return`s |
+| 6. A list filtered by `t.name`, a loop that sorts by `t.name` | false row | false row, left out of this change |
+| 7. A `return` in an `if` before the rest | false row | read right, named for a function that returns two different lists |
 | 8. The next turn of a loop adds to the list of an agent | silent | read right |
 | 9. Two lambdas on one line | silent for most pairs | read right |
 
@@ -29,15 +29,20 @@ In our words: the guide listed shapes of ordinary code for which `ziran audit` r
 - FR-001: What is added in a block where the name got a new list after the agent was made is not a tool of that agent. When the new value can be the same list (`tools or [x]`, a call with arguments), it still counts.
 - FR-002: `tools = tools + [x]` and `[*tools, x]` add to a list, as `append` does, but not for an agent that was made before.
 - FR-003: What a value replaces and what is put into that value later are never held together. This holds for a value on any side, and not when a next turn of a loop or another method can add the first to the second.
-- FR-004: What is added on a side and then replaced there is a gap with every other tool. A `break` or a `continue` in the file turns this off inside loops, since it can keep the list.
-- FR-005: `return` ends its function. Nothing of its side reaches the rest, and the rest does not reach an agent on its side. A `return` inside a `try` ends nothing, since a `finally` can follow.
-- FR-006: The values under one fixed key follow the same rules as the values of one name. A key that is not known can be each key.
-- FR-007: A test of `t.name` against texts of the file is applied to the tools whose name is sure: a function under a plain `@tool`, or with a fixed name. All other tools and tests count in full, as before.
+- FR-004: What is added on a side and then replaced there is a gap with every other tool. A `break` or a `continue` on that side turns this off inside loops, since it can keep the list.
+- FR-005: `return` ends its function. Nothing of its side reaches the rest, and the rest does not reach an agent on its side. What a later turn of a loop around it can still add does reach it. A `return` ends nothing when a `break` or a `continue` of its side can come first, and none inside a `try` or a `with suppress(...)`.
+- FR-006: The values under one key follow the same rules as the values of one name. Two uses are one key when they are the same text, number, constant or enum member, or the same variable that was not set in between. A call is a new key each time. What stands under another key that can be the same one is a gap with the rest. A key that is not known can be each key.
+- FR-007: Taken out. A test of `t.name` is not read, so a filtered list counts in full, as before. See "Why shape 6 is out".
 - FR-008: What a loop adds to a list comes to the list of an agent in the next turn, unless that turn made a new list first.
-- FR-009: Tools with one name count as two when they do different things.
-- FR-010: A gap about two sides fails no baseline when a recorded combination of that agent is gone.
-- FR-011: What each of several lists has without a condition counts, whichever of them the agent gets.
+- FR-009: Two lambdas on one line count as two tools. Two functions with one name, such as those of a `try` and its `except`, still count as one.
+- FR-010: A gap about two sides of the agent's own list fails no baseline when a recorded combination of that agent is gone. A gap in the body of a tool, or any other gap, still does.
+- FR-011: Several `return`s that are all made from one list are read as the sides of an `if`. An early `return` of the list while it is empty is no gap.
 - FR-012: No limit on size, steps or time is raised.
+- FR-013: An agent that holds a combination in some run, and has a row for it on develop, is never silent here. Its row becomes a message only when the code does not show that the row is true.
+
+## Why shape 6 is out
+
+The first version read a filter by `t.name`. It made agents silent that hold the combination: `t.name in "a,b"` tests a part of a text, and `EXCLUDED.discard(...)` changes the names after they were set. Neither is seen without following each use of the names. A false row that a user can see is better than a combination that nobody sees, and no acceptance line needs this shape.
 
 ## How this fails
 
@@ -47,18 +52,18 @@ In our words: the guide listed shapes of ordinary code for which `ziran audit` r
 
 ## Assumptions
 
-- A function with two `return`s of one list is a gap when no list has all tools of the others, as with two lists before. A combination of tools that each list always has counts (FR-011). Users who see the gap where they had a true row would overturn this.
+- `ROLES[role]` beside another key that can be the same one is a gap, where develop added up all keys and gave a row. Users who see the gap where they had a true row would overturn this.
 - An agent that gains a gap about two sides while it loses a recorded combination passes a run with a baseline. A person can hide a new pair of sides that way, but no row of it: the message stays in the report. A wish to gate on such messages would overturn this.
-- `t.name` of a function under a plain `@tool` is the name of the function, in each SDK that the audit knows.
+- `with suppress(...)` is the one context manager that is taken to hold back an error. Another common one would be added to it.
 
 ## Limits
 
 These still give a false row, and the guide lists them:
 
 - both sides of an `if` replace the list after the agent was made, and a later line adds to it,
-- a `raise` or a `continue` before the rest, and a list that a `try` replaces and the `except` adds to,
+- a `raise` or a `continue` before the rest, a `return` in a loop or after a `break`, and a list that a `try` replaces and the `except` adds to,
 - `ROLES[t.name].append(t)` in a loop,
-- a filter that is not one test of `t.name` with texts of the file,
+- a list that is filtered or sorted by the names of the tools,
 - a copy of a list that is handed to an agent before the first list grows.
 
 400 or more blocks that each replace one list and add to it are now cut as too large. 200 are read.

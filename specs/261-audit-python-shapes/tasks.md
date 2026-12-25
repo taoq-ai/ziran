@@ -6,9 +6,11 @@
 - [x] T004 Read a sum as an addition.
 - [x] T005 Keep the keys of `setdefault` and `update`, and follow the values of each key.
 - [x] T006 Tell what a value replaces from what is put into it.
-- [x] T007 Apply a test of `t.name`.
+- [x] T007 Take the test of `t.name` out again, and say why in the spec.
 - [x] T008 Tell two lambdas on one line apart.
 - [x] T009 Keep a baseline passing for an unchanged agent.
 - [x] T010 Compare the rows and gaps of the examples and the installed SDK files with develop.
 - [x] T011 Reverse each guard in a copy and see a test fail.
 - [x] T012 Update the guide and the changelog.
+- [x] T013 Review fixes: a `return` in a loop or after a `break`, keys that are variables or members, an early `return` of one list, two tools with one name, and the baseline guard, each with a test.
+- [x] T014 Run the random programs again with these shapes in the generator.

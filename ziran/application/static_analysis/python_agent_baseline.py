@@ -34,6 +34,8 @@ _RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 _LINE = re.compile(
     r" at line \d+"
 )  # in a gap and in the name of a lambda; moves with the code above
+# the tools of an agent have gaps of this form too, after their name
+_SIDES = re.compile(r"(?:'[^']*'|the list) has more than one value")
 _REC = "Take it back, or review it and re-record the baseline with --write-baseline."
 _NOT_HELD = (
     "The baseline holds no Python agents, so their combinations count in full. To accept them, "
@@ -123,7 +125,7 @@ def _gains(old: PythonBaselineAgent, new: PythonBaselineAgent) -> Iterator[tuple
             yield "BL005", tool, f": tool '{tool}' gains the effect {what}, not in the baseline"
     fewer = {*map(_key, old.chains)} - {*map(_key, new.chains)}
     for gap in Counter(new.gaps) - Counter(old.gaps):
-        if fewer and gap.endswith(" has more than one value"):
+        if fewer and _SIDES.fullmatch(gap):
             continue  # a combination that a newer ZIRAN knows to stand on two sides
         yield "BL006", "", f" has a part that was not read and is not in the baseline: {gap}"
 

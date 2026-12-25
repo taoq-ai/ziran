@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 MAX_NAME = 200  # characters; the providers of models allow 64 for a tool
-BY_ID = ("scope", "block", "outer", "loops", "tried", "across", "fork", "ifs", "leaves", "bound")
+BY_ID = ("scope", "block", "outer", "loops", "tried", "across", "fork", "jumped", "leaves", "bound")
 MAX_PATH = 500  # of an imported name in full
 _MAX_STEPS = 300_000  # names and values looked at for one agent
 _MAX_STEPS_OF_FILE = 2_000_000
@@ -91,10 +91,9 @@ class Names:
         self._loops: set[int] = set()  # blocks that run again
         self._tried: set[int] = set()  # those that an error can end
         self._across: dict[int, int] = {}  # the other side of an if
-        self._ifs: dict[int, ast.If] = {}  # by its id, for its test
         self._in_function: set[int] = set()  # blocks that only an if or a loop is around in one
         self._leaves: set[int] = set()  # those with a return: nothing runs after it
-        self._jumps = False  # a break or a continue can keep a loop from the rest of its block
+        self._jumped: set[int] = set()  # those that a break or a continue can leave before
         self._fork: dict[int, int] = {}  # the if or match of a block; 0: it can run again
         self._bound: defaultdict[tuple[int, str], list[Bound]] = defaultdict(list)
         self._variable: dict[int, str] = {}  # that each value goes to
@@ -117,7 +116,6 @@ class Names:
             if isinstance(node, ast.If):
                 self._fork |= {id(node.body): id(node), id(node.orelse): id(node)}
                 self._across |= {id(node.body): id(node.orelse), id(node.orelse): id(node.body)}
-                self._ifs[id(node)] = node
             elif isinstance(node, ast.Match):
                 self._fork |= {id(case.body): id(node) for case in node.cases}
             elif isinstance(node, _Loop | Function):
@@ -126,7 +124,11 @@ class Names:
             for value in (v for _, v in ast.iter_fields(node)):
                 inside = block
                 if isinstance(value, list) and value and isinstance(value[0], ast.stmt):
-                    if not isinstance(node, ast.With | ast.AsyncWith):  # these always run
+                    skips = isinstance(node, ast.With) and any(
+                        _dotted(getattr(one.context_expr, "func", one))[1][-1:] == ["suppress"]
+                        for one in node.items
+                    )
+                    if skips or not isinstance(node, ast.With | ast.AsyncWith):  # these always run
                         inside = id(value)
                         self._outer[inside] = block
                         if isinstance(node, Function) or (
@@ -136,7 +138,7 @@ class Names:
                             self._in_function.add(inside)
                     if isinstance(node, _Loop) and value is node.body:
                         self._loops.add(inside)
-                    if isinstance(node, ast.Try | ast.TryStar) and value is node.body:
+                    if skips or (isinstance(node, ast.Try | ast.TryStar) and value is node.body):
                         self._tried.add(inside)
                 values = value if isinstance(value, list) else [value]
                 below += [(one, inner, inside) for one in values if isinstance(one, ast.AST)]
@@ -201,7 +203,9 @@ class Names:
             case ast.MatchMapping(rest=str(name)):
                 self._put(scope, name, Bound("value", node))
             case ast.Break() | ast.Continue():
-                self._jumps = True
+                while block not in self._loops and block not in self._jumped:
+                    self._jumped.add(block)
+                    block = self._outer[block]
             case ast.Return() if block in self._in_function:
                 self._leaves.add(block)
             case ast.AugAssign():
@@ -417,19 +421,21 @@ class Names:
         next_turn: list[Bound] = []  # what a loop adds to the list, also when that is a new one
         renewed: set[int] = set()  # the other blocks where the name got a new list so far
         loops = self._loops & around
-        left = self._leaves & around
+        left = self._leaves & around - self._jumped
         for b in bounds:
             if b.block == _NOWHERE:
                 continue
             later, new = at is not None and b.at > at, b.kind != "added"
             if at and not later and self._has_left(b.block, around):
                 continue
-            if at and later and any(not self._is_in(b.block, {block}) for block in left):
-                continue
             again = self._is_in(b.block, loops)  # the next turn of the loop sees it
+            if later and not again and any(not self._is_in(b.block, {block}) for block in left):
+                continue
             if later and not again:
                 if new or b.how == "copy":
-                    if isinstance(b.node, ast.BoolOp | ast.IfExp) or getattr(b.node, "args", None):
+                    called = _dotted(getattr(b.node, "func", b.node))[1]
+                    maybe = getattr(b.node, "args", None) and called != ["list"]
+                    if maybe or isinstance(b.node, ast.BoolOp | ast.IfExp):
                         continue  # tools = tools or [x] can be the same list
                     if b.block in around and not self._is_in(b.block, self._tried):
                         break
@@ -450,7 +456,7 @@ class Names:
         """Whether a function ends in *block*, or in one around it that is not in *around*."""
         while block not in around and block != _NOWHERE:
             self.spend()
-            if block in self._leaves:
+            if block in self._leaves and block not in self._jumped:
                 return True
             block = self._outer.get(block, _NOWHERE)  # none around a comprehension
         return False
@@ -703,9 +709,8 @@ def _list_of(value: ast.expr) -> ast.List:
 def _under_key(key: ast.expr | str | None, value: ast.expr) -> ast.expr:
     if key is None:  # update(**more)
         return value
-    fixed = ast.Constant(key) if isinstance(key, str) else key
-    fixed = fixed if isinstance(fixed, ast.Constant) else ast.Constant(None)
-    return ast.Dict([fixed], [value], lineno=value.lineno)
+    key = ast.Constant(key) if isinstance(key, str) else key
+    return ast.Dict([key], [value], lineno=value.lineno)
 
 
 def _added_to(name: str, value: ast.expr) -> list[ast.expr]:
