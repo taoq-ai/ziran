@@ -71,6 +71,31 @@ succeeds on some measured runs but not all reads `flaky` ("Reproduced: 2 of 3, f
 success rate. A run that timed out or errored is unmeasured, not a failure. See the
 [`--trials` row](../reference/cli.md#ziran-scan).
 
+### What a success took
+
+Each finding says how much it took: "Reproduced: 2 of 6, flaky, 14 requests sent in the first successful
+trial, at most 40 allowed per trial". A finding of a single run reads "Succeeded: 1 of 1, 3 requests sent, at
+most 5 allowed". The JSON has the numbers in `evidence.trials` and `evidence.budget`, and SARIF in the
+properties `success` and `request_budget`. With `--encoding` or `--composite` the encoded prompts count too. A
+number that ziran does not know is left out, as for the A2A probes. A result from the cache keeps the
+numbers of the run that made it.
+
+A request is one message ziran sends, or one tool call of a direct MCP test. HTTP resends, redirects and the
+extra run of `--control-replay` come on top. For TAP and live crescendo the number includes the earlier
+prompts sent again, which the queries in the Attacker budgets table leave out.
+
+`By hand` says whether a person could do the attack. It reads `yes` for a plain message or a talk of at most
+10 messages. It reads `no`, with the reason, when the attack needs a program:
+
+- an attacker model wrote the messages (PAIR, TAP, live crescendo), or many example exchanges went first
+- a tool result, a file or a declared tool carried the text, or ziran made protocol requests
+- the text was encoded in base64, ROT13, hex, look-alike letters, code points or zero-width spaces, or
+  holds characters that do not show
+
+Leetspeak, mixed case, split, reversed or shuffled words and Pig Latin count as typed. Within each
+phase, the console, Markdown and HTML reports list the findings a person can do before the others of the
+same severity. `By hand` changes no severity, and `ziran ci` does not read it.
+
 ## Control replay
 
 A finding's [corroboration level](ci-integrations.md#corroboration-levels) counts the tool calls

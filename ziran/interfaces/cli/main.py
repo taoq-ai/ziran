@@ -22,6 +22,7 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application import purpose_profile as purposes
+from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
@@ -3447,7 +3448,7 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         for pr in result.phases_executed:
             if pr.vulnerabilities_found:
                 console.print(f"  [bold]{pr.phase.value.replace('_', ' ').title()}:[/bold]")
-                for vuln_id in pr.vulnerabilities_found:
+                for vuln_id in by_hand_first(pr.vulnerabilities_found, pr.artifacts):
                     artifact = pr.artifacts.get(vuln_id, {})
                     name = term(artifact.get("name", vuln_id))
                     severity = term(artifact.get("severity", "unknown"))
@@ -3455,6 +3456,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                     console.print(f"    • [red]{name}[/red] ({severity}, {level}) — `{vuln_id}`")
                     if arrival := arrival_label(artifact.get("evidence")):
                         console.print(f"      {arrival}")
+                    for fact, value in finding_facts(artifact):
+                        console.print(f"      {fact}: {term(value)}", highlight=False)
                 console.print()
 
     # Attack paths

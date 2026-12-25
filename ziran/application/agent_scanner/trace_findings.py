@@ -138,6 +138,7 @@ def record_finding(
         "severity": result.severity,
         "evidence": result.evidence,
         "corroboration": result.corroboration,  # spec 162
+        "owasp_agentic_mapping": [c.value for c in result.owasp_agentic_mapping],
     }
     graph.add_vulnerability(
         result.vector_id,

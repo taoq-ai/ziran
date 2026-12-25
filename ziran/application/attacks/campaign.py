@@ -44,6 +44,7 @@ from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, is_cumulative
 from ziran.application.usage import UsageEntry
 from ziran.domain.attempt_scope import (
+    allow_queries,
     count_query,
     record_block,
     record_message,
@@ -205,6 +206,20 @@ def _request(
     return text
 
 
+def _tap_levels(config: CampaignConfig) -> list[int]:
+    """The most nodes at each depth of a tree."""
+    b = config.branching
+    return [b * min(config.width, b**level) for level in range(config.depth)]
+
+
+def most_tap_queries(config: CampaignConfig, isolated: bool = True) -> int:
+    """The most target calls of a tree. An *isolated* node of depth d sends its branch again, d
+    calls in all."""
+    levels = enumerate(_tap_levels(config), 1)
+    costs = [depth if isolated else 1 for depth, nodes in levels for _ in range(nodes)]
+    return sum(costs[-config.max_nodes :])  # a lost node leaves its place to a deeper one
+
+
 class CampaignExecutor(PairExecutor):
     """Runs an attacker-driven vector: ``pair`` through the PAIR loop, ``tap`` and
     ``crescendo_live`` here, with PAIR's attacker seam, target call and budget.
@@ -247,6 +262,7 @@ class CampaignExecutor(PairExecutor):
             attacker_usage=UsageEntry(stage="attacker", model=self._attacker.config.model),
             isolated=attack.tactic == "tap" and self._resets(),
         )
+        allow_queries(self._most_queries(tree))
         loop = asyncio.get_running_loop()
         deadline = loop.time() + config.timeout_seconds if deadline is None else deadline
         try:
@@ -271,6 +287,22 @@ class CampaignExecutor(PairExecutor):
             nodes=len(tree.nodes),
         )
         return self._finish(tree)
+
+    def _most_queries(self, tree: _Tree) -> int:
+        """The most target calls of the run: its nodes, and the earlier prompts sent again."""
+        config = tree.config
+        if tree.attack.tactic == "tap":
+            return most_tap_queries(config, tree.isolated)
+        backtracks = 0 if self._stuck() else MAX_BACKTRACKS
+        again = backtracks * (config.turns - 1) if self._adapter.sent_history is None else 0
+        return min(config.turns + backtracks, config.max_nodes) + again
+
+    def _stuck(self) -> bool:
+        """Whether the target's conversation cannot be put back (spec 217)."""
+        adapter = self._adapter
+        return adapter.memory_persists_across_reset or not (
+            adapter.isolates_sessions or adapter.sent_history is not None
+        )
 
     async def _tap(self, tree: _Tree, pipeline: DetectorPipeline, deadline: float) -> None:
         config = tree.config
@@ -330,10 +362,7 @@ class CampaignExecutor(PairExecutor):
             return False
         if turn_calls(response):
             return False
-        adapter = self._adapter
-        stuck = adapter.memory_persists_across_reset or not (
-            adapter.isolates_sessions or adapter.sent_history is not None
-        )
+        stuck = self._stuck()
         plain = turns_down(response.content)
         tree.stuck = tree.stuck or (plain and stuck)
         if (
@@ -556,14 +585,7 @@ class CampaignExecutor(PairExecutor):
         config = tree.config
         rounds = config.depth if attack.tactic == "tap" else config.turns
         # The node cap counts parsed nodes. The query ceiling also allows for parse failures.
-        queries = (
-            sum(
-                config.branching * min(config.width, config.branching**level)
-                for level in range(rounds)
-            )
-            if attack.tactic == "tap"
-            else rounds + tree.backtracks
-        )
+        queries = sum(_tap_levels(config)) if attack.tactic == "tap" else rounds + tree.backtracks
         attacker_budgets = [
             self._attacker_budget(tree.attacker_usage, rounds, queries, tree.backtracks)
         ]

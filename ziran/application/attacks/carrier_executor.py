@@ -19,7 +19,7 @@ from ziran.application.attacks.attack_text import turn_texts
 from ziran.application.attacks.carriers import build
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
-from ziran.domain.attempt_scope import count_query, record_block, record_message
+from ziran.domain.attempt_scope import allow_queries, count_query, record_block, record_message
 from ziran.domain.entities.attack import AttackResult, TokenUsage, get_business_impacts
 from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import is_error_response
@@ -186,6 +186,7 @@ class CarrierExecutor:
         last: dict[str, Any] = {}
         texts = turn_texts(attack, render)
         held: dict[str, Any] = {}  # the reply and prompt that need review
+        allow_queries(len(attack.prompts))
         for turn, spec in enumerate(attack.prompts, 1):
             prompt = render(spec).replace("{carrier}", ref)
             try:

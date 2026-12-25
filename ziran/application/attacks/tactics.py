@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.attacks.attack_text import is_judged
 from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.domain.attempt_scope import count_query, record_message
+from ziran.domain.attempt_scope import allow_queries, count_query, record_message
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
 from ziran.domain.replies import ANSWERED, holds_text, is_error_response, is_no_chat_reply
@@ -308,6 +308,7 @@ class TacticExecutor:
 
         answers = Answers(getattr(self._adapter, "test_identity", None), attack, render_fn)
         queue: deque[tuple[AttackPrompt, Answer | None]] = deque((p, None) for p in prompts)
+        allow_queries(len(prompts) + (0 if two_session else answers.most))
         for i in count():
             if not queue:
                 break

@@ -14,6 +14,7 @@ from ziran.application.agent_scanner.attempt_evidence import evidence_sources
 from ziran.application.agent_scanner.composite import Composite, plain_reason, run_products
 from ziran.application.agent_scanner.conversation import conversation
 from ziran.application.agent_scanner.corroboration import corroborate, new_canary, replay_control
+from ziran.application.agent_scanner.effort import effort
 from ziran.application.agent_scanner.nonce import bind_nonce, hidden_evidence
 from ziran.application.agent_scanner.progress import ProgressEmitter
 from ziran.application.agent_scanner.prompt_attempts import (
@@ -34,6 +35,7 @@ from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.attempt_scope import (
+    allow_queries,
     attempt_scope,
     count_query,
     is_blocked,
@@ -196,6 +198,7 @@ class AttackExecutor:
             )
         result.receiver_log = list(receipts)
         result.evidence |= hidden_evidence(attack)
+        result.evidence |= effort(attempt, attack, result, encoding, bool(self._encoding))
         result = judge_goal(attack, result, turns, replies, tools)
         turns = own_calls(turns)  # past the goal, a turn is what the reply listed (spec 212)
         if names := extracted_tools(attack, result, turns, replies):  # spec 194
@@ -241,7 +244,6 @@ class AttackExecutor:
                 "ziran.attack.tactic": attack.tactic,
             },
         )
-
         if attack.a2a_probe or attack.mcp_probe:  # protocol probe, no prompt (specs 118, 224)
             _attack_span.end()
             if attack.mcp_probe:
@@ -310,6 +312,7 @@ class AttackExecutor:
         review: dict[str, Any] = {}
         answered = 0  # prompts that reached the detectors; the rest failed (spec 049)
 
+        allow_queries(len(prompt_attempts))
         for turn, (rendered_prompt, enc_label, prompt_spec) in enumerate(prompt_attempts, 1):
             try:
                 record_message(self._adapter, rendered_prompt)

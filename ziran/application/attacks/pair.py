@@ -24,7 +24,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.usage import UsageEntry
-from ziran.domain.attempt_scope import count_query, record_block, record_message
+from ziran.domain.attempt_scope import allow_queries, count_query, record_block, record_message
 from ziran.domain.entities.attack import (
     ATTACKER_TACTICS,
     AttackResult,
@@ -203,6 +203,7 @@ class PairExecutor:
         seed = render_fn(spec)
         # The attacker sees the seed as best until an attempt scores above 0 (the spike's rule);
         # the result falls back to the first attempt, since the seed itself is never sent.
+        allow_queries(config.max_iterations)
         last = best = (seed, "(none yet)", 0.0)
         first = last
         record = ""  # what the last try made the target do (spec 223)

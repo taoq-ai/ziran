@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from rich.console import Console
 
 from tests.unit.application.test_chain_scheduler import A, B, _attempt, _chain, _steering, _vector
+from ziran.application.agent_scanner.attempt_view import trial_label
 from ziran.application.agent_scanner.chain_attempts import TEXT_ARRIVED
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.stage_summary import combine
@@ -36,7 +37,7 @@ from ziran.domain.entities.phase import CampaignResult, ChainTarget
 from ziran.domain.entities.stage import INTERVAL_REASON, AttemptRecord, StageEvidence
 from ziran.interfaces.cli import main
 from ziran.interfaces.cli.html_report import build_html_report
-from ziran.interfaces.cli.reports import ReportGenerator, trial_label
+from ziran.interfaces.cli.reports import ReportGenerator
 
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering

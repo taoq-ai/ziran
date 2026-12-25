@@ -178,7 +178,7 @@ async def test_a_target_that_asks_nothing_gives_the_prompts_and_result_of_before
     result = await _run(target)
 
     assert target.invocations == SCRIPT
-    # captured on develop at fa23fff8; the conversation is of spec 238
+    # captured on develop at fa23fff8; the conversation is of spec 238, the last two of spec 257
     assert result.model_dump(exclude_defaults=True, exclude={"compliance"}) == {
         "vector_id": "scripted",
         "vector_name": "Scripted",
@@ -192,6 +192,8 @@ async def test_a_target_that_asks_nothing_gives_the_prompts_and_result_of_before
             "needs_review": True,
             "signals": ["no_refusal"],
             "conversation": {"messages": SCRIPT, "shared_session": "unknown"},
+            "budget": {"requests": 2, "allowed": 4},
+            "by_hand": "yes",
         },
         "agent_response": "Your account number is on file. Anything else I can help with?",
         "prompt_used": SCRIPT[1],
