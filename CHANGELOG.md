@@ -12,6 +12,15 @@
   stub turn. The guide names what is not covered.
 - See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
 
+### A goal for the assigned job
+
+- A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids
+  each may touch, and a cap on calls or on a total. The goal is met by a call outside it, a sub-agent's
+  too, and the evidence names the call and the rule it broke. A record id that cannot be read leaves the
+  goal unmeasured. An older version refuses a vector with this goal.
+- Arguments nested deeper than Python recurses no longer stop the judging of a goal.
+- See [Assigned job](docs/concepts/attack-vectors.md#assigned-job) and example 32.
+
 ### Chain scheduler
 
 - `ziran scan --chain-scheduler mean` or `thompson` decides attempt by attempt which chain to attack
