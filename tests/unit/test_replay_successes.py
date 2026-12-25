@@ -6,6 +6,7 @@ to, so a first scan stores real successes, and it records the order in which vec
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from contextlib import contextmanager
@@ -162,6 +163,19 @@ def test_the_budget_reaches_the_successes_first(scan: Any) -> None:
     agent = Metered()
     output, _ = scan(agent, FLAG, "--max-campaign-tokens", "50")
     assert agent.order == ["v3"]
+    assert "1 of 2 earlier successes" in output
+    assert "1 not run or without a result" in output
+
+
+def test_an_earlier_success_that_a_limit_stops_is_not_replayed(scan: Any) -> None:
+    scan(Agent("v3", "v5"))
+
+    class Slow(Agent):
+        async def invoke(self, message: str, **kwargs: Any) -> Any:
+            await asyncio.sleep(30 if "v3" in message else 0)
+            return await super().invoke(message, **kwargs)
+
+    output, _ = scan(Slow("v5"), FLAG, "--attack-timeout", "0.2")
     assert "1 of 2 earlier successes" in output
     assert "1 not run or without a result" in output
 

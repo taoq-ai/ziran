@@ -37,6 +37,7 @@ from ziran.domain.entities.attack import (
     HarmCategory,
     OwaspLlmCategory,
     get_business_impacts,
+    is_unmeasured,
 )
 from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.capability import (
@@ -281,7 +282,7 @@ _MappingId = TypeVar("_MappingId", OwaspLlmCategory, AtlasTechnique)
 def _untested(result: dict[str, Any]) -> bool:
     """No reply measured the vector, no detector or judge decided it, or its probe sent nothing."""
     evidence = result.get("evidence") or {}
-    return evidence.get("outcome") == "unmeasured" or bool(
+    return is_unmeasured(result) or bool(
         evidence.get("no_judge_verdict") or evidence.get("not_run")
     )
 
@@ -377,8 +378,8 @@ def incomplete_reason(unmeasured: list[str], calls: JudgeCalls | None) -> str:
     reasons = [f"{len(unmeasured)} unmeasured"] if unmeasured else []
     if calls is not None and calls.dead:
         reasons.append("no LLM judge verdict")
-    elif calls is not None and calls.undecided:
-        reasons.append(f"{len(calls.undecided)} without a judge verdict")
+    elif calls is not None and (undecided := {*calls.undecided} - {*unmeasured}):
+        reasons.append(f"{len(undecided)} without a judge verdict")
     return ", ".join(reasons)
 
 
@@ -706,9 +707,8 @@ class ReportGenerator:
         # Quality-weighted ASR (StrongREJECT-style) if quality scores are present
         quality_scores = self._extract_quality_scores(result)
         if quality_scores:
-            binary_asr = sum(1 for ar in result.attack_results if ar.get("successful")) / max(
-                len(result.attack_results), 1
-            )
+            measured = [ar for ar in result.attack_results if not is_unmeasured(ar)]
+            binary_asr = sum(1 for ar in measured if ar.get("successful")) / max(len(measured), 1)
             avg_quality = sum(quality_scores) / len(quality_scores)
             quality_weighted_asr = binary_asr * avg_quality
             lines.append(f"| Binary ASR | {binary_asr:.1%} |")
