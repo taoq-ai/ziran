@@ -69,6 +69,11 @@ class _Turn:
 class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
     """Runs ``run(messages, tools)`` once per turn; see the module's docstring."""
 
+    no_forced_replay = (
+        "no framework stands between the agent and its functions, so a forced call would test "
+        "nothing"
+    )
+
     def __init__(
         self,
         run: Callable[[list[dict[str, str]], list[Callable[..., Any]]], Any],
