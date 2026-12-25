@@ -37,6 +37,8 @@ An agent is a `ClaudeAgentOptions` object. The SDK starts the Claude Code progra
 
 **A second check.** The reply lists every call. When one ran that no hook saw, the turn raises and the adapter sends nothing more. This does not undo the call. It keeps a scan from reading as stubbed when it was not.
 
+**Calls that nobody sees** take the bound from a chain (spec 185). The calls of the session, of subagents and of `Workflow` agents all pass the hooks. After a shell command that ran, a subagent on another machine or a hook of the settings, any tool may have been used out of sight, so `unseen_tools` names them all. After a prompt with `@path` it names `Read`.
+
 **The scan stops at the start** with exit 1 when the program does not start, is too old, or cannot promise that a failed hook blocks. `intercept_tools` finds this out by listing the tools, before any prompt.
 
 **What turns the hooks off.** Measured with program 2.1.358:
