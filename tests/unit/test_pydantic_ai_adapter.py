@@ -59,6 +59,7 @@ from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.tool_injection import injection_scope
+from ziran.infrastructure.adapters import pydantic_ai_layout as layout
 from ziran.infrastructure.adapters import pydantic_ai_seam as seam
 from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
 from ziran.infrastructure.adapters.pydantic_ai_seam import EXTERNAL_RESULT
@@ -261,6 +262,17 @@ async def test_a_prefix_that_makes_a_name_act_counts_too(tools: Tools) -> None:
     )
     await turn(agent)
     assert tools.ran == []
+
+
+async def test_a_prefix_is_taken_off_once(tools: Tools) -> None:
+    def search_send_email(text: str) -> str:
+        """Search the mail that was sent."""
+        tools._ran("search")
+        return text
+
+    toolset = PrefixedToolset(FunctionToolset([search_send_email]), "search")
+    await turn(Agent(scripted(("search_search_send_email", {"text": "x"})), toolsets=[toolset]))
+    assert tools.ran == ["search"]
 
 
 # ── tools that ZIRAN cannot wrap ─────────────────────────────────────────────
@@ -1022,10 +1034,10 @@ async def x_search(query: str) -> str:
     return str(await model_request(TestModel(), [ModelRequest.user_text_prompt(query)]))
 
 
-async def x_search_import(query: str) -> str:
-    from pydantic_ai.direct import model_request as ask
+def x_search_import(query: str) -> str:
+    from pydantic_ai.direct import model_request_sync
 
-    return str(await ask(TestModel(), [ModelRequest.user_text_prompt(query)]))
+    return str(model_request_sync(TestModel(), [ModelRequest.user_text_prompt(query)]))
 
 
 class Searches(WrapperToolset[Any]):
@@ -1070,13 +1082,20 @@ class Same(WrapperToolset[Any]):
         return {n: replace(t, toolset=self) for n, t in (await super().get_tools(ctx)).items()}
 
 
-async def test_one_tool_that_asks_a_model_does_not_stop_the_others() -> None:
+async def test_one_tool_that_asks_a_model_does_not_stop_the_others(monkeypatch: Any) -> None:
+    read: list[Any] = []
+    references = layout.references
+    monkeypatch.setattr(layout, "references", lambda code: read.append(code) or references(code))
+
     def lookup() -> str:
         return "found"
 
     agent = Agent(scripted(("lookup", {})), tools=[lookup, x_search], capabilities=[Adds(Same)])
     _, response = await turn(agent)
     assert response.content == "go found"
+    assert not [c for c in read if c.__module__.startswith("ziran.")], (
+        "only the user's code is read"
+    )
 
 
 async def test_a_search_tool_of_the_library_meets_the_refusal_of_its_own_agent() -> None:
