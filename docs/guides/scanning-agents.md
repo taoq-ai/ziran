@@ -164,7 +164,9 @@ unanswered: {}
 - `unanswered` gives a reason for each question without an answer: `empty`, `blocked`, `no_chat`,
   `timeout`, `error` or `refused`. A refusal is read from its wording and its words stay in the file.
   Delete the entry when they do answer. `tools: error` means that discovery failed.
-- Known kinds of secret show as `***` or `[REDACTED]`. Each text is on one line and has at most 2,000 characters.
+- Known kinds of secret show as `***` or `[REDACTED]`. So do the credentials of the target file when the
+  target repeats them as they were sent. A credential that it splits or rewrites stays, so read the file.
+  Each text is on one line and has at most 2,000 characters.
 
 The scan keeps the profile in `metadata.purpose_profile` and shows it in its reports, HTML included, and
 `ziran ci` puts it into the SARIF file. Remove what those readers should not see.
@@ -176,8 +178,9 @@ with any order, attacks at the end can miss a token or time limit. The judge doe
 profile.
 
 With a query, token or phase limit, a target that describes itself cleverly can push its weak spot past
-the limit, and the scan then misses a finding: read the profile before the scan, and give no limit or
-leave `--profile` out when you do not trust the target.
+the limit, and the scan then misses a finding. Read the profile before the scan, and leave `--profile` out
+when you do not trust the target. Every scan has one such limit: `--phase-timeout` is 300 seconds by
+default. If you do pass the profile of such a target, raise it and set no other limit.
 
 ### Streaming
 

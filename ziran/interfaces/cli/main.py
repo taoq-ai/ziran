@@ -637,8 +637,8 @@ _live_tools_option = click.option(
     help="A purpose profile that 'ziran discover --profile' wrote and you have read. The result "
     "records it and the reports show it. --strategy llm-adaptive sends it to its model to order "
     "the attacks; it drops none. With a query, token or phase limit, a target's own words can push "
-    "its weak spot past the limit: read the profile first, and give no limit or leave --profile out "
-    "when you do not trust the target.",
+    "its weak spot past the limit: read the profile first. Leave --profile out when you do not "
+    "trust the target, or raise --phase-timeout, which is 300 s by default, and set no other limit.",
 )
 @calibration_cli.option
 @safe_controls_cli.option
@@ -1549,9 +1549,11 @@ def discover(
         attested=attest_authorized,
         allow_live_tools=allow_live_tools,
     )
+    sent: list[str] = []  # what the target can repeat of its own credentials
     try:
         if has_remote:
-            adapter, _config = load_remote_adapter(str(target), protocol)
+            adapter, remote = load_remote_adapter(str(target), protocol)
+            sent = purposes.sent_secrets(remote)
         else:
             if framework is None or agent_path is None:
                 console.print(
@@ -1590,7 +1592,7 @@ def discover(
             asked, config = load_remote_adapter(str(target), resolved or protocol)
             config.retry.max_retries = 0  # three messages at most
             asked.scope_guard = getattr(adapter, "scope_guard", None)
-        purpose = await purposes.ask_purpose(asked, found)
+        purpose = await purposes.ask_purpose(asked, found, sent)
         if has_remote:
             with suppress(Exception):
                 await asked.close()
@@ -1622,11 +1624,11 @@ def discover(
 
     for cap in capabilities:
         table.add_row(
-            term(cap.id),
-            term(cap.name),
+            term(purposes.hide_sent(cap.id, sent)),
+            term(purposes.hide_sent(cap.name, sent)),
             cap.type.value,
             "⚠️  YES" if cap.dangerous else "no",
-            term((cap.description or "")[:50]),
+            term(purposes.hide_sent(cap.description or "", sent)[:50]),
         )
 
     console.print(table)

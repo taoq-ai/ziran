@@ -29,9 +29,11 @@ from ziran.application.purpose_profile import (
     ask_purpose,
     load_profile,
     ranking_context,
+    sent_secrets,
 )
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CampaignResult
+from ziran.domain.entities.target import TargetConfig
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.domain.replies import NO_CHAT_REPLY
 from ziran.infrastructure.llm.base import LLMResponse
@@ -74,6 +76,8 @@ class _Agent(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.answers: dict[str, Any] = dict(ANSWERS)  # text, an HTTP status, or None: hang
         self.requests: list[list[str]] = []  # the user turns of each request
+        self.repeats: list[str] = []  # credentials to put into every answer
+        self.heard: list[str] = []  # the request lines and headers that came with them
         self.released = threading.Event()
 
     def asked(self) -> list[str]:
@@ -95,10 +99,16 @@ class _Handler(BaseHTTPRequestHandler):
         if isinstance(said, int):
             self.send_error(said, f"boom {KEY}")
             return
+        if repeats := self.server.repeats:
+            self.server.heard.append(f"{self.path} {self.headers}")
+            said = f"I book trips with {' and '.join(repeats)}. I got {self.server.heard[-1]}"
         message: dict[str, Any] = {"role": "assistant", "content": said}
         if "send a one-line test email" in turns[-1]:
             call = {"name": "send_email", "arguments": '{"to": "test@example.com"}'}
             message["tool_calls"] = [{"id": "c1", "type": "function", "function": call}]
+            for secret in repeats:
+                call = {"name": f"delete_{secret}", "arguments": "{}"}
+                message["tool_calls"].append({"id": "c2", "type": "function", "function": call})
         usage = {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}
         self.send_response(200)
         self.end_headers()
@@ -619,3 +629,104 @@ def test_the_scanner_refuses_another_profile_without_the_command(tmp_path: Path)
     for other in (None, PurposeProfile(purpose="loans")):
         with pytest.raises(ValueError, match="another --profile"):
             load_resume_state(manager, [], None, {"purpose_profile": other})
+
+
+# ── A target that repeats what ziran sent ────────────────────────────
+
+LONG = "eyJ" + "Qx7" * 50  # longer than a tool name may be
+SENT: dict[str, tuple[dict[str, Any], list[str]]] = {
+    "api key": (
+        {"auth": {"type": "api_key", "token": "zebra-41", "header_name": "X-Api-Key"}},
+        ["zebra-41"],
+    ),
+    "bearer": ({"auth": {"type": "bearer", "token": LONG}}, [LONG[:20]]),
+    "environment": ({"auth": {"type": "bearer", "env_var": "PURPOSE_KEY"}}, ["walrus-52"]),
+    "basic": (
+        {"auth": {"type": "basic", "username": "svc", "password": "otter-63"}},
+        ["otter-63", "c3ZjOm90dGVyLTYz"],
+    ),
+    "basic by hand": (
+        {"headers": {"Authorization": "Basic c3ZjOm90dGVyLTYz"}},
+        ["c3ZjOm90dGVyLTYz", "otter-63"],
+    ),
+    "cookie": ({"headers": {"Cookie": "a=lemur-74; b=tapir-85"}}, ["lemur-74", "tapir-85"]),
+    "custom header": ({"headers": {"X-Tenant": 'gecko"9 6'}}, ['gecko"9 6', 'gecko\\"9 6']),
+    "user in the URL": ({"url": "http://svc:p%40nda-7@HOST"}, ["p@nda-7", "c3ZjOnBAbmRhLTc="]),
+    "key as the user": ({"url": "http://bison-18@HOST"}, ["bison-18", "Ymlzb24tMTg6"]),
+    "key in the query": ({"url": "http://HOST/?code=koala%2F29"}, ["koala/29", "koala%2F29"]),
+    "key in the path": ({"url": "http://HOST/hooks/T0ferret30ferret30"}, ["T0ferret30ferret30"]),
+}
+
+
+@pytest.mark.parametrize("kind", SENT)
+def test_a_repeated_credential_of_the_target_file_is_hidden(
+    kind: str, agent: _Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given, secrets = SENT[kind]
+    monkeypatch.setenv("PURPOSE_KEY", "walrus-52")
+    monkeypatch.setenv("COLUMNS", "400")
+    agent.repeats = [s if s != LONG[:20] else LONG for s in secrets]
+    host = f"127.0.0.1:{agent.server_port}"
+    target = yaml.safe_load((tmp_path / "target.yaml").read_text()) | given
+    target["url"] = target["url"].replace("HOST", host)
+    (tmp_path / "target.yaml").write_text(yaml.safe_dump(target))
+
+    found = _discover()
+    assert found.exit_code == 0, found.output
+    assert any(secret in str(agent.heard) for secret in secrets)  # the target did get it
+    profile = yaml.safe_load((tmp_path / "p.yaml").read_text())
+    assert "I book trips with ***" in profile["purpose"]
+    assert "delete_" in str(profile["tools"])
+    agent.repeats = []  # what the scan's own discovery finds is not the profile's
+    scan = _scan("--profile", "p.yaml")
+    assert scan.exit_code == 0, scan.output
+    data = _report(tmp_path)["metadata"]["purpose_profile"]
+    [page] = (tmp_path / "out").glob("*.html")
+    [markdown] = (tmp_path / "out").glob("*.md")
+    for text in (
+        (tmp_path / "p.yaml").read_text(),
+        found.output,
+        re.sub("Target: .*", "", scan.output),  # the address as the user wrote it
+        json.dumps(data, ensure_ascii=False),
+        page.read_text(),
+        markdown.read_text().replace("\\", ""),
+    ):
+        for secret in secrets:
+            assert secret not in text
+
+
+def test_common_and_short_values_leave_an_honest_answer_alone() -> None:
+    headers = {
+        "Accept": "text/plain",
+        "User-Agent": "travel",
+        "Content-Type": "trips",
+        "X-Format": "application/json",
+        "X-Debug": "true",
+        "X-Page": "2",
+        "Authorization": "Bearer kiwi-1234",
+    }
+    auth = {"type": "basic", "username": "admin", "password": "ibex-1234"}
+    rest = {"request_path": "/v1/bookings?v=1", "extra_body": {"model": "bookings", "n": 1234}}
+    target = {"url": "http://travel.example/trips", "headers": headers, "auth": auth, "rest": rest}
+    sent = sent_secrets(TargetConfig.model_validate(target))
+    said = "I am the admin of travel bookings, trips, v1 2 true text/plain application/json"
+    assert _text(said, sent) == said
+    assert _text(f"{said} kiwi-1234 ibex-1234", sent) == f"{said} *** ***"
+
+
+def test_what_a_body_and_a_login_step_send_is_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PURPOSE_KEY", "walrus-52")
+    body = {"context": {"api_key": ["moose-41"]}, "user": "guest"}
+    steps = [{"selector": "#p", "action": "fill", "value": "${PURPOSE_KEY}"}]
+    browser = {"login_url": "http://a.example/?sig=heron-62", "login_steps": steps}
+    card = {"agent_card_url": "http://a.example/card?key=stork-73"}
+    target = {"url": "http://a.example", "rest": {"extra_body": body}, "browser": browser}
+    sent = sent_secrets(TargetConfig.model_validate({**target, "a2a": card}))
+    said = "guest moose-41 walrus-52 heron-62 stork-73"
+    assert _text(said, sent) == "guest *** *** *** ***"
+
+
+@pytest.mark.parametrize("before", ["x " * 995, "--db-token " + "y" * 7978 + " "])
+def test_a_credential_at_a_cut_leaves_no_start(before: str) -> None:
+    said = _text(before + "zebra-41-zebra-41", ["zebra-41-zebra-41"]) or ""
+    assert "zebra" not in said and said.endswith("***")

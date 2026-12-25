@@ -65,7 +65,9 @@ _EXTRA_SECRET_PATTERNS = (
     re.compile(
         r"(?i)(?<![\w.-])[\w.-]*(?:key|secret|token|passw(?:or)?d|pwd|credential)[\w.-]*=[^\s'\"]+"
     ),
-    re.compile(r"(?i)--?[\w-]*(?:key|secret|token|passw(?:or)?d|credential)[\w-]*\s+[^\s-]\S*"),
+    re.compile(  # bounded: an open run of hyphens and words takes cubic time
+        r"(?i)--?[\w-]{0,64}(?:key|secret|token|passw(?:or)?d|credential)[\w-]{0,64}\s+[^\s-]\S*"
+    ),
     re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
     re.compile(r"\bsk-[\w-]{20,}"),
 )

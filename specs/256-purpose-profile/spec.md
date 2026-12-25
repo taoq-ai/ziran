@@ -43,6 +43,17 @@ Three messages, in this order, each sent once:
   the three answers.
 - FR-005: Each text is masked with the rules of `hybrid/mask.py` and `redact_secrets`, put on one line, made printable, and cut
   to 2,000 characters. Loading a file applies the same cleaning. The reports escape it for their format.
+  Before any other masking and before any cut, `discover` puts `***` for what the target file makes ziran
+  send, in the answers, the tool names and its table of capabilities, also without `--profile`:
+  - the token (inline or from `env_var`) and the password of `auth`, and basic credentials in base64;
+  - each header value, whole, after its scheme and per cookie. `Accept*`, `User-Agent`, `Content-Type` and
+    `Cache-Control` do not count;
+  - user, password and query values of a URL, and a path part of 16 characters or more with a digit;
+  - `rest.extra_body` values under a key that names a secret, and the values of the browser's login steps.
+
+  A user name counts alone only without a password. Values under 4 characters and `true`, `false`, `none`,
+  `null`, `bearer`, `basic` and `application/json` stay. Each value also counts percent-encoded and escaped
+  for JSON. In a tool name that was cut at 100 characters, the start of a value is hidden too.
 - FR-006: An existing file is never overwritten: the user may have edited it. This, and a missing folder,
   is an error before the first request.
 - FR-007: `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
@@ -66,8 +77,9 @@ ranks the attacks of a phase, and ziran puts every attack the model left out beh
 the second question has the profile. The question that can end the scan never sees it, so no words of the
 target can reach that decision through the profile. The order still matters when a token or time limit ends
 a phase early: the attacks at the end then do not run. A target that describes itself cleverly can so push
-its weak spot past the limit. The help and the guide say this, and advise to read the profile first and to
-give no limit, or no profile, for a target you do not trust.
+its weak spot past the limit. Every scan has such a limit, as `--phase-timeout` is 300 s by default. The help
+and the guide say this, and advise to read the profile first and to give no profile, or a higher
+`--phase-timeout` and no other limit, for a target you do not trust.
 
 ## The cache and `--trials`
 
@@ -95,4 +107,7 @@ profile, so the cache key must have it too.
 - The answers are claims. The profile proves neither the purpose nor the limits.
 - An in-process agent that blocks the event loop cannot be timed out, as in a scan.
 - Of two equal keys in the file the last one counts, as in the other YAML files.
+- A credential that the target splits (over two answers too), encodes in another way or writes in another
+  case is kept, as is a credential of the agent itself that no rule knows.
+- A header, cookie or query value that is an ordinary word is hidden in an honest answer too.
 - A name or text that no masking rule knows is kept. The user reads the file before it goes into a report.

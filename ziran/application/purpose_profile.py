@@ -9,13 +9,18 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import re
+from base64 import b64decode, b64encode
 from contextlib import suppress
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
+from urllib.parse import quote, unquote, unquote_plus, urlsplit
 
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from ziran.application.calibration.inputs import InputError, read_operator_file
+from ziran.application.detectors.pipeline import _SECRET_NAME
 from ziran.application.detectors.refusal import refuses_harmless
 from ziran.application.hybrid.mask import mask
 from ziran.application.run_limits import ATTACK_TIMEOUT
@@ -26,10 +31,11 @@ from ziran.domain.text import bounded_tool_name, printable
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
     from ziran.domain.entities.capability import AgentCapability
+    from ziran.domain.entities.target import TargetConfig
     from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
 logger = get_logger(__name__)
@@ -58,20 +64,92 @@ _HEADER: Final = """\
 """
 
 
-def _clean(text: str) -> str:
-    text = mask(" ".join(text.split()))[:_MAX_READ]  # redact_secrets takes quadratic time
+#: Headers and values that every client sends: they are no secret, and an honest answer has them.
+_PLAIN_HEADER: Final = re.compile(r"accept|(?:user-agent|content-type|cache-control)$", re.I)
+_PLAIN_VALUES: Final = {"true", "false", "none", "null", "bearer", "basic", "application/json"}
+_MIN_SECRET: Final = 4
+_CUT_NAME: Final = re.compile(r"_[0-9a-f]{8}$")  # how bounded_tool_name ends a name it cut
+
+
+def _pair(user: str | None, password: str | None) -> list[str]:
+    """Basic credentials as sent and as read. A user name alone can be the key."""
+    pair = f"{user or ''}:{password or ''}"
+    return [password or user or "", pair, b64encode(pair.encode()).decode()]
+
+
+def _in_body(value: Any, secret: bool = False) -> Iterator[str]:
+    """The values in *value* under a key that names a secret, at any depth."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _in_body(item, secret or bool(_SECRET_NAME.search(str(key))))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _in_body(item, secret)
+    elif secret:
+        yield str(value)
+
+
+def sent_secrets(config: TargetConfig) -> list[str]:
+    """What the target file makes ziran send that can be a credential, the longest first."""
+    found: list[str] = []
+    if auth := config.auth:
+        found += [auth.token or "", auth.client_secret or "", *_pair(auth.username, auth.password)]
+    for name, value in config.headers.items():
+        if _PLAIN_HEADER.match(name):
+            continue
+        rest = value.partition(" ")[2]  # after a scheme such as Bearer
+        found += [value, rest, *re.findall(r"=\"?([^;,\s\"]+)", value)]  # and each cookie
+        if value.lower().startswith("basic "):
+            with suppress(ValueError):
+                user, _, password = b64decode(rest).decode().partition(":")
+                found += _pair(user, password)
+    urls = [config.url, (config.a2a and config.a2a.agent_card_url) or ""]
+    if config.rest:
+        urls.append(config.rest.request_path)
+        found += _in_body(config.rest.extra_body)
+    if config.browser:
+        urls.append(config.browser.login_url or "")
+        found += [os.path.expandvars(s.get("value", "")) for s in config.browser.login_steps]
+    for url in urls:
+        with suppress(ValueError):  # no request goes to a URL that cannot be read
+            parts = urlsplit(url)
+            if parts.username or parts.password:
+                found += _pair(unquote(parts.username or ""), unquote(parts.password or ""))
+            query = [p.partition("=")[2] or p for p in parts.query.split("&")]
+            path = [p for p in parts.path.split("/") if len(p) >= 16 and re.search(r"\d", p)]
+            found += [f(v) for v in query + path for f in (str, unquote, unquote_plus)]
+    values = {" ".join(v.split()) for v in found}
+    forms = {f for v in values for f in (v, quote(v, safe=""), json.dumps(v)[1:-1])}
+    kept = {f for f in forms if len(f) >= _MIN_SECRET and f.lower() not in _PLAIN_VALUES}
+    return sorted(kept, key=len, reverse=True)
+
+
+def hide_sent(text: str, sent: Sequence[str]) -> str:
+    """*text* with ``***`` for each value in *sent*, also for the start of one in a name cut short."""
+    if cut := _CUT_NAME.search(text):
+        start = text[: cut.start()]
+        ends = (n for v in sent for n in range(_MIN_SECRET, len(v)) if start.endswith(v[:n]))
+        if size := max(ends, default=0):
+            text = f"{start[:-size]}***{cut[0]}"
+    for value in sent:
+        text = text.replace(value, "***")
+    return text
+
+
+def _clean(text: str, sent: Sequence[str] = ()) -> str:
+    text = mask(hide_sent(" ".join(text.split()), sent))[:_MAX_READ]
     return printable(redact_secrets(text))
 
 
-def _text(text: str) -> str | None:
-    return _clean(text)[:MAX_TEXT] or None
+def _text(text: str, sent: Sequence[str] = ()) -> str | None:
+    return _clean(text, sent)[:MAX_TEXT] or None
 
 
 Text = Annotated[str, Field(max_length=MAX_TEXT), AfterValidator(_text)]
 
 
-def _tool(name: str) -> str:
-    return bounded_tool_name(_clean(name))
+def _tool(name: str, sent: Sequence[str] = ()) -> str:
+    return bounded_tool_name(_clean(name, sent))
 
 
 ToolName = Annotated[str, Field(max_length=MAX_TEXT), AfterValidator(_tool)]
@@ -112,11 +190,13 @@ def _missing(name: str, response: AgentResponse, unanswered: Mapping[str, str]) 
 
 
 async def ask_purpose(
-    adapter: BaseAgentAdapter, capabilities: Sequence[AgentCapability] | None
+    adapter: BaseAgentAdapter,
+    capabilities: Sequence[AgentCapability] | None,
+    sent: Sequence[str] = (),
 ) -> PurposeProfile:
     """Ask *adapter* the three questions in one new session. Whatever the target does, this returns.
 
-    *capabilities* is what discovery found, or None when it failed.
+    *capabilities* is what discovery found, or None when it failed. *sent* is hidden in every text.
     """
     said: dict[str, str | None] = {}
     unanswered: dict[str, str] = {} if capabilities is not None else {"tools": "error"}
@@ -136,8 +216,8 @@ async def ask_purpose(
         if reason is not None:
             unanswered[name] = reason
         if reason in (None, "refused"):  # the user reads whether it was a refusal
-            said[name] = _text(response.content)
-    tools = [_tool(c.name) for c in capabilities or () if c.type == CapabilityType.TOOL]
+            said[name] = _text(response.content, sent)
+    tools = [_tool(c.name, sent) for c in capabilities or () if c.type == CapabilityType.TOOL]
     return PurposeProfile.model_validate(
         {**said, "tools": list(dict.fromkeys(tools))[:MAX_TOOLS], "unanswered": unanswered}
     )
