@@ -304,7 +304,10 @@ class AgentScanner:
         )
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
-        steering = campaign_steering(self, capabilities, asked, phases, coverage, stored, record)
+        canary = attack_executor.canary
+        steering = campaign_steering(
+            self, capabilities, asked, phases, coverage, stored, record, canary
+        )
         # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
         library = await with_generated(self.config, capabilities, self.attack_library)
         phase_executor = PhaseExecutor(

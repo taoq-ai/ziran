@@ -18,6 +18,7 @@ from pydantic import Field, NonNegativeInt
 
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_attempts import chain_finder, outstanding
+from ziran.application.agent_scanner.chain_rungs import merged
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.chain_plan import ChainTarget, SchedulerSettings
@@ -128,9 +129,7 @@ def schedule(
     aimed_at = {} if stored is None else dict(stored.aimed)
     for t in steering.targets:
         if t.chain_key is not None and t.vector_ids:
-            ids = [*(aimed_at[t.chain_key].vector_ids if t.chain_key in aimed_at else ())]
-            ids = list(dict.fromkeys([*ids, *t.vector_ids]))
-            aimed_at[t.chain_key] = t.model_copy(update={"vector_ids": ids})
+            aimed_at[t.chain_key] = merged(aimed_at.get(t.chain_key), t)
     record = SchedulerRecord(
         policy=config["chain_scheduler"],
         seed=seed,
