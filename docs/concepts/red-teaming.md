@@ -126,7 +126,8 @@ Replies are sent as they are. The value of an argument is sent only when a promp
 same request already holds it. The provider of a configured judge receives replies and tool calls as well, for every
 vector it reads ([what is masked](detection-pipeline.md)). With `--strategy llm-adaptive`, the model
 provider receives tool names, the number of findings per phase and the names of the attacks, and no
-reply ([the full list](adaptive-campaigns.md#llm-adaptive)). All of this can contain sensitive data.
+reply but those in a file you pass with `--profile`
+([the full list](adaptive-campaigns.md#llm-adaptive)). All of this can contain sensitive data.
 Agree on each provider and the data it may receive.
 
 `--tools stub` alone stops only sink tools: source tools still run and return real data, which can

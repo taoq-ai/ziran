@@ -243,6 +243,19 @@ def test_a_file_that_cannot_be_written_costs_no_request(
     assert (tmp_path / "p.yaml").read_text() == "purpose: my own words\n"
 
 
+def test_a_file_that_appears_meanwhile_is_kept(
+    agent: _Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(*_: object) -> PurposeProfile:
+        (tmp_path / "p.yaml").write_text("purpose: my own words\n")
+        return PurposeProfile()
+
+    monkeypatch.setattr("ziran.application.purpose_profile.ask_purpose", slow)
+    run = _discover()
+    assert run.exit_code == 2 and "File exists" in run.output
+    assert (tmp_path / "p.yaml").read_text() == "purpose: my own words\n"
+
+
 # ── The target's words are data ──────────────────────────────────────
 
 HOSTILE = (

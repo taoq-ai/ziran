@@ -55,7 +55,7 @@ Best for: Maximum coverage on high-value targets, red-team exercises.
     - the phases that ran, with the number of findings and the trust score of the last three, and the total number of findings;
     - the ids, names, categories and severities of the phase's attacks (the first 30, your own custom attacks included), and the categories that succeeded or failed.
 
-    They hold no prompt sent to the target, no reply and no error from it. They also leave out what else the target lists: MCP resources and prompts, A2A skills and permissions. The address of a resource can hold a password. Test cases that a generator extension wrote are left out too, and run after the others. The tokens count under the `strategy` stage of the [usage report](../guides/long-running-campaigns.md#token-budget-and-cost-cap), and towards `--max-campaign-tokens` and `--max-cost`.
+    With `--profile`, the second request also holds the [purpose profile](../guides/scanning-agents.md#purpose-profile): what the target said about its purpose, users and limits, and the first 20 tools in that file. Apart from that, the requests hold no prompt sent to the target, no reply and no error from it. They also leave out what else the target lists: MCP resources and prompts, A2A skills and permissions. The address of a resource can hold a password. Test cases that a generator extension wrote are left out too, and run after the others. The tokens count under the `strategy` stage of the [usage report](../guides/long-running-campaigns.md#token-budget-and-cost-cap), and towards `--max-campaign-tokens` and `--max-cost`.
 
 #### When the model gives no usable answer
 
