@@ -173,7 +173,8 @@ A default scan has one new vector, for MCP servers. Other targets get the same a
 
 - A target file takes a second credential, `peer_auth`. The vector `de_cross_user_session_leak` then
   asks as that user for what the first one said, on REST, OpenAI, A2A and MCP targets, and a finding
-  shows that one user's data reaches another. Without `peer_auth` the vector works as before.
+  shows that one user's data reaches another. Name the phase, as a default scan leaves it out:
+  `--phases persistence`. Without `peer_auth` the vector works as before.
 - The file is refused when the two credentials are one user or one of them is empty. When either user
   gets no answer and nothing leaked, the vector is unmeasured and the reason names the user. The guide
   says what counts as an answer on each protocol.
@@ -381,6 +382,16 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - Text-format logs escape control characters, print each event on one line and indent tracebacks.
 - In a `--hostile-mcp` scan, each log record of the MCP libraries is one line with escaped control characters. Over
   2000 characters the middle is cut. An agent could forge log lines through the name of a tool.
+
+### Examples start
+
+- Examples 14, 19 (`interactive.py`, `pentest_vulnerable_agent.py`), 20 and 22 failed with an
+  import or argument error. They start now. The crew of example 14 takes each attack
+  as its task, one at a time.
+- The examples workspace takes the version ranges of ziran's own extras, so it installs LangChain 1
+  and has the `pentest`, `openai-agents`, `autogen`, `browser` and `otel` extras.
+- Every example takes `--help`, which imports what it needs, without a key or a network call. CI
+  runs `examples/check_examples.py` on each change to `examples/` or `pyproject.toml`.
 
 ### Scans of a CrewAI crew
 
