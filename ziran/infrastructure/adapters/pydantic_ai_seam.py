@@ -163,9 +163,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         self.tools: dict[str, Any] = {}
         self.external: set[str] = set()  # tools that run outside this process
         self.under_way: list[Any] = []  # calls on record that did not reach the tap yet
-        self.deferred: dict[
-            Any, tuple[Any, Any]
-        ] = {}  # by call id: the tool left the answer to others
+        self.deferred: dict[Any, tuple[Any, Any]] = {}  # by call id, where the tool did not answer
         self.answered: list[Any] = []  # deferred calls that ZIRAN answered
 
     def get_ordering(self) -> Any:
@@ -320,13 +318,14 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         tools, offered, outside = dict(self.tools), {}, []
         for definition in parameters.function_tools:
             name = definition.name
-            if definition.kind == "external":
-                self.external.add(name)
-                outside += [name] if name not in self.tools else []
-            if name not in tools and name in manager and not _reaches_tap(manager[name].toolset):
-                tools[name] = manager[name]  # another capability's wrapper added it
+            tool = manager.get(name)
+            if name not in tools and tool is not None and not _reaches_tap(tool.toolset):
+                tools[name] = tool  # another capability's wrapper added it
+                outside += [name] if definition.kind == "external" else []
             if name in tools:
                 offered[name] = definition
+            if definition.kind == "external":
+                self.external.add(name)
         self.adapter.see(layout.innermost(ctx.agent), offered, tools, names)
         if self.turn.listing is not None:
             raise ListedError
