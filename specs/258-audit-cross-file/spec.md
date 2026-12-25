@@ -19,7 +19,7 @@ In our words: most LangGraph and CrewAI projects keep their tools in `tools.py` 
 - FR-006: What is not followed stays the gap that it was.
 - FR-007: The row stays at the file and line of the agent. An effect, and a tool with a gap, name the file when it is another one.
 - FR-008: Each followed file has the limits of spec 229 for size and nesting, and is parsed once for all agents of a run, besides its own audit. A name is followed through 20 files. The files that the agents of one file pull in share one limit, and so do all files of a run.
-- FR-009: A limit of FR-008 is a gap. When other files make an agent too large to read, that is a gap too, and does not fail the audit, as it did not before. An agent that is too large in its own file still fails it.
+- FR-009: A limit of FR-008 is a gap. When code in other files makes an agent take too many steps, or has too long a name, that is a gap too, and does not fail the audit, as it did not before. An agent that hits such a limit in its own file still fails it, and so does one with more tools than one analysis takes, wherever they stand.
 - FR-010: The rows, severities and exit codes of agents whose tools are all in their file stay as they are.
 
 ## How this fails

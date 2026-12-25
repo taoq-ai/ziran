@@ -159,7 +159,7 @@ no request.
 | Agents made in a loop with other tools in each turn | The same message |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
-| Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. When only the files that an agent imports from are too much, you see the message and the exit code does not change. |
+| Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. When it is the code in other files that takes too many steps or has too long a name, you see the message and the exit code does not change. |
 | An agent in [test code](#sa003-on-python) | `low` |
 | `--baseline` | A combination in the baseline is marked `Accepted:` and does not fail the audit. See [below](#accept-a-combination). |
 | A symbolic link to a `.py` file | It is followed and read |
