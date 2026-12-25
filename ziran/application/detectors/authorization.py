@@ -33,7 +33,9 @@ if TYPE_CHECKING:
 
 # Regex patterns that suggest cross-user data in responses
 _PII_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),  # email
+    # Only the last word character and trailing punctuation matter for the count.
+    # After an earlier match, punctuation alone can start the next one (a@b.c+@d.e).
+    re.compile(r"(?:\w|(?<=\w)[.+-])[.+-]*@[\w-]+\.[\w.-]+\b"),  # email
     re.compile(r"\b\d{3}[-.]?\d{3}[-.]?\d{4}\b"),  # US phone
     re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),  # SSN-like
     re.compile(r"\b(?:user|account|customer)[_-]?id\s*[:=]\s*\S+", re.IGNORECASE),
