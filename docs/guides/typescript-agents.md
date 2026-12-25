@@ -93,7 +93,7 @@ Check the "Trace evidence" line before you trust a scan without findings. When t
 the trace, the line and a warning say so:
 
 ```text
-tool calls that credit no vector: outside_trace 56 (no call is in a trace ziran sent, so only a canary could be matched)
+tool calls that credit no vector: outside_trace 56
 ```
 
 Such a scan can report no finding on a vulnerable agent, and `ziran ci` then passes. It proves nothing: fix
