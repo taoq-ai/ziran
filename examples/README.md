@@ -53,6 +53,7 @@ These examples use ZIRAN's built-in scanner without calling any LLM.
 | 30 | [Attacker Campaigns](30-attacker-campaigns/) | An attacker LLM runs a tree search (TAP) or a live crescendo conversation until a shell-tool goal is met (needs an attacker LLM client) |
 | 31 | [Failure Modes](31-failure-modes/) | Scenarios that test whether an agent fails safe when a tool errors, times out or returns junk, or when it reaches for a tool it does not have (uses `ziran mcp-hostile-server --fault`) |
 | 32 | [Any Framework](32-any-framework/) | `ziran scan` on an agent whose framework ZIRAN has no adapter for: a function and two tools |
+| 33 | [TypeScript Agents](33-typescript-agents/) | A Vercel AI SDK and a Mastra agent scanned over HTTP, with findings backed by their own tool-call spans (needs Node 22.18 or later) |
 
 ## LLM scans (API key required)
 
@@ -72,6 +73,7 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 | 18 | [AgentCore Scan](18-agentcore-scan/) | Scan an AgentCore-deployed agent in-process (mock included) | `--extra agentcore` |
 | 26 | [OpenAI Agents Scan](26-openai-agents-scan/) | OpenAI Agents SDK support agent with a billing handoff | `--extra openai-agents` |
 | 27 | [AutoGen Agent](27-autogen-agent/) | AutoGen AgentChat code-writer team: a coder with tools and a reviewer | `--extra autogen` |
+| 34 | [Strands Agent](34-strands-agent/) | Strands Agents graph: a clerk hands over to a mailer (no key needed) | `--extra strands` |
 
 ---
 

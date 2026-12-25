@@ -33,6 +33,7 @@ HELPERS = {
     "26-openai-agents-scan/agent.py": "ziran loads it with --agent-path",
     "27-autogen-agent/agent.py": "ziran loads it with --agent-path",
     "32-any-framework/agent.py": "ziran loads it with --agent-path",
+    "34-strands-agent/agent.py": "ziran loads it with --agent-path",
     "_common/__init__.py": "shared helpers",
     "_common/cli.py": "shared helpers",
     "_common/progress.py": "shared helpers",
@@ -125,9 +126,9 @@ def check(root: Path) -> list[str]:
     files = sorted(
         p
         for p in root.rglob("*.py")
-        # Not .venv and the like.
+        # Not .venv, node_modules and the like.
         if p.name != "check_examples.py"
-        and not any(part.startswith(".") for part in p.relative_to(root).parts)
+        and not any(part.startswith((".", "node_modules")) for part in p.relative_to(root).parts)
     )
     failures = [f"{n}: listed in HELPERS but missing" for n in HELPERS if not (root / n).is_file()]
     for path in files:

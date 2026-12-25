@@ -15,6 +15,8 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 def _steps(workflow: Path) -> list[dict[str, Any]]:
     jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    if workflow.name == "examples.yml":
+        jobs.pop("typescript")  # scans agents written in TypeScript (spec 244), builds nothing
     return [step for job in jobs.values() for step in job.get("steps", [])]
 
 

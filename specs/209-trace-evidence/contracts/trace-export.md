@@ -28,6 +28,7 @@ record it, or there is nothing to judge.
 | `status` | `read`, `partial` (something was skipped or cut) or `unavailable` |
 | `reason` | Why it is not `read`; absent otherwise |
 | `spans`, `tool_calls`, `skipped` | Counts from the read |
+| `tools`, `tools_count` | The first 100 names of the tools called, in sorted order, and how many there are (spec 244). They are from the calls since the scan started, or from the whole export with `analyze-traces --trusted-task` and no `--scan-result` |
 | `not_credited` | Calls that hold an attack value and credit nobody: `before_scan`, `shared_canary`, `vector_without_result`, `other_trace`, `turn_unknown`. `nonce_vector` counts the calls of a vector with a nonce prompt, which are not judged. And `outside_trace`, only when no tool call is in a trace ZIRAN sent: the calls that nothing ties to an attack |
 | `evidence[]` | `vector_id` (null for T3), `rule`, `tie` (`trace_id`, `canary` or `task`), `tool`, `trace_id`, `span_id`, `argument_paths` |
 
