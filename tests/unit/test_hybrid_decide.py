@@ -329,8 +329,8 @@ def test_the_import_guard_passes_lookalikes(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_no_existing_module_imports_the_seam() -> None:
-    """With nothing importing them, no shipped path (detectors, benchmarks) can change."""
+def test_only_the_audit_judge_imports_the_seam() -> None:
+    """With nothing else importing them, no other shipped path (detectors, benchmarks) can change."""
     hybrid = PACKAGE / "application" / "hybrid"
     importers = []
     for path in sorted(PACKAGE.rglob("*.py")):
@@ -339,7 +339,19 @@ def test_no_existing_module_imports_the_seam() -> None:
         rel = path.relative_to(PACKAGE.parent).with_suffix("")
         if _crosses_seam(_imported(path, ".".join(rel.parts[:-1]))):
             importers.append(str(rel))
-    assert importers == []
+    assert importers == ["ziran/application/static_analysis/audit_judge"]  # spec 260
+
+
+@pytest.mark.unit
+def test_only_the_audit_command_imports_the_audit_judge() -> None:
+    """And only inside a function: ``ziran audit`` with no judge never loads it."""
+    judge = "ziran.application.static_analysis.audit_judge"
+    importers = [
+        str(path.relative_to(PACKAGE))
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if judge in _imported(path, "ziran")
+    ]
+    assert importers == ["interfaces/cli/main.py"]
 
 
 @pytest.mark.unit

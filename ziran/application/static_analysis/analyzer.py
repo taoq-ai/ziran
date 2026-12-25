@@ -56,7 +56,8 @@ if TYPE_CHECKING:
 
     from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.domain.entities.calibration import CalibrationBlock
-    from ziran.domain.entities.capability import ExploitPrior, ReplayOutcome, Tier
+    from ziran.domain.entities.capability import DangerousChain, ExploitPrior, ReplayOutcome, Tier
+    from ziran.domain.entities.claude_code import ClaudeCodeAgent
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.tool_inventory import ToolInventory
 
@@ -110,6 +111,10 @@ class AnalysisReport:
     calibration: CalibrationBlock | None = None
     python_agents: list[PythonAgent] = field(default_factory=list)  # all that were read
     accepted: list[StaticFinding] = field(default_factory=list)  # by a baseline (spec 255)
+    # spec 260: what a judge can be asked about. The prompts may hold secrets: never serialise it
+    typed_agents: list[tuple[ClaudeCodeAgent, list[DangerousChain]]] = field(
+        default_factory=list, repr=False
+    )
 
     def add(self, rows: Iterable[StaticFinding]) -> None:
         """Add the rows of one file, those of the possible tier apart."""

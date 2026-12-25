@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from ziran.application.attacks.carrier_executor import CarrierSites
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.application.purpose_profile import PurposeProfile
+    from ziran.application.static_analysis.audit_judge import JudgeReport
     from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.capability import AgentCapability
@@ -107,6 +108,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.mcp_server_surface import HostileMcpMode, HostileProxyRecord
     from ziran.domain.entities.target import TargetConfig
+    from ziran.infrastructure.llm.base import BaseLLMClient
 
 console = Console()
 logger = get_logger(__name__)
@@ -1123,7 +1125,7 @@ def scan(
     elif hybrid_route_share is None and _config_share() > 0:
         console.print(
             "[yellow]Warning:[/yellow] hybrid_route_share in .ziran/detectors.yaml is ignored: "
-            "ziran sends no hybrid call, so the scan runs at 0.0 (deterministic mode)"
+            "ziran scan sends no hybrid call, so it runs at 0.0 (deterministic mode)"
         )
 
     if max_cost is not None:
@@ -2095,6 +2097,17 @@ def _display_policy_verdict(verdict: Any) -> None:
     help="Add typed chains (tool roles from names) to Claude Code findings. Off by default.",
 )
 @click.option(
+    "--judge-model",
+    default=None,
+    metavar="MODEL",
+    help="Ask this model about the tool pairs of each agent and skill. Off by default. It sends the "
+    "name, description, tools and instructions of each such definition and the permission rules "
+    "that apply to them, with recognised secrets masked, to the model's provider, 3 times. This "
+    "costs money. Adds --typed-chains. A pair whose only way out is an open shell becomes a "
+    "finding when all 3 answers are yes. MODEL is a LiteLLM id, and needs the llm extra and the "
+    "provider's key in the environment.",
+)
+@click.option(
     "--aibom",
     "aibom_path",
     type=click.Path(dir_okay=False),
@@ -2131,6 +2144,7 @@ def audit(
     write_baseline_path: str | None,
     sarif_path: str | None,
     typed_chains: bool,
+    judge_model: str | None,
     aibom_path: str | None,
     user_settings: bool,
 ) -> None:
@@ -2193,6 +2207,12 @@ def audit(
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
     if typed_chains and (baseline_path or write_baseline_path):
         raise click.UsageError("a baseline holds no typed chains; drop --typed-chains")
+    judge_client = None
+    if judge_model is not None:
+        if baseline_path or write_baseline_path:
+            raise click.UsageError("a baseline holds no typed chains; drop --judge-model")
+        judge_client = _audit_judge_client(judge_model)
+        typed_chains = True
 
     prior = _load_exploit_prior(exploit_prior)  # spec 183: before the plugin loads
     target = Path(path)
@@ -2260,6 +2280,22 @@ def audit(
         report.denied_tools = cc.denied_tools
     else:
         report.warnings.extend(unknown_agents(operator.guards, analyzer.agent_names))
+
+    judged: JudgeReport | None = None
+    if judge_client is not None:
+        from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
+
+        report.typed_agents = cc.typed_agents if scan.detected else []
+        if asked := len(report.typed_agents):
+            what = "definition" if asked == 1 else "definitions"
+            click.echo(
+                f"Sending the masked text of {asked} {what} to {judge_client.config.model}, "
+                f"{ASKS} times each",
+                err=True,
+            )
+        judged = asyncio.run(judge_audit(report, judge_client))
+        if judged.dead:
+            click.echo("The judge gave no answer: every request failed", err=True)
 
     report.calibration = cc.calibration if scan.detected else annotation.info
     before = calibration_cli.chain_count(report)
@@ -2418,6 +2454,8 @@ def audit(
         }
         if report.calibration:
             doc["calibration"] = report.calibration.model_dump(mode="json")
+        if judged is not None:
+            doc["judge"] = judged.model_dump(mode="json", exclude_none=True)
         if report.warnings:
             doc["warnings"] = report.warnings
         if prior is not None:
@@ -2437,16 +2475,50 @@ def audit(
             if accepted_rows:
                 doc["baseline"]["accepted"] = accepted_rows
         click.echo(json.dumps(doc, indent=2))
-        sys.exit(1 if failed else 0)
+        sys.exit(1 if failed else 2 if judged is not None and judged.dead else 0)
 
     if narrowed:
         lines = [term(f"{n.agent}: {n.change} {' -> '.join(n.tools)}".rstrip()) for n in narrowed]
         lines.append("Re-record with --write-baseline to lock in the narrowing.")
         console.print(Panel("\n".join(lines), title="Baseline narrowed", expand=False))
     calibration_cli.display(report.calibration)
+    if judged is not None:
+        _display_judge(judged)
     _display_audit_report(report, tier=tier)
     if failed:
         sys.exit(1)
+    if judged is not None and judged.dead:  # as a scan with a dead judge (spec 221)
+        sys.exit(2)
+
+
+def _audit_judge_client(model: str) -> BaseLLMClient:
+    """The client of ``--judge-model`` (spec 260). No variable or file can name the model."""
+    if not model.strip():
+        raise click.UsageError("--judge-model names no model")
+    try:
+        from ziran.application.static_analysis.audit_judge import MAX_TOKENS
+        from ziran.infrastructure.llm import create_llm_client
+
+        return create_llm_client(model=model.strip(), max_tokens=MAX_TOKENS)
+    except ImportError:
+        raise click.ClickException(
+            "--judge-model needs the llm extra: pip install 'ziran[llm]'"
+        ) from None
+
+
+def _display_judge(judged: JudgeReport) -> None:
+    asked = [p for p in judged.pairs if p.answers]
+    states = ("confirmed", "not_confirmed", "refused", "failed", "unusable")
+    counts = ", ".join(f"{judged.count(s)} {s.replace('_', ' ')}" for s in states)
+    console.print(term(f"Judge {judged.model}: {len(asked)} pairs asked, {counts}"))
+    decided = [p for p in judged.pairs if p.judge_decides]
+    found = sum(p.state == "confirmed" for p in decided)
+    console.print(
+        f"Pairs whose only way out is an open shell: {found} became a finding, "
+        f"{len(decided) - found} stay possible"
+    )
+    if len(asked) < len(judged.pairs):
+        console.print(f"Pairs over the limit of a request, not asked: {judged.count('not_asked')}")
 
 
 def _load_extensions(
@@ -2580,6 +2652,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             message += "\nGuards: " + ", ".join(
                 f"{g.kind} ({g.rule or g.source})" for g in f.guards
             )
+        if judge := f.evidence.get("judge"):  # spec 260
+            message += f"\nConfirmed by {judge['model']}: " + " / ".join(judge["lines"])
         if f.replay is not None:
             message += "\n" + describe_replay(f.replay)
         if f.exploit_prior is not None:  # spec 183
@@ -3065,7 +3139,7 @@ def _no_hybrid_client() -> None:
     """The seam's rule (spec 064): a share above 0.0 needs a model client, and ziran scan has
     no record-and-replay client yet."""
     raise click.UsageError(
-        "hybrid_route_share above 0.0 needs a model client; ziran sends no hybrid call, "
+        "hybrid_route_share above 0.0 needs a model client; ziran scan sends no hybrid call, "
         "so a scan runs at 0.0 (deterministic mode)"
     )
 
