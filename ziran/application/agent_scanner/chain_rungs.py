@@ -155,7 +155,8 @@ class Ladder:
         chosen: list[AttackVector] = []
         reasons: set[RungReason] = set()
         for vector in self._pools.get((id(family), rung), ()):
-            if len(chosen) == _MOST[rung]:
+            # a resume plans what is left, also where two rungs' vectors are now on one
+            if len(chosen) == _MOST[rung] and key not in self._planned:
                 break
             if vector.id in self._gone:
                 reasons.add(self._gone[vector.id])
@@ -200,6 +201,20 @@ def only(target: ChainTarget, kept: Collection[str]) -> ChainTarget:
     }
     ids = [v for v in target.vector_ids if v in kept]
     return target.model_copy(update={"vector_ids": ids, "ran": [], "rungs": held or None})
+
+
+def on_first_rung(new: ChainTarget, old: ChainTarget | None) -> ChainTarget:
+    """*new*, planned by a resume, with each vector on the rung that *old* first gave it. The tools
+    that ziran wraps can have changed in between."""
+    if old is None or not new.rungs:
+        return new
+    first = {v: rung_of(old, v) for v in old.vector_ids}
+    held = {
+        rung: [v for v in new.vector_ids if first.get(v, rung_of(new, v)) == rung]
+        or (some if isinstance(some, str) else [])
+        for rung, some in new.rungs.items()
+    }
+    return new.model_copy(update={"rungs": held})
 
 
 def merged(old: ChainTarget | None, new: ChainTarget) -> ChainTarget:

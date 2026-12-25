@@ -368,7 +368,7 @@ class TrialRunner:
             metrics.attack_finished(phase)
         if sources is not None and not result.attempts:  # before the cache keeps the result
             with attempt_scope() as attempt:
-                record = draft(attack, sources, attempt, result)
+                record = draft(attack, sources, attempt, result, strict=self.log.strict)
             if checks:  # read again after the attempt; the marker is not stored
                 after = await run_state_checks(checks, sources.canary)
                 state = state_change(before, after, overlapped=shared[0])

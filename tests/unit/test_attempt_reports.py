@@ -359,6 +359,7 @@ class TestNoMoreThanEarned:
         _says(
             tried, "attempted_failed · a sign of success and no finding; not oracle-confirmed; 1 m"
         )
+        assert _attempt_of(_build(_aim(A), _ran("v0", CONFIRMED)))["status"] == "attempted_failed"
         steering = _aim(A)
         assert steering.scheduler is not None
         hung = _ran("v0", {**CONFIRMED, **FAILED}).attempts
@@ -405,6 +406,7 @@ class TestNoMoreThanEarned:
         steering.scheduler.unmeasured["v1@execution"] = hung
         attempt = _attempt_of(_build(steering, _ran("v0", NEGATIVE)))
         assert (attempt["outcome"], attempt["stop"]) == ("confirmed", "exhausted")
+        assert attempt["status"] == "not_attempted"  # and not a chain whose attempts all failed
 
     @pytest.mark.parametrize("seen", ["a string", {}, {"count": 0, "of": 0}, {"count": 0}])
     def test_hops_a_file_does_not_hold_are_not_recorded(self, seen: Any) -> None:
@@ -446,7 +448,10 @@ class TestNoMoreThanEarned:
             ({"rungs": [{**RAN, "state": "won"}, *IDLE]}, "rungs.0.state"),
             ({"rungs": [{**RAN, "reason": "budget"}, *IDLE]}, "has a reason when it did not"),
             ({"rungs": [RAN, {**IDLE[0], "reason": None}, *IDLE[1:]]}, "has a reason when"),
-            ({"rungs": [RAN, {**IDLE[0], "state": "ran"}, *IDLE[1:]]}, "a rung ran when it sent"),
+            (
+                {"rungs": [RAN, {**IDLE[0], "state": "ran", "reason": None}, *IDLE[1:]]},
+                "a rung ran when it sent",
+            ),
             ({"not_run": [{"vector": "v0"}]}, "trials"),
             (
                 {"not_run": [{"vector": "v0", "trials": 1, "planned": 1, "reason": "budget"}]},
@@ -766,12 +771,39 @@ class TestRungs:
         result = _build(_aim(A, per_chain=4, rungs=self.LADDER), made["v2"], idle)
         assert _attempt_of(result)["attacker"]["profile"] == "pair"
 
+    def test_the_bound_is_given_to_the_strongest_attacker_that_was_measured(self) -> None:
+        """No outcome came of the TAP run, so it has no share in the bound; without any measured
+        attempt the strongest one that ran is named."""
+        tap = self._by(_ran("v3", QUIET, seq=2), "tap")
+        pair = self._by(_ran("v2", NEGATIVE, seq=1), "pair")
+        for made, who in (([pair], "attacker pair v1"), ([_ran("v0", NEGATIVE)], "library templ")):
+            result = _build(_aim(A, per_chain=4, rungs=self.LADDER), *made, tap)
+            _says(result, f"by {who}", "rung 4, TAP or live Crescendo: ran, 1 attempt")
+        result = _build(_aim(A, per_chain=4, rungs=self.LADDER), _ran("v0", QUIET), tap)
+        _says(result, "no measurable outcome", "by attacker tap v1")
+
+    @pytest.mark.parametrize("why", ["claimed_by_another_chain", "no_bindable_vector"])
+    def test_a_rung_the_plan_has_no_vector_for_is_unavailable(self, why: str) -> None:
+        for reason, state in (
+            (why, "unavailable"),
+            ("no_tool_interception", "skipped"),
+            ("no_modelled_injection_source", "skipped"),
+        ):
+            steering = _aim(A, per_chain=4, rungs={**self.LADDER, 2: reason})
+            _says(_build(steering, _ran("v0", NEGATIVE)), f"tool result: {state} ({reason})")
+
+    def test_a_vector_left_on_a_later_rung_keeps_the_chain_from_a_stop(self) -> None:
+        """US3 scenario 2: rung 1 gave up, and the time limit came before PAIR."""
+        steering = _missed(_aim(A, per_chain=4, rungs=self.LADDER), v2="time limit")
+        attempt = _attempt_of(_build(steering, _ran("v0", *[REFUSED] * 3)))
+        assert (attempt["outcome"], attempt["stop"]) == ("no_measurable_outcome", None)
+
     def test_an_attacker_that_left_no_profile_is_not_called_the_library(self) -> None:
         steering = _missed(_aim(A, per_chain=4, rungs=self.LADDER), v2="time limit")
         assert steering.scheduler is not None
         cut = _ran("v2", FAILED | {"stop_reason": "CancelledError", "queries": 3}, seq=5)
         steering.scheduler.unmeasured["v2@execution"] = cut.attempts
-        result = _build(steering, _ran("v0", NEGATIVE))
+        result = _build(steering, _ran("v0", QUIET))
         _says(result, "by attacker not recorded", "rung 3, PAIR: ran, 1 attempt, 3 queries")
 
     @pytest.mark.parametrize("cut", [True, False], ids=["lost", "reported"])

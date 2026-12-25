@@ -26,6 +26,7 @@ class Attempt:
     delivered: list[str] = field(default_factory=list)  # tools whose result carried the injection
     replayed: bool = False  # a cache hit: no query was sent
     blocked: bool = False  # the adapter returned the typed block signal (AgentResponse.blocked)
+    turned_away: int = 0  # queries of an attacker loop that the provider blocked
     judged: bool = False  # an LLM judge gave a verdict, now or when the cached result was made
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
     sent: list[str] = field(default_factory=list)  # one run's messages, as sent (spec 238)
@@ -112,6 +113,13 @@ def record_delivery(tool: str) -> None:
     """Note that *tool*'s result carried the attempt's seeded injection (spec 160)."""
     if (attempt := _scope.get()) is not None:
         attempt.delivered.append(tool)
+
+
+def record_block(response: AgentResponse) -> None:
+    """Count *response* when the provider blocked one query of an attacker loop. The loop goes on, so
+    this alone does not make the attempt a blocked one (spec 185)."""
+    if response.blocked and (attempt := _scope.get()) is not None:
+        attempt.turned_away += 1
 
 
 def is_blocked(response: AgentResponse) -> bool:

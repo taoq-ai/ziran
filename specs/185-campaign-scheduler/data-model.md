@@ -110,7 +110,10 @@ What the plan does with them (`chain_rungs.py`):
 - What is left on a rung that gave up runs once in its library form with the reason `no_outcome`. A row
   is counted on one rung, by the attempts of its own vectors.
 - A resume keeps every vector with the chain and the rung it was aimed at and aims no other one at such
-  a chain. The vectors of a live chain can then not go to one that has stopped.
+  a chain. The vectors of a live chain can then not go to one that has stopped. The first rung holds
+  also when ZIRAN wraps other tools than before; the vector runs in the form that they now allow.
+- A PAIR, TAP or live Crescendo run is `blocked` when the provider blocked every query of it. It has then no
+  outcome on any basis. When one query got through, the agent did face the attack.
 
 `evidence.trigger` (spec 182, after review) narrows one thing: when `exposures` is empty and
 `coverage` is `complete`, rung 2 is skipped with reason `no_modelled_injection_source`. With
@@ -314,7 +317,7 @@ unset, as `attacker_budgets` is today.
 | `requests` | `int` | attempts that sent at least one query |
 | `measured` | `int` | n, the length of the bound stream; else the measured attempts on the basis |
 | `queries` | `int` | target invocations actually sent |
-| `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the strongest rung that ran; `profile = "library"` with no model for library-only chains |
+| `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the strongest rung with a measured attempt, since the line gives it the bound; the strongest that ran when nothing was measured; `profile = "library"` with no model for library-only chains |
 | `upper_bound` | `float \| None` | as "Bound stream" defines |
 | `confidence` | `float` | 0.95, also beside a null `upper_bound` |
 | `bound_basis` | `"oracle" \| "judge" \| None` | the event a failure is the absence of |
@@ -325,9 +328,10 @@ unset, as `attacker_budgets` is today.
 | `not_run` | `list[{vector, trials, planned, reason, cut, library}]` | the missing runs by vector and reason; `cut` for those that sent a request and were cut short, `library` (`ran`, `succeeded` or null) when the vector ran in library form |
 | `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | rungs 1 to 4 in order; their attempts and queries add up to the chain's |
 
-A rung `ran` when one of its attempts sent a query. Otherwise its `reason` is the plan's, else the
-reasons of its missing runs, else "reason not recorded". It is `unavailable` when the plan has no
-attacker or no vector for it, and `skipped` when the adapter, the chain or the scan kept it from running.
+A rung `ran` when one of its attempts sent a query, also when none of them was measured. Otherwise its
+`reason` is the plan's, else the reasons of its missing runs, else "reason not recorded". It is
+`unavailable` when the plan has no attacker or no vector for it. It is `skipped` when the scan kept it
+from running, or the adapter (`no_tool_interception`) or the chain (`no_modelled_injection_source`) did.
 An attacker vector that left no result left no profile, and `attacker.profile` is then "not recorded".
 
 `status` keeps its values and today's computation, so no existing reader or gate input changes

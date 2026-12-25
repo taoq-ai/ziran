@@ -14,6 +14,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     reported,
     standing,
     succeeded,
+    verdict,
 )
 from ziran.application.agent_scanner.chain_planner import _NO_PRIOR, _estimate, tally
 from ziran.application.agent_scanner.chain_rungs import RUNGS, rung_of
@@ -30,7 +31,7 @@ from ziran.domain.entities.capability import (
 from ziran.domain.entities.chain_plan import SchedulerSettings
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.stage import AttemptRecord
 
 CONFIDENCE = 0.95  # of stats.zero_success_upper, as standing() calls it
+_RULED_OUT = ("no_tool_interception", "no_modelled_injection_source")
 CUT = "CancelledError"  # the stop reason of an attempt that a time limit or an interruption ended
 
 
@@ -193,13 +195,16 @@ def _earned(
         stops.add("budget")  # another reason for a missing run says nothing about the whole chain
     first, *others = [s for s in get_args(StopReason) if s in stops] or [None]
     rungs = _rungs(target, mine, not_run)
+    seen = {
+        rung_of(target, a.vector_id) for a in mine if verdict(a, record.basis.get(key)) is not None
+    }
     fields: dict[str, Any] = {
         "planned": len(planned) * record.trials,
         "attempts": len(mine),
         "requests": sum(r.queries > 0 for r in mine),
         "measured": state.measured,
         "queries": sum(r.queries for r in mine),
-        "attacker": _attacker(target, rungs, counted) if mine else None,
+        "attacker": _attacker(target, rungs, counted, seen) if mine else None,
         "upper_bound": state.upper_bound,
         "confidence": CONFIDENCE,
         "bound_basis": record.basis.get(key),
@@ -235,11 +240,12 @@ def _rungs(
         planned = (target.rungs or {}).get(rung)
         missing = dict.fromkeys(n.reason for n in not_run if rung_of(target, n.vector) == rung)
         why = planned if isinstance(planned, str) else ", ".join(missing) or "reason not recorded"
-        bound = not isinstance(planned, str) or rung == 2  # the adapter or the chain rules it out
+        # the plan had no attacker or no vector, unless the adapter or the chain rules the rung out
+        lacks = isinstance(planned, str) and planned not in _RULED_OUT
         table.append(
             RungRun(
                 rung=rung,
-                state="ran" if queries else "skipped" if bound else "unavailable",
+                state="ran" if queries else "unavailable" if lacks else "skipped",
                 reason=None if queries else why,
                 attempts=len(own),
                 queries=queries,
@@ -249,10 +255,14 @@ def _rungs(
 
 
 def _attacker(
-    target: ChainTarget, rungs: Sequence[RungRun], results: Sequence[AttackResult]
+    target: ChainTarget,
+    rungs: Sequence[RungRun],
+    results: Sequence[AttackResult],
+    measured: Collection[int],
 ) -> ChainAttacker:
-    """The attacker of the highest rung that ran. One that left no result left no profile."""
-    highest = max((r.rung for r in rungs if r.state == "ran"), default=1)
+    """The attacker of the highest of the *measured* rungs, since the line gives it the counts and the
+    bound; of the highest that ran when there is none. One that left no result left no profile."""
+    highest = max(measured or (r.rung for r in rungs if r.state == "ran"), default=1)
     if highest < 3:
         return ChainAttacker(profile="library")
     own = [r for r in results if rung_of(target, r.vector_id) == highest]

@@ -20,7 +20,13 @@ from ziran.application.agent_scanner.chain_rendering import (
     _render,
     _resource,
 )
-from ziran.application.agent_scanner.chain_rungs import MAX_VECTORS_PER_CHAIN, Ladder, Reach, only
+from ziran.application.agent_scanner.chain_rungs import (
+    MAX_VECTORS_PER_CHAIN,
+    Ladder,
+    Reach,
+    on_first_rung,
+    only,
+)
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
@@ -117,7 +123,9 @@ def campaign_steering(
     )
     if stored is not None:
         kept = [only(t, tested) for t in stored]
-        targets = refresh_stored(kept, steering.targets) + steering.targets
+        aimed = record.aimed if record is not None else {}
+        planned = [on_first_rung(t, aimed.get(t.chain_key or "")) for t in steering.targets]
+        targets = refresh_stored(kept, planned) + planned
         steering = replace(steering, targets=targets)
     steering = replace(steering, priors=scan_priors(steering, scanner, capabilities))
     return replace(steering, scheduler=schedule(steering, scanner, record))

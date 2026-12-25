@@ -305,10 +305,12 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   The attacker rungs need `attacker_llm_client` and vectors of your own: the library that ships with
   ZIRAN has no PAIR, TAP or live Crescendo vector. Such a vector gets the goal that the scan's canary
   reaches the chain's sink. One with a goal of its own is aimed at no chain and runs as before.
+  Rungs order the vectors of one phase: a PAIR vector of an earlier phase runs before the templates of a
+  later one. A run whose every query the provider blocked counts as blocked and not as a failure.
   A PAIR vector costs 20 to 34 times what a template does, so set `chain_queries` or a token limit.
 - For each attacked chain the reports, the JSON and the SARIF list the four rungs with their attempts and
-  queries, or the reason why one did not run. The strongest attacker that ran is named. `chain_targets`
-  has the vectors of each rung.
+  queries, or the reason why one did not run. The strongest attacker with a measured attempt
+  is named, or the strongest that ran when nothing was measured. `chain_targets` has the vectors of each rung.
 - A checkpoint written under `mean` or `thompson` records the policy, its version, the seed, the prior,
   `stop_below`, `chain_queries` and the number of trials. A resume with other values ends with a
   `ValueError` that names the difference. A resume keeps every vector with the chain it was aimed at.

@@ -267,7 +267,7 @@ class ChainAttempt(BaseModel):
         description="demonstrated: an aimed vector succeeded and its run moved data between the "
         "chain's tools (spec 197); succeeded: an aimed vector succeeded, no data flow observed "
         "(docs/decisions/0002); attempted_failed: measured results, none successful; "
-        "not_attempted: no measured result"
+        "not_attempted: no measured result, or failures beside a success that left no result (spec 185)"
     )
     attacker_budgets: list[AttackerBudget] = Field(default_factory=list)
     vectors_tried: list[str] = Field(description="Aimed vectors with a measured result, in order")

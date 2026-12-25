@@ -163,7 +163,7 @@ has one whole scan for each cause that keeps a rung from running.
 
 - [x] T026 [US4] US4 scenario 2: with attempts on two rungs the chain's line says that the
   bound is on the mean per-attempt rate of the measured attempts, and a rung table lists each rung's
-  attempts in every report and SARIF. The line names the strongest attacker that ran, by its rung:
+  attempts in every report and SARIF. The line names the strongest attacker that was measured, by its rung:
   `chain_status.py` took the last one before. Tests first, in
   `tests/unit/test_attempt_reports.py`. After T019.
 

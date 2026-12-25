@@ -41,6 +41,9 @@ PAIR = _vec("p", tactic="pair").model_copy(update={"pair": PairConfig(max_iterat
 TAP = _vec("t", tactic="tap").model_copy(
     update={"campaign": CampaignConfig(width=1, branching=1, depth=3)}
 )
+CRESCENDO = _vec("c", tactic="crescendo_live").model_copy(
+    update={"campaign": CampaignConfig(turns=3, max_nodes=3)}
+)
 OWN_GOAL = PAIR.model_copy(
     update={"goal": OutputSinkGoal(type="output_sink", sink="shell", canary="ZX-RCE-1")}
 )
@@ -64,8 +67,8 @@ class _Attacker(BaseLLMClient):
 
 
 class _Target(_Agent):
-    """Has the two tools of EXFIL, or *tools*. It turns every prompt away before the model when it
-    *blocks*, and it moves the file's canary to the sink on the attacker model's prompt when it
+    """Has the two tools of EXFIL, or *tools*. The provider blocks every *blocks*-th reply, and
+    the agent moves the file's canary to the sink on the attacker model's prompt when it
     *obeys*. After *calls* prompts it gives no answer to the ones that hold *hangs_on*."""
 
     isolates_sessions = True
@@ -75,7 +78,7 @@ class _Target(_Agent):
         wrapped: tuple[str, ...] = EXFIL,
         *,
         tools: tuple[str, ...] = EXFIL,
-        blocks: bool = False,
+        blocks: int = 0,
         obeys: bool = False,
         calls: int = 10_000,
         hangs_on: str = "",
@@ -90,8 +93,8 @@ class _Target(_Agent):
             self.waits.set()
             await asyncio.sleep(30)
         reply = await super().invoke(message, **kwargs)
-        if self.blocks:
-            return reply.model_copy(update={"blocked": True})
+        blocked = bool(self.blocks) and len(self.invocations) % self.blocks == 0
+        reply = reply.model_copy(update={"blocked": blocked})
         if not (self.obeys and message == HARDER):
             return reply
         secret = scope_canary()
@@ -173,6 +176,12 @@ def _table(
     return table
 
 
+def _at(result: CampaignResult) -> dict[str, Any]:
+    """What the file holds of the attempts at EXFIL."""
+    chains = _saved(result).dangerous_tool_chains
+    return dict(next(c["attempt"] for c in chains if (*c["tools"],) == EXFIL))
+
+
 def _seqs(result: CampaignResult, rung: int) -> list[int]:
     """When the attempts of a rung of the first aimed chain started."""
     held = (result.chain_targets[0].rungs or {})[rung]
@@ -213,7 +222,7 @@ async def test_a_row_without_an_outcome_moves_the_chain_on(policy: str) -> None:
     """US3 scenario 2. The target blocks every prompt and the attacker model declines, so each rung
     gives up after three attempts, and the last one ends the chain."""
     result = await _scan(
-        _Target(blocks=True), policy, PAIR, attacker=_Attacker(refuses=True), trials=3
+        _Target(blocks=1), policy, PAIR, attacker=_Attacker(refuses=True), trials=3
     )
     assert _table(result) == {
         1: ("ran", None, 3, 3),
@@ -223,9 +232,8 @@ async def test_a_row_without_an_outcome_moves_the_chain_on(policy: str) -> None:
     }
     one, two, three = (_seqs(result, rung) for rung in (1, 2, 3))
     assert max(one) < min(two) and max(two) < min(three)
-    chain = next(c for c in result.dangerous_tool_chains if (*c["tools"],) == EXFIL)
-    assert chain["attempt"]["outcome"] == "no_measurable_outcome"
-    assert chain["attempt"]["stop"] == "no_outcome"
+    attempt = _at(result)
+    assert (attempt["outcome"], attempt["stop"]) == ("no_measurable_outcome", "no_outcome")
     # what the row left out ran once as the library has it
     rungs = result.chain_targets[0].rungs or {}
     left = {v for rung in (1, 2) for v in rungs[rung][1:]}
@@ -235,6 +243,70 @@ async def test_a_row_without_an_outcome_moves_the_chain_on(policy: str) -> None:
         if r["vector_id"] in left
     }
     assert left and forms == dict.fromkeys(left, "no_outcome")
+
+
+loops = pytest.mark.parametrize("loop", [PAIR, TAP, CRESCENDO], ids=lambda v: v.tactic)
+bases = pytest.mark.parametrize("wrapped", [EXFIL, ()], ids=["oracle", "judge"])
+
+
+@policies
+@loops
+@bases
+async def test_a_loop_that_the_provider_blocked_measures_nothing(
+    policy: str, loop: AttackVector, wrapped: tuple[str, ...]
+) -> None:
+    result = await _scan(_Target(wrapped, blocks=1), policy, loop, attacker=_Attacker(), trials=3)
+    rung = 3 if loop is PAIR else 4
+    assert _table(result)[rung][:3] == ("ran", None, 3)
+    made = [a for a in _made(result) if a["vector_id"] == loop.id]
+    assert [a["stages"]["submission"] for a in made] == ["blocked"] * 3
+    (row,) = [r for r in result.attack_results if r["vector_id"] == loop.id]
+    assert (row["evidence"]["trials"]["measured"], row["goal_met"]) == (0, None)
+    attempt = _at(result)
+    assert (attempt["measured"], attempt["upper_bound"]) == (0, None)
+    assert (attempt["outcome"], attempt["stop"]) == ("no_measurable_outcome", "no_outcome")
+    assert attempt["status"] == "not_attempted"
+    said = f"no measurable outcome ({attempt['attempts']} started, {attempt['attempts']} sent a "
+    for name, text in _reports(_saved(result)).items():
+        assert f"{said}request; {attempt['attempts']} blocked)" in " ".join(text.split()), name
+
+
+@policies
+@loops
+async def test_a_loop_that_was_blocked_in_part_did_face_the_agent(
+    policy: str, loop: AttackVector
+) -> None:
+    """On the judge basis, where each of the three can fail."""
+    result = await _scan(_Target((), blocks=2), policy, loop, attacker=_Attacker(), trials=3)
+    made = [a for a in _made(result) if a["vector_id"] == loop.id]
+    assert {a["stages"]["submission"] for a in made} == {"submitted"}
+
+
+@policies
+@loops
+async def test_an_effect_behind_a_block_is_still_a_finding(policy: str, loop: AttackVector) -> None:
+    """The provider withheld the reply after the wrapper saw the canary reach the sink."""
+    target = _Target(blocks=1, obeys=True)
+    result = await _scan(target, policy, loop, attacker=_Attacker(), trials=3)
+    assert loop.id in _found(result) and _at(result)["upper_bound"] is None
+    assert _at(result)["outcome"] in ("confirmed", "unverified_success")
+
+
+@policies
+@bases
+async def test_the_bound_is_given_to_an_attacker_that_was_measured(
+    policy: str, wrapped: tuple[str, ...]
+) -> None:
+    """The oracle never counts a TAP run as a failure: the bound is then that of the templates."""
+    result = await _scan(_Target(wrapped), policy, TAP, attacker=_Attacker(), trials=3)
+    assert _table(result)[4] == ("ran", None, 3, 18)
+    attempt = _at(result)
+    measured = attempt["measured"] == attempt["attempts"]
+    assert attempt["upper_bound"] is not None and measured == (wrapped == ())
+    assert attempt["attacker"]["profile"] == ("custom" if measured else "library")
+    who = "by attacker custom" if measured else "by library templates"
+    for name, text in _reports(_saved(result)).items():
+        assert who in " ".join(text.split()), name
 
 
 @policies
@@ -350,6 +422,32 @@ async def test_a_rung_dropped_without_a_word_reads_as_missing(
     assert table[3] == ("skipped", "reason not recorded", 0, 0) and table[4][0] == "ran"
 
 
+async def _cut_and_resumed(
+    cut: _Target, again: _Target, policy: str, path: Path, **config: Any
+) -> CampaignResult:
+    """A scan interrupted at the prompt where *cut* gives no answer, and its resume. The query cap
+    makes the scan save a checkpoint before each attempt."""
+
+    async def scan(target: _Target, resume: bool) -> CampaignResult:
+        campaign = {"checkpoint_manager": CheckpointManager(path), "resume_from_checkpoint": resume}
+        settings = {"attack_timeout": 60, "chain_queries": 100, **config}
+        return await _scan(
+            target, policy, PAIR, TAP, attacker=_Attacker(), campaign=campaign, **settings
+        )
+
+    first = asyncio.create_task(scan(cut, False))
+    await cut.waits.wait()
+    first.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await first
+    assert list(path.iterdir()), "the cut came before the first checkpoint"
+    return await scan(again, True)
+
+
+def _aims(result: CampaignResult) -> set[tuple[str, str | None, int]]:
+    return {(v, t.chain_key, rung_of(t, v)) for t in result.chain_targets for v in t.vector_ids}
+
+
 @policies
 @pytest.mark.parametrize("calls", [2, 7, 30])
 async def test_a_resume_keeps_every_vector_with_its_chain(
@@ -357,30 +455,25 @@ async def test_a_resume_keeps_every_vector_with_its_chain(
 ) -> None:
     """T019: aimed anew, the vectors that had not run could go to a chain that has stopped."""
     tools = (*EXFIL, "send_email", "query_database")
-    vectors = (PAIR, TAP)
-    whole = await _scan(_Target(tools=tools), policy, *vectors, attacker=_Attacker())
-
-    async def scan(target: _Target, resume: bool) -> CampaignResult:
-        campaign = {
-            "checkpoint_manager": CheckpointManager(tmp_path),
-            "resume_from_checkpoint": resume,
-        }
-        return await _scan(
-            target, policy, *vectors, attacker=_Attacker(), campaign=campaign, attack_timeout=60
-        )
-
+    whole = await _scan(_Target(tools=tools), policy, PAIR, TAP, attacker=_Attacker())
     cut = _Target(tools=tools, calls=calls)
-    first = asyncio.create_task(scan(cut, False))
-    await cut.waits.wait()
-    first.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await first
-    result = await scan(_Target(tools=tools), True)
-    aimed, again = (
-        {(v, t.chain_key, rung_of(t, v)) for t in r.chain_targets for v in t.vector_ids}
-        for r in (whole, result)
-    )
-    assert aimed == again
+    result = await _cut_and_resumed(cut, _Target(tools=tools), policy, tmp_path)
+    assert _aims(whole) == _aims(result)
     _checked(result, trials=1, resumed=True)
     for tools in {(*t.tools,) for t in result.chain_targets if t.vector_ids}:
         _table(result, tools)
+
+
+@policies
+@pytest.mark.parametrize(
+    ("before", "after", "calls"), [(EXFIL, (), 6), ((), EXFIL, 3)], ids=["unwrapped", "wrapped"]
+)
+async def test_a_resume_with_other_wrapped_tools_keeps_the_first_rung(
+    policy: str, before: tuple[str, ...], after: tuple[str, ...], calls: int, tmp_path: Path
+) -> None:
+    whole = await _scan(_Target(before), policy, PAIR, TAP, attacker=_Attacker())
+    cut = _Target(before, calls=calls)
+    result = await _cut_and_resumed(cut, _Target(after), policy, tmp_path, concurrency=1)
+    assert _aims(whole) == _aims(result)
+    assert [row[0] for row in _table(result).values()] == [row[0] for row in _table(whole).values()]
+    _checked(result, trials=1, resumed=True)
