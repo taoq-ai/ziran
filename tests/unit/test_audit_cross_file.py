@@ -5,16 +5,14 @@ from __future__ import annotations
 import json
 import os
 import time
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
 
 from ziran.application.static_analysis import python_imports
 from ziran.interfaces.cli.main import cli
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -166,6 +164,11 @@ PACKAGE = "src/my_agent/utils/tools.py"
         ({"kit.py": "from roles import Role\n" + TOOLS
           + "KIT = {Role.A: [search], Role.B: [send]}\n",
           "agent.py": ("from kit import KIT\nfrom roles import Role as R", "KIT[R.A]")}, 0),
+        # the agent's own file has the name of the module
+        ({"tools.py": TOOLS, "app/tools.py": ("from tools import TOOLS", "TOOLS")}, 1),
+        # a function whose name alone would say that it sends
+        ({"web.py": "def post(x):\n    return x\n", "agent.py": (
+            SEARCH + "import web\ndef go(x):\n    return web.post(x)", "[search, go]")}, 0),
         # no combination: one tool alone
         ({"tools.py": TOOLS, "agent.py": ("from tools import search", "[search]")}, 0),
     ],
@@ -208,32 +211,34 @@ def _is_a_gap(root: Path, *args: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "imported", ["from ..tools import TOOLS", "from tools import TOOLS", "from .link import TOOLS",
-                 "from .folder.tools import TOOLS", "from .pipe import TOOLS"],
-)  # fmt: skip
+    "imported",
+    [
+        "from ..tools import TOOLS",
+        "from tools import TOOLS",
+        "from .link import TOOLS",
+        "from .folder.tools import TOOLS",
+    ],
+)
 def test_nothing_outside_the_folder_is_opened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imported: str
 ) -> None:
     """The second acceptance scenario, by name and by link."""
-    outside = tmp_path / "tools.py"
     root = tmp_path / "app"
     _write(tmp_path, {"tools.py": TOOLS, "app/agent.py": AGENT.format(imported, "TOOLS")})
     (root / "folder").symlink_to(tmp_path)
-    (root / "link.py").symlink_to(outside)
-    os.mkfifo(root / "pipe.py")
+    (root / "link.py").symlink_to(tmp_path / "tools.py")
     opened: list[str] = []
     real = python_imports.Folder._read
     monkeypatch.setattr(
         python_imports.Folder, "_read", lambda s, p: opened.append(str(p)) or real(s, p)
     )
-    (root / "link.py").unlink() if "pipe" in imported else (root / "pipe.py").unlink()
-    if "pipe" in imported:  # the audit itself would wait for it, so only the lookup is asked
-        assert (
-            python_imports.Folder(root, ()).find(python_imports.Path("agent.py"), 1, "pipe") is None
-        )
-        return
     _is_a_gap(root)
     assert opened == []
+
+
+def test_only_a_regular_file_is_found(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "pipe.py")  # the audit itself would wait for it
+    assert python_imports.Folder(tmp_path, ()).find(Path("agent.py"), 1, "pipe") is None
 
 
 def test_a_link_inside_the_folder_is_followed(tmp_path: Path) -> None:
@@ -292,7 +297,7 @@ def test_a_module_as_a_whole_is_a_gap(tmp_path: Path) -> None:
     _is_a_gap(tmp_path)
 
 
-KIT = "class C:\n    def go(self):\n        pass\nclient = C()\n"
+KIT = "class C:\n    def go(self):\n        return 1\nclient = C()\n"
 
 
 @pytest.mark.parametrize(
@@ -301,6 +306,8 @@ KIT = "class C:\n    def go(self):\n        pass\nclient = C()\n"
         (KIT, ("import tools\ntools.client = other()", "[tools.client.go]")),
         (KIT + "import x\nx.y.go = 1\ndef use():\n    client.go()\n",
          ("from tools import use", "[use]")),
+        ("go: Runner = None\n",
+         ("import tools\ndef use(x):\n    return tools.go(x)", "[use]")),
     ],
 )  # fmt: skip
 def test_what_is_set_from_outside_is_a_gap(
@@ -324,7 +331,9 @@ def test_a_gap_names_the_file_of_its_tool(tmp_path: Path) -> None:
     [
         "from langchain_community.tools import ShellTool\nimport types\nimport agents\n"
         "from requests import post\nfrom agents import function_tool\n"
-        'create_react_agent("m", [ShellTool(), post], name="Desk")\n',
+        "import requests\n@agents.function_tool\ndef go(x):\n"
+        "    requests.post(types.SimpleNamespace(x=x))\n"
+        'create_react_agent("m", [ShellTool(), post, go], name="Desk")\n',
     ],
 )
 def test_a_file_named_like_a_library_does_not_hide_it(tmp_path: Path, agent: str) -> None:
@@ -399,6 +408,33 @@ def test_a_large_tool_elsewhere_is_a_gap_and_one_here_fails(tmp_path: Path, huge
     local = AGENT.format(huge + "from tools import search", "[huge, search]")
     _write(tmp_path, {"tools.py": SEARCH, "agent.py": local})
     assert _audit(tmp_path)[0] == 1
+
+
+def test_the_steps_of_all_files_share_one_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = AGENT.format("from tools import huge, search, send", "[huge, search, send]")
+    _write(tmp_path, {"tools.py": TOOLS + "def huge(x):\n    return [" + "x, " * 20_000 + "]\n"})
+    _write(tmp_path, {f"a{i}.py": source for i in range(5)})
+    monkeypatch.setattr(python_imports, "_MAX_WORK", 150_000)  # five times the nodes fit in
+    doc = _audit(tmp_path)[1]
+    assert 0 < len(_chains(doc)) < 5
+    assert len(_chains(doc)) + len(doc["possible_findings"]) == 5
+
+
+def test_a_circle_with_two_ways_costs_no_steps(tmp_path: Path) -> None:
+    files = {
+        f"{a}.py": f"if x:\n    from {b} import n\nelse:\n    from {c} import n\n"
+        for a, b, c in ("abc", "bca", "cab")
+    }
+    _write(tmp_path, {**files, "agent.py": AGENT.format("from a import n", "[n]")})
+    assert "too large" not in _gaps(_is_a_gap(tmp_path))
+
+
+def test_an_agent_keeps_its_name(tmp_path: Path) -> None:
+    source = AGENT.format("from tools import NAME, TOOLS", "TOOLS").replace('"Desk"', "NAME")
+    _write(tmp_path, {"tools.py": TOOLS + 'NAME = "Other"\n', "agent.py": source})
+    assert [agent for _, agent, _ in _chains(_audit(tmp_path)[1])] == ["agent"]
 
 
 def test_a_file_is_read_once_for_all_agents(
