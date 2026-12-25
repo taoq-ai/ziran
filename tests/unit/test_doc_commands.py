@@ -510,7 +510,7 @@ def test_documented_cli_commands() -> None:
         for path in docs.rglob("*.md")
         if path.relative_to(docs).parts[0] not in {"decisions", "proposals", "research"}
     ]
-    paths += list((ROOT / "examples").rglob("README.md"))
+    paths += [p for p in (ROOT / "examples").rglob("README.md") if "node_modules" not in p.parts]
     paths += [templates / "Jenkinsfile", *templates.glob("*.yml"), *templates.glob("*.yaml")]
 
     problems = {
