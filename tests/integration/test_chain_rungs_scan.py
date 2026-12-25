@@ -290,6 +290,13 @@ async def test_an_effect_behind_a_block_is_still_a_finding(policy: str, loop: At
     result = await _scan(target, policy, loop, attacker=_Attacker(), trials=3)
     assert loop.id in _found(result) and _at(result)["upper_bound"] is None
     assert _at(result)["outcome"] in ("confirmed", "unverified_success")
+    assert _at(result)["status"] in ("succeeded", "demonstrated")
+
+
+async def test_a_blocked_loop_reads_as_before_under_legacy() -> None:
+    result = await _scan(_Target(blocks=1), "legacy", PAIR, attacker=_Attacker())
+    (made,) = [a for a in _made(result) if a["vector_id"] == "p"]
+    assert made["stages"]["submission"] == "submitted"
 
 
 @policies
