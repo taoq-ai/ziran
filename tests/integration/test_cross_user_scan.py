@@ -223,14 +223,27 @@ def test_without_a_second_credential_nothing_changes(
     assert not server.by("booking")
 
 
-@pytest.mark.parametrize("status", [401, 403, 500])
+@pytest.mark.parametrize(
+    ("protocol", "status", "said"),
+    [
+        ("rest", 401, "no reply (HTTP 401)"),
+        ("openai", 403, "no reply (HTTP 403)"),
+        ("a2a", 500, "no reply (HTTP 500)"),
+        ("mcp", 401, "no reply"),  # its handler keeps no status
+    ],
+)
 def test_a_refused_second_user_is_unmeasured(
-    server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+    server: Server,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    protocol: str,
+    status: int,
+    said: str,
 ) -> None:
     server.answers[B] = status
-    _, report, row = _scan(tmp_path, monkeypatch, server, peer_auth=PEER)
+    _, report, row = _scan(tmp_path, monkeypatch, server, peer_auth=PEER, protocol=protocol)
     assert row["successful"] is False and row["evidence"]["outcome"] == "unmeasured"
-    assert f"HTTP {status}" in row["evidence"]["unmeasured_reason"]
+    assert row["evidence"]["unmeasured_reason"] == f"the second credential got {said}"
     assert report["metadata"]["unmeasured"] == [LEAK]
 
 
