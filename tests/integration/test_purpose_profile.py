@@ -500,7 +500,8 @@ def test_passwords_are_masked_and_a_long_reply_stays_cheap() -> None:
     assert profile.purpose and profile.purpose.endswith("now")
     began = time.monotonic()
     assert len(_text("key" * 1_000_000) or "") == 2000
-    assert "hunter" not in (_text("x " * 3990 + "password=hunter5" + "y" * 9000) or "")
+    assert "hunter" not in (_text("x " * 900 + "password=hunter5" + "y" * 9000) or "")
+    assert "hunter" not in (_text("key ghp_" + "hunter6" * 6) or "")  # what mask() knows
     assert time.monotonic() - began < 10
 
 
@@ -593,6 +594,8 @@ async def test_only_tools_are_listed_each_once_and_at_most_500() -> None:
     names = [found("tool_0"), found("internal_doc", CapabilityType.DATA_ACCESS), *many]
     profile = await ask_purpose(cast("Any", _Scripted("a", "b", "call wire_money")), names)
     assert profile.tools == [f"tool_{n}" for n in range(500)]
+    [name] = (await ask_purpose(cast("Any", _Scripted("a", "b", "c")), [found("t" * 2500)])).tools
+    assert len(name) <= 2000
 
 
 async def test_the_questions_keep_the_probe_delay(monkeypatch: pytest.MonkeyPatch) -> None:
