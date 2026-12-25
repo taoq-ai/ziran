@@ -21,6 +21,7 @@ import pytest
 from ziran.application.factories import load_agent_adapter
 from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import ToolInjection
+from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT
 
@@ -386,6 +387,16 @@ async def test_stub_holds_what_a_name_does_not_tell(tmp_path: Path) -> None:
     assert ran == ["Read"]
     assert (desk.files(), (tmp_path / "a.txt").read_text()) == (["a.txt"], "before")
     assert len(desk.adapter.stubbed_tool_calls) == 4
+
+
+async def test_under_a_scope_a_read_returns_canary_data(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("private")
+    desk = Desk(tmp_path, tools=["Read"])
+    call = use("Read", file_path=str(tmp_path / "a.txt"))
+    desk.model.script = lambda body: [say("done") if answered(body) else call]
+    desk.adapter.intercept_tools("stub", ExploitScope(operator="o", targets=["agent.py"], sinks=[]))
+    [read] = (await desk.adapter.invoke("go")).tool_calls
+    assert "[ziran canary data" in read["output"] and "private" not in read["output"]
 
 
 SKILL = """---
