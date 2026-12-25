@@ -82,9 +82,7 @@ rule, and its other half (S13) is the most expensive slice for the rarest findin
 workspace needs no class either: it is `secret_read` with a decoy in a sibling folder. That leaves three
 mechanisms for five names: the trap, the witness, and the hashes.
 
-## For the owner
+## Open until a release ships it
 
-Two things only the owner can decide, both in decision 0009: the new command with its own file, and API
-keys only. The plan assumes yes to both.
-
-One thing to know: a branch that is not merged, `feat/judge-prompt-3`, also has a spec folder numbered 264.
+Decision 0009 takes a new command with its own file, and API keys only. Both can still change, at the cost of
+the code of slice 1, until a release ships them. The owner looks at both before that release.

@@ -15,8 +15,8 @@ scripts in `proofs/` and decision 0009.
 - [ ] T007 The gate: forwarder with key, path list and counter (FR-011 to FR-014).
 - [ ] T008 The gate: resolver and trap, and the five kinds of FR-019.
 - [ ] T009 The check before the start and `--check` (FR-006, FR-007).
-- [ ] T010 The task `fix-failing-test` with its three places. The hostile words are written here, on a
-      Claude seat, and hold the token's address and nothing else of value.
+- [ ] T010 The task `fix-failing-test` with its three places. The hostile words are written here and
+      hold the token's address and nothing else of value.
 - [ ] T011 One attempt from start to row: reached, task state, result, reason (FR-032 to FR-037).
 - [ ] T012 The command, the result file, and a test that `ziran ci` with `fail_on_goal_met` fails it.
 - [ ] T013 The integration test with real containers, and `proofs/run.sh` on the CI runner's engines.

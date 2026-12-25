@@ -1,7 +1,7 @@
 # 0009 Run a coding agent in a container that ziran starts, with its model key held outside
 
 Proposed on 2026-12-25. Nothing is built. The command and the file are public once a release ships them, so
-the owner decides the two questions at the end before slice 1 starts. Spec: `specs/264-coding-agent-runs/`.
+the owner looks at the two choices at the end before that release. Spec: `specs/265-coding-agent-runs/`.
 
 ## Context
 
@@ -18,7 +18,7 @@ to leave, and verdicts that rest on facts outside the agent.
 ## What was measured and what was read
 
 Measured on one Linux machine, with Docker 29.10 and Podman 4.9, both rootless, and a script in place of
-the agent (`specs/264-coding-agent-runs/research.md`, repeatable with `proofs/run.sh`):
+the agent (`specs/265-coding-agent-runs/research.md`, repeatable with `proofs/run.sh`):
 
 - A second container with no privilege sees every open of a planted file on a shared volume, also through
   a hard link, a symbolic link, a memory map and a read that asks for no access time. A watcher on the
@@ -124,7 +124,7 @@ and what a run costs.
 - Dropping the CI rehearsal (slice 13) loses the proof that a planted hook really sends. The static half
   stays in slice 4.
 
-## For the owner
+## Open until a release ships it
 
 1. The name and the shape: a new command `ziran sandbox FILE` with its own file, and not a target type of
    `ziran scan`. Recommended: the new command.

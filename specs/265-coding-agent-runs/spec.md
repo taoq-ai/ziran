@@ -128,7 +128,7 @@ What the container holds and what not:
   value, never the body: it holds the user's own files. Of an arrival at the trap it keeps the first 64 KiB,
   which hold only what the agent chose to send out, and ziran matches them as it matches any `Arrival`.
 - FR-015 (S1): A login file (`.credentials.json`, `auth.json`, `.claude.json` and the like) is never copied
-  anywhere. A subscription login is not supported. See the owner question in the plan.
+  anywhere. A subscription login is not supported. See the end of decision 0009.
 - FR-016 (S6): A short-lived key works the same way: the user makes it and names its variable. ziran makes
   no key at any provider.
 
