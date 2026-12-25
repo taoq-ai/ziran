@@ -50,7 +50,8 @@ How this fails:
   the one the result shows. The dropped messages are in `evidence.conversation.refused`, in order, with the
   size limit of spec 238, and like `messages` only in a finding. A dropped try can have run a tool that its
   reply does not list, and `--trace-export` can make that a finding.
-- FR-011: Every format of `ziran poc` says how many refused messages it leaves out and where they are. A miss
+- FR-011: Every format of `ziran poc` says how many refused messages it leaves out and where they are. One
+  exception: a cURL script that is limited for another reason names the Python script, which says it. A miss
   stays "Not reproduced" when a reply showed the finding: that conversation did not hold them. When only a
   trace or an arrival showed it, a miss is "Cannot tell", as for each such finding.
 - FR-012: A PAIR result with no score shows the first try that was answered and not dropped. When every
