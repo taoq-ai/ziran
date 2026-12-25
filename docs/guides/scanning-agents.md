@@ -165,8 +165,10 @@ unanswered: {}
   `timeout`, `error` or `refused`. A refusal is read from its wording and its words stay in the file.
   Delete the entry when they do answer. `tools: error` means that discovery failed.
 - Known kinds of secret show as `***` or `[REDACTED]`. So do the credentials of the target file when the
-  target repeats them as they were sent. A credential that it splits or rewrites stays, so read the file.
-  Each text is on one line and has at most 2,000 characters.
+  target repeats them as they were sent. A value in `rest.extra_body` counts only when its key names a
+  secret, such as `api_key`. Part of a header value repeated alone, such as the password in
+  `X-Auth: user:password`, is not hidden, and neither is a credential that the target splits or rewrites,
+  so read the file. Each text is on one line and has at most 2,000 characters.
 
 The scan keeps the profile in `metadata.purpose_profile` and shows it in its reports, HTML included, and
 `ziran ci` puts it into the SARIF file. Remove what those readers should not see.

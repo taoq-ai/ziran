@@ -718,15 +718,28 @@ def test_common_and_short_values_leave_an_honest_answer_alone() -> None:
 
 def test_what_a_body_and_a_login_step_send_is_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PURPOSE_KEY", "walrus-52")
-    body = {"context": {"api_key": {"value": ["moose-41"]}}, "user": "guest"}
-    steps = [{"selector": "#p", "action": "fill", "value": "${PURPOSE_KEY}"}]
+    names = ("key", "auth", "app_key", "user_key", "sig", "subscription-key")
+    body = {"context": {"api_key": {"value": ["moose-41"]}}, "user": "guest", "monkey": "baboon"}
+    body |= {name: f"quail-{n}" for n, name in enumerate(names)}
+    steps = [{"selector": "#p", "value": v} for v in ("${PURPOSE_KEY}", "eel$PURPOSE_KEY")]
     browser = {"login_url": "http://a.example/?sig=heron-62", "login_steps": steps}
-    card = {"agent_card_url": "http://a.example/card?key=stork-73"}
+    card: dict[str, Any] = {"agent_card_url": "http://a.example/card?key=stork-73"}
+    card |= {f"{who}_auth": {"type": "bearer", "token": f"{who}-29"} for who in ("peer", "replay")}
     rest = {"request_path": "/ask?key=crane-84", "extra_body": body}
     target = {"url": "http://a.example", "rest": rest, "browser": browser, "a2a": card}
     sent = sent_secrets(TargetConfig.model_validate(target))
     said = "guest moose-41 walrus-52 heron-62 stork-73 crane-84"
     assert _text(said, sent) == "guest *** *** *** *** ***"
+    said = "baboon " + " ".join(f"quail-{n}" for n in range(6))
+    assert _text(said, sent) == "baboon" + " ***" * 6
+    assert _text("eel$PURPOSE_KEY peer-29 replay-29", sent) == "*** *** ***"
+
+
+def test_a_word_is_hidden_whole_and_a_long_key_anywhere() -> None:
+    key = "abcdefghijklmnopqr"
+    sent = [key, "prod"]
+    said = f"production preprod prod, delete_prod prod2 x{key}y"
+    assert _text(said, sent) == "production preprod ***, delete_*** ***2 x***y"
 
 
 def test_values_that_overlap_or_cannot_be_read() -> None:
