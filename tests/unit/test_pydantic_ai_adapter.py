@@ -1162,6 +1162,7 @@ async def test_another_tool_can_replace_the_method_too(tools: Tools, monkeypatch
         asked.append(self)
         return ours(self, *args, **kwargs)
 
+    counted.__module__ = "pydantic_ai_tracer"  # not a module of the library
     monkeypatch.setattr(Agent, "iter", counted)
     adapter, _ = await turn(build(tools, SEND))
     assert tools.ran == [] and len(adapter.stubbed_tool_calls) == len(asked) == 1
