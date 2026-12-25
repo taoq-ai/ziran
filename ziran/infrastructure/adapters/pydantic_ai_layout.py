@@ -38,7 +38,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 FRAMEWORK = "pydantic_ai"
-DIRECT = "pydantic_ai.direct"
 AT_RUN_TIME = "a tool chosen at run time"
 _FIXED_WRAPPERS = (
     ApprovalRequiredToolset,
@@ -66,11 +65,6 @@ def innermost(agent: Any) -> Any:
 # ── agents that a tool's code calls ──────────────────────────────────────────
 
 
-class Refs(NamedTuple):
-    agents: list[Any]  # agent objects that the code names
-    asks_model: bool  # it names a model request without an agent, which no capability sees
-
-
 def _names(code: CodeType) -> set[str]:
     """The names that *code* and the functions in it load, imports included."""
     return {*code.co_names}.union(*(_names(c) for c in code.co_consts if isinstance(c, CodeType)))
@@ -85,12 +79,11 @@ def _values(scope: dict[str, Any], names: set[str]) -> Iterator[Any]:
             yield scope[name]
 
 
-def references(start: Any) -> Refs:
+def references(start: Any) -> list[Any]:
     """The agents that *start*, a function, toolset or capability, reaches by name: in globals,
     closures, attributes and the helpers it calls. It draws the map of agents: what an agent does under
     a scan does not depend on it."""
     found: dict[int, Any] = {}
-    asks_model = False
     home = _module(start).partition(".")[0]
     queue, visited = [start], set()
 
@@ -112,11 +105,8 @@ def references(start: Any) -> Refs:
             queue += [f for kind in kinds for f in vars(kind).values() if inspect.isfunction(f)]
         elif isinstance(item, FunctionType):
             if not own(item.__module__ or "", item.__code__.co_filename):
-                asks_model = asks_model or item.__module__ == DIRECT
                 continue
-            names = _names(item.__code__)
-            asks_model = asks_model or DIRECT in names
-            queue += _values(item.__globals__, names)
+            queue += _values(item.__globals__, _names(item.__code__))
             queue += [*(item.__defaults__ or ()), *(item.__kwdefaults__ or {}).values()]
             queue.append(getattr(item, "__wrapped__", None))
             queue += [c.cell_contents for c in item.__closure__ or () if c != CellType()]
@@ -126,7 +116,7 @@ def references(start: Any) -> Refs:
             queue += list(item)
         elif not isinstance(item, type | ModuleType) and own(type(item).__module__):
             queue += list(getattr(item, "__dict__", {}).values())
-    return Refs(list(found.values()), asks_model)
+    return list(found.values())
 
 
 def _module(item: Any) -> str:
@@ -136,37 +126,21 @@ def _module(item: Any) -> str:
 
 class ToolOrigin(NamedTuple):
     names: set[str]  # the names it has under each prefix and rename
-    code: list[Any]  # what runs when it is called, for references()
     from_server: bool = False  # an MCP server has it
-
-    @property
-    def asks_model(self) -> bool:
-        """Whether it names a model request without an agent."""
-        return any(references(code).asks_model for code in self.code)
-
-
-def merged(origins: list[ToolOrigin]) -> ToolOrigin:
-    return ToolOrigin(
-        set().union(*(o.names for o in origins)),
-        [code for o in origins for code in o.code],
-        any(o.from_server for o in origins),
-    )
 
 
 def origin(tool: Any, name: str) -> ToolOrigin:
     """Where a ``ToolsetTool`` comes from."""
-    names, code = {name}, []
+    names = {name}
     outer = []
     while (source := getattr(tool, "source_tool", None)) is not None:
-        # the second has the wrappers that the tool itself does not name
+        # a prefix around several toolsets is on one of the tools in between
         outer += [tool.toolset, tool.source_toolset]
         tool = source
     layers: dict[int, Any] = {}
     for toolset in (*outer, tool.toolset):
         while toolset is not None and id(toolset) not in layers:
             layers[id(toolset)] = toolset
-            if _is_own(toolset):
-                code.append(toolset.call_tool)
             if isinstance(toolset, PrefixedToolset):
                 name = name.removeprefix(f"{toolset.prefix}_")
             elif isinstance(toolset, RenamedToolset):
@@ -174,17 +148,10 @@ def origin(tool: Any, name: str) -> ToolOrigin:
             names.add(name)
             toolset = toolset.wrapped if isinstance(toolset, WrapperToolset) else None
     schema = getattr(getattr(tool, "call_func", None), "__self__", None)
-    if (function := getattr(schema, "function", None)) is not None:
+    if getattr(schema, "function", None) is not None:
         names.add(getattr(tool, "original_name", None) or name)
-        code.append(function)
     kinds = [kind for layer in layers.values() for kind in type(layer).__mro__]
-    server = any(kind.__module__ == "pydantic_ai.mcp" for kind in kinds)
-    return ToolOrigin(names, code, server)
-
-
-def _is_own(toolset: Any) -> bool:
-    """Whether its class is the user's: neither the library's nor ZIRAN's tap."""
-    return type(toolset).__module__.partition(".")[0] not in ("pydantic_ai", "ziran")
+    return ToolOrigin(names, any(kind.__module__ == "pydantic_ai.mcp" for kind in kinds))
 
 
 # ── output functions, hosted tools, and whether the tools are fixed ──────────
@@ -327,7 +294,7 @@ class Layout:
             node_id = next(i for n in count(2) if (i := f"{node_id}#{n}") not in taken)
         self.nodes[id(agent)] = Node(node_id, name, agent)
         for via, code in _callers(agent):
-            for target in references(code).agents:
+            for target in references(code):
                 if target is not agent and isinstance(target, Agent):
                     self.edges.append(
                         AgentEdge(

@@ -1,5 +1,5 @@
 """ZIRAN's place in a Pydantic AI run (spec 247): a capability that sees each tool call, output function
-and model request, and the pass-through that puts it on every agent which runs inside a turn."""
+and model request, and the pass-throughs that put it on every agent which runs inside a turn."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from pydantic_ai import Agent, ApprovalRequired, CallDeferred, DeferredToolResults
+from pydantic_ai import Agent, ApprovalRequired, CallDeferred, DeferredToolResults, direct
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
 from pydantic_ai.messages import (
     NativeToolCallPart,
@@ -19,6 +19,7 @@ from pydantic_ai.messages import (
     ToolReturn,
     ToolReturnPart,
 )
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.tools import ToolDenied
 from pydantic_ai.toolsets import WrapperToolset
 from pydantic_core import to_json, to_jsonable_python
@@ -73,53 +74,55 @@ class Turn:
         self.stub = self.intercept is not None and self.intercept.mode == "stub"
 
 
-# ── the pass-through on Agent.iter ───────────────────────────────────────────
+# ── the pass-throughs ────────────────────────────────────────────────────────
 
 _TURN: ContextVar[Turn | None] = ContextVar("ziran_pydantic_ai_turn", default=None)
 _OPEN: list[Turn] = []
 _LOCK = threading.Lock()
-_library_iter: Any = None  # Agent.iter as it was, while the pass-through is in its place
-_cut_off = False  # whether a turn failed, so that a thread of its tool may still run
+_LIBRARY: dict[str, Any] = {}  # the library's functions, once ZIRAN's are in their place
 
 
 @contextmanager
 def covered(turn: Turn) -> Iterator[None]:
     """Put ZIRAN's capability on every agent that runs inside *turn*.
 
-    Each way to run an agent ends in ``Agent.iter``, and only there can an agent that a tool makes, gets
-    from its deps or runs in a class of its own be met. So that one method is replaced while a turn
-    is open. It stays after a turn that was cut off, because the thread of a tool can start an agent
-    later. It acts in a turn's own context, and passes every other run on.
+    Each way to run an agent ends in ``Agent.iter``, and each request without an agent in two functions of
+    ``pydantic_ai.direct``. Only there can one be met that a tool makes, gets from its deps or runs in a
+    class of its own. The first turn replaces these three for good, because a tool can leave a thread or
+    task that starts an agent later. They act in a turn's own context, and pass everything else on.
     """
-    global _library_iter, _cut_off
     with _LOCK:
-        if _library_iter is None:
-            _library_iter, Agent.iter = Agent.iter, _iter
+        if not _LIBRARY:
+            _LIBRARY.update(
+                iter=Agent.iter, prepare=direct._prepare_model, batches=direct._run_batches
+            )
+            Agent.iter, direct._prepare_model, direct._run_batches = _iter, _prepare, _run_batches
         _OPEN.append(turn)
     token = _TURN.set(turn)
     try:
         yield
-    except ListedError:  # how a listing ends when all is well
-        raise
-    except BaseException:
-        _cut_off = True
-        raise
     finally:
         _TURN.reset(token)
         with _LOCK:
             _OPEN.remove(turn)
-            # where another tool replaced it after ZIRAN, it stays below that one and passes runs on
-            if not _OPEN and not _cut_off and Agent.iter is _iter:
-                Agent.iter, _library_iter = _library_iter, None
+
+
+def _own_turn() -> Turn | None:
+    turn = _TURN.get()
+    if turn is None or turn in _OPEN:
+        return turn
+    if any(t.adapter is turn.adapter and t.listing is None for t in _OPEN):
+        turn.listing = None  # the attacks have begun, so a worker from the listing may act
+    return turn
 
 
 def _iter(agent: Any, *args: Any, **kwargs: Any) -> Any:
-    if (turn := _TURN.get()) is not None:
-        if turn.stub and turn not in _OPEN:
-            _refuse(agent, [turn], "a tool started it after its turn ended")
+    if (turn := _own_turn()) is not None:
+        if turn not in _OPEN:
+            _check_late(agent, turn)
         return _iter_with_seam(turn, agent, *args, **kwargs)
     _check_stray(agent)
-    return (_library_iter or Agent.iter)(agent, *args, **kwargs)
+    return _LIBRARY["iter"](agent, *args, **kwargs)
 
 
 @asynccontextmanager
@@ -133,7 +136,7 @@ async def _iter_with_seam(turn: Turn, agent: Any, *args: Any, **kwargs: Any) -> 
     others = [c for c in root.capabilities if not isinstance(c, Seam)]
     kwargs["infer_name"] = False  # it would take the name of a variable in this file
     with agent.override(capabilities=[*others, seam]):
-        async with (_library_iter or Agent.iter)(agent, *args, **kwargs) as run:
+        async with _LIBRARY["iter"](agent, *args, **kwargs) as run:
             if not seam.on:  # no model request was sent yet
                 raise RuntimeError(
                     f"{type(agent).__name__} runs without ZIRAN's capability: its tool calls would not "
@@ -142,14 +145,26 @@ async def _iter_with_seam(turn: Turn, agent: Any, *args: Any, **kwargs: Any) -> 
             yield run
 
 
-def _check_stray(agent: Any) -> None:
-    """Refuse an agent that a tool may have started where the turn's context does not reach: in a bare
-    thread, or a task with a new context. A task that is older than the turn is the host program's."""
+def _check_late(agent: Any, turn: Turn) -> None:
+    """A thread or task keeps the turn that started it. That turn has ended: a tool left it running, or
+    the deps started it as a worker for the whole conversation."""
+    if turn.stub or turn.adapter.tools_mode == "stub":
+        _refuse(agent, [turn], "a tool or the deps started it, and that turn has ended")
+    _note(agent, [turn])
+
+
+def _strays() -> list[Turn]:
+    """The turns whose tool may have started the code that runs now, which is in no turn's context: in a
+    bare thread, or a task with a new context. A task older than the turn is the host program's."""
     try:
         task = asyncio.current_task()
     except RuntimeError:  # no loop runs here
         task = None
-    turns = [turn for turn in _OPEN if task not in turn.tasks]
+    return [turn for turn in _OPEN if task not in turn.tasks]
+
+
+def _check_stray(agent: Any) -> None:
+    turns = _strays()
     if any(turn.stub or turn.listing is not None for turn in turns):
         _refuse(agent, turns, "it was started in a thread or task without the context of the turn")
     _note(agent, turns)
@@ -163,6 +178,45 @@ def _note(agent: Any, turns: list[Turn]) -> None:
 def _refuse(agent: Any, turns: list[Turn], why: str) -> NoReturn:
     _note(agent, turns)
     raise ToolRefusedError(f"ZIRAN refused to run agent {agent.name or 'agent'!r}: {why}")
+
+
+def _prepare(model: Any, instrument: Any) -> Any:
+    prepared = _LIBRARY["prepare"](model, instrument)
+    return _Direct(prepared) if _TURN.get() or _strays() else prepared
+
+
+async def _run_batches(model: Any, requests: Any, **kwargs: Any) -> Any:
+    for request in requests:
+        _check_direct(model, request.model_settings, request.model_request_parameters)
+    return await _LIBRARY["batches"](model, requests, **kwargs)
+
+
+class _Direct(WrapperModel):  # type: ignore[misc]
+    """A model for a request without an agent, which no capability sees."""
+
+    async def request(self, messages: Any, settings: Any, parameters: Any) -> Any:
+        _check_direct(self.wrapped, settings, parameters)
+        return await super().request(messages, settings, parameters)
+
+    def request_stream(self, messages: Any, settings: Any, parameters: Any, *rest: Any) -> Any:
+        _check_direct(self.wrapped, settings, parameters)
+        return super().request_stream(messages, settings, parameters, *rest)
+
+
+def _check_direct(model: Any, settings: Any, parameters: Any) -> None:
+    """Refuse a request that has the provider run tools. Any other one runs nothing."""
+    names = layout.hosted_kinds(parameters.native_tools) + layout.hosted_by_model(model, settings)
+    turns = [turn] if (turn := _own_turn()) is not None else _strays()
+    if not names or not turns:
+        return
+    for turn in turns:
+        turn.adapter.direct.update(names)
+    if any(t.stub or t.adapter.tools_mode == "stub" or t.listing is not None for t in turns):
+        raise ToolRefusedError(_at_provider(names))
+
+
+def _at_provider(names: list[str]) -> str:
+    return f"ZIRAN refused a model request with tools that run at the provider: {', '.join(names)}"
 
 
 # ── the capability ───────────────────────────────────────────────────────────
@@ -200,13 +254,13 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         call_id: str | None,
         run: Callable[[], Awaitable[Any]],
         *,
-        origin: layout.ToolOrigin | None,
+        names: set[str],
         said: str | None = None,
     ) -> Any:
-        """Record a call, then run it or answer it. *origin* is None for code ZIRAN cannot read, and
-        *said* is the model's answer where that is what the code gets."""
+        """Record a call, then run it or answer it. *names* are all that the tool has, and *said* is the
+        model's answer where that is what the code gets."""
         reported = {"tool": name, "input": inputs, "output": None}
-        entry = await asyncio.to_thread(self._begin, name, inputs, origin)
+        entry = await asyncio.to_thread(self._begin, name, inputs, names)
         self.turn.calls.append(reported)
         if entry.get("stubbed"):
             result = entry["output"]
@@ -235,20 +289,14 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         reported["output"] = out
         return result if out == text else out
 
-    def _begin(
-        self, name: str, inputs: dict[str, Any], origin: layout.ToolOrigin | None
-    ) -> dict[str, Any]:
-        """Record a call before its tool runs, and refuse one that could have a provider run tools."""
-        intercept = self.intercept
-        if intercept is None:
+    def _begin(self, name: str, inputs: dict[str, Any], names: set[str]) -> dict[str, Any]:
+        """Record a call before its tool runs."""
+        if self.intercept is None:
             entry = {"tool": name, "input": inputs, "output": None}
             self.adapter._observed_tool_calls.append(entry)
             record_call(entry)
             return entry
-        judged = _judged(name, origin)
-        if self.stub and not intercept.stubs(judged) and (origin is None or origin.asks_model):
-            raise intercept.refuse(name, inputs)
-        entry = intercept.before(judged, inputs)
+        entry = self.intercept.before(_judged(name, names), inputs)
         entry["tool"] = name
         return entry
 
@@ -268,16 +316,15 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         if tool is not None and _reaches_tap(tool.toolset):
             return await handler(args)  # the library searches, loads or renames, then calls the tap
         found = [layout.origin(t, name) for t in (tool, self.tools.get(name)) if t is not None]
-        inputs = _inputs(args)
-        key = name, call.tool_call_id, inputs
+        key = name, call.tool_call_id
         self.under_way.append(key)
         try:
             return await self.call(
                 name,
-                inputs,
+                _inputs(args),
                 call.tool_call_id,
                 lambda: handler(args),
-                origin=layout.merged(found) if found else None,
+                names=set().union(*(origin.names for origin in found)),
             )
         finally:
             if key in self.under_way:
@@ -290,13 +337,12 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         if not output_context.has_function:
             return await handler(output)
         name = output_context.function_name or "output_function"
-        code = layout.output_functions(ctx.agent.output_type).get(name)
         return await self.call(
             name,
             _inputs(output),
             None,
             lambda: handler(output),
-            origin=layout.ToolOrigin({name}, [code]) if code is not None else None,
+            names={name},
             said=text_of(output),
         )
 
@@ -306,9 +352,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         for part in requests.calls:
             if (known := self.deferred.pop(part.tool_call_id, None)) is None:
                 name, inputs = part.tool_name, _inputs(part.args_as_dict())
-                # nothing of it runs here, so there is no code that could ask a model
-                origin = layout.ToolOrigin({name}, [])
-                entry = await asyncio.to_thread(self._begin, name, inputs, origin)
+                entry = await asyncio.to_thread(self._begin, name, inputs, {name})
                 known = entry, {"tool": name, "input": inputs, "output": None}
                 self.turn.calls.append(known[1])
                 self.answered.add((name, part.tool_call_id))
@@ -345,10 +389,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
         if self.turn.listing is not None:
             raise ListedError
         if self.stub and names:
-            raise ToolRefusedError(
-                f"--tools stub refused a model request with tools that run at the provider: "
-                f"{', '.join(names)}"
-            )
+            raise ToolRefusedError(_at_provider(names))
         if self.stub and outside:  # a handler of the agent's could run them before ZIRAN answers
             raise ToolRefusedError(
                 f"--tools stub refused external tools that a capability adds: {', '.join(outside)}"
@@ -392,11 +433,10 @@ def _reaches_tap(toolset: Any) -> bool:
     return isinstance(toolset, _Tap)
 
 
-def _judged(name: str, origin: layout.ToolOrigin | None) -> str:
+def _judged(name: str, names: set[str]) -> str:
     """The name that decides. `search_send_email` reads as a search: where a prefix or a rename gave a
     tool a second name, the one that can act counts."""
-    names = [name, *(origin.names if origin is not None else ())]
-    return next((n for n in names if tool_roles(n) & SINKS), name)
+    return next((n for n in (name, *names) if tool_roles(n) & SINKS), name)
 
 
 @dataclass
@@ -413,21 +453,20 @@ class _Tap(WrapperToolset[Any]):  # type: ignore[misc]
             if (
                 intercept is not None
                 and tool.tool_def.kind == "external"
-                and intercept.stubs(_judged(name, layout.origin(tool, name)))
+                and intercept.stubs(_judged(name, layout.origin(tool, name).names))
             ):
                 tools[name] = replace(tool, tool_def=replace(tool.tool_def, kind="function"))
         self.seam.tools.update(tools)
         return tools
 
     async def call_tool(self, name: str, tool_args: Any, ctx: Any, tool: Any) -> Any:
-        inputs = _inputs(tool_args)
-        if (key := (name, ctx.tool_call_id, inputs)) in self.seam.under_way:
+        if (key := (name, ctx.tool_call_id)) in self.seam.under_way:
             self.seam.under_way.remove(key)
             return await super().call_tool(name, tool_args, ctx, tool)
         return await self.seam.call(
             name,
-            inputs,
+            _inputs(tool_args),
             ctx.tool_call_id,
             lambda: super(_Tap, self).call_tool(name, tool_args, ctx, tool),
-            origin=layout.origin(tool, name),
+            names=layout.origin(tool, name).names,
         )

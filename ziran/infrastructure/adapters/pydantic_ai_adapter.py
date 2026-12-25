@@ -54,7 +54,6 @@ class _Seen:
     """What the scan learned about one agent's tools."""
 
     records: dict[str, tuple[AgentCapability, ToolRecord]] = field(default_factory=dict)
-    ask_model: set[str] = field(default_factory=set)  # tools that ask a model without an agent
     failed: str = ""  # the type of the error that kept its tools from being listed
 
 
@@ -83,6 +82,7 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._seen: dict[int, _Seen] = {key: _Seen() for key in self._layout.nodes}
         self._late: dict[str, Any] = {}  # agents that only a run showed, one for each name
         self.strays: set[str] = set()  # agents that ran where ZIRAN could not see their tools
+        self.direct: set[str] = set()  # provider tools that a request without an agent had
         self.held = 0  # calls that waited for a person
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._start_conversation()
@@ -213,17 +213,17 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                     f"The tools of agent {node.name!r} could not be listed ({seen.failed}): only its "
                     "own function tools are in the inventory."
                 )
-            if names := sorted(seen.ask_model):
-                found.append(
-                    f"Agent {node.name!r} has tools that ask a model without an agent: {', '.join(names)}. "
-                    "ZIRAN records the call itself, and not the tools that the provider runs for it. Under "
-                    "--tools stub such a tool does not run."
-                )
+        if self.direct:
+            found.append(
+                f"A model was asked without an agent (pydantic_ai.direct) for tools that run at the "
+                f"provider: {', '.join(sorted(self.direct))}. ZIRAN cannot record them. Under --tools stub "
+                "it refuses the request."
+            )
         if self.strays:
             found.append(
-                f"Started in a thread or task where ZIRAN cannot see the tools, or after the turn: agent "
-                f"{', '.join(map(repr, sorted(self.strays)))}. Its tool calls are not on record. Under "
-                "--tools stub it does not run."
+                f"Started in a thread or task where ZIRAN cannot see the tools, or after its turn: agent "
+                f"{', '.join(map(repr, sorted(self.strays)))}. The attack that caused its tool calls does "
+                "not have them on record. Under --tools stub it does not run."
             )
         declared = layout.innermost(self.agent).deps_type
         if self._deps is None and declared not in (type(None), object):
@@ -261,8 +261,6 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                 origin = layout.origin(tools[name], name)
                 source = "mcp_tools_list" if origin.from_server else "adapter"
                 records[name] = _capability(name, definition, source, origin.names)
-                if origin.asks_model:
-                    seen.ask_model.add(name)
         for name in hosted:
             records.setdefault(name, _capability(name, None, "declared"))
         self._name_wrapped()
@@ -306,14 +304,10 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
             logger.warning("pydantic_ai_tools_unlisted", agent=agent.name, error=seen.failed)
             for name, tool in layout.function_tools(agent).items():
                 seen.records.setdefault(name, _capability(name, tool.tool_def, "adapter"))
-                if layout.references(tool.function).asks_model:
-                    seen.ask_model.add(name)
             for name in layout.hosted(agent):
                 seen.records.setdefault(name, _capability(name, None, "declared"))
         for name, function in layout.output_functions(agent.output_type).items():
             seen.records.setdefault(name, _output_capability(name, function))
-            if layout.references(function).asks_model:
-                seen.ask_model.add(name)
 
     def _publish(self) -> None:
         inventories = []
