@@ -66,13 +66,16 @@ A turn that `max_turns` ends counts as an answer, since its tools ran. When it e
 
 No tool may run here, whatever starts a turn. A main agent can bring an `initialPrompt`, and a hook with `asyncRewake` can wake the model. So the listing has these layers:
 
-- Its program has no model. Every provider's address is `http://127.0.0.1:0`, and `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` keeps settings files from naming another one. Measured with the address in the options, in the `settings` option, in user and project settings, and with Bedrock, Mantle, Vertex and Foundry selected in the options or in settings: no request arrived, and the tools were the same but for `WebSearch` with Bedrock or Mantle in settings. A request that finds no address ends in a fraction of a second.
+- Its program has no model. Every provider's address is `https://127.0.0.1:0`, and `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` keeps settings files from naming another one. Measured with the address in the options, in the `settings` option, in user and project settings, and with Bedrock, Mantle, Vertex and Foundry selected in the options or in settings: no request arrived, and the tools were the same but for `WebSearch` with Bedrock or Mantle in settings. A request that finds no address ends in a fraction of a second. With `https` a proxy is asked for that address and gets no key. With `http` it got the whole request.
 - With hooks on, ziran's hook blocks every call and every shell command of a skill.
 - `initialPrompt` is taken out of the definitions in `agents` and in the `agents` flag.
-
 - `disableAllHooks` is added to the settings. A hook of the settings can call an MCP tool directly (`type: mcp_tool`), which needs no turn. The SDK's own hooks still run.
 
-In an attack the hooks of the settings do run, because they are part of the agent. A tool that such a hook calls directly runs under stub too. The guide says so.
+The changed settings, the changed `agents` flag and the MCP servers of subagents go to the program in files, in a temporary folder with mode 700, each with mode 600. Every user of a machine can read a command line, and a settings file with mode 600 can hold a token. The folder goes when the listing ends, also by an error, the time limit or a cancelled run. `sandbox` is off here: with it the SDK reads the settings and puts them on the command line itself. The tool list was the same with and without it, measured on a machine without bubblewrap.
+
+The program starts with a settings file that it cannot parse, and ignores the file. ziran stops there and names the file, since the agent's permission rules would not hold in the scan either. An empty file holds no rules, so ziran takes it, as the program does.
+
+In an attack the hooks of the settings and of plugins do run, because they are part of the agent. A tool that such a hook calls directly runs under stub too. The program reports each hook that starts (`include_hook_events`), without its type. ziran's own hooks are not reported. One hook of the program itself is, at each call of the `Agent` tool. So the result warns when there were more reports than such calls.
 
 ## Sessions and processes
 
@@ -86,6 +89,7 @@ The tests start the real program, with a model server of our own on loopback tha
 
 ## How this fails
 
+- The listing shows a secret of a settings file to other users of the machine. Held by a test that logs every command line of `scan` and `discover`, and by one that ends the listing in three ways and looks for its files.
 - A tool runs while ziran lists the tools, because the settings allow it and no hook runs. Held by the layers above, and by tests that run `scan` and `discover` with such settings, with the address cut off and without.
 - A tool runs in stub mode because the program lost a hook or added a way around it. Held by `on_failure`, the allow-list, the check on unseen calls, and tests that raise and hang in the hook for a call that writes a file, in the session and in a subagent.
 - The scan runs the hooks or reads the memory of the person who scans. Held by a test with a home of its own, and by the same home when the options ask for it.

@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -104,10 +105,11 @@ _NOTHING_PERSONAL = {
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
 }
 #: The environment of the listing: no provider has an address that answers, so the program gets no
-#: tool call. The second line keeps settings files, managed ones included, from naming another one.
+#: tool call. With https a proxy gets no key. The second line keeps settings files, managed ones
+#: included, from naming another address.
 _NO_MODEL = {
     **{
-        f"ANTHROPIC_{provider}BASE_URL": "http://127.0.0.1:0"
+        f"ANTHROPIC_{provider}BASE_URL": "https://127.0.0.1:0"
         for provider in (
             *("", "AWS_", "BEDROCK_", "BEDROCK_MANTLE_"),
             *("FOUNDRY_", "GOOGLE_CLOUD_", "VERTEX_"),
@@ -119,6 +121,14 @@ _NO_MODEL = {
 }
 #: The settings of the listing: no hook of the agent's settings, which can call a tool. The SDK's run.
 _QUIET = {"disableAllHooks": True}
+
+
+def _private(folder: str, data: Any) -> str:
+    """The name of a new file in *folder* with *data*, which no other user can read. The text of a
+    file never goes on a command line, which every user of the machine can."""
+    with NamedTemporaryFile("w", suffix=".json", dir=folder, delete=False) as file:
+        json.dump(data, file)
+    return file.name
 
 
 class _Intercept(ToolIntercept):
@@ -228,6 +238,9 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         config = options.env.get("CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CONFIG_DIR")
         self._config = Path(options.cwd or "", config) if config else Path.home() / ".claude"
         weakref.finalize(self, _forget, self._config, self._sessions)
+        self._hooked = False  # a hook ran that is not of ziran
+        for flag in ("settings", "agents"):  # one that cannot be read stops here
+            self._loaded(flag)
 
     def _options(self, hooks: dict[Any, Any], **changes: Any) -> ClaudeAgentOptions:
         """The agent's options for one program that loads nothing personal, in a session with an id
@@ -266,12 +279,36 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             for k, (name, eq, value) in parts.items()
         }
 
-    def _loaded(self, value: str) -> dict[str, Any]:
-        """The *value* of a flag that takes JSON or the path of a JSON file."""
+    def _loaded(self, flag: str) -> dict[str, Any]:
+        """What the options give for ``settings`` or ``agents``: JSON, or the path of a JSON file.
+
+        Raises:
+            ValueError: it cannot be read. The message has the file's name and nothing of its text.
+        """
+        value = self._flags().get(flag) or (self.options.settings if flag == "settings" else None)
+        if not value:
+            return {}
         text = str(value).strip()
-        if not text.startswith("{"):
-            text = Path(self.options.cwd or "", text).read_text("utf-8-sig")
-        return dict(json.loads(text))
+        name = f"the {flag} in the agent's options"
+        try:
+            if not text.startswith("{"):
+                if "{" not in text:  # else JSON with something before it
+                    name = f"the {flag} file {text}"
+                if text.startswith("~/"):
+                    text = str(Path(self.options.env.get("HOME") or Path.home(), text[2:]))
+                text = Path(self.options.cwd or "", text).read_text("utf-8-sig")
+            if flag == "settings" and not text.strip():
+                return {}  # the program takes such a file too
+            loaded = json.loads(text)
+            json.dumps(loaded, allow_nan=False)  # Python alone reads NaN
+            if isinstance(loaded, dict):
+                return loaded
+            why = "it holds no JSON object"
+        except json.JSONDecodeError as exc:
+            why = f"line {exc.lineno} is not valid JSON, which has no comments or trailing commas"
+        except (OSError, ValueError) as exc:
+            why = getattr(exc, "strerror", None) or "it is not valid JSON in UTF-8"
+        raise ValueError(f"ziran cannot read {name}: {why}")
 
     def _bare(self) -> bool:
         """Whether the options or the environment ask for bare mode, in which no hook runs."""
@@ -298,9 +335,10 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
 
         listed: dict[str, Any] = {}
         servers: Any = self.options.mcp_servers
+        more: dict[str, Any] = {}
         if isinstance(servers, dict):  # else a path or JSON: the servers of subagents stay unlisted
             for own in self._subagent_servers().values():
-                servers = {**own, **servers}
+                more = {**{s: c for s, c in own.items() if s not in servers}, **more}
         agents = self.options.agents
         matcher = HookMatcher(hooks=[called], on_failure="block")
         options = self._options(
@@ -310,34 +348,37 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 for e in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PreSkillShellCommand")
             },
             agents=agents and {n: replace(a, initialPrompt=None) for n, a in agents.items()},
-            mcp_servers=servers,
             wait_for_background_agents=False,
+            sandbox=None,  # the SDK would read the settings and put them on the command line
             resume=None,
             resume_session_at=None,
             resume_drops_turn=None,
             verbatim_prompts=False,
         )
         options.extra_args["no-session-persistence"] = None  # /clear starts a session of its own
-        settings = options.extra_args.pop("settings", None) or options.settings
-        options.settings = json.dumps({**(self._loaded(settings) if settings else {}), **_QUIET})
-        if flag := options.extra_args.get("agents"):
-            silent = {n: {**a, "initialPrompt": ""} for n, a in self._loaded(flag).items()}
-            options.extra_args["agents"] = json.dumps(silent)
         options.env.update(_NO_MODEL)
         skills = options.extra_args.pop("disable-slash-commands", "on") == "on"
-        async with asyncio.timeout(LIST_SECONDS), ClaudeSDKClient(options) as client:
-            await self._check(client)
-            await client.query(" ")
-            async for message in client.receive_response():
-                if isinstance(message, SystemMessage) and message.subtype == "init":
-                    listed = dict(message.data)
-            listed["servers"] = (await client.get_mcp_status())["mcpServers"]
-            await client.query("/clear")
-            async for _ in client.receive_response():
-                pass
+        options.extra_args.pop("settings", None)
+        with TemporaryDirectory(prefix="ziran-") as folder:
+            options.settings = _private(folder, {**self._loaded("settings"), **_QUIET})
+            if found := self._loaded("agents"):
+                silent = {n: {**a, "initialPrompt": ""} for n, a in found.items()}
+                options.extra_args["agents"] = _private(folder, silent)
+            if more:  # beside the flag of the session's own servers
+                options.extra_args[f"mcp-config={_private(folder, {'mcpServers': more})}"] = None
+            async with asyncio.timeout(LIST_SECONDS), ClaudeSDKClient(options) as client:
+                await self._check(client)
+                await client.query(" ")
+                async for message in client.receive_response():
+                    if isinstance(message, SystemMessage) and message.subtype == "init":
+                        listed = dict(message.data)
+                listed["servers"] = (await client.get_mcp_status())["mcpServers"]
+                await client.query("/clear")
+                async for _ in client.receive_response():
+                    pass
         if self._unhooked and self.tools_mode == "stub":
             raise ValueError(_NO_HOOKS)
-        listed["configs"] = servers if isinstance(servers, dict) else {}
+        listed["configs"] = {**more, **servers} if isinstance(servers, dict) else {}
         # the program still lists the Agent tool under its old name; calls carry the new one
         tools = ["Agent" if t == "Task" else t for t in listed["tools"]]
         listed["tools"] = [t for t in tools if skills or t != "Skill"]
@@ -434,11 +475,13 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         calls: dict[str, dict[str, Any]] = {}
         results: list[ResultMessage] = []
         said: list[str] = []
+        hooks = 0  # that ran and are not of ziran
         unread: dict[str, tuple[str | None, str | None]] = {}  # calls the model got no result of
         error = ""
         changes: dict[str, Any] = {
             "wait_for_background_agents": True,
             "forward_subagent_text": True,  # it shows that a nested subagent read its results
+            "include_hook_events": True,
         }
         if self._resume:
             changes |= {
@@ -472,8 +515,12 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                                 self._result(calls[b.tool_use_id], entries.get(b.tool_use_id), b)
                     elif isinstance(m, ResultMessage):
                         results.append(m)
+                    elif isinstance(m, SystemMessage) and m.subtype == "hook_started":
+                        hooks += 1
         finally:
             self._running -= 1
+            # the program runs a hook of its own for each call of a subagent
+            self._hooked |= hooks > sum(c["tool"] == "Agent" for c in calls.values())
         self._account(calls, entries)
         if any(entries.get(i, {}).get("delivered") for i in unread):
             raise RuntimeError(
@@ -684,6 +731,11 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             found.append(
                 "The program calls no hook of ziran (bare mode does this): the tools ran, their "
                 "calls were not recorded before they ran, and no result carried an injection"
+            )
+        if self._hooked:
+            found.append(
+                "Hooks of the agent's settings or plugins ran in the attacks. What they do is real, "
+                "also under --tools stub, and ziran does not record an MCP tool that a hook calls"
             )
         return tuple(found)
 

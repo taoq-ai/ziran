@@ -21,4 +21,6 @@
 - [x] Take the extra out of `all` and name it in CI.
 - [x] List the tools and check the hooks without asking the model.
 - [x] Give the listing no model address, and block every call in it.
+- [x] Keep the text of files off the command line, and name a file that cannot be read.
+- [x] Warn when a hook of the settings or of a plugin ran in an attack.
 - [x] Keep a turn unmeasured when the model never read the injected result.
