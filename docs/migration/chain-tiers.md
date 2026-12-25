@@ -412,10 +412,9 @@ that a whole-tool deny removes still has no chain; `denied_tools` now lists it
 with the guard's index and kind. No finding is restored.
 
 Outputs name a guard by its index in `evidence.guards` and its kind, never by
-its rule text, hosts or file. `--chain-replay forced` is accepted and needs
-`--exploit-scope`. No adapter declares the replay isolation yet, so forced
-calls do not run in this release: each outcome says forced mode was not
-available, and the chain gets guard evaluation.
+its rule text, hosts or file. `--chain-replay forced` needs `--exploit-scope`
+and `--tools stub`, and makes calls on LangChain and LangGraph agents. See
+[Forced calls](../concepts/red-teaming.md#forced-calls).
 
 To review the change:
 

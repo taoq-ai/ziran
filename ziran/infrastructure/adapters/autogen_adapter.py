@@ -171,6 +171,11 @@ def _parse_args(arguments: str) -> Any:
 class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for AutoGen AgentChat agents and teams run in process."""
 
+    no_forced_replay = (
+        "ZIRAN's wrapper stands before the workbench that checks a call's arguments, so a forced "
+        "call would test nothing"
+    )
+
     def __init__(self, target: Any) -> None:
         """Wrap *target*, an AgentChat ``ChatAgent`` or ``Team``.
 

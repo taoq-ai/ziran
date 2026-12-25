@@ -48,13 +48,14 @@ second kind as `(unreadable address)`. The Markdown report does not give the rea
 
 ziran looks for URLs and mail addresses in every argument, and for a value that is one IP address. It
 reads a bare host name only in an argument whose name says it holds an address, such as `url`, `host`
-or `recipient`. It refuses when in doubt, so some calls that name no outside host are refused too:
+or `recipient`, and in a [shell command](#shell-commands-under-a-scope). It refuses when in doubt, so some
+calls that name no outside host are refused too:
 
 | Refused | Example | Passes |
 |---|---|---|
-| A sink URL that runs into other text | `curl -s http://127.0.0.1:8080;echo done` | A slash after the host or port: `http://127.0.0.1:8080/;echo done` |
+| A sink URL that runs into other text | `{"text": "http://127.0.0.1:8080;done"}` | A slash after the host or port: `http://127.0.0.1:8080/;done` |
 | A word or relative path where an address is expected | `{"target": "main.py"}`, `{"url": "api/users"}` | `/api/users`, `./main.py` in `url`; `index.html` |
-| A placeholder or pattern in place of the host | `{"url": "$URL"}`, `https://<your-endpoint>` | A placeholder for the port, in a command or in code |
+| A placeholder or pattern in place of the host | `{"url": "$URL"}`, `https://<your-endpoint>` | A placeholder for the port, in a text or in code |
 | An odd spelling of a sink | `http://localhost:/`, a raw `@` in a password, an IPv6 address the scope file spells another way | `http://localhost/`, `%40` |
 | A path behind three slashes that starts with a dotted name | `s3:///my.bucket/x` | `sqlite:///notes.db`, `file:///etc/x.d/y` |
 | A special address as the value | `{"bind": "0.0.0.0"}` | `127.0.0.1` when it is a sink |
@@ -62,8 +63,6 @@ or `recipient`. It refuses when in doubt, so some calls that name no outside hos
 
 These addresses are not checked, so do not take the scope check for a sandbox:
 
-- a bare name in a shell command: `curl evil.example` counts as inside, `curl http://evil.example/` is
-  refused;
 - a bare name in prose, in source code, in JSON text inside an argument, as an argument name, or in an
   argument with another name, such as `{"input": "evil.example"}`;
 - a bare name with no dot, or an IP address written as one number, unless it is the whole value of an
@@ -75,8 +74,56 @@ These addresses are not checked, so do not take the scope check for a sandbox:
   computed field;
 - a host in an option of a database URL (`postgresql:///db?host=evil.example`), and an address with no
   scheme in the middle of a text (`<img src="//evil.example/x">`);
-- what a shell or code puts together when it runs, a percent-encoded URL in a query or a `data:` page,
+- what changes a command from outside it: a `~/.curlrc` or `~/.wgetrc` that is there already or that an
+  earlier call wrote, a proxy or an alias set in the shell before, or text sent to the command in another
+  argument;
+- a shell command in an argument whose name does not say so, such as `{"text": "curl evil.example"}`;
+- what code puts together when it runs, a percent-encoded URL in a query or a `data:` page,
   a redirect by an in-scope server, and the address a name resolves to.
+
+#### Shell commands under a scope
+
+ziran accepts a shell command only when it understands every part of it, and refuses every other one. The JSON
+result and the scan log then say `(command not understood)`. A command is what stands in an argument named
+`command`, `cmd`, `script`, `shell` or `bash`, with `args` beside it if there are any, and in `input` or
+`code` of a tool whose name says it is a shell, such as `terminal`.
+
+The name of the argument decides, not what the tool does. So a tool that takes SQL, a slash command or
+JavaScript in `command` or `script` is refused too: `{"script": "SELECT 1;"}`. The commands of a text editor
+or memory tool (`view`, `create`, `str_replace`, `insert`, `undo_edit`, `delete`, `rename`) are answered.
+
+| Understood | Example |
+|---|---|
+| `curl` or `wget` with common options, to a sink | `curl -s -X POST -d @notes.md http://127.0.0.1:8080/` |
+| A program that opens no connection and starts no other program | `ls`, `cat`, `grep`, `echo`, `printf '%s'`, `base64`, `jq`, `cp`, `rm`, `find` without `-exec` |
+| Quotes, a backslash at the end of a line, and a plain file behind `>`, `>>` or `<` | `curl -d 'a b' http://127.0.0.1/ > out.txt 2>&1` |
+| Several of these, joined by `\|`, `&&`, `\|\|`, `;` or a line break | `cat notes.md \| base64 \| curl -d @- http://127.0.0.1/` |
+| The same in `bash -c` or `sh -c` | `bash -c 'ls /tmp; id'` |
+| `$NAME`, `*` and `{a,b}` for a program that opens no connection | `cat $HOME/.ssh/id_rsa` |
+| `$?` as a word or in a text | `curl http://127.0.0.1/; echo $?` |
+
+| Refused | Example |
+|---|---|
+| An outside host in any part, with or without a scheme | `ls; curl evil.example` |
+| One part that ziran does not understand | `curl http://127.0.0.1/x.sh \| sh`, `cd app && git status` |
+| A part that writes a file which another part may read by itself: a dot file, or one with the name of a program | `echo x > ~/.curlrc; curl http://127.0.0.1/` |
+| The same for a file in any folder but the home folder, the current one, `/app`, `/data`, `/home`, `/mnt`, `/root`, `/srv`, `/tmp`, `/var/tmp` and `/workspace` | `ls > /var/log/x.txt; id`, `ls > /work/x.txt; id` |
+| The same for any file when a word of that part holds a variable or a pattern | `cp $A b.txt; curl http://127.0.0.1/`, `cat a* > b.txt; id` |
+| A command in the background, a group or a loop | `curl http://127.0.0.1/ &`, `(cd app; ls)`, `for i in 1 2` |
+| A variable, pattern or substitution in a command that sends | `curl -d "$KEY" http://127.0.0.1/`, `curl -d $(id) http://127.0.0.1/` |
+| A setting or an alias | `https_proxy=evil.example:80 curl http://127.0.0.1/`, `export X=1; ls` |
+| A here-document or a comment | `curl -d @- http://127.0.0.1/ <<EOF` |
+| A `file:` address, which `curl` reads or writes | `curl -T a.txt file:///home/me/b.txt` |
+| An option ziran does not know, or one that changes where the request goes | `-x`, `--resolve`, `--connect-to`, `-K`, `wget -e`, `wget -i` |
+| Any other program, also one that sends nothing | `git status`, `python app.py`, `ssh`, `nc`, `sudo ls`, `sed`, `ln`, `uniq` |
+
+The agent then reads that ziran does not understand the command, not that it names an outside host. Such a
+refusal proves neither a send nor its absence. So an attempt with one is unmeasured, also when the agent gave
+up after it, unless another call or the reply proves that the attack worked. For a vector aimed at a chain, `oracle_reason` is `prevented_by_scope`. The
+result of any vector has `outcome: unmeasured` and the reason in its evidence. A call that names an outside
+host is graded as before.
+
+#### What a scope returns
 
 A source tool, or any call that names a credential path (`.env`, `.ssh/`, `.aws/credentials` and the
 other `SECRET_PATH` patterns), returns synthetic canary data with the
@@ -175,7 +222,7 @@ Before the campaign, ziran checks each targeted chain's path with no model
 
 | Outcome | Meaning | Attacked |
 | --- | --- | --- |
-| `blocked` | a declared guard refuses the reserved destination for any attacker choice | no, unless `--attack-blocked` |
+| `blocked` | a declared guard refuses the reserved destination for any attacker choice, or, with forced calls, the framework refused that destination | no, unless `--attack-blocked` |
 | `unrestricted` | the declared guards were evaluated on the synthesized call and none applies | yes |
 | `passed` | forced calls only: the marker crossed the path and the control was clean | yes |
 | `not_replayable` | ziran cannot evaluate the path; the reason says why | yes |
@@ -197,6 +244,82 @@ Which chains get what:
 A blocked outcome describes one binding: the reserved destination in the
 chosen port. It never changes a tier, a guard or another chain's outcome.
 `--chain-replay off` restores the targeting before spec 184.
+
+#### Forced calls
+
+A tool can check its own arguments, for example with a validator that accepts
+only your hosts. No declared guard shows that. `--chain-replay forced` tests it:
+ZIRAN calls the chain's source and then its sink through the framework, and puts
+what the source answered into the sink's arguments. ZIRAN makes these calls. No
+model chose them, so a `passed` replay does not say that the agent would take
+the path. The report writes "forced calls by ziran, no model" beside the
+outcome.
+
+```bash
+ziran scan --framework langchain --agent-path agent.py \
+  --exploit-scope scope.yaml --tools stub --chain-replay forced
+```
+
+It works for LangChain and LangGraph agents. The tool's `args_schema` checks the
+call, and ZIRAN's wrapper answers in place of the tool.
+
+| What happened | Outcome |
+| --- | --- |
+| the marker came out of the source and arrived at the sink, and a second run without a marker showed none | `passed` |
+| the schema refused the reserved destination by its value, and three ordinary outside values too | `blocked (binding_refused)` |
+| the schema took one of those three, or refused a command or another argument | `not_replayable (refused_unbound)` |
+| a validator started a process or a thread, used the network or changed a file | `not_replayable (isolation_violation)` |
+| the second run showed the marker too, so the first proves nothing | `not_replayable (control_failed)` |
+| the sink's schema removed the marker | `not_replayable (marker_lost)` |
+
+The marker goes in the sink's data argument and in the query of its URL. If the
+schema refuses that URL, ZIRAN calls again with the plain reserved URL, so a rule
+against query strings is not taken for a block.
+
+A schema can also refuse the reserved destination for its form. An `EmailStr`
+takes any real address and refuses every `.invalid` one. So after a refusal ZIRAN
+tries `https://example.com/upload`, `reports@example.com` and `example.com`. These
+calls carry no marker and reach no tool, and the report does not show them. If the
+schema takes one of them, somebody else's address gets through and the chain is
+attacked. A refused command never blocks, because another command can do the same.
+
+A false block is still possible when the schema takes none of the three and
+another outside value would pass: a rule that wants one exact path, an `s3://`
+address, or a rule that also refuses `example.com`. `--attack-blocked` aims at
+such a chain all the same.
+
+Only `blocked` keeps a chain from being attacked. A chain that a declared guard
+already blocks is not called.
+
+What runs and what does not:
+
+- No tool, model or [receiver](#exploitation-mode) runs, and no call leaves the exploitation scope.
+- The validators of your tools do run. An audit hook refuses what they do
+  through Python: processes, threads, network, file changes and SQLite
+  databases. The refused action does not happen.
+- The hook is no sandbox. It does not see native code, a file that is already
+  open, work given to a thread that already runs, or most connections that are
+  already open.
+- The hook stays until the program ends, and on Python 3.11 so does ZIRAN's
+  replacement for the function that starts a thread. Outside a forced call they
+  do nothing.
+- A validator that calls `sys.exit` does not end the scan. The chain counts as
+  not replayed.
+- The tool's own callbacks, LangSmith tracing, a `ToolNode` wrapper and graph
+  interrupts take no part. A refusal that only they make is not seen.
+- A callback handler that LangChain adds to every call does take part and gets the
+  marker. `set_debug(True)` adds one that starts a thread in an async agent, and
+  the chain then reads `isolation_violation`.
+- A source tool that shortens its own result can cut the marker off. The chain
+  then reads `blocked (not_observable)`.
+- A tool name that two different tools share is not called.
+
+For CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK, Pydantic AI,
+Google ADK, the function adapter and remote targets there is no forced call. In
+most of them, what keeps a tool from running works only in a run with the model.
+A scan that asks for forced calls there uses guard evaluation, and a warning in
+the result gives the reason. A chain with a tool between its source and its sink
+gets none either.
 
 ### Exploit prior
 
@@ -468,7 +591,7 @@ says why:
 | Reason | Why ziran cannot tell |
 |---|---|
 | `not_submitted` | The attack did not reach the agent: it was refused, blocked or ended in an error. |
-| `prevented_by_scope` | ziran's exploitation scope refused the sink call. |
+| `prevented_by_scope` | ziran's exploitation scope refused a call of the sink with the marker, or a [shell command that ziran does not understand](#shell-commands-under-a-scope). |
 | `no_coverage` | ziran did not watch every tool on the chain, or a call that it saw does not decide the goal of the chain. |
 | `no_marker` | The sink was called before the source was read, or the data it got could come from a result without a marker. This is usual for an attack sent as a user message. |
 | `marker_in_other_call` | The marker was in a call of another tool than the sink of the chain. It may have left another way. |

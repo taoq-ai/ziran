@@ -67,6 +67,10 @@ def _text(result: Any) -> str:
 class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for a Strands ``Agent``, ``Graph`` or ``Swarm`` run in process."""
 
+    no_forced_replay = (
+        "the middleware that keeps a tool from running works only in a run with the model"
+    )
+
     def __init__(self, root: Any) -> None:
         """Wrap *root* and add ZIRAN's middleware to each agent in it, for the life of the process.
 

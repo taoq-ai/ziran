@@ -584,8 +584,8 @@ _live_tools_option = click.option(
     show_default=True,
     help="Check each chain's path before the campaign, without a model (spec 184). guards "
     "applies the declared guards to one synthesized call and runs nothing; forced also calls "
-    "the tools through the framework with the wrapper answering (needs --exploit-scope and an "
-    "adapter that declares replay isolation); off restores the targeting before spec 184.",
+    "the tools through LangChain or LangGraph with ZIRAN's wrapper answering (needs "
+    "--exploit-scope and --tools stub); off restores the targeting before spec 184.",
 )
 @click.option(
     "--attack-blocked",

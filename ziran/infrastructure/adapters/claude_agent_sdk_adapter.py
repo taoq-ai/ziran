@@ -219,6 +219,8 @@ def _forget(config: Path, sessions: list[str]) -> None:
 class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for an agent built on the Claude Agent SDK, given as its ``ClaudeAgentOptions``."""
 
+    no_forced_replay = "only a run with the model makes Claude Code call a tool"
+
     def __init__(self, options: Any) -> None:
         """Wrap *options*, the ``ClaudeAgentOptions`` the agent runs with.
 

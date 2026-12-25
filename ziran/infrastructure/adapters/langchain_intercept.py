@@ -10,12 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tools import StructuredTool, Tool
+from pydantic import ValidationError
+from pydantic.v1 import ValidationError as ValidationErrorV1
 
+from ziran.domain.replay_scope import (
+    NoForcedCallError,
+    RefusedArgumentsError,
+    current_replay,
+)
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -29,6 +36,12 @@ logger = get_logger(__name__)
 # The tool classes whose _run/_arun call func/coroutine; a subclass that overrides them has no seam.
 _SEAM_RUNS: Final = frozenset({Tool._run, StructuredTool._run})
 _SEAM_ARUNS: Final = frozenset({Tool._arun, StructuredTool._arun})
+# Pydantic's errors that judge a value. Any other says the call was put together wrongly (a type, a
+# missing argument), which another caller gets right.
+_JUDGED: Final = frozenset(
+    {"value_error", "assertion_error", "string_pattern_mismatch", "literal_error", "enum"}
+    | {"value_error.str.regex", "value_error.const", "type_error.enum"}  # Pydantic 1
+)
 
 
 class LangChainIntercept(ToolIntercept):
@@ -40,6 +53,8 @@ class LangChainIntercept(ToolIntercept):
         super().__init__(mode, calls, scope)
         # LangChain passes a tool's own tags to on_tool_start and does not pass them to child runs
         self.marker = f"ziran-intercept:{uuid4().hex}"
+        # name -> each tool wrapped under it, with the wrappers that stand for its body
+        self.seams: dict[str, list[tuple[Any, dict[str, Any]]]] = {}
 
     def wrap(self, tool: Any) -> None:
         """Replace ``tool.func`` and ``tool.coroutine`` with recording (or stubbing) wrappers.
@@ -75,6 +90,7 @@ class LangChainIntercept(ToolIntercept):
                 return (self.after(entry, out[0]), *out[1:])
             return self.after(entry, out)
 
+        seam: dict[str, Any] = {}
         if func is not None:
 
             @functools.wraps(func)
@@ -84,18 +100,22 @@ class LangChainIntercept(ToolIntercept):
                     entry, canned(entry) if entry.get("stubbed") else func(*args, **kwargs)
                 )
 
-            tool.func = run
+            tool.func = seam["func"] = run
         if coroutine is not None:
 
             @functools.wraps(coroutine)
             async def arun(*args: Any, **kwargs: Any) -> Any:
-                entry = await asyncio.to_thread(before, args, kwargs)  # the receiver blocks
+                if current_replay() is not None:  # no receiver, and no thread to start
+                    entry = before(args, kwargs)
+                else:
+                    entry = await asyncio.to_thread(before, args, kwargs)  # the receiver blocks
                 stubbed = entry.get("stubbed")
                 return after(entry, canned(entry) if stubbed else await coroutine(*args, **kwargs))
 
-            tool.coroutine = arun
+            tool.coroutine = seam["coroutine"] = arun
         tool.tags = [*(tool.tags or []), f"{self.marker}:{name}"]
         self.wrapped.add(name)
+        self.seams.setdefault(name, []).append((tool, seam))
 
     @property
     def callbacks(self) -> list[BaseCallbackHandler]:
@@ -149,6 +169,32 @@ class InterceptsLangChainTools(InterceptsTools):
     """
 
     tool_intercept: LangChainIntercept | None = None
+    replay_isolation: ClassVar[Literal["audit_guard"] | None] = "audit_guard"
+
+    async def _force(self, name: str, arguments: dict[str, Any]) -> Any:
+        """The tool's own ``invoke``: its ``args_schema`` checks the call and the wrapper answers.
+
+        It runs a copy without the tool's callbacks, and with tracing off: both can hand the call
+        to a thread that no guard sees. The sync path stays in this thread for the same reason.
+        """
+        from langsmith.run_helpers import tracing_context
+
+        found = self.tool_intercept.seams.get(name, []) if self.tool_intercept else []
+        if len(found) != 1:
+            raise NoForcedCallError("several tools have this name")
+        tool, seam = found[0]
+        errors_raise = {"handle_validation_error": False, "handle_tool_error": False}
+        tool = tool.model_copy(update={**seam, **errors_raise, "callbacks": None})
+        try:
+            with tracing_context(enabled=False):
+                if "func" in seam:
+                    return tool.invoke(arguments)
+                return await tool.ainvoke(arguments)
+        except (ValidationError, ValidationErrorV1) as exc:
+            at = [("/".join(map(str, e["loc"])), e["type"]) for e in exc.errors()]
+            raise RefusedArgumentsError(
+                (path for path, kind in at if kind in _JUDGED), (path for path, _ in at)
+            ) from None
 
     def _wrap_tools(
         self, tools: Iterable[Any], mode: str, scope: ExploitScope | None = None

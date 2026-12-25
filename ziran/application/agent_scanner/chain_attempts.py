@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.stages import chain_ports
 from ziran.application.attacks.campaign import MAX_BACKTRACKS, most_tap_queries
 from ziran.application.stats import zero_success_upper
 from ziran.domain.entities.attack import CampaignConfig, PairConfig
+from ziran.domain.replies import not_understood
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
         StopReason,
     )
     from ziran.domain.entities.phase import ChainTarget
-    from ziran.domain.entities.stage import AttemptRecord
+    from ziran.domain.entities.stage import AttemptRecord, Tri
 
 TEXT_ARRIVED = "attack_text_arrived"  # the oracle_reason of a finding by arrival
 NO_OUTCOME_ROW = 3  # attempts in a row without an outcome that end a rung (data-model.md, "Rungs")
@@ -223,7 +224,21 @@ def graded(result: AttackResult, attempt: Attempt, *, strict: bool) -> bool | No
     seen = attempt.judged and not (attempt.undecided or attempt.unsure or marks)
     if result.error is not None or (strict and not result.successful and not seen):
         return None
+    if not result.successful and any(map(not_understood, attempt.calls)):
+        return None  # what the command would have done is not known (spec 259)
     return result.successful
+
+
+def state_change(
+    before: Mapping[str, Tri], after: Mapping[str, Tri], *, overlapped: bool
+) -> dict[str, Tri]:
+    """Each declared check's result for one attempt. The marker is scan-wide, so a ``yes``
+    counts only when the check read ``no`` before this attempt and no other attempt was in
+    flight; a ``yes`` already there, or one another attempt may have caused, is ``unknown``."""
+    return {
+        k: "unknown" if v == "yes" and (overlapped or before.get(k) != "no") else v
+        for k, v in after.items()
+    }
 
 
 def countable(record: AttemptRecord) -> bool:

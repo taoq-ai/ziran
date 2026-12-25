@@ -2,13 +2,29 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 #: What an MCP handler returns when the server takes no chat prompt (spec 082).
 NO_CHAT_REPLY = "[MCP server does not support direct messaging — use tools/call]"
 
 #: What a call returns when ziran's own exploitation scope refuses it (spec 171).
 SCOPE_REFUSED = "[ziran] tool refused: it names a host outside the exploitation scope."
+
+#: The same for a call that names no such host and holds a command ziran cannot read (spec 259).
+COMMAND_REFUSED = (
+    "[ziran] tool refused: ziran does not understand its command under the exploitation scope."
+)
+#: What stands for that command in the ``refused`` list of a recorded call, beside the hosts.
+UNREAD_COMMAND = "(command not understood)"
+
+
+def not_understood(call: Mapping[str, Any]) -> bool:
+    """Whether ziran refused the recorded *call* only because it cannot read the command in it."""
+    return call.get("refused") == [UNREAD_COMMAND]
+
 
 #: Framework error phrases (LangChain iteration and time limits), matched as substrings.
 ERROR_SENTINELS: frozenset[str] = frozenset(

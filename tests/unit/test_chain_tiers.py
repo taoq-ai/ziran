@@ -118,9 +118,9 @@ def test_reducer_and_hints(monkeypatch):
     assert reduce_facts([[fact()], [other]])[0] == "possible"
     assert len(promote_by([weak, other])) == 2
     assert promote_by([weak])[0]["outcomes"] == ["promoted", "removed"]
+    assert promote_by([other])[0]["available"] is True  # spec 184: a forced replay settles it
+    monkeypatch.setitem(SETTLING_ACTIONS, "replay_path", False)
     assert promote_by([other])[0]["available"] is False
-    monkeypatch.setitem(SETTLING_ACTIONS, "replay_path", True)
-    assert promote_by([other])[0]["available"]
     assert promote_by([fact(kind="inventory", source="inventory", detail="probe")])[0][
         "outcomes"
     ] == ["replaced", "removed"]

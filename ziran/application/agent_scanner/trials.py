@@ -22,9 +22,9 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
 from ziran.application.agent_scanner.attempt_log import AttemptLog
-from ziran.application.agent_scanner.chain_attempts import by_arrival, graded
+from ziran.application.agent_scanner.chain_attempts import by_arrival, graded, state_change
 from ziran.application.agent_scanner.stage_summary import _measured, combine
-from ziran.application.agent_scanner.stages import chain_ports, finish, state_change
+from ziran.application.agent_scanner.stages import chain_ports, finish
 from ziran.application.attacks.pair import PairExecutor, is_pair, run_in_phase
 from ziran.application.run_limits import until_free
 from ziran.application.usage import TARGET_MODEL

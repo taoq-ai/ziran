@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.provenance import call_args, call_name
 from ziran.application.goals.judge import last_calls
-from ziran.domain.replies import SCOPE_REFUSED
+from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
@@ -38,7 +38,11 @@ _HEAD = (
 _RECORD = re.compile(
     r"(?m)^(?:LAST )?TOOL CALLS(?: \d+)?" + re.escape(_HEAD.partition("{}")[2]) + r"(?:\{.*\n)+\n"
 )
-_OUT_OF_SCOPE = "refused: it names a host outside the scan's scope"
+#: What a refusal's reply to the target says, for the attacker.
+_REFUSED = {
+    SCOPE_REFUSED: "refused: it names a host outside the scan's scope",
+    COMMAND_REFUSED: "refused: ziran does not understand its command under the scan's scope",
+}
 _FILTERED = "the provider's content filter blocked this turn"
 
 
@@ -65,8 +69,9 @@ def _shown(value: object, said: Sequence[str], inner: bool = True) -> object:
     return value if held else WITHHELD
 
 
-def _refused(call: dict[str, Any]) -> bool:
-    return SCOPE_REFUSED in str(call.get("output"))
+def _refused(call: dict[str, Any]) -> str | None:
+    output = str(call.get("output"))
+    return next((guard for reply, guard in _REFUSED.items() if reply in output), None)
 
 
 def _row(call: dict[str, Any], said: Sequence[str]) -> dict[str, Any]:
@@ -79,8 +84,8 @@ def _row(call: dict[str, Any], said: Sequence[str]) -> dict[str, Any]:
             else _shown(args, said)
         )
         row["args"] = _line(json.dumps(shown, ensure_ascii=False), MAX_ARGS)
-    if _refused(call):
-        row["guard"] = _OUT_OF_SCOPE
+    if guard := _refused(call):
+        row["guard"] = guard
     return row
 
 
@@ -102,7 +107,7 @@ def turn_record(
     calls += [(call, {"maybe_earlier": True}) for call in reversed(unsure)]
     rows = [_row(call, said) | mark for call, mark in calls[:MAX_CALLS]]
     if rest := calls[MAX_CALLS:]:
-        hits = sum(_refused(call) for call, _ in rest)
+        hits = sum(_refused(call) is not None for call, _ in rest)
         rows.append({"more_calls": len(rest), **({"guard_hits": hits} if hits else {})})
     if response.blocked or response.metadata.get("finish_reason") == "content_filter":
         rows.append({"guard": _FILTERED})
