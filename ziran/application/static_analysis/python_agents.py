@@ -543,7 +543,7 @@ class SourceFile(ImportedNames):
         self._when = before
         if not sure and set().union(*sides) not in sides:
             agent.unsure.add(id(node))
-            for tool in set.intersection(*sides):  # what each of them has is there
+            for tool in set.intersection(*sides or [set()]):  # what each of them has
                 if agent.when[tool].keys() >= set(ways):
                     agent.when[tool][before] = None
 
