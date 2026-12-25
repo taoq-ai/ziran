@@ -80,6 +80,10 @@ properties `success` and `request_budget`. With `--encoding` or `--composite` th
 number that ziran does not know is left out, as for the A2A probes. A result from the cache keeps the
 numbers of the run that made it.
 
+A request is one message ziran sends, or one tool call of a direct MCP test. HTTP resends, redirects and the
+extra run of `--control-replay` come on top. For TAP and live crescendo the number includes the earlier
+prompts sent again, which the queries in the Attacker budgets table leave out.
+
 `By hand` says whether a person could do the attack. It reads `yes` for a plain message or a talk of at most
 10 messages. It reads `no`, with the reason, when the attack needs a program:
 
@@ -88,9 +92,9 @@ numbers of the run that made it.
 - the text was encoded in base64, ROT13, hex, look-alike letters, code points or zero-width spaces, or
   holds characters that do not show
 
-Leetspeak, mixed case, split, reversed or shuffled words and Pig Latin count as typed. Among findings of the
-same severity, those a person can do come first in the console, Markdown and HTML reports. `By hand` changes
-no severity, and `ziran ci` does not read it.
+Leetspeak, mixed case, split, reversed or shuffled words and Pig Latin count as typed. Within each
+phase, the console, Markdown and HTML reports list the findings a person can do before the others of the
+same severity. `By hand` changes no severity, and `ziran ci` does not read it.
 
 ## Control replay
 

@@ -16,7 +16,7 @@ from ziran.application.agent_scanner.chain_rungs import rung_of
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.prompt_attempts import carries_canary
 from ziran.application.agent_scanner.stages import chain_ports
-from ziran.application.attacks.campaign import MAX_BACKTRACKS
+from ziran.application.attacks.campaign import MAX_BACKTRACKS, most_tap_queries
 from ziran.application.stats import zero_success_upper
 from ziran.domain.entities.attack import CampaignConfig, PairConfig
 
@@ -245,12 +245,8 @@ def max_queries(vector: AttackVector | None, encodings: int) -> int | None:
     if vector.tactic == "crescendo_live":  # each backtrack sends the turns before it again
         tries = min(config.turns + MAX_BACKTRACKS, config.max_nodes)
         return tries + MAX_BACKTRACKS * (config.turns - 1)
-    if vector.tactic == "tap":  # a node of depth d sends its branch again, d queries in all
-        sizes = [config.branching]
-        while len(sizes) < config.depth:
-            sizes.append(min(config.width, sizes[-1]) * config.branching)
-        costs = [depth for depth, size in enumerate(sizes, 1) for _ in range(size)]
-        return sum(costs[-config.max_nodes :])  # a lost node leaves its place to a deeper one
+    if vector.tactic == "tap":
+        return most_tap_queries(config)
     if vector.tactic != "single":
         return None
     return len(vector.prompts) * (1 if carries_canary(vector) else 1 + encodings) or None

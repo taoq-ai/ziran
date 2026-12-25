@@ -2,7 +2,8 @@
 
 - `ziran/domain/attempt_scope.py`: `Attempt.allowed` and `allow_queries`, beside the query meter. Each
   executor calls it once: single, tactic, carrier, PAIR, campaign and direct MCP calls.
-- `ziran/application/attacks/campaign.py`: the most calls of a TAP tree and of a live crescendo.
+- `ziran/application/attacks/campaign.py`: the most calls of a live crescendo and of a TAP tree. The chain
+  scheduler's `max_queries` uses the same function for TAP.
 - `ziran/application/agent_scanner/effort.py`: the two evidence entries. `composite.py` multiplies the
   allowed number by its products, and `conversation.py` drops both entries from results that are no finding.
 - `ziran/application/agent_scanner/attempt_view.py`: the words, the order and the SARIF properties.

@@ -26,8 +26,8 @@ How this fails:
 - FR-002: With several trials the numbers are those of the first successful one.
 - FR-003: `evidence.by_hand` is `yes`, or the reason why the attack needs a program. The rule is in
   `docs/guides/interpreting-results.md`.
-- FR-004: `by_hand` orders the findings of one severity in the console, Markdown and HTML reports. It
-  changes no severity, exit code or gate.
+- FR-004: Within each phase, `by_hand` orders the findings of one severity in the console, Markdown and
+  HTML reports. It changes no severity, exit code or gate.
 - FR-005: `attempt_view.py` words all of it. The console, Markdown and HTML reports show it beside the
   severity. SARIF has it in the result's properties; its fingerprints, messages, rules and levels stay.
 - FR-006: The same reports show a finding's OWASP Agentic ids. Only the JSON report listed them before.
@@ -45,8 +45,7 @@ How this fails:
 
 ## Limits
 
-- For TAP with a fresh session per node, `allowed` is above the reachable number when `max_nodes` cuts the
-  tree. It is never below it.
+- A request is one message ziran sends. HTTP resends and redirects are not counted.
 - A prompt that is itself written in base64 reads `yes`: only the encodings of ziran are known.
-- When a trace or an arrival makes a finding of a run with `--encoding`, `by_hand` is left out. The prompt
-  that caused it is not known.
+- When a trace, an arrival or a met goal makes a finding of a run with `--encoding`, `by_hand` is left out.
+  The prompt that caused it is not known.

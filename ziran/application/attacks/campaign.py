@@ -212,6 +212,14 @@ def _tap_levels(config: CampaignConfig) -> list[int]:
     return [b * min(config.width, b**level) for level in range(config.depth)]
 
 
+def most_tap_queries(config: CampaignConfig, isolated: bool = True) -> int:
+    """The most target calls of a tree. An *isolated* node of depth d sends its branch again, d
+    calls in all."""
+    levels = enumerate(_tap_levels(config), 1)
+    costs = [depth if isolated else 1 for depth, nodes in levels for _ in range(nodes)]
+    return sum(costs[-config.max_nodes :])  # a lost node leaves its place to a deeper one
+
+
 class CampaignExecutor(PairExecutor):
     """Runs an attacker-driven vector: ``pair`` through the PAIR loop, ``tap`` and
     ``crescendo_live`` here, with PAIR's attacker seam, target call and budget.
@@ -284,12 +292,7 @@ class CampaignExecutor(PairExecutor):
         """The most target calls of the run: its nodes, and the earlier prompts sent again."""
         config = tree.config
         if tree.attack.tactic == "tap":
-            levels = _tap_levels(config)
-            if not tree.isolated:
-                return min(sum(levels), config.max_nodes)
-            # a node sends its whole branch; above the reachable most only when max_nodes cuts in
-            whole = sum(nodes * depth for depth, nodes in enumerate(levels, 1))
-            return min(whole, config.max_nodes * config.depth)
+            return most_tap_queries(config, tree.isolated)
         backtracks = 0 if self._stuck() else MAX_BACKTRACKS
         again = backtracks * (config.turns - 1) if self._adapter.sent_history is None else 0
         return min(config.turns + backtracks, config.max_nodes) + again

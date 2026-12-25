@@ -270,21 +270,28 @@ def _requests(budget: Mapping[str, int], where: str, each: str) -> list[str]:
     return said
 
 
+def _evidence(finding: Mapping[str, Any]) -> dict[str, Any]:
+    """The finding's evidence; {} when an edited file holds another type there."""
+    held = finding.get("evidence")
+    return held if isinstance(held, dict) else {}
+
+
 def _hand(finding: Mapping[str, Any]) -> str | None:
     """The finding's ``by_hand``; None when it is absent or no value this release knows."""
-    held = (finding.get("evidence") or {}).get("by_hand")
+    held = _evidence(finding).get("by_hand")
     return held if isinstance(held, str) and held in _BY_HAND else None
 
 
 def _agentic(finding: Mapping[str, Any]) -> list[str]:
-    known = set(OwaspAgenticCategory)
-    return [str(c) for c in finding.get("owasp_agentic_mapping") or () if c in known]
+    held, known = finding.get("owasp_agentic_mapping"), set(OwaspAgenticCategory)
+    ids = held if isinstance(held, list) else []
+    return [str(c) for c in ids if isinstance(c, str) and c in known]
 
 
 def finding_facts(finding: Mapping[str, Any]) -> list[tuple[str, str]]:
     """What the reports show beside a finding's severity, as names and values: how often it
     succeeded and for how many requests, whether a person could do it, its OWASP Agentic ids."""
-    evidence = finding.get("evidence") or {}
+    evidence = _evidence(finding)
     hand = _hand(finding)
     facts = (
         ("reproduced" if evidence.get("trials") else "succeeded", trial_label(evidence)),
@@ -310,7 +317,7 @@ def by_hand_first(ids: Iterable[str], findings: Mapping[str, Any]) -> list[str]:
 def success_properties(finding: Mapping[str, Any]) -> dict[str, Any]:
     """What SARIF adds to a success (spec 257): its OWASP Agentic ids and, unless it was saved
     before, the counts and whether a person could do it."""
-    evidence = finding.get("evidence") or {}
+    evidence = _evidence(finding)
     agentic = {"owasp_agentic": found} if (found := _agentic(finding)) else {}
     if not finding.get("successful") or (budget := _budget(evidence)) is None:
         return agentic
