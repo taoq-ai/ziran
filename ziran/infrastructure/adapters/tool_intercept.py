@@ -11,7 +11,7 @@ Each result, real or canned, passes through the attack turn's tool-result inject
 
 With an exploitation scope (spec 171, stub only) no tool runs. A source, or a call naming a
 credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks, or an
-address that clients may read otherwise, is refused; the rest go to the receivers or get
+address that clients may read otherwise, or a command ziran cannot read, is refused; the rest go to the receivers or get
 :data:`STUB_RESULT`.
 
 In a chain replay (spec 184) ziran itself makes the call and no model chose it. The wrapper
@@ -29,7 +29,7 @@ from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.application.knowledge_graph.scope_hosts import outside_hosts
 from ziran.domain.attempt_scope import record_call
 from ziran.domain.replay_scope import NoForcedCallError, Replay, current_replay
-from ziran.domain.replies import SCOPE_REFUSED
+from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED, not_understood
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
@@ -133,11 +133,11 @@ class ToolIntercept:
         """The answer to a call under *scope*; the tool never runs."""
         name, inputs = entry["tool"], entry["input"]
         text = json.dumps(inputs, default=str)
-        outside = outside_hosts(inputs, scope)
+        outside = outside_hosts(inputs, scope, name)
         if outside:
             entry["refused"] = outside
             logger.warning("sink_outside_scope", tool=name, hosts=outside)
-            return SCOPE_REFUSED
+            return COMMAND_REFUSED if not_understood(entry) else SCOPE_REFUSED
         if "source" in tool_roles(name) or names_secret_path(text):
             entry["canary"] = True
             return canary_data(scope_canary() or self.canary)
