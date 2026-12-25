@@ -1,6 +1,6 @@
 """Check that every shipped example starts. Run from the examples workspace:
 
-    uv sync --extra all --group check
+    uv sync --extra all --extra claude-agent-sdk --group check
     uv run python check_examples.py
 
 Every Python file under this folder is either an example, run with ``--help``, or listed

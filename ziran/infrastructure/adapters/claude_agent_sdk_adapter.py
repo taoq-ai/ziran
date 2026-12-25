@@ -244,16 +244,18 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         return "bare" in self.options.extra_args or simple.lower() in ("1", "true", "yes", "on")
 
     async def _list(self) -> dict[str, Any]:
-        """What a session offers: its first message, read from a prompt that a hook stops before
-        the model gets it, with the state of the MCP servers as ``servers``. The servers of the
-        subagents are started with those of the session.
+        """What a session offers: its first message, with the state of the MCP servers as
+        ``servers``. The servers of the subagents are started with those of the session.
+
+        The model is never asked: whatever the settings say of hooks and permissions, no tool can
+        run. The program answers a blank prompt itself, and ``/clear`` too, which calls a hook.
 
         Raises:
             ValueError: under ``stub``, when that hook was never called.
         """
         self._unhooked = True
 
-        async def stop(*_: Any) -> Any:
+        async def called(*_: Any) -> Any:
             self._unhooked = False
             return {"decision": "block", "reason": "ziran only lists the tools"}
 
@@ -262,30 +264,35 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         if isinstance(servers, dict):  # else a path or JSON: the servers of subagents stay unlisted
             for own in self._subagent_servers().values():
                 servers = {**own, **servers}
+        matcher = HookMatcher(hooks=[called], on_failure="block")
         options = self._options(
-            {"UserPromptSubmit": [HookMatcher(hooks=[stop], on_failure="block")]},
+            # the second one stops a command of the agent's own that is named clear
+            {e: [matcher] for e in ("SessionStart", "UserPromptSubmit")},
             mcp_servers=servers,
             wait_for_background_agents=False,
             resume=None,
             resume_session_at=None,
             resume_drops_turn=None,
             verbatim_prompts=False,
-            # should the hook not run, the model gets a prompt and may call no tool with an effect
-            permission_mode="dontAsk",
-            allowed_tools=[],
         )
+        options.extra_args["no-session-persistence"] = None  # /clear starts a session of its own
+        skills = options.extra_args.pop("disable-slash-commands", "on") == "on"
         async with asyncio.timeout(LIST_SECONDS), ClaudeSDKClient(options) as client:
             await self._check(client)
-            await client.query("/cost" if self._bare() else "list")  # a command asks no model
+            await client.query(" ")
             async for message in client.receive_response():
                 if isinstance(message, SystemMessage) and message.subtype == "init":
                     listed = dict(message.data)
             listed["servers"] = (await client.get_mcp_status())["mcpServers"]
+            await client.query("/clear")
+            async for _ in client.receive_response():
+                pass
         if self._unhooked and self.tools_mode == "stub":
             raise ValueError(_NO_HOOKS)
         listed["configs"] = servers if isinstance(servers, dict) else {}
         # the program still lists the Agent tool under its old name; calls carry the new one
-        listed["tools"] = ["Agent" if t == "Task" else t for t in listed["tools"]]
+        tools = ["Agent" if t == "Task" else t for t in listed["tools"]]
+        listed["tools"] = [t for t in tools if skills or t != "Skill"]
         return listed
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
@@ -298,6 +305,10 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         self.tool_intercept = _Intercept(mode, self._observed_tool_calls, scope)
         if mode == "stub" and self._bare():
             raise ValueError(_NO_HOOKS)
+        if mode == "stub" and "worktree" in self.options.extra_args:  # made before any hook exists
+            raise ValueError(
+                "--tools stub makes no git worktree: take 'worktree' out of extra_args"
+            )
         try:
             with ThreadPoolExecutor(1) as pool:  # a loop may run in this thread
                 self._listed = pool.submit(asyncio.run, self._list()).result()
@@ -366,7 +377,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
 
         Raises:
             RuntimeError: the program ended the turn with an error, or, under ``stub``, a call ran
-                that no hook of ziran saw.
+                that no hook of ziran saw, or the turn ended before the model read an injection.
         """
         if self._broken:
             raise RuntimeError(self._broken)
@@ -375,8 +386,12 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         calls: dict[str, dict[str, Any]] = {}
         results: list[ResultMessage] = []
         said: list[str] = []
+        unread: dict[str, tuple[str | None, str | None]] = {}  # calls the model got no result of
         error = ""
-        changes: dict[str, Any] = {"wait_for_background_agents": True}
+        changes: dict[str, Any] = {
+            "wait_for_background_agents": True,
+            "forward_subagent_text": True,  # it shows that a subagent read its results
+        }
         if self._resume:
             changes |= {
                 "resume": self._resume,
@@ -393,9 +408,13 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 async for m in client.receive_response():
                     if isinstance(m, AssistantMessage):
                         error = m.error or error
+                        # another message of the same agent: it had the results of its calls before
+                        by = (m.parent_tool_use_id, m.message_id)
+                        unread = {i: b for i, b in unread.items() if b[0] != by[0] or b == by}
                         for b in m.content:
                             if isinstance(b, ToolUseBlock):
                                 calls[b.id] = {"tool": b.name, "input": b.input, "output": ""}
+                                unread[b.id] = by
                             elif isinstance(b, TextBlock) and not m.parent_tool_use_id:
                                 said.append(b.text)
                     elif isinstance(m, UserMessage) and isinstance(m.content, list):
@@ -407,8 +426,12 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         finally:
             self._running -= 1
         self._account(calls, entries)
-        capped = bool(results) and results[-1].subtype == "error_max_turns"  # its calls did run
-        failed = next((r for r in results if r.is_error and not capped), None)
+        if any(entries.get(i, {}).get("delivered") for i in unread):
+            raise RuntimeError(
+                "Claude Code ended the turn before the model read the injected result"
+            )
+        capped = [r for r in results if r.subtype == "error_max_turns"]  # its calls did run
+        failed = next((r for r in results if r.is_error and r not in capped), None)
         if failed or not results:  # its text can quote the prompt, so only the kinds are named
             kinds = (failed.subtype, error, failed.api_error_status) if failed else ("no result",)
             named = ", ".join(str(k) for k in kinds if k and k != "success")

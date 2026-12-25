@@ -19,3 +19,5 @@
 - [x] List the MCP servers of a subagent's definition, or mark that subagent partial.
 - [x] Hold `isolation` in a subagent's definition with a `WorktreeCreate` hook.
 - [x] Take the extra out of `all` and name it in CI.
+- [x] List the tools and check the hooks without asking the model.
+- [x] Keep a turn unmeasured when the model never read the injected result.

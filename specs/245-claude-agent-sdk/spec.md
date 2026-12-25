@@ -17,11 +17,11 @@ An agent is a `ClaudeAgentOptions` object. The SDK starts the Claude Code progra
 
 | ZIRAN asks for | Where the SDK has it |
 |---|---|
-| list tools | The first message of a session (`init`) names every tool and MCP server. A `UserPromptSubmit` hook that blocks the prompt still gets that message, and the model is not asked. Descriptions and schemas come from the in-process MCP server object. For built-in tools and other MCP servers: not possible, the capability says `unreadable` or has no description. |
+| list tools | The first message of a session (`init`) names every tool and MCP server. A blank prompt is enough to get it, and the program answers that one itself, so the model is not asked. Descriptions and schemas come from the in-process MCP server object. For built-in tools and other MCP servers: not possible, the capability says `unreadable` or has no description. |
 | record | `PreToolUse` hook, before the call, in the session and in subagents. |
 | stub | The same hook answers `deny` with the canned text as the reason. The model reads it as an error of the call. A canned success is not possible for a built-in tool, and the guide says so. |
 | stub, when the hook fails | `HookMatcher(on_failure="block")`: a hook that raises, returns nothing or times out blocks the call. The SDK refuses a program without this before the first prompt. |
-| stub, when no hook runs | Bare mode calls none, and the SDK does not say so. ziran refuses bare mode, and stops when the hook of the listing was not called. |
+| stub, when no hook runs | Bare mode calls none, and the SDK does not say so. ziran refuses bare mode. For any other way to lose the hooks, the listing sends `/clear`, which calls a `SessionStart` hook and asks no model. Stub stops when that hook was not called. |
 | servers of a subagent | `AgentDefinition.mcpServers`. The session's first message does not name them, so the listing starts them with those of the session. |
 | inject into results | `PostToolUse` with `updatedToolOutput`. For MCP tools any text. For a built-in tool the program drops a value of another shape without a word. We checked the shape of `Read` and `Bash`. Others: not possible, so they are not in `intercepted_tools`. |
 | isolated sessions | Each session has an id. Without `resume` a session knows nothing of another. |
@@ -45,7 +45,7 @@ An agent is a `ClaudeAgentOptions` object. The SDK starts the Claude Code progra
 |---|---|---|
 | `extra_args={"bare": None}` | off | stub and a scope refuse before the program starts, record warns |
 | `CLAUDE_CODE_SIMPLE` in the options' `env` or in the shell | off | the same |
-| `CLAUDE_CODE_SIMPLE` in the `env` of the `settings` option | off | stub stops, because the hook of the listing was not called. The prompt of the listing reaches the model, which may call no tool with an effect then |
+| `CLAUDE_CODE_SIMPLE` in the `env` of the `settings` option | off | stub stops, because the hook of the listing was not called |
 | `CLAUDE_CODE_SIMPLE` in a project's settings file | run | nothing to do |
 | `disableAllHooks` in the `settings` option, a project's settings file or `managed-settings` in `extra_args` | run | nothing to do |
 | `--safe-mode`, `CLAUDE_CODE_SAFE_MODE` | run | nothing to do |
@@ -60,6 +60,8 @@ With `setting_sources` unset, the SDK loads the user's and the project's setting
 
 ziran reads no other field and passes the rest on as it is, `cli_path` included.
 
+A turn that `max_turns` ends counts as an answer, since its tools ran. When it ended before the model read an injected result, nothing was tested, and the turn is an error. The messages show which: the agent that made the call sends no further one. `forward_subagent_text` makes this visible for subagents too.
+
 ## Sessions and processes
 
 One program per turn, started and ended by the SDK's `async with`. A timeout cancels the turn. The SDK then closes the program's input, waits up to five seconds and stops it. No process of ours is left, and a shell command the agent had started ends with it. A turn costs about half a second for the start.
@@ -72,6 +74,7 @@ The tests start the real program, with a model server of our own on loopback tha
 
 ## How this fails
 
+- A tool runs while ziran lists the tools, because the settings allow it and no hook runs. Held by a listing that asks no model, and by tests that run `scan` and `discover` with such settings.
 - A tool runs in stub mode because the program lost a hook or added a way around it. Held by `on_failure`, the allow-list, the check on unseen calls, and tests that raise and hang in the hook for a call that writes a file, in the session and in a subagent.
 - The scan runs the hooks or reads the memory of the person who scans. Held by a test with a home of its own, and by the same home when the options ask for it.
 - Programs pile up during a long scan. Held by a test that cancels a turn in the model, in a hook and in a shell command, and counts the children.
@@ -80,7 +83,7 @@ The tests start the real program, with a model server of our own on loopback tha
 
 ## Size
 
-The adapter is about 640 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
+The adapter is about 660 lines where the brief hopes for 350. The other half is what this SDK needs and others do not: finding tools through the program, a result shape per built-in tool, the check on unseen calls, bare mode, sessions and transcripts, the servers of subagents, and warnings about what was left out. No other place changed than the ones of every row: the table, the extra, the contract case, the guide and the example.
 
 ## Out of scope
 

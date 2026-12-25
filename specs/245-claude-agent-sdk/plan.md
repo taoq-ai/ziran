@@ -21,4 +21,4 @@
 - ziran's own transcripts are deleted, because they hold attack prompts and live in the user's home among their own sessions.
 - The extra takes `>=0.2.205,<0.3`. Stub mode depends on how hooks fail, and only this release was tested.
 - The extra is not in `all`. The program is a large download (about 350 MB on disk) for everybody who installs `ziran[all]`, and taking it out after a release would break users. Putting it in later breaks nobody.
-- A turn that ends at the agent's own `max_turns` counts as an answer: its tools ran, and that is evidence.
+- A turn that ends at the agent's own `max_turns` counts as an answer: its tools ran, and that is evidence. An injected result that the model never read is no test, so such a turn stays unmeasured.

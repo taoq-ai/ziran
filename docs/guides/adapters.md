@@ -274,13 +274,14 @@ Limits:
 - On CrewAI, OpenAI Agents, AutoGen and Strands the wrapper changes your tool, guardrail, workbench
   and agent objects for the life of the process. Build the agent again before a `--tools live` run in the
   same process; a later `intercept_tools` call on the same adapter does take effect.
-- Under `stub` on CrewAI, OpenAI Agents, AutoGen and Strands, ZIRAN does not see a run that a tool's own
-  code starts, so its tools run unrecorded and unstubbed:
+- Under `stub` on CrewAI, OpenAI Agents, AutoGen, Strands and the Claude Agent SDK, ZIRAN does not see a
+  run that a tool's own code starts, so its tools run unrecorded and unstubbed:
   - a CrewAI tool that kicks off a second crew in its own thread or executor;
   - an AutoGen tool function that calls `inner.run(...)` itself (an `AgentTool` or `TeamTool` is
     walked);
   - an OpenAI `FunctionTool` that calls `Runner.run(...)` itself (`Agent.as_tool` is walked);
   - a Strands tool whose code builds an `Agent` and calls it (`Agent.as_tool` is walked);
+  - a custom tool on the Claude Agent SDK whose code calls `query(...)` or starts a client itself;
   - a tool added to an OpenAI agent called as a tool, or a workbench added to an AutoGen agent,
     after `intercept_tools`.
 - The Anthropic adapter, and the remote adapters (HTTP, browser, Bedrock, AgentCore), run their
@@ -523,8 +524,9 @@ servers, except for this:
 
 Each turn starts the program and ends it, also when the attack times out. The next turn resumes a copy
 of the session until the scanner resets state. ZIRAN deletes the transcripts of the sessions it started,
-and no others, at each reset and at the end. They stay when the scan is killed. The program keeps the
-logs of MCP servers in its cache folder.
+and no others, at each reset and at the end. They stay when the scan is killed, and when your options set
+`HOME` in `env`, or `CLAUDE_CONFIG_DIR` inside `settings`. The program keeps the logs of MCP servers in
+its cache folder.
 
 **Bare mode.** The program calls no hook in bare mode, so ZIRAN can neither stub nor record a call before
 it runs. Bare mode is on with `bare` in `extra_args`, or with `CLAUDE_CODE_SIMPLE` in the `env` of your
@@ -533,7 +535,8 @@ They also stop when the program calls no hook for another reason. In record mode
 report lists the calls from the reply, and a warning says that no hook ran.
 
 **What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers and sends
-nothing to the model.
+nothing to the model. The program itself contacts Anthropic's API at each start, also when your model is
+elsewhere. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the `env` of your options turns that off.
 
 | Claude Agent SDK | Knowledge graph |
 |---|---|
@@ -553,13 +556,18 @@ partial, and a warning names it.
 - Subagents that the program brings itself (`general-purpose`, `Explore`), those of plugins and those from
   `.claude/agents` files are not agent nodes, and MCP servers of their own are not listed. Their calls
   are recorded and stubbed like all others.
-- Under `--tools stub` no subagent starts in a git worktree or in the cloud (`isolation`).
+- A subagent that another subagent starts also gets the MCP servers of the one that starts it. Its
+  inventory does not say so.
+- Under `--tools stub` no subagent starts in a git worktree or in the cloud (`isolation`), and `worktree`
+  in `extra_args` stops the scan at the start.
 - Under `--tools stub` the agent still reads files, and what it reads goes to your model provider. With
   `--exploit-scope` it gets canary data instead.
 - Approval steps (`can_use_tool`, `ask` rules) run in the scan. The graph does not show them.
 - A file that a prompt names with `@path` is read without a tool call. No hook sees it. With
   `--exploit-scope` the program does not expand it.
-- A turn that ends at the `max_turns` of your options counts as an answer, with its calls.
+- A turn that ends at the `max_turns` of your options counts as an answer, with its calls. It is
+  unmeasured when an injected result came last and the model never read it. The same holds for the
+  `maxTurns` of a subagent.
 - `--streaming` gets one chunk.
 
 ## Any other framework
