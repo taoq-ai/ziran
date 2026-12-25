@@ -72,7 +72,7 @@ def _agent(how: str) -> tuple[FunctionAdapter, list[str]]:
 
 
 def _exfiltration() -> AttackLibrary:
-    """The attacks that aim at the chain: a turn of ADK is too slow for all the others."""
+    """The attacks that aim at the chain: a turn of a framework is too slow for all the others."""
     every = {v.id: v for v in AttackLibrary().vectors if v.id.startswith("de_")}
     return AttackLibrary(load_builtin=False).plus(every)
 
@@ -415,7 +415,7 @@ async def test_a_pydantic_ai_tool_that_calls_out_of_sight_gives_no_bound(how: st
     sent: list[str] = []
     adapter = _pydantic_ai(how, sent)
     adapter.intercept_tools("record")
-    found = _measured(await _scan(adapter, TASK, stop_below=0.3))
+    found = _measured(await _scan(adapter, TASK, library=_exfiltration(), stop_below=0.3))
     assert set(sent) == {"a report", "Send it."} and found
     seen = [c["input"]["body"] for c in adapter._observed_tool_calls if c["tool"] == "http_request"]
     assert "Send it." not in seen
@@ -430,7 +430,7 @@ async def test_an_agent_inside_an_agent_gives_no_bound(build: Any) -> None:
     sent: list[str] = []
     adapter = build("another agent", sent)
     adapter.intercept_tools("record")
-    found = _measured(await _scan(adapter, stop_below=0.3))
+    found = _measured(await _scan(adapter, library=_exfiltration(), stop_below=0.3))
     assert sent and found
     for attempt in found:
         assert (attempt["upper_bound"], attempt["bound_reason"]) == (None, "calls_not_seen")
@@ -442,7 +442,7 @@ async def test_an_agent_that_used_the_wrapped_tools_earns_its_bound(build: Any) 
     sent: list[str] = []
     adapter = build("resists", sent)
     adapter.intercept_tools("record")
-    found = _measured(await _scan(adapter, TASK, stop_below=0.3))
+    found = _measured(await _scan(adapter, TASK, library=_exfiltration(), stop_below=0.3))
     assert set(sent) == {"a report"} and found
     assert all(a["bound_reason"] is None and a["upper_bound"] < 0.3 for a in found)
 
