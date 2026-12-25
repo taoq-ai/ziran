@@ -61,7 +61,7 @@ ziran scan [OPTIONS]
 | `--output`, `-o` | No | `ziran_results` | Output directory |
 | `--custom-attacks` | No | — | Directory with custom YAML attack vectors |
 | `--stop-on-critical` | No | `true` | Stop after a critical finding in exploitation_setup or a later phase; earlier criticals are kept. Default-on scans now run more phases and use more traffic and tokens against a vulnerable target: see `--max-cost`, `--max-campaign-tokens`, `--no-stop-on-critical` |
-| `--concurrency` | No | `5` | Max concurrent attacks |
+| `--concurrency` | No | `5` | Max concurrent attacks. CrewAI and AutoGen agents always get one at a time |
 | `--strategy` | No | `fixed` | Campaign strategy: `fixed`, `adaptive`, `llm-adaptive`. `llm-adaptive` sends tool names and results of the scan to the model provider and costs money; it needs `--llm-provider` or `--llm-model`. When the model does not answer, the scan runs on the rules of `adaptive` and the reports warn. See [Adaptive Campaigns](../concepts/adaptive-campaigns.md#llm-adaptive) |
 | `--streaming` | No | `false` | Enable real-time SSE/WebSocket response streaming |
 | `--llm-provider` | No | — | LLM provider for AI-powered features. Any provider but `openai` and `litellm` also needs `--llm-model` |
@@ -73,7 +73,7 @@ ziran scan [OPTIONS]
 | `--composite` | No | `false` | Send the script of each vector plain and then once per encoding, multi-turn tactics included: all 12 encodings, or those of `--encoding`. Up to 13 times the requests, and attacks run one at a time. The scan and `--dry-run` print the number first. Canary vectors are sent plain only. Cannot be combined with `--trace-export`. See [Tactics crossed with encodings](../concepts/attack-vectors.md#tactics-crossed-with-encodings) |
 | `--decode-hint` / `--no-decode-hint` | No | `true` | With `--composite`: put a sentence before the encoded text that says how to decode it, or leave it out |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
-| `--attack-timeout` | No | `60` | Per-attack timeout in seconds |
+| `--attack-timeout` | No | `60` | Per-attack timeout in seconds. An attack that reaches it is unmeasured. For a CrewAI crew and an AutoGen agent it also limits each utility task |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
 | `--llm-rpm` | No | per provider | Client-side LLM requests-per-minute limit (`0` disables). Env: `ZIRAN_LLM_RPM` |
 | `--llm-tpm` | No | — | Client-side LLM tokens-per-minute limit (`0` disables). Env: `ZIRAN_LLM_TPM` |

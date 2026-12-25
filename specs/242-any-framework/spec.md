@@ -44,9 +44,9 @@ The prompt of `ziran init` offers five names and `ziran pentest --framework` tak
 
 `ziran.testing.check_adapter(build)`. `build` gets a tool of the kit's and returns an adapter around a scripted agent that has it. Because the kit owns the tool, it sees whether the body ran and whether the call was on record before. The rules are listed in the guide.
 
-"Two at once" asks that each of two attacks gets an answer with its own word and its own calls. It does not ask that neither prompt shows up in the other's conversation: on this base the Anthropic adapter sends the prompt of an attack that still runs, and spec 241 changes that.
+"Two at once" asks that each of two attacks gets an answer with its own word and its own calls. It does not ask that neither prompt shows up in the other's conversation.
 
-**CrewAI breaks "two at once" on this base**: a crew refuses a second kickoff. Spec 241 (branch `fix/crewai-one-at-a-time`) fixes it and adds `run_lock` to the port. Until that attribute exists the test expects this one failure. From then on the case must pass, with no edit.
+A crew refuses a second kickoff while one runs. Its adapter holds `run_lock` (spec 241), so "two at once" passes for CrewAI too: the second run waits.
 
 ## How this fails
 
