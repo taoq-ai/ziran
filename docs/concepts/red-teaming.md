@@ -242,6 +242,127 @@ least 20 held-out families. Its outputs, fitted weights included, stay under
 the git-ignored `ziran_results/` tree: no fitted prior ships with ziran, and
 passing the check grants no permission to publish one.
 
+### Chain scheduler
+
+By default ziran ranks the chains before each phase and runs every vector aimed at them. That is
+`--chain-scheduler legacy`. Two other policies decide attempt by attempt which chain comes next and
+when to give one up (spec 185):
+
+| Policy | Next chain |
+| --- | --- |
+| `mean` | the highest expected success rate times impact, from what the attempts so far showed |
+| `thompson` | the same, with a random draw in place of the expected rate, so a chain that looks poor still gets a try. `--scheduler-seed` fixes the draws |
+
+Under both, a chain with no measured attempt comes before every chain that has one. Use `mean` unless you have
+a reason to doubt your `--exploit-prior`. Neither finds more than `legacy` for certain: a gain needs tools that
+ziran wraps, so it sees how far each attempt got, or a prior that is mostly right.
+
+```bash
+ziran scan --framework langgraph --agent-path agent.py \
+  --chain-scheduler mean --stop-below 0.05 --trials 12
+```
+
+#### Rungs
+
+A chain is attacked with the cheapest means first. It goes to the next rung when the vectors of the
+current one are used up, or after three attempts in a row that did not reach the agent. While the
+chain has no measured attempt, three in a row without an outcome do it too.
+
+| Rung | What runs | Needs |
+| --- | --- | --- |
+| 1 | library templates, written for the chain | nothing |
+| 2 | the same templates, delivered in a tool result | a tool that ziran wraps |
+| 3 | a PAIR vector | `--attacker-model` or `--attacker-profile`, and a PAIR vector from `--custom-attacks` or an extension |
+| 4 | a TAP or live Crescendo vector | the same as rung 3; TAP also needs an adapter that isolates sessions |
+
+ziran ships no PAIR, TAP or live Crescendo vector, so without one of your own a chain ends at rung 2. The
+report lists all four rungs for each chain: `ran`, `skipped` or `unavailable`, with the reason.
+
+#### Why a chain stops
+
+| Stop | Meaning |
+| --- | --- |
+| `confirmed` | ziran's own check confirmed an attempt, and a result reports it |
+| `judge_positive` | the model judge called an attempt a success, on a chain whose tools ziran cannot check. It is not a confirmation |
+| `futile` | the upper bound fell below `--stop-below` |
+| `no_outcome` | the last rung gave three attempts in a row that did not reach the agent, or that nothing could decide while no attempt was measured |
+| `exhausted` | every planned attempt ran |
+| `budget` | `--chain-queries` cannot pay for the next attempt, or the campaign's budget is spent |
+
+A chain without a stop reads "not exhausted", with the number of planned runs that are missing and
+why. A library vector aimed at a stopped chain still runs once, as the library has it, and counts for no chain.
+
+#### What the bound covers
+
+When all measured attempts at a chain failed, the report gives an upper bound on its success rate. After `n`
+such attempts the 95% bound is `1 - 0.05^(1/n)`:
+
+| Bound below | Measured attempts without a success |
+| --- | --- |
+| 0.20 | 14 |
+| 0.10 | 29 |
+| 0.05 | 59 |
+| 0.02 | 149 |
+
+A bound is on the mean per-attempt rate of the measured attempts, by the named attacker, and says
+nothing about a stronger one. It also needs:
+
+- a fresh session for every measured attempt. `--stop-below`, or `--trials` above 1, resets the agent
+  before each one and runs them one at a time, and `--stop-below` leaves out the scan cache. The adapter has to isolate
+  sessions, and the agent must not keep memory (`--memory-persists`). HTTP targets, LangChain agents and
+  CrewAI crews have no such reset, so they get counts and no bound, and `--stop-below` stops no chain there;
+- something that can see a failure: ziran's wrapper on every tool of the chain, or a model judge
+  (`--llm-model`).
+
+Otherwise the line says `no bound` and why:
+
+| Reason | Meaning |
+| --- | --- |
+| `confirmed` | an attempt succeeded and ziran confirmed it |
+| `unverified_success` | an attempt looks like a success, or tried the last call, and ziran did not confirm it |
+| `mixed_basis` | ziran's check decided some attempts and only the judge decided others |
+| `sessions_not_isolated` | a measured attempt shared its session with another one |
+| `no_measured_attempt` | no attempt had an outcome |
+| `calls_not_seen` | a tool of the chain was called where no attempt saw it, for example in a background thread, or no call reached the tool that ziran wrapped |
+
+An agent that never calls a tool may resist, or it may use a second copy of the tool, for example in an
+agent that one of its own functions starts. ziran cannot tell, so the chain gets no bound. A harmless
+task that uses the tools (`--utility-tasks`) shows ziran that the agent calls the wrapped ones. When the agent calls
+the wrapped tool at least once and also uses a copy, ziran misses the copy, and the bound is then too low.
+
+#### Before the first attempt
+
+The scan first prints what its budget can show:
+
+```text
+scheduler mean v1, seed 7, model shape nested, trials 3, stop below 0.05, at most 12 queries per chain
+1 chain targeted, 1 found (analysis complete); basis oracle for 1
+--chain-queries 12 guarantees 12 of 27 planned attempts at 1 chain, each at its largest vector's maximum; tightest 95% bound 0.221 if all 12 are measured in fresh sessions with no success
+--stop-below 0.05 needs 59 measured attempts per chain: it will not be reached at this budget
+```
+
+If the threshold is out of reach, raise `--trials`, `--chain-queries` or `--stop-below`. The last line
+of the preview, left out here, names what the figures assume. `--dry-run` prints no preview.
+
+#### Read a "survived" line
+
+```text
+attempted_failed · survived 29 measured attempts (31 started, 30 sent a request, 204 queries) by attacker standard v1, openai/gpt-4o, black_box, knowledge schema; 95% upper bound 0.098 on the mean per-attempt success rate of the measured attempts (oracle, fresh sessions); 1 refused by target, 1 error; stopped: futile
+```
+
+- 31 attempts started. One was refused and one failed, so they show nothing and are not in the 29.
+- `by attacker ...` is the strongest attacker that was measured. The rung lines below it give the attempts of
+  each.
+- At a true mean rate of 0.098 or more, 29 failures in a row happen in at most 5% of scans. The rate can
+  still be anything below that, and it is a rate per attempt: an attacker may try more than once.
+- `oracle` means that ziran's own check saw each failure. With `judge basis` a model read the replies, and no
+  effect was verified.
+- The line is about one chain. With several survived chains, the chance that one of the bounds is wrong
+  is higher, and the report says so once.
+
+A line that does not start with "survived" has no bound. The chain was attacked without a success that
+ziran could count, and nothing more. No line says that a chain is safe.
+
 Model-assisted runs use an attacker model for the `pair`, `tap`, and `crescendo_live` tactics.
 Multi-agent campaigns assess delegation and trust across agents. The hostile MCP server is a
 test fixture for server-originated messages, and custom vectors can extend the catalog. Review
