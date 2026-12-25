@@ -394,7 +394,8 @@ order of the part tuples: it is total, and a chain with no agent sorts before th
 any named agent. Two chains have the same key exactly when the de-duplication of the next table
 treats them as one. The function reads only the chain, so it works on a chain dict loaded from
 JSON and on a result written before this spec (where it is today's tools, type and agent).
-The analyzer also writes the value to `evidence.chain_key`.
+The analyzer also writes the value to `evidence.chain_key`. An owner part `*`, unencoded, stands for
+several owners (spec 254).
 
 | Identity | Scope empty | Scope not empty |
 |---|---|---|

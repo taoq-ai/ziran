@@ -57,7 +57,7 @@ UNKNOWN_AGENT = "Guard for agent "
 
 def unknown_agents(guards: Iterable[Guard], known: Iterable[str | None]) -> list[str]:
     """One warning per agent that a guard names and that is not one of the *known* agents."""
-    found = {None, *known}
+    found = {*known}
     missing = dict.fromkeys(g.agent for g in guards if g.agent not in found)
     return [
         f"{UNKNOWN_AGENT}{mask(bounded_tool_name(a))!r} applies to nothing: "

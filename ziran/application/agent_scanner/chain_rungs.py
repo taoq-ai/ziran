@@ -30,12 +30,18 @@ if TYPE_CHECKING:
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.chain_plan import ChainTarget, RungReason
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 RUNGS = (1, 2, 3, 4)
 MAX_VECTORS_PER_CHAIN = 5  # of the library's templates
 # an attacker vector costs 20 to 34 static ones, so one chain does not take them all
 _MOST = {1: MAX_VECTORS_PER_CHAIN, 2: MAX_VECTORS_PER_CHAIN, 3: 1, 4: 1}
 _BY_TACTIC = {"single": 1, "pair": 3, "tap": 4, "crescendo_live": 4}
+
+
+def fresh_sessions(adapter: BaseAgentAdapter) -> bool:
+    """Whether a reset gives the target a session that shares nothing with the ones before it."""
+    return adapter.isolates_sessions and not adapter.memory_persists_across_reset
 
 
 class Reach(NamedTuple):
@@ -59,7 +65,7 @@ class Reach(NamedTuple):
         return cls(
             canary,
             config.get("attacker_llm_client") is not None,
-            adapter.isolates_sessions and not adapter.memory_persists_across_reset,
+            fresh_sessions(adapter),
             {name: ids.get(name, name) for name in sorted(adapter.intercepted_tools)},
             {v: t.chain_key for t in stored or () if t.chain_key for v in t.vector_ids},
         )

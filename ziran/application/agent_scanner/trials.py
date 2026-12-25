@@ -281,8 +281,8 @@ class TrialRunner:
 
     def _isolating(self, attack: AttackVector) -> bool:
         sources = self._sources(attack)
-        if sources is not None:
-            return sources.isolates
+        if sources is not None:  # a scheduler's bound needs sessions that share nothing
+            return sources.isolates and not (self.log.strict and sources.persists)
         return getattr(self.executor, "isolates_sessions", False) is True
 
     def _draft(

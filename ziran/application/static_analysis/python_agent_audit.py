@@ -50,16 +50,22 @@ _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that t
 
 
 def python_agent_findings(
-    tree: ast.Module, path: Path, agents: Counter[str] | None = None
+    tree: ast.Module,
+    path: Path,
+    agents: Counter[str] | None = None,
+    names: set[str] | None = None,
 ) -> list[StaticFinding]:
     """The rows for the agents in *tree*; those of the possible tier are the unread agents.
 
-    *agents* gets the number of agents that were read, and of those without a row.
+    *agents* gets the number of agents that were read, and of those without a row. *names* gets
+    the name of each.
     """
     rows: list[StaticFinding] = []
     cost = 0
     for agent in find_agents(tree, path.stem):
         before = len(rows)
+        if names is not None:
+            names.add(agent.name)
         nodes = _nodes(agent) if cost < _MAX_COST else {}
         cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
         if cost > _MAX_COST:

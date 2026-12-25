@@ -486,18 +486,22 @@ class ToolChainAnalyzer:
         for pair in dict.fromkeys(pairs):
             bound = {(n, o) for n, o in owners_of(pair, guarded).items() if o in guarded[n]}
             support = code_egress_of(pair[1], tgt)[1] if exfil else None
-            if support and any(g.agent == pair[1] and guard_matches(g, support) for g in guards):
+            # a guard without an agent counts too: another owner can have another support
+            if support and any(
+                g.applies_to(pair[1]) and guard_matches(g, support) for g in self.graph.guards
+            ):
                 bound.add((support, pair[1]))
             groups.setdefault(frozenset(bound), []).append(pair)
-        if len(groups) - 1 > room:
+        named = _named_groups(groups)
+        if len(named) - 1 > room:
             self._mark_incomplete("endpoint_cap")
             return [chain]
         rows = []
-        for members, scope in _group_scopes([groups[k] for k in sorted(groups, key=bool)]):
+        for members, scope in named:
             # the member with the strongest proof stands for its group, as in an unsplit row
             pair = min(members, key=lambda p: code_egress_of(p[1], tgt)[0]) if exfil else members[0]
             evidence = chain.evidence | {"_guard_owners": owners_of(pair, holders)}
-            if scope is not None:
+            if len(named) > 1 or len(members) > 1 or pair[0] != pair[1]:  # as _scope_chains does
                 evidence["scope"] = scope
             rows.append(chain.model_copy(update={"evidence": evidence}))
         return rows
@@ -1763,37 +1767,27 @@ def _sink_port(port: Any) -> dict[str, Any]:
     }
 
 
-def _group_scopes(groups: list[list[Pair]]) -> list[tuple[list[Pair], str | None]]:
-    """``evidence.scope`` of each group of owner pairs; None is the scope of an unsplit row.
+def _named_groups(
+    groups: dict[frozenset[tuple[str, str | None]], list[Pair]],
+) -> list[tuple[list[Pair], str]]:
+    """Each group of owner pairs that is one row, with its ``evidence.scope``.
 
-    A group names only the owners all its pairs share. So its key is no single pair's, and a
-    suppression saved for one pair cannot hide the others. The group no agent's guard reads
-    comes first, so it keeps the key the row has without guards.
+    A row for several pairs has a ``*`` for an end they do not share, so no suppression saved for
+    one pair matches it. ``*|*`` is only for pairs that no guard in the key reads: another edge of
+    the same cycle can use the same scope, and must not add a guard to them. A guarded group
+    without a scope of its own is split into its pairs.
     """
-
-    def scope(pair: Pair) -> str:
-        return scope_of(pair[0] or "", pair[1] or "")
-
-    taken = {scope(p) for members in groups for p in members}
-    found: list[tuple[list[Pair], str | None]] = []
-    for members in groups:
-        if len(members) == 1:
-            pair = members[0]
-            # as _scope_chains does
-            found.append((members, scope(pair) if len(groups) > 1 or pair[0] != pair[1] else None))
-            continue
-        sources, sinks = {a for a, _ in members}, {b for _, b in members}
-        shared = scope(
-            (
-                members[0][0] if len(sources) == 1 else None,
-                members[0][1] if len(sinks) == 1 else None,
-            )
-        )
-        if shared in taken:  # groups that differ at a middle tool only can share both ends
-            shared = scope(members[0])
-        taken.add(shared)
-        found.append((members, shared if shared != "|" else None))
-    return found
+    rows: list[tuple[list[Pair], str]] = []
+    taken: set[str] = set()
+    for key, members in groups.items():
+        ends = ({a or "" for a, _ in members}, {b or "" for _, b in members})
+        shared = scope_of(*(next(iter(e)) if key and len(e) == 1 else None for e in ends))
+        if len(members) > 1 and shared not in taken and (not key or shared != "*|*"):
+            taken.add(shared)
+            rows.append((members, shared))
+        else:
+            rows += [([(a, b)], scope_of(a or "", b or "")) for a, b in members]
+    return rows
 
 
 def _scope_chains(chains: list[DangerousChain]) -> list[DangerousChain]:

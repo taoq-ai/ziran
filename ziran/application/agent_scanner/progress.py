@@ -18,6 +18,7 @@ class ProgressEventType(StrEnum):
     """Types of progress events emitted during a campaign."""
 
     CAMPAIGN_START = "campaign_start"
+    CHAINS_PLANNED = "chains_planned"  # under a chain scheduler: extra["lines"] is its preview
     PHASE_START = "phase_start"
     PHASE_ATTACKS_LOADED = "phase_attacks_loaded"
     ATTACK_START = "attack_start"

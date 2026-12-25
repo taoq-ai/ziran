@@ -13,7 +13,6 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import unquote
 
 from pydantic import ValidationError
 
@@ -26,6 +25,7 @@ from ziran.domain.entities.capability import (
     ReplayOutcome,
     ReplayReason,
     chain_key,
+    scope_owners,
 )
 from ziran.domain.entities.guard import Guard
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
@@ -82,7 +82,8 @@ def _owner(ev: Mapping[str, Any], row: Mapping[str, Any], *, sink: bool) -> str 
         return str(row["owner"])
     scope = ev.get("scope")
     if isinstance(scope, str) and "|" in scope:
-        return unquote(scope.split("|", 1)[sink])
+        # no agent's guard reads an end that several agents hold, so it needs no name
+        return scope_owners(scope)[sink] or ""
     agent = ev.get("agent")
     return agent if isinstance(agent, str) else None
 

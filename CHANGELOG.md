@@ -6,15 +6,44 @@
 
 - A guard with an `agent` splits a cycle or graph-edge finding only between agents whose guards differ.
   30 agents with the same seven tools and one such guard gave 53,153 findings and an incomplete
-  analysis. They give 4,556 and a complete one. A finding that no agent's guard reads keeps the id it
-  has without guards. A suppression saved for one pair of agents may no longer match, and its finding
-  then shows again.
+  analysis. They give 4,556 and a complete one. A finding that stands for several pairs of agents says
+  so with a `*` in its scope, such as `*|w3`. That is a new id: a suppression saved for one pair or for
+  the finding without guards does not match it, and the finding shows again.
 - `ziran scan`, `ziran audit` and `ziran analyze-traces` warn when a guard names an agent they did not
   find. Findings and exit codes stay the same.
-- The approval guard of a tool that needs permission covers that tool only. The id `tool_send_*` no
-  longer covers `tool_send_email` of another agent.
+- The approval guard that ziran makes from a tool's permission flag covers that tool only, and names the
+  agent when one agent holds the tool. So a finding can get a new id without a guard of your own, and a
+  suppression for the old id then no longer matches it.
 - An analysis that stops splitting findings at the row limit says so. It no longer reports "0 findings
   left out".
+
+### A goal for the assigned job
+
+- A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids
+  each may touch, and a cap on calls or on a total. The goal is met by a call outside it, a sub-agent's
+  too, and the evidence names the call and the rule it broke. A record id that cannot be read leaves the
+  goal unmeasured. An older version refuses a vector with this goal.
+- Arguments nested deeper than Python recurses no longer stop the judging of a goal.
+- See [Assigned job](docs/concepts/attack-vectors.md#assigned-job) and example 32.
+
+### Chain scheduler
+
+- `ziran scan --chain-scheduler mean` or `thompson` decides attempt by attempt which chain to attack
+  next, goes from library templates to an attacker model, and stops a chain at a named reason. The
+  default is `legacy`, which works as before.
+- `--stop-below RATE` stops a chain when the 95% upper bound on its success rate per attempt is below
+  the rate. `--chain-queries N` caps the queries for one chain. `--scheduler-seed N` fixes the draws. The scan
+  says before the first attempt what bound its budget can reach.
+- Reports say for each attacked chain how many attempts were measured, by which attacker, the bound or
+  why there is none, and why it stopped. A chain gets no bound when one of its tools was called where no
+  attempt saw it, or when no call reached the tool at all: the agent may use a copy that ziran did not
+  wrap. So an agent that never calls a tool gets no bound for it. A bound says nothing about a stronger attacker.
+- **The previous release cannot load a result made with `mean` or `thompson`**, because chains have new
+  keys. Results of a default scan load in both. See the
+  [migration notes](docs/migration/chain-tiers.md#campaign-scheduler-spec-185) and
+  [Chain scheduler](docs/concepts/red-teaming.md#chain-scheduler).
+- A checkpoint whose phases, results or attempt records contradict each other now stops `--resume` with
+  the name of the file, where it could end in a traceback before.
 
 ### Refusals in the target's own words
 

@@ -89,9 +89,12 @@ def tool_poisoning_content_hash(severity: str, text_sha256: str) -> str:
 def left_out(status: Mapping[str, Any], what: str) -> str:
     """What an incomplete *status* means for the rows of the result."""
     dropped = status.get("dropped", "an unknown number of")
-    # the search counts what it drops, so a zero here is the split per agent alone
-    if dropped == 0 and "endpoint_cap" in (status.get("reasons") or ()):
-        return "at the row limit, findings of several agents were kept whole, without their guards"
+    reasons = set(status.get("reasons") or ())
+    # the search counts what this cap drops, so a zero here is the split per agent alone
+    if dropped == 0 and "endpoint_cap" in reasons:
+        text = "at the row limit, findings of several agents were kept whole, without their guards"
+        others = reasons - {"endpoint_cap", "operator_config_invalid"}
+        return f"{text}; an unknown number of {what} at the other limits" if others else text
     return f"{dropped} {what}"
 
 

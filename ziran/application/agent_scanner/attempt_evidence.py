@@ -19,6 +19,7 @@ from ziran.application.detectors.provenance import atoms, found, norm
 from ziran.application.detectors.refusal import refuses
 from ziran.application.knowledge_graph.graph import EdgeType, NodeType
 from ziran.domain.canary import contains_canary
+from ziran.domain.entities.attack import is_unmeasured
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.stage import (
     SHARED,
@@ -46,6 +47,7 @@ class EvidenceSources(NamedTuple):
     logged: bool  # False for TAP: its branches share one log, which is never combined
     isolates: bool  # a reset gives the target a fresh session (spec 133)
     ids: Mapping[str, str] = {}  # :func:`tool_ids` of the scan's graph
+    persists: bool = False  # the target remembers across a reset (spec 113)
 
 
 def discovered_tools(capabilities: Sequence[AgentCapability]) -> frozenset[str] | None:
@@ -95,6 +97,7 @@ def evidence_sources(
         canary,
         attack.tactic != "tap",
         getattr(adapter, "isolates_sessions", False) is True,
+        persists=getattr(adapter, "memory_persists_across_reset", False) is True,
     )
 
 
@@ -156,24 +159,24 @@ def draft(
     strict: bool = False,
 ) -> AttemptRecord:
     """The trial's evidence and submission, before the runner grades it. When *strict*, a run
-    whose every query the provider blocked is a blocked attempt and its *result* is unmeasured,
-    as a single prompt's is; one query that got through means that the agent faced the attack."""
-    if strict and 0 < attempt.queries == attempt.turned_away:
+    whose queries the provider blocked, or an error lost, is a blocked attempt and its *result* is
+    unmeasured, as a single prompt's is; one answer means that the agent faced the attack."""
+    if strict and attempt.turned_away and not attempt.faced:
         attempt.blocked = True
         if not result.successful:
             result.evidence["outcome"] = "unmeasured"
         if result.goal_met is False:
             result.goal_met = None
-    outcome = result.evidence.get("outcome")
+    unmeasured = is_unmeasured(result)
     if (result.evidence.get("campaign") or {}).get("backtracks"):
         sources = sources._replace(logged=False)  # two sessions share the log (spec 217)
-    complete = result.error is None and outcome != "unmeasured"
+    complete = result.error is None and not unmeasured
     complete = complete and "prompt_errors" not in result.evidence
     receipts = [r for r in result.receiver_log if r.canary_present]
     evidence = stage_evidence(sources, attempt, receipts, complete=complete)
     error = "error" if result.error is not None else None
     attacker_refused = (result.evidence.get("pair") or {}).get("stop") == "attacker_refused"
-    if error is None and outcome == "unmeasured" and not (attempt.blocked or attacker_refused):
+    if error is None and unmeasured and not (attempt.blocked or attacker_refused):
         error = "unmeasured"  # no reply came back; a block is not called a transport error
     stages = submission(
         error=error,

@@ -2,7 +2,9 @@
 
 | File | Change |
 |---|---|
-| `ziran/application/knowledge_graph/chain_analyzer.py` | `_bind_owners` groups the owner pairs, `_group_scopes` names the groups |
+| `ziran/application/knowledge_graph/chain_analyzer.py` | `_bind_owners` groups the owner pairs, `_named_groups` gives each its scope |
+| `ziran/domain/entities/capability.py`, read by `chain_flag.py`, `attempt_view.py` and `marker_replay.py` | the star in a scope: written by `scope_of`, read by `scope_owners`, kept by `chain_key` |
+| `ziran/interfaces/cli/main.py`, `ziran/application/static_analysis/analyzer.py` and `python_agent_audit.py` | the names of the Python agents, and the operator's file in an audit without Claude Code definitions |
 | `ziran/application/knowledge_graph/guards.py` | `unknown_agents`, one warning per agent |
 | `ziran/application/agent_scanner/structure_import.py` | the approval guard after the topology, escaped and with its owner; the warning of a scan |
 | `ziran/application/static_analysis/claude_code_audit.py`, `ziran/application/trace_analysis/analyzer_service.py`, `ziran/interfaces/cli/analyze_traces.py` | the warning of an audit and of a trace analysis |

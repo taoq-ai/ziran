@@ -71,6 +71,7 @@ from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli import composite_options as composite_cli
 from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
+from ziran.interfaces.cli import scheduler_options as scheduler_cli
 from ziran.interfaces.cli._text import guard_streams, print_command, term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
@@ -621,7 +622,12 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @calibration_cli.option
 @safe_controls_cli.option
 @composite_cli.options
+@scheduler_cli.options
 def scan(
+    chain_scheduler: str,
+    scheduler_seed: int | None,
+    stop_below: float | None,
+    chain_queries: int | None,
     safe_controls: bool,
     calibration: Path | None,
     extension_specs: tuple[str, ...],
@@ -708,6 +714,7 @@ def scan(
     crossed = composite_cli.read(composite, encoding, decode_hint, trace_export)
     if crossed is not None:
         encoding = ()  # --encoding names the encodings of --composite (spec 235)
+    chains = scheduler_cli.read(chain_scheduler, scheduler_seed, stop_below, chain_queries)
     if llm_provider and not llm_model:
         try:
             llm_model = default_llm_model(llm_provider)
@@ -720,6 +727,10 @@ def scan(
     extensions = _load_extensions(
         extension_specs, attacker=attacker_model or attacker_profile, prior=exploit_prior
     )
+    if resume:
+        asked = {**chains, "trials": trials, "exploit_prior": prior}
+        unread = "prior" if "prior" in extensions else None
+        scheduler_cli.check_resume(asked, Path(output), but=unread)
     profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
     attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
     if attacker_model:  # an override records the profile as custom (spec 172)
@@ -1013,6 +1024,7 @@ def scan(
         "trials": trials,
         "control_replay": control_replay,
         "composite": crossed,
+        **chains,
     }
 
     # Initialize LLM client if provider/model specified
@@ -1231,6 +1243,7 @@ def scan(
     if resume:
         if checkpoint_mgr.exists():
             composite_cli.check_resume(crossed, checkpoint_mgr)
+            scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
             console.print(
@@ -1250,6 +1263,7 @@ def scan(
                     (attack_timeout, phase_timeout),
                     resumed,
                     scanner.run_campaign,
+                    on_progress=scheduler_cli.show,
                     phases=phase_list,
                     stop_on_critical=stop_on_critical,
                     coverage=coverage_level,
@@ -2057,6 +2071,7 @@ def audit(
     from pydantic import ValidationError
 
     from ziran.application.knowledge_graph.chain_analyzer import merge_status
+    from ziran.application.knowledge_graph.guards import unknown_agents
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
         StaticAnalyzer,
@@ -2075,7 +2090,7 @@ def audit(
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
     from ziran.infrastructure.config.claude_code_routes import extract_claude_code_routes
-    from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
+    from ziran.interfaces.cli.guard_config import load_operator_config
 
     if baseline_path and write_baseline_path:
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
@@ -2117,9 +2132,7 @@ def audit(
     annotation = calibration_cli.read(calibration, target, kind, typed_chains)
     report.python_agents = analyzer.python_agents
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
-    operator = (
-        load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
-    )
+    operator = load_operator_config(claude_code_plugin_root(scan))
     trifecta_roles = operator.trifecta_roles
     guards: tuple[Guard, ...] = ()
     if scan.detected:
@@ -2137,6 +2150,7 @@ def audit(
             parent_tools=extract_claude_code_parent_tools(scan, user_settings=user_settings),
             tier=tier,
             routes=extract_claude_code_routes(scan, user_settings=user_settings),
+            python_agents=analyzer.agent_names,
         )
         report.files_analyzed += cc.files_analyzed
         report.python_agents += cc.python_agents
@@ -2147,6 +2161,8 @@ def audit(
         report.chain_analysis = merge_status([report.chain_analysis, cc.chain_analysis])
         report.chain_assumptions = cc.chain_assumptions
         report.denied_tools = cc.denied_tools
+    else:
+        report.warnings.extend(unknown_agents(operator.guards, analyzer.agent_names))
 
     report.calibration = cc.calibration if scan.detected else annotation.info
     before = calibration_cli.chain_count(report)

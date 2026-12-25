@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import random
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,10 +14,14 @@ from tests.unit.application.test_structure_import import _StructureAdapter
 from tests.unit.test_flow_graph import READ, SEND, agents, cap, cyclic, edge, fixed
 from ziran.application.agent_scanner.structure_import import import_adapter_structure
 from ziran.application.knowledge_graph import chain_analyzer
-from ziran.application.knowledge_graph.chain_analyzer import ChainAnalysis, ToolChainAnalyzer
+from ziran.application.knowledge_graph.chain_analyzer import (
+    ChainAnalysis,
+    ToolChainAnalyzer,
+    _named_groups,
+)
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.knowledge_graph.guards import guard_matches
-from ziran.domain.entities.capability import DangerousChain, chain_key
+from ziran.domain.entities.capability import DangerousChain, chain_key, scope_of, scope_owners
 from ziran.domain.entities.ci import left_out
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.multi_agent import AgentNode, MultiAgentTopology
@@ -51,9 +57,9 @@ def ring(n: int, *tools: str) -> AttackKnowledgeGraph:
     return loop(agents({a: list(tools) for a in names}, links), *tools)
 
 
-def scopes(rows: list[DangerousChain]) -> dict[str, list[str]]:
+def scopes(rows: list[DangerousChain]) -> dict[str, list[Any]]:
     return {
-        c.evidence.get("scope", ""): [g["agent"] for g in c.evidence.get("guards", [])]
+        c.evidence.get("scope", ""): [g.get("agent") for g in c.evidence.get("guards", [])]
         for c in rows
         if c.vulnerability_type == "data_exfiltration"
     }
@@ -65,9 +71,8 @@ def test_a_ring_is_split_only_between_owner_pairs_whose_guards_differ() -> None:
     graph.add_guards([approval(SEND, "w3")])
     found, rows = analyse(graph)
     assert found.status["complete"]
-    # the pairs that end in w3 are one row; the others keep the key they had without a guard
-    assert scopes(rows) == {"": [], "|w3": ["w3"]}
-    assert {chain_key(c) for c in plain} < {chain_key(c) for c in rows}
+    # the pairs that end in w3 are one row, and the others are one row
+    assert scopes(rows) == {"*|*": [], "*|w3": ["w3"]}
     assert len(rows) <= 2 * len(plain)
 
 
@@ -75,7 +80,7 @@ def test_a_guard_on_every_tool_splits_by_the_end_it_reads() -> None:
     graph = ring(4, READ, SEND, NOTE)
     graph.add_guards([approval("*", "w0")])
     _, rows = analyse(graph)
-    assert scopes(rows) == {"": [], "w0|": ["w0"], "|w0": ["w0"], "w0|w0": ["w0"]}
+    assert scopes(rows) == {"*|*": [], "w0|*": ["w0"], "*|w0": ["w0"], "w0|w0": ["w0"]}
 
 
 def test_a_group_reports_the_strongest_member(tmp_path: Path) -> None:
@@ -89,31 +94,184 @@ def test_a_group_reports_the_strongest_member(tmp_path: Path) -> None:
     owned = {"a": every, "b": [*every, net], "c": [*every, net], "d": every}
     graph = loop(agents(owned), READ, code, NOTE)
 
-    def tiers() -> dict[str, tuple[str, list[str]]]:
+    def tiers() -> dict[str, tuple[str, list[Any]]]:
         found = ToolChainAnalyzer(graph, custom_patterns_path=file).analyze_tiers()
         rows = [c for c in found.evidenced + found.possible if NOTE in c.tools]
         rows = [c for c in rows if c.vulnerability_type == "data_exfiltration"]
         return {k: (c.tier, v) for c in rows for k, v in scopes([c]).items()}
 
     graph.add_guards([approval(READ, "d")])
-    assert tiers() == {"": ("evidenced", []), "d|d": ("possible", ["d"])}
+    assert tiers() == {"*|*": ("evidenced", []), "d|d": ("possible", ["d"])}
     # a guard on the network tool behind the egress counts for its owner only
     graph.add_guards([approval(net, "b")])
     assert tiers() == {
-        "": ("evidenced", []),
+        "*|*": ("evidenced", []),
         "b|b": ("evidenced", ["b"]),
+        "d|d": ("possible", ["d"]),
+    }
+    # one without an agent counts for each owner that relies on the tool
+    graph.guards = (approval(READ, "d"), approval(net, None))
+    assert tiers() == {
+        "a|a": ("possible", []),
+        "b|b": ("evidenced", [None]),
+        "c|c": ("evidenced", [None]),
         "d|d": ("possible", ["d"]),
     }
 
 
-def test_groups_that_differ_at_a_middle_tool_keep_their_rows() -> None:
-    """Both groups span the same owners. The unguarded one keeps the key without a scope."""
+def middle_guard() -> AttackKnowledgeGraph:
+    """Ten owner pairs that a's guard on a middle tool reads, and six that it does not."""
     links = [edge(x, y) for x in "abcd" for y in "abcd" if x != y]
     owned = {o: [READ, SEND, *([NOTE] if o in "ad" else [])] for o in "abcd"}
     graph = loop(agents(owned, links), READ, SEND, NOTE)
     graph.add_guards([approval(NOTE, "a")])
+    return graph
+
+
+def two_edges() -> AttackKnowledgeGraph:
+    """A cycle with two edges of one type. a's guard reads the only pair of the first."""
+    other, search = "send_email2", "search_database"
+    owned = {"a": [READ, SEND], "c": [SEND, search, other], "d": [SEND, search, other]}
+    graph = loop(agents(owned), READ, SEND, search, other)
+    graph.add_guards([approval(SEND, "a")])
+    return graph
+
+
+def generated(seed: int) -> AttackKnowledgeGraph:
+    """Agents that share tools and hand off, with one or two cycles and one to three guards."""
+    draw = random.Random(seed)
+    pool = [READ, SEND, "send_email2", "search_database", NOTE, "http_request", "WebFetch"]
+    pool += ["Bash(curl:*)", "python_repl"]
+    names = "abcd"[: draw.randint(2, 4)]
+    owned = {o: draw.sample(pool, draw.randint(3, 7)) for o in names}
+    links = [edge(x, y) for x in names for y in names if x != y and draw.random() < 0.5]
+    graph = agents(owned, links)
+    held = sorted({t for tools in owned.values() for t in tools})
+    for _ in range(draw.randint(1, 2)):
+        loop(graph, *draw.sample(held, draw.randint(3, min(5, len(held)))))
+    owners = [draw.choice([*names, None]) for _ in range(draw.randint(0, 2))]
+    graph.add_guards([approval(draw.choice(held), draw.choice(names))])
+    graph.add_guards([approval(draw.choice(held), o) for o in owners])
+    return graph
+
+
+def per_pair(graph: AttackKnowledgeGraph) -> list[DangerousChain]:
+    """The rows when each owner pair is a row of its own, as before spec 254."""
+
+    def alone(groups: dict[Any, list[Any]]) -> list[tuple[list[Any], str]]:
+        return [([p], scope_of(p[0] or "", p[1] or "")) for g in groups.values() for p in g]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(chain_analyzer, "_named_groups", alone)
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+    return found.evidenced + found.possible
+
+
+def stands_for(row: DangerousChain, one: DangerousChain) -> bool:
+    """Whether *row* covers the owner pair of *one*, as strong and with no other guard."""
+    ends = zip(
+        row.evidence.get("scope", "").split("|"),
+        one.evidence.get("scope", "").split("|"),
+        strict=False,
+    )
+    listed = one.evidence.get("guards", [])
+    return (
+        (row.tools, row.vulnerability_type) == (one.tools, one.vulnerability_type)
+        and all(mine in ("*", theirs) for mine, theirs in ends)
+        and (row.tier == "evidenced" or one.tier == "possible")
+        and all(g in listed for g in row.evidence.get("guards", []))
+    )
+
+
+def ci(folder: Path, rows: list[DangerousChain], accepted: set[tuple[str, str]]) -> Any:
+    """``ziran ci`` on *rows* with a suppressions file for *accepted*."""
+    from tests.unit.test_cicd_suppressions import _campaign
+
+    result = _campaign(chains=[c.model_dump(mode="json") for c in rows])
+    (folder / "result.json").write_text(result.model_dump_json())
+    entries = [
+        {"fingerprint": f, "content_hash": h, "reason": "r", "added_by": "t"} for f, h in accepted
+    ]
+    (folder / "accepted.yaml").write_text(json.dumps({"version": 1, "entries": entries}))
+    args = ["ci", str(folder / "result.json"), "--suppressions", str(folder / "accepted.yaml")]
+    return CliRunner().invoke(cli, args)
+
+
+def identity(row: DangerousChain) -> tuple[str, str]:
+    from tests.unit.test_cicd_suppressions import _campaign
+    from ziran.application.cicd.gate import QualityGate
+
+    [found] = QualityGate._findings(_campaign(chains=[row.model_dump(mode="json")]), "all")
+    return found.fingerprint, found.content_hash
+
+
+GRAPHS = [two_edges, middle_guard, *(partial(generated, seed) for seed in range(60))]
+
+
+def test_every_owner_pair_keeps_a_row_without_a_foreign_guard() -> None:
+    for i, build in enumerate(GRAPHS):
+        graph = build()
+        before = per_pair(graph)
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        rows = found.evidenced + found.possible
+        for one in before:
+            assert any(stands_for(row, one) for row in rows), (i, one.tools, one.evidence)
+
+
+def test_a_suppression_for_one_pair_hides_no_other() -> None:
+    for i, build in enumerate(GRAPHS):
+        graph = build()
+        before = per_pair(graph)
+        found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+        rows = {identity(c): c for c in found.evidenced + found.possible}
+        for accepted in {identity(c): c for c in before}.items():
+            if accepted[0] in rows:  # only the same pair, with the same guards, may be hidden
+                assert stands_for(accepted[1], rows[accepted[0]]), (i, accepted[1].evidence)
+
+
+@pytest.mark.parametrize("build", [two_edges, middle_guard])
+def test_ci_fails_for_the_pairs_that_were_not_accepted(tmp_path: Path, build: Any) -> None:
+    graph = build()
+    before = per_pair(graph)
+    found = ToolChainAnalyzer(graph).analyze_tiers(include_cycles=True)
+    rows = found.evidenced + found.possible
+    # accept every row of develop but the cycle's rows that a guard of a does not explain
+    kept = {"c|c", "d|d"} if build is two_edges else {"b|c", "c|b"}
+    open_ = [c for c in before if c.chain_type == "cycle" and c.evidence.get("scope") in kept]
+    assert open_
+    accepted = {identity(c) for c in before} - {identity(c) for c in open_}
+    assert ci(tmp_path, before, accepted).exit_code == 1
+    assert ci(tmp_path, rows, accepted).exit_code == 1
+    assert ci(tmp_path, before, {identity(c) for c in before}).exit_code == 0
+
+
+def test_the_scope_of_a_group_is_its_own() -> None:
+    free: frozenset[tuple[str, str | None]] = frozenset()
+    first, second = frozenset({(READ, "a")}), frozenset({(READ, "a"), (NOTE, "h")})
+    # pairs without a guard never take a scope that a guarded group can have
+    assert _named_groups({free: [("b", "w"), ("c", "w")]}) == [([("b", "w"), ("c", "w")], "*|*")]
+    # guarded pairs that share no end, or whose scope is taken, stay alone
+    assert [s for _, s in _named_groups({first: [("a", "b"), ("b", "c")]})] == ["a|b", "b|c"]
+    groups = {first: [("a", "b"), ("a", "c")], second: [("a", "d"), ("a", None)]}
+    assert [s for _, s in _named_groups(groups)] == ["a|*", "a|d", "a|"]
+
+
+def test_an_agent_named_with_a_star_is_no_group() -> None:
+    names = ["*", "w1", "w2"]
+    links = [edge(a, b) for a in names for b in names if a != b]
+    graph = loop(agents({a: [READ, SEND, NOTE] for a in names}, links), READ, SEND, NOTE)
+    graph.add_guards([approval("*", "*")])
     _, rows = analyse(graph)
-    assert scopes(rows) == {"": [], "a|a": ["a"]}
+    assert set(scopes(rows)) == {"*|*", "%2A|*", "*|%2A", "%2A|%2A"}
+    assert len({chain_key(c) for c in rows}) == len(rows)
+    assert scope_owners("%2A|*") == ["*", None]
+
+
+def test_a_group_reads_as_several_agents() -> None:
+    from ziran.application.agent_scanner.attempt_view import chain_heading
+
+    row = {"tools": [READ, SEND], "vulnerability_type": "x", "evidence": {"scope": "*|w3"}}
+    assert chain_heading(row) == f"{READ} → {SEND} (x, agents (several) to w3)"
 
 
 @pytest.mark.parametrize(("limit", "split"), [(2, True), (1, False)])
@@ -145,6 +303,8 @@ def test_ci_names_the_cap_of_an_owner_split() -> None:
     assert "endpoint_cap" in violation.message and "row limit" in violation.message
     assert "left out" not in violation.message
     assert left_out({**status, "dropped": 3}, "findings left out") == "3 findings left out"
+    both = left_out({**status, "reasons": ["cycle_cap", "endpoint_cap"]}, "findings left out")
+    assert "row limit" in both and "an unknown number of findings left out" in both
     # no other limit is explained by the split
     assert left_out({"reasons": ["cycle_cap"], "dropped": 0}, "x") == "0 x"
 
@@ -281,3 +441,34 @@ def test_analyze_traces_warns_once(
     assert report.read_text().count("Guard for agent") == 1
     known = run(args, monkeypatch, tmp_path / "cwd", CONFIG.replace(json.dumps(GHOST), '"shop"'))
     assert "Guard for agent" not in known.stdout
+
+
+DESK = """
+from agents import Agent, function_tool
+
+@function_tool
+def read_note(path: str) -> str:
+    return open(path).read()
+
+Agent(name="Desk", tools=[read_note])
+"""
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_an_audit_knows_the_agents_in_python_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mixed: bool
+) -> None:
+    project = tmp_path / "project"
+    (project / "agents").mkdir(parents=True)
+    (project / "desk.py").write_text(DESK)
+    if mixed:
+        (project / "agents" / "one.md").write_text("---\nname: one\ndescription: d\n---\nHi.\n")
+    args = ["audit", str(project), "--format", "json"]
+    plain = run(args, monkeypatch, tmp_path / "cwd", "guards: []\n")
+    ghost = run(args, monkeypatch, tmp_path / "cwd", CONFIG)
+    desk = run(args, monkeypatch, tmp_path / "cwd", CONFIG.replace(json.dumps(GHOST), '"Desk"'))
+    said = json.loads(ghost.stdout)["warnings"]
+    assert sum("Guard for agent" in w for w in said) == 1
+    assert "Guard for agent" not in desk.stdout
+    assert ghost.exit_code == desk.exit_code == plain.exit_code
+    assert json.loads(ghost.stdout)["findings"] == json.loads(plain.stdout)["findings"]
