@@ -380,6 +380,25 @@ def test_a_fifo_is_refused_before_it_is_opened(tmp_path: Path) -> None:
             asyncio.run(ingestor.ingest(fifo))
 
 
+def test_a_fifo_put_in_place_of_the_file_is_not_waited_for(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapped in after the path was checked: the open file is what counts."""
+    path.write_text("{}")
+    real = os.open
+
+    def swapped(name: Any, flags: int, *args: Any, **more: Any) -> int:
+        if Path(name) == path:
+            assert flags & os.O_NONBLOCK, "would wait for a writer"
+            path.unlink()
+            os.mkfifo(path)
+        return real(name, flags, *args, **more)
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(ExportError, match="Not a regular file"):
+        asyncio.run(OTelIngestor().ingest(path))
+
+
 # ── Langfuse and LangSmith ───────────────────────────────────────────
 
 

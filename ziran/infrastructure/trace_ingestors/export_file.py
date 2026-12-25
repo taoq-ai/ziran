@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import io
 import json
-import stat
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from ziran.application.calibration.inputs import InputError, regular_file
 from ziran.domain.ports.trace_ingestor import ExportError
 
 if TYPE_CHECKING:
@@ -40,14 +40,13 @@ def read_documents(path: Path, reading: ExportReading, kind: str = "JSON") -> It
     names the content in an error.
 
     Raises:
-        FileNotFoundError: *path* does not exist.
-        ExportError: not a regular file, or content with no valid JSON.
+        ExportError: not a regular file it can read, or content with no valid JSON.
     """
-    info = path.stat()
-    if not stat.S_ISREG(info.st_mode):  # never open a FIFO or device
-        raise ExportError(f"Not a regular file: {path}")
-    with path.open("rb") as handle:
-        data = handle.read(MAX_BYTES + 1 if reading.bounded else -1)
+    try:
+        with regular_file(path.resolve()) as handle:
+            data = handle.read(MAX_BYTES + 1 if reading.bounded else -1)
+    except InputError as exc:
+        raise ExportError(f"{exc}: {path}") from None
     if reading.bounded and len(data) > MAX_BYTES:
         data, reading.cut = data[:MAX_BYTES], f"{MAX_BYTES:,} bytes"
     if not data.strip():

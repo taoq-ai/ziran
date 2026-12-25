@@ -11,6 +11,7 @@ from typing import Any, BinaryIO, TypeVar
 from pydantic import BaseModel
 
 LIMIT = 1 << 20
+REPORT_LIMIT = 64 << 20  # of a JSON report ziran wrote
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -22,14 +23,14 @@ class InputError(ValueError):
 def regular_file(path: Path) -> Iterator[BinaryIO]:
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
-            raise InputError("Expected a regular file")
+            raise InputError("Not a regular file")
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(path, flags), "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise InputError("Expected a regular file")
+                raise InputError("Not a regular file")
             yield stream
     except OSError as exc:
-        raise InputError("Cannot read calibration input") from exc
+        raise InputError(f"Cannot read the file ({exc.strerror})") from exc
 
 
 def read_bytes(path: Path) -> bytes:
@@ -38,6 +39,18 @@ def read_bytes(path: Path) -> bytes:
     if not data or len(data) > LIMIT:
         raise InputError("Expected a nonempty file of at most 1 MiB")
     return data
+
+
+def read_operator_file(path: Path, limit: int = LIMIT) -> str:
+    """The UTF-8 text of a file the operator names, which may be a link. An error names *path*."""
+    try:
+        with regular_file(path.resolve()) as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise InputError(f"Larger than {limit >> 20} MiB")
+    except InputError as exc:
+        raise InputError(f"{path}: {exc}") from None
+    return data.decode("utf-8")
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

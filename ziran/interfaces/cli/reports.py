@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.replay_view import denied_line, replay_line
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.sarif import safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.application.trace_analysis.evidence import only_in_trace, uncredited
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
@@ -254,6 +255,14 @@ def corroboration_label(artifact: dict[str, Any]) -> str:
     return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
 
 
+def trace_label(evidence: Any) -> str:
+    """Whether the target's trace decided a finding or only shows it too (spec 250), else ``""``."""
+    if not isinstance(evidence, dict) or not evidence.get("trace_evidence"):
+        return ""
+    how = "decided by" if only_in_trace(evidence) else "also shown by"
+    return f"{how} the target's trace"
+
+
 COMPLIANCE_NAMES = {
     ComplianceFramework.NIST_AI_RMF.value: "NIST AI RMF",
     ComplianceFramework.EU_AI_ACT.value: "EU AI Act",
@@ -382,8 +391,6 @@ def trace_evidence_line(record: dict[str, Any], tool: Callable[[str], str] = pri
         "carry an attack value"
     )
     if left := record.get("not_credited"):
-        from ziran.application.trace_analysis.evidence import uncredited
-
         line += f"; {uncredited(left)}"
     if tools := record.get("tools"):
         line += f"; tools called: {', '.join(tool(safe_id(t)) for t in tools[:20])}"
@@ -958,11 +965,13 @@ class ReportGenerator:
                     replay = replay_label(artifact.get("evidence"))
                     answers = answers_label(artifact.get("evidence"))
                     arrival = arrival_label(artifact.get("evidence"))
+                    trace = trace_label(artifact.get("evidence"))
                     lines.append(
                         f"- **{name}** (`{vuln_id}`) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
                         + (f" ({arrival})" if arrival else "")
+                        + (f", {trace}" if trace else "")
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
                         + (f", Answered the target: {_md_text(answers)}" if answers else "")
                         + (f", Reproduced: {reproduced}" if reproduced else "")

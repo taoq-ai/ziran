@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
 from ziran import __version__
+from ziran.application.calibration.inputs import REPORT_LIMIT, read_operator_file
 from ziran.application.skill_cve import SkillCVE, SkillCVEDatabase
 from ziran.application.static_analysis.claude_code_audit import declared_tools
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
@@ -375,7 +376,7 @@ def _bom(
 def load_bom(path: Path) -> dict[str, Any]:
     """Read a CycloneDX 1.6 JSON BOM. Raises ValueError (no file content in the message)."""
     try:
-        bom = json.loads(path.read_text(encoding="utf-8"))
+        bom = json.loads(read_operator_file(path, REPORT_LIMIT))
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: invalid JSON at line {exc.lineno}") from None
     except (UnicodeDecodeError, RecursionError):
