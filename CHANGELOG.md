@@ -2,6 +2,9 @@
 
 ## [0.49.0](https://github.com/taoq-ai/ziran/compare/v0.48.0...v0.49.0) (2026-12-25)
 
+0.49.0 is not on PyPI, because a test failed in its release run on Python 3.11. Install 0.49.1, which has the
+same code.
+
 ### What is new
 
 - **More frameworks.** `ziran scan` runs agents built on
