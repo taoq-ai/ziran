@@ -132,7 +132,7 @@ outside this file (desk.py:12)
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
 | Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
 | An agent in [test code](#sa003-on-python) | `low` |
-| `--baseline` | Combinations of Python agents are always reported. A baseline holds Claude Code agents only, so there is no way yet to accept a combination of a Python agent. |
+| `--baseline` | A combination in the baseline is marked `Accepted:` and does not fail the audit. See [below](#accept-a-combination). |
 | A symbolic link to a `.py` file | It is followed and read |
 
 What is not found:
@@ -193,6 +193,27 @@ These cases are known to be silent. A message for each would name honest agents 
 - a request in another function that only fills a cache the tool reads from.
 
 Each file has its own limits for size, steps and time. There is no time limit for all files together.
+
+### Accept a combination
+
+An agent can need a combination that the audit reports as critical. Record it, look at what the run
+accepted, and commit the file:
+
+```bash
+ziran audit src/ --write-baseline ziran-baseline.json
+ziran audit src/ --baseline ziran-baseline.json          # check (in CI)
+```
+
+The accepted rows start with `Accepted:` and do not count for the exit code. The audit fails again when that
+agent gets a new tool that does something, a new effect of a tool it has, a part ZIRAN cannot read, or
+another combination. A row names what is new. Moving or
+reformatting code fails nothing, and neither does another order of the tools, unless more than ten of them do
+the same: then the audit can fail until you record again. An agent that is renamed or moved to another file is a new one: record it again.
+
+Scan the same folder each time, since a file is known by its path in that folder. The baseline says which
+parts of an agent were not read (`gaps`), and the audit cannot tell when the code behind them changes. An
+agent that a limit cut short fails the audit with a baseline too. `SA001` to `SA010` are never accepted.
+The [CLI reference](../reference/cli.md#python-agents-in-a-baseline) has the format and the rules.
 
 ## Example Output
 

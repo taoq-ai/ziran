@@ -113,7 +113,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --frozen --group test --extra all
+        run: uv sync --frozen --group test --extra all --extra claude-agent-sdk
 
       # the Rego export tests run opa check, parse and eval (spec 107)
       - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0

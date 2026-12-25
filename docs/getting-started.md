@@ -41,7 +41,8 @@ pip install ziran[a2a]         # A2A protocol (Agent-to-Agent)
 pip install ziran[streaming]   # SSE/WebSocket streaming
 pip install ziran[pentest]     # Autonomous pentesting agent (experimental)
 pip install ziran[otel]        # OpenTelemetry tracing
-pip install ziran[all]         # Everything
+pip install ziran[claude-agent-sdk]  # Claude Agent SDK agents (about 350 MB, not in all)
+pip install ziran[all]         # Everything else in one go
 ```
 
 ### Docker

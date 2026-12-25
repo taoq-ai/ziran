@@ -19,6 +19,19 @@
   does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
 - See [A second user](docs/guides/remote-agents.md#a-second-user).
 
+### Accepted combinations of Python agents
+
+- `ziran audit --write-baseline FILE` records Python agents too: their tools, what each tool does, what
+  was not read, and their combinations. With `--baseline FILE` a recorded combination is marked
+  `Accepted:` and no longer fails the audit. It fails again when that agent gains a tool that does
+  something, an effect, a part that cannot be read or another combination, and a row names it (`BL001`,
+  `BL005`, `BL006`, or the `CC001` or `LT001` row).
+- JSON lists the accepted rows under `baseline.accepted`. SARIF leaves them out.
+- A baseline from before keeps its meaning: the combinations of Python agents fail, and a warning says how to
+  record them. An older ziran refuses a baseline that holds Python agents.
+- `--baseline` refuses more than 64 MiB.
+- See [accept a combination](docs/guides/static-analysis.md#accept-a-combination).
+
 ### A goal for the assigned job
 
 - A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids
@@ -77,6 +90,17 @@
   model provider and remote agents are named in the result's warnings, and stop a stub scan at the start.
   A tool that runs other agents or tools out of ziran's sight is named too, and does not run under stub.
 - See [Strands Agents](docs/guides/adapters.md#strands-agents).
+
+### Claude Agent SDK
+
+- `ziran scan --framework claude-agent-sdk` and `ziran discover` take an agent built on the Claude Agent
+  SDK for Python: the file exposes its `ClaudeAgentOptions` as `options`. ziran lists the built-in tools,
+  the MCP tools and the subagents, and records every call, those of subagents included. The extra
+  `claude-agent-sdk` is not part of `all`, because it brings the Claude Code program, about 350 MB.
+- With `--tools stub`, of the built-in tools only those that read files or steer the conversation run.
+  The scan refuses an agent in bare mode, where the program calls no hook.
+- The scan does not load the settings, hooks and MCP servers of your machine unless the options set
+  `setting_sources`. See [Claude Agent SDK](docs/guides/adapters.md#claude-agent-sdk).
 
 ### TypeScript agents
 
