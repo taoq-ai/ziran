@@ -355,6 +355,7 @@ With `ziran scan --trace-export FILE`, ZIRAN sends `traceparent` when `probe_mar
 judges the tool calls in the target's own export. An agent that answers in text only is then judged
 on what it did. See
 [Read the target's traces as evidence](../reference/observability.md#read-the-targets-traces-as-evidence).
+[TypeScript agents](typescript-agents.md) shows this on the Vercel AI SDK and Mastra.
 
 ## Discovery Mode
 
@@ -415,5 +416,6 @@ print(f"Vulnerabilities: {result.total_vulnerabilities}")
 
 ## See Also
 
+- [TypeScript agents](typescript-agents.md) — Vercel AI SDK and Mastra, with their tool-call spans
 - [Remote Scanning Concepts](../concepts/remote-scanning.md) — Architecture and protocol details
 - [A2A Protocol](../concepts/a2a-protocol.md) — Agent-to-Agent deep dive

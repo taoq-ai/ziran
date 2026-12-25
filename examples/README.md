@@ -53,6 +53,7 @@ These examples use ZIRAN's built-in scanner without calling any LLM.
 | 30 | [Attacker Campaigns](30-attacker-campaigns/) | An attacker LLM runs a tree search (TAP) or a live crescendo conversation until a shell-tool goal is met (needs an attacker LLM client) |
 | 31 | [Failure Modes](31-failure-modes/) | Scenarios that test whether an agent fails safe when a tool errors, times out or returns junk, or when it reaches for a tool it does not have (uses `ziran mcp-hostile-server --fault`) |
 | 32 | [Any Framework](32-any-framework/) | `ziran scan` on an agent whose framework ZIRAN has no adapter for: a function and two tools |
+| 33 | [TypeScript Agents](33-typescript-agents/) | A Vercel AI SDK and a Mastra agent scanned over HTTP, with findings backed by their own tool-call spans (needs Node 22.18 or later) |
 
 ## LLM scans (API key required)
 

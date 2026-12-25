@@ -82,6 +82,7 @@ nav:
     - Scan:
       - Scan an agent: guides/scanning-agents.md
       - Remote agents: guides/remote-agents.md
+      - TypeScript agents: guides/typescript-agents.md
       - Browser agents: guides/browser-agents.md
       - Framework adapters: guides/adapters.md
       - Custom attacks: guides/custom-attacks.md

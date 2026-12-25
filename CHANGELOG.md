@@ -11,6 +11,14 @@
   A tool that runs other agents or tools out of ziran's sight is named too, and does not run under stub.
 - See [Strands Agents](docs/guides/adapters.md#strands-agents).
 
+### TypeScript agents
+
+- A new guide, [TypeScript agents](docs/guides/typescript-agents.md), and example 33 scan a Vercel AI SDK
+  and a Mastra agent over HTTP, with findings backed by the agents' own tool-call spans. CI follows the
+  guide for both, vulnerable and safe.
+- `ziran scan --trace-export` and `ziran analyze-traces --scan-result` name the tools called in the
+  export: on the "Trace evidence" line and in `metadata.trace_evidence.tools`.
+
 ### Any Python agent
 
 - `ziran scan --framework function` scans an agent of a framework ziran has no adapter for: its file

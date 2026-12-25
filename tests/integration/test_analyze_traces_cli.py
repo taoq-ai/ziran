@@ -417,6 +417,16 @@ def test_a_name_no_report_can_hold_still_gives_the_report(
         assert "- P1 `mine`: `` send\\ud800_email|<img src=x>` ``" in text, text
 
 
+def test_listed_tool_names_are_no_live_markdown(tmp_path: Path, scan_report: Path) -> None:
+    names = ["[a](https://x.example)", "![a](https://x.example/p.png)", "<img src=x>"]
+    lines = [_mail_span("hi", str(n), tool=name) for n, name in enumerate(names, 1)]
+    for option in (["--scan-result", str(scan_report)], ["--trusted-task", "Say hi"]):
+        done, _ = _evidence_run(tmp_path, lines, *option, "--format", "markdown")
+        assert done.exit_code == 0, done.output
+        text = (tmp_path / "trace_analysis.md").read_text()
+        assert "tools called: " + ", ".join(f"`{n}`" for n in sorted(names)) in text, text
+
+
 def test_evidence_lines_print_no_control_character(tmp_path: Path, scan_report: Path) -> None:
     report = scan_report.read_text().replace('"mine"', '"mi\\u001b[31mne"')
     scan_report.write_text(report)

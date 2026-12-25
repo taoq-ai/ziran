@@ -16,5 +16,4 @@
 - A turn that pauses for a person counts as an empty answer and not as an error, so the scan goes on. The warning gives the number of such turns.
 - A turn that fails or is cancelled leaves no trace in the conversation. Keeping half a turn would let the next attack read it.
 - Replacing Strands' default printing handler is right for a scan. A user who wants the text in the terminal sets a handler.
-- 34 as the number of the example, since 33 is likely to go to the adapter built at the same time.
 - `run_lock` is the name that the open pull request 870 gives to the scanner's lock. If it lands under another name, the adapter still runs one turn at a time, but the wait counts against the attack's timeout.
