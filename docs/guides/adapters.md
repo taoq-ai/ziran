@@ -591,6 +591,9 @@ partial, and a warning names it.
 - The SDK puts `mcp_servers`, `system_prompt`, the output schema, the values in `extra_args`, and settings
   given as JSON on the command line of the program, which other users of the machine can read. With
   `sandbox` set it puts the text of a settings file there too.
+- With `--chain-scheduler mean` or `thompson`, a chain gets [no bound](../concepts/red-teaming.md#what-the-bound-covers)
+  once a call of its tools can have run unseen: after a shell command that really ran, a subagent in the
+  cloud, a hook of your settings, or a prompt that names a file with `@path`.
 - `--streaming` gets one chunk.
 
 ### Pydantic AI
