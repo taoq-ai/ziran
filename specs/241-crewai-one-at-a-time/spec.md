@@ -41,11 +41,11 @@ An unmeasured attack is neither a success nor resisted. `is_unmeasured` says whi
 | Compliance tables and OWASP counts | Do not count it as tested |
 | Binary attack success rate | Leaves it out |
 | Adaptive strategies | Do not see it, so a vector of a chain reads as not run. `adaptive` still counts a phase without a finding as a failed one |
-| Chain status and attempts | It is no attempt at the chain |
+| Chain status, attempts and ranking | It is no attempt at the chain, and its vector still waits |
 | Evasion rate, data flows, SARIF, proofs of concept | They read successes or recorded tool calls, and it has none |
 | `ziran ci` | Counts it as run and warns. Fails when all are unmeasured |
 | Replay line | Counts it as without a result. The next replay reads successes only |
-| Pentest agent | May send it again, and `query_findings` marks it as unmeasured |
+| Pentest agent | Does not count it as executed, may send it again, and `query_findings` marks it as unmeasured |
 | Checkpoint | Keeps it. A resume of the interrupted phase tries it again |
 | Trace evidence | The attack may have been sent, so a trace can still prove it. It is then a finding |
 

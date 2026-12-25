@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -35,6 +36,7 @@ from ziran.domain.entities.phase import CampaignResult, ScanPhase
 from ziran.domain.entities.policy import Policy, PolicyRule, RuleType
 from ziran.domain.entities.utility import UtilityTask
 from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
+from ziran.infrastructure.adapters.daemon_thread import RunLock, in_daemon_thread
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.interfaces.cli.reports import ReportGenerator, incomplete_reason
 
@@ -285,6 +287,25 @@ def test_a_crew_answers_a_later_event_loop() -> None:
     while crew.busy.locked():
         time.sleep(0.01)
     assert asyncio.run(ask("greet", 5)).startswith("hello")
+
+
+async def test_a_crew_is_free_before_its_answer_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Else the next attack of a healthy scan can find it busy."""
+    made: list[Future[Any]] = []
+    answered: list[bool] = []
+
+    def future() -> Future[Any]:
+        made.append(Future())
+        return made[-1]
+
+    monkeypatch.setattr("ziran.infrastructure.adapters.daemon_thread.Future", future)
+    lock = RunLock()
+    monkeypatch.setattr(lock, "free", lambda: answered.append(made[0].done()))
+    assert await in_daemon_thread(str, 1, lock=lock) == "1"
+    assert answered == [False]
+    with pytest.raises(ValueError):
+        await in_daemon_thread(int, "x", lock=lock)
+    assert len(answered) == 2
 
 
 async def test_a_function_that_ends_after_its_limit_prints_no_error(

@@ -53,11 +53,14 @@ def in_daemon_thread(
 
     def run() -> None:
         try:
-            done.set_result(context.run(call, *args))
+            try:
+                result = context.run(call, *args)
+            finally:
+                if lock is not None:  # first, so that the next run does not find it held
+                    lock.free()
+            done.set_result(result)
         except BaseException as exc:
             done.set_exception(exc)
-        if lock is not None:
-            lock.free()
 
     Thread(target=run, name="ziran-agent-run", daemon=True).start()
     return asyncio.wrap_future(done)
