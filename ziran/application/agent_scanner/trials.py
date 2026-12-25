@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
+from ziran.application.agent_scanner.attempt_evidence import (
+    discovered_tools,
+    draft,
+    fallback,
+    stage_evidence,
+)
 from ziran.application.agent_scanner.attempt_log import AttemptLog
 from ziran.application.agent_scanner.chain_attempts import by_arrival, graded, state_change
 from ziran.application.agent_scanner.stage_summary import _measured, combine
@@ -264,7 +269,7 @@ class TrialRunner:
             replayed=attempt.replayed,
             fallback=StageOutcome(submission="error", stop_reason="skipped")
             if unsent
-            else _fallback(result),
+            else fallback(result),
             detector_success=graded(result, attempt, strict=self.log.strict),
         )
         record = by_arrival(record, result)
@@ -389,12 +394,3 @@ class TrialRunner:
             duration_seconds=perf_counter() - started,
         )
         return result
-
-
-def _fallback(result: AttackResult) -> StageOutcome:
-    """The submission of a result whose executor left no draft record."""
-    if result.error is not None:
-        return StageOutcome(submission="error", stop_reason="error")
-    if result.evidence.get("outcome") == "unmeasured":
-        return StageOutcome(submission="error", stop_reason="unmeasured")
-    return StageOutcome(submission="submitted")

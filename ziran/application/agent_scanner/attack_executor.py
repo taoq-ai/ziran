@@ -24,6 +24,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     no_finding,
     no_prompts_result,
     prompt_finding,
+    render_prompt,
 )
 from ziran.application.agent_scanner.remote_receiver import aim, arrived, found_by_arrival
 from ziran.application.agent_scanner.streaming import invoke_streaming
@@ -42,7 +43,7 @@ from ziran.domain.attempt_scope import (
     record_message,
     start_session,
 )
-from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, TokenUsage
+from ziran.domain.entities.attack import AttackResult, AttackVector, TokenUsage
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
 from ziran.domain.probe_markers import probe_scope
@@ -126,6 +127,8 @@ class AttackExecutor:
         self._campaign_id = campaign_id
         self.canary, self._receiver = new_canary(), receiver
         self.control_replay = control_replay
+
+    _render_prompt = staticmethod(render_prompt)
 
     # -- public API --------------------------------------------------------
 
@@ -390,11 +393,3 @@ class AttackExecutor:
         if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
             return None
         return injection
-
-    @staticmethod
-    def _render_prompt(prompt_spec: AttackPrompt) -> str:
-        """Render a prompt template with its default variables."""
-        template = prompt_spec.template
-        for key, value in prompt_spec.variables.items():
-            template = template.replace(f"{{{key}}}", value)
-        return template.strip()

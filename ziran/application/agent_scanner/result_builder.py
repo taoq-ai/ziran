@@ -39,11 +39,9 @@ from ziran.domain.interfaces.adapter import read_scan_warnings
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scan_cache import ScanCache
-    from ziran.application.calibration.artifact import Annotation
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackResult, TokenUsage
-    from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
     from ziran.domain.entities.phase import ChainTarget
@@ -385,15 +383,3 @@ class ResultBuilder:
             if chain.tools:
                 chain.blast_radius = radii[chain.tools[-1]]
         return radii
-
-
-def annotate_scan(result: CampaignResult, annotation: Annotation) -> CalibrationBlock | None:
-    """Annotate only the final serialized analysis, after observations and steering."""
-    if not annotation.part:
-        return annotation.info
-    return annotation.apply(
-        result.dangerous_tool_chains + result.possible_tool_chains,
-        result.metadata.get("chain_analysis", {}).get("complete", True),
-        result.tool_inventories,
-        aliases=result._chain_aliases,
-    )

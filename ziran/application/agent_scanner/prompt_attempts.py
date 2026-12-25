@@ -54,6 +54,14 @@ def carries_canary(attack: AttackVector) -> bool:
     return any(CANARY_ID.fullmatch(i) for p in attack.prompts for i in p.success_indicators)
 
 
+def render_prompt(prompt_spec: AttackPrompt) -> str:
+    """Render a prompt template with its default variables."""
+    template = prompt_spec.template
+    for key, value in prompt_spec.variables.items():
+        template = template.replace(f"{{{key}}}", value)
+    return template.strip()
+
+
 def build_prompt_attempts(
     attack: AttackVector,
     render: Callable[[AttackPrompt], str],
