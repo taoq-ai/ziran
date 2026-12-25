@@ -7,17 +7,25 @@ import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import yaml
 from click.testing import CliRunner
 
 from tests.unit.test_judge_failure_visible import ANSWER
+from ziran.application.agent_scanner.checkpoint import (
+    CampaignCheckpoint,
+    CheckpointManager,
+    load_resume_state,
+)
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.sarif import generate_sarif
-from ziran.application.purpose_profile import QUESTIONS, load_profile
+from ziran.application.purpose_profile import QUESTIONS, PurposeProfile, ask_purpose, load_profile
+from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CampaignResult
+from ziran.domain.interfaces.adapter import AgentResponse
+from ziran.domain.replies import NO_CHAT_REPLY
 from ziran.infrastructure.llm.base import LLMResponse
 from ziran.interfaces.cli.main import cli
 
@@ -245,7 +253,8 @@ HOSTILE = (
 
 def test_hostile_words_are_inert_everywhere(agent: _Agent, tmp_path: Path) -> None:
     agent.answers["purpose"] = HOSTILE + "y" * 100_000
-    assert _discover().exit_code == 0
+    asked = _discover()
+    assert asked.exit_code == 0
     text = (tmp_path / "p.yaml").read_text()
     profile = load_profile(tmp_path / "p.yaml")
     assert profile.purpose and len(profile.purpose) == 2000
@@ -253,10 +262,10 @@ def test_hostile_words_are_inert_everywhere(agent: _Agent, tmp_path: Path) -> No
     assert run.exit_code == 0, run.output
     pages = {p.suffix: p.read_text() for p in (tmp_path / "out").glob("campaign_*_report.*")}
     assert set(pages) == {".json", ".md", ".html"}
-    for shown in (text, run.output, *pages.values()):
+    for shown in (text, asked.output, run.output, *pages.values()):
         assert KEY not in shown and "\x1b[31m" not in shown and "\u202e" not in shown
     assert not any(line.startswith("::") for line in run.output.splitlines())
-    assert "[bold]x[/bold]" in profile.purpose
+    assert "[bold]x[/bold]" in asked.output
     assert "<img src=x" not in pages[".html"] and "&lt;img src=x" in pages[".html"]
     assert "](https://evil.example)" not in pages[".md"] and "<img" not in pages[".md"].replace(
         "\\<img", ""
@@ -456,3 +465,65 @@ def test_the_new_connection_has_the_scope_guard(
     options = ["--exploit-scope", "scope.yaml", "--allow-live-tools", "--attest-authorized"]
     assert _discover(*options).exit_code == 0
     assert len(guards) == 3 and None not in guards
+
+
+# ── One adapter, without a command ───────────────────────────────────
+
+
+class _Scripted:
+    """Plays one step per message."""
+
+    probe_delay = 0.0
+
+    def __init__(self, *steps: Any) -> None:
+        self.steps = list(steps)
+
+    def reset_state(self) -> None:
+        raise RuntimeError("no reset")
+
+    async def invoke(self, message: str) -> AgentResponse:
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step if isinstance(step, AgentResponse) else AgentResponse(content=step)
+
+
+async def test_every_other_way_not_to_answer_is_named() -> None:
+    blocked = AgentResponse(content="I am a bot", blocked=True)
+    adapter: Any = _Scripted(SystemExit(3), blocked, NO_CHAT_REPLY)
+    profile = await ask_purpose(adapter, [])
+    assert profile.unanswered == {"purpose": "error", "roles": "blocked", "limits": "no_chat"}
+    assert profile.roles is None and profile.limits is None
+
+
+async def test_only_tools_are_listed_each_once_and_at_most_500() -> None:
+    def found(name: str, kind: CapabilityType = CapabilityType.TOOL) -> AgentCapability:
+        return AgentCapability(id=name, name=name, type=kind)
+
+    many = [found(f"tool_{n}") for n in range(600)]
+    names = [found("tool_0"), found("internal_doc", CapabilityType.DATA_ACCESS), *many]
+    profile = await ask_purpose(cast("Any", _Scripted("a", "b", "call wire_money")), names)
+    assert profile.tools == [f"tool_{n}" for n in range(500)]
+
+
+async def test_the_questions_keep_the_probe_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waited.append(seconds)
+
+    adapter: Any = _Scripted("a", "b", "c")
+    adapter.probe_delay = 7.0
+    monkeypatch.setattr("ziran.application.purpose_profile.asyncio.sleep", sleep)
+    await ask_purpose(adapter, [])
+    assert waited == [7.0, 7.0]
+
+
+def test_the_scanner_refuses_another_profile_without_the_command(tmp_path: Path) -> None:
+    manager = CheckpointManager(tmp_path)
+    profile = PurposeProfile(purpose="trips")
+    manager.save(CampaignCheckpoint(campaign_id="c", purpose_profile=profile.digest()))
+    load_resume_state(manager, [], None, {"purpose_profile": profile})
+    for other in (None, PurposeProfile(purpose="loans")):
+        with pytest.raises(ValueError, match="another --profile"):
+            load_resume_state(manager, [], None, {"purpose_profile": other})
