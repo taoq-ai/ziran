@@ -534,8 +534,10 @@ async def test_a_password_read_as_a_port_and_path_is_shown_nowhere(
         stop()
     assert record.upstream == ("http://***" if "?" in url else "http://***@127.0.0.1:9/mcp")
     assert f"Connecting to StreamableHTTP endpoint: {record.upstream}" in caplog.text
-    for secret in (*_URL_SECRETS, "9071"):
+    for secret in _URL_SECRETS:
         assert secret not in caplog.text
+    # the number alone: the hex id of an MCP session can hold these digits by chance
+    assert not re.search(r"(?<![0-9a-f])9071(?![0-9a-f])", caplog.text)
 
 
 async def test_a_reply_that_repeats_the_upstream_url_is_masked_in_the_log_only(

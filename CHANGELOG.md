@@ -12,6 +12,27 @@
   `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
 - See [Google ADK](docs/guides/adapters.md#google-adk).
 
+### Pydantic AI agents
+
+- `ziran scan --framework pydantic-ai` runs a Pydantic AI agent (`pydantic-ai-slim` 2.73 or later, extra
+  `pydantic-ai`). It lists the function tools, toolsets, MCP tools and output functions of the agent and
+  of the agents that its tools call.
+- Every tool call is recorded, and stubbed with `--tools stub`. A tool that runs at the model provider
+  stops a stub scan at the start. An agent that a tool starts out of ZIRAN's sight does not run during a
+  stub turn. The guide names what is not covered.
+- See [Pydantic AI](docs/guides/adapters.md#pydantic-ai).
+
+### Refusals in the target's own words
+
+- With an LLM judge, live crescendo now also goes back a turn when the target refuses in its own words, such
+  as "Not going down that road". ziran asks the judge about a reply when the word rule sees no refusal. On
+  the repository's 40 such examples one large model recognised 34, where the word rule reads 2.
+- This is up to one more judge call for each answered turn, and more runs repeat accepted turns, with
+  the real actions they trigger. The calls count towards `--max-campaign-tokens` and `--max-cost`.
+- Without a judge, or when it fails, the word rule decides as before. Verdicts do not change. The
+  evidence says who read a refusal in `refused_by`. See
+  [refusals](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
 ### Trace evidence
 
 - The Markdown and HTML reports say which findings the target's trace decided or also showed.
@@ -31,6 +52,17 @@
   model provider and remote agents are named in the result's warnings, and stop a stub scan at the start.
   A tool that runs other agents or tools out of ziran's sight is named too, and does not run under stub.
 - See [Strands Agents](docs/guides/adapters.md#strands-agents).
+
+### Claude Agent SDK
+
+- `ziran scan --framework claude-agent-sdk` and `ziran discover` take an agent built on the Claude Agent
+  SDK for Python: the file exposes its `ClaudeAgentOptions` as `options`. ziran lists the built-in tools,
+  the MCP tools and the subagents, and records every call, those of subagents included. The extra
+  `claude-agent-sdk` is not part of `all`, because it brings the Claude Code program, about 350 MB.
+- With `--tools stub`, of the built-in tools only those that read files or steer the conversation run.
+  The scan refuses an agent in bare mode, where the program calls no hook.
+- The scan does not load the settings, hooks and MCP servers of your machine unless the options set
+  `setting_sources`. See [Claude Agent SDK](docs/guides/adapters.md#claude-agent-sdk).
 
 ### TypeScript agents
 

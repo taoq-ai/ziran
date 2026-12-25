@@ -1,6 +1,6 @@
 """Check that every shipped example starts. Run from the examples workspace:
 
-    uv sync --extra all --group check
+    uv sync --extra all --extra claude-agent-sdk --group check
     uv run python check_examples.py
 
 Every Python file under this folder is either an example, run with ``--help``, or listed
@@ -34,6 +34,7 @@ HELPERS = {
     "27-autogen-agent/agent.py": "ziran loads it with --agent-path",
     "32-any-framework/agent.py": "ziran loads it with --agent-path",
     "34-strands-agent/agent.py": "ziran loads it with --agent-path",
+    "35-claude-agent-sdk-scan/agent.py": "ziran loads it with --agent-path",
     "37-google-adk-agent/agent.py": "ziran loads it with --agent-path",
     "_common/__init__.py": "shared helpers",
     "_common/cli.py": "shared helpers",

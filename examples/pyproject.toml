@@ -29,6 +29,7 @@ browser = ["ziran[browser]"]
 openai-agents = ["ziran[openai-agents]"]
 autogen = ["ziran[autogen]"]
 strands = ["ziran[strands]"]
+claude-agent-sdk = ["ziran[claude-agent-sdk]"]
 google-adk = ["ziran[google-adk]"]
 otel = [
     "ziran[otel]",

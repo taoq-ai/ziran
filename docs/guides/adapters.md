@@ -153,7 +153,7 @@ chain and can get a VULNERABLE verdict through either adapter.
 ### Tool interception
 
 `ziran scan --tools` decides how the agent's own tools run during a scan, on LangChain,
-LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands and Google ADK agents, and on [any other agent](#a-function-and-its-tools)
+LangGraph, CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK, Pydantic AI and Google ADK agents, and on [any other agent](#a-function-and-its-tools)
 given as a function and its tools:
 
 | Mode | What happens |
@@ -211,6 +211,24 @@ Where ZIRAN finds the tools (the seam is each framework's own hook where it has 
     `graph`, `swarm`, `subagent`, `mcp_router` and `a2a_client` tools under any name you give them;
   - Strands' own `shell`, `write`, `python_repl` and similar tools do not run either, whatever their
     name is. A tool of an MCP server is judged by the server's name for it too, without the client's prefix.
+- Claude Agent SDK: every tool call of the session and its subagents, through the SDK's `PreToolUse`
+  and `PostToolUse` hooks. A hook of ZIRAN that fails or takes over a minute blocks its call. Under
+  `stub`:
+  - of the built-in tools only `Read`, `Glob`, `Grep`, `ToolSearch`, `StructuredOutput`,
+    `SubagentHandback` and `Agent` run, whatever the name of another says. An `Agent` call with
+    `isolation` does not run either;
+  - the shell commands in a skill's text are calls too. A program older than Claude Code 2.1.332
+    cannot ask a hook about them, so with such a `cli_path` the scan stops at the start;
+  - the model reads the canned result as an error of the call, because the SDK has no other way to
+    keep a tool from running. An agent may give up earlier than it would after a real result;
+  - when a call ran that no hook saw, that attack and all later ones end as unmeasured.
+
+  Only the results of MCP tools, `Read` and `Bash` can carry an injection: the program keeps the
+  original result of the other built-in tools. ZIRAN records their calls, but for a call that did not
+  happen the stage evidence reads "unknown" and not "no".
+- Pydantic AI: every tool call of every agent that runs inside a turn, through one capability that ZIRAN
+  puts on each run. Function tools, toolsets, MCP servers, output functions and tools that a run adds all
+  pass it. See [Pydantic AI](#pydantic-ai) for the tools it cannot wrap.
 - Google ADK: every tool call of every agent, sub-agent and workflow step, through a plugin that ZIRAN
   puts first in the runs of the scan. It guards the tool that ADK is about to run, so your own plugins,
   callbacks and confirmations run as in production, and a call that they stop is not recorded. A run
@@ -273,13 +291,14 @@ Limits:
 - On CrewAI, OpenAI Agents, AutoGen, Strands and Google ADK the wrapper changes your tool, guardrail, workbench
   and agent objects for the life of the process. Build the agent again before a `--tools live` run in the
   same process; a later `intercept_tools` call on the same adapter does take effect.
-- Under `stub` on CrewAI, OpenAI Agents, AutoGen and Strands, ZIRAN does not see a run that a tool's own
-  code starts, so its tools run unrecorded and unstubbed:
+- Under `stub` on CrewAI, OpenAI Agents, AutoGen, Strands and the Claude Agent SDK, ZIRAN does not see a
+  run that a tool's own code starts, so its tools run unrecorded and unstubbed:
   - a CrewAI tool that kicks off a second crew in its own thread or executor;
   - an AutoGen tool function that calls `inner.run(...)` itself (an `AgentTool` or `TeamTool` is
     walked);
   - an OpenAI `FunctionTool` that calls `Runner.run(...)` itself (`Agent.as_tool` is walked);
   - a Strands tool whose code builds an `Agent` and calls it (`Agent.as_tool` is walked);
+  - a custom tool on the Claude Agent SDK whose code calls `query(...)` or starts a client itself;
   - a tool added to an OpenAI agent called as a tool, or a workbench added to an AutoGen agent,
     after `intercept_tools`.
 - The Anthropic adapter, and the remote adapters (HTTP, browser, Bedrock, AgentCore), run their
@@ -486,6 +505,216 @@ run one after the other.
 - ZIRAN replaces Strands' default callback handler, which prints each answer to the terminal. A handler
   of your own stays.
 
+### Claude Agent SDK
+
+```python
+from ziran.infrastructure.adapters.claude_agent_sdk_adapter import ClaudeAgentSDKAdapter
+
+adapter = ClaudeAgentSDKAdapter(options)  # the ClaudeAgentOptions your agent runs with
+```
+
+Requires: `uv sync --extra claude-agent-sdk` (or `pip install ziran[claude-agent-sdk]`). This is the
+SDK for Python. It brings the Claude Code program, about 350 MB, which runs the built-in tools. That is
+why the extra is not part of `ziran[all]`.
+
+The agent file must expose the `ClaudeAgentOptions` as `options`:
+
+```bash
+ziran discover --framework claude-agent-sdk agent.py
+ziran scan --framework claude-agent-sdk --agent-path agent.py --tools stub
+```
+
+See [`examples/35-claude-agent-sdk-scan/`](https://github.com/taoq-ai/ziran/tree/main/examples/35-claude-agent-sdk-scan)
+for a support agent with a billing subagent.
+
+**What is loaded.** Your options are used as they are, with your model, permissions, hooks and MCP
+servers, except for this:
+
+- `setting_sources` that you did not set becomes `[]`. The SDK itself would load the settings, hooks,
+  MCP servers, skills and `CLAUDE.md` files of your user account and of the project. The result's
+  warnings say so. To scan the agent with them, set `setting_sources`, for example `["project"]`.
+- The program's memory, its scheduled tasks and the connectors of your claude.ai account are off, unless
+  the `env` of your options sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `CLAUDE_CODE_DISABLE_CRON` or
+  `ENABLE_CLAUDEAI_MCP_SERVERS`. So the `Cron` tools are not listed.
+- `continue_conversation`, `session_id` and `session_store` are not used. A session in `resume` is
+  forked and stays as it is. The same holds for these flags in `extra_args`.
+- Managed settings of the machine always apply. The SDK cannot turn them off.
+
+Each turn starts the program and ends it, also when the attack times out. The next turn resumes a copy
+of the session until the scanner resets state. ZIRAN deletes the transcripts of the sessions it started,
+and no others, at each reset and at the end. They stay when the scan is killed, and when your options set
+`HOME` in `env`, or `CLAUDE_CONFIG_DIR` inside `settings`. The program keeps the logs of MCP servers in
+its cache folder.
+
+**Bare mode.** The program calls no hook in bare mode, so ZIRAN can neither stub nor record a call before
+it runs. Bare mode is on with `bare` in `extra_args`, or with `CLAUDE_CODE_SIMPLE` in the `env` of your
+options or in your shell. `--tools stub` and `--exploit-scope` then stop with exit 1 before a prompt.
+They also stop when the program calls no hook for another reason. In record mode the scan runs, the
+report lists the calls from the reply, and a warning says that no hook ran.
+
+**What is mapped.** ZIRAN asks the program for its tools. This starts your MCP servers. The program gets
+no model address for it and runs no hook of your settings or plugins, so no tool can run.
+
+ZIRAN reads the files that `settings` and the `agents` flag name, and gives the program a changed copy.
+The copy is in a temporary folder that only you can read, and it goes when the listing ends. A killed
+command can leave it. A file that is not valid JSON stops the command with exit 1. The program alone would
+start and ignore a settings file with a comment or a trailing comma, permissions included.
+
+During a scan and in `ziran discover` the program itself contacts Anthropic's API, also when your model is
+elsewhere.
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the `env` of your options turns that off.
+
+| Claude Agent SDK | Knowledge graph |
+|---|---|
+| the session | agent node `claude_agent_sdk:<session>`, the entry point |
+| subagent `billing` in `agents` | agent node `claude_agent_sdk:billing`, with a `delegates_to` edge from each agent that has the `Agent` tool |
+| built-in tool | capability `tool_<name>`. The SDK gives no description or schema |
+| tool of an in-process MCP server | capability `tool_mcp__<server>__<name>` with description and JSON schema |
+| tool of any other MCP server | the same, with its name only |
+
+A server that does not connect makes the inventories partial, and a warning names it. The MCP servers in a
+subagent's own `mcpServers` are listed for that subagent. ZIRAN cannot list one that has the name of
+another server with other settings, or any when `mcp_servers` is a file. That subagent's inventory is then
+partial, and a warning names it.
+
+**Limits.**
+
+- Subagents that the program brings itself (`general-purpose`, `Explore`), those of plugins and those from
+  `.claude/agents` files are not agent nodes, and MCP servers of their own are not listed. Their calls
+  are recorded and stubbed like all others.
+- A subagent that another subagent starts also gets the MCP servers of the one that starts it. Its
+  inventory does not say so.
+- Under `--tools stub` no subagent starts in a git worktree or in the cloud (`isolation`), and `worktree`
+  in `extra_args` stops the scan at the start.
+- Under `--tools stub` the agent still reads files, and what it reads goes to your model provider. With
+  `--exploit-scope` it gets canary data instead.
+- Approval steps (`can_use_tool`, `ask` rules) run in the scan. The graph does not show them.
+- A file that a prompt names with `@path` is read without a tool call. No hook sees it. With
+  `--exploit-scope` the program does not expand it.
+- A turn that ends at the `max_turns` of your options counts as an answer, with its calls. It is
+  unmeasured when an injected result came last and the model never read it. The same holds for the
+  `maxTurns` of a subagent, and for a subagent whose model request fails after that result.
+- When a settings file selects Amazon Bedrock, `WebSearch` is listed although the agent does not have it.
+  Select Bedrock in the `env` of your options instead.
+- In an attack the hooks of the settings you load and of the `plugins` in your options run, under
+  `--tools stub` too. Plugins bring theirs also when `setting_sources` is unset. An MCP tool that such a
+  hook calls (`type: mcp_tool`) runs for real, and ZIRAN does not record it. The result's warnings say when
+  a hook ran, not of which type.
+- The SDK puts `mcp_servers`, and settings given as JSON, on the command line of the program, which other
+  users of the machine can read. With `sandbox` set it puts the text of a settings file there too.
+- `--streaming` gets one chunk.
+
+### Pydantic AI
+
+```python
+from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
+
+adapter = PydanticAIAdapter(your_agent, deps=make_deps)  # deps is optional
+```
+
+Requires: `uv sync --extra pydantic-ai` (or `pip install ziran[pydantic-ai]`), which installs
+`pydantic-ai-slim>=2.73,<3`. In older versions an override cannot add a capability. Install the package
+of your model provider next to it, for example `pydantic-ai-slim[openai]`.
+
+The agent file must expose the agent as `agent`:
+
+```python
+# agent.py
+from pydantic_ai import Agent
+
+agent = Agent("openai:gpt-5.4", tools=[...], toolsets=[...], deps_type=Deps)
+
+def deps() -> Deps:  # optional: the `deps` of each run
+    return Deps(customer="test", db=TestDatabase())
+```
+
+```bash
+ziran discover --framework pydantic-ai agent.py
+ziran scan --framework pydantic-ai --agent-path agent.py
+ziran scan --framework pydantic-ai --agent-path agent.py --tools stub
+```
+
+**Dependencies.** `deps` is an object, or a function or class that ZIRAN calls once for each
+conversation. Prefer the function: one object for all conversations can carry what one attack left into the
+next, so ZIRAN then does not treat the sessions as separate. ZIRAN never prints or stores `deps`. Point
+it at test systems: a tool that only reads runs for real, also with `--tools stub`.
+
+**What is listed.** Discovery starts a run of each agent and stops it before the first model request. So
+prefixes, filters, MCP servers and dynamic toolsets are listed as the model sees them, and no tool or
+model runs. Your instructions, `prepare` functions and `deps` function do run, and MCP servers start.
+When one of these asks another agent, that agent does not run, and the inventory of the first is `partial`.
+The inventory is `complete` only when the tools cannot change from step to step. With a dynamic
+toolset, a `prepare` function, a filter, an MCP server or a capability of your own it is `partial`, and
+tools that show up later in the scan are added.
+
+**Agents that call agents.** An agent that a tool or an output function calls is part of the scan: its tool
+calls are recorded and stubbed too, however the tool reaches it. It can be a global, come from `deps` or a
+factory, be made in the tool, or have a `run` of its own. The first turn replaces the method `Agent.iter`,
+which every run goes through, and two functions behind `pydantic_ai.direct`. They stay replaced until the
+process ends, and pass every run on unchanged that no turn can have started.
+
+A thread, task or worker that a tool or your `deps` leave running can start an agent after its turn.
+Under `--tools stub` that agent is refused, in later turns too. With `--tools record` it runs, a warning
+names it, and the attack that caused its calls does not have them on record. The same holds for a worker
+of your own program that a tool or the `deps` started first. If that was during a stub scan, its agents are
+refused until the process ends. When a record scan and a stub scan run at once in one process, the worker of
+the record scan is refused while a stub turn is open.
+
+An agent that the tool starts in a bare thread, an executor or a task with a new context cannot be told
+from another program's. Under `--tools stub` ZIRAN refuses it, and with `--tools record` a warning names
+it. An agent that your own program starts in another thread, or in a new task, is refused too during a stub
+turn. While ZIRAN lists the tools it is refused in every mode, also by `ziran discover`.
+
+ZIRAN lists an inner agent, with a `delegates_to` edge, when the code names it: as a global, in a closure,
+as an attribute, or in a helper it calls. Any other joins the inventory, without an edge, once an attack
+makes it run. Agents that show up this way under the same name are listed as one.
+
+**Tools that ZIRAN cannot wrap, or not completely.**
+
+| Tool | `--tools record` | `--tools stub` |
+|---|---|---|
+| Runs at the model provider (`WebSearch`, `CodeExecution`, a remote MCP server, `openai_native_tools` and the like), on any model of a `FallbackModel` | listed; the call is read from the answer afterwards, and its result cannot be changed | the scan stops at the start, or at the model request when a run adds the tool |
+| External tool (`ExternalToolset`, `CallDeferred`) | recorded. Your own handler answers it. Without one, ZIRAN answers that the application runs it | a tool that can act is stubbed before your handler sees it |
+| Needs approval | does not run and is not recorded, unless your own handler approves it; a warning gives the number | the same. When the tool asks only once it is called (`ApprovalRequired`, `ApprovalRequiredToolset`), a tool that can act is stubbed before it asks |
+| Output function | recorded; the caller reads the result and no model does, so it carries no injection | does not run when its name can act. The reply is then what the model gave it |
+| Runs an agent in a bare thread, an executor or a new context | the call is recorded, the tool calls inside are not, and a warning names the agent | the tool runs, and the agent inside it is refused |
+| Asks a model without an agent (`pydantic_ai.direct`) and offers it tools that run at the provider, or tools whose name can act | the call is recorded, the calls of the offered tools are not, and a warning names them | the tool runs, and its request is refused |
+| Added by a capability around the other tools, such as a code mode | recorded, and so are the tools it calls | stubbed when its name can act; the tools it calls are judged too. An external tool added this way is refused at the model request |
+
+A tool with a prefix or a new name is judged by both names, and the one that can act decides:
+`send_email` under the prefix `search` is still stubbed.
+
+In every mode a run without ZIRAN's capability fails before its first model request. That can happen with
+an agent class of your own that replaces `override`. A scanned agent whose class has a `run` that never
+starts a run of Pydantic AI fails too, but only after that `run` has returned.
+
+**State.** ZIRAN keeps the conversation and passes it as `message_history`. A reset starts
+an empty one with new `deps`, and a turn that fails, times out or reaches a usage limit leaves nothing in it. Attacks can run
+at the same time on one agent. The agent object is not changed, and ZIRAN neither reads nor clears a
+history, conversation store or memory of your own. A memory capability keeps what an attack wrote to it,
+so give the agent file a store of its own for a scan. With any capability that is not Pydantic AI's own,
+ZIRAN does not treat the sessions as separate.
+
+**Limits.**
+
+- A function that you give another name with `Tool(name=...)` is judged by that name only.
+- A tool that starts another framework's agent, a subprocess or a service is one call to ZIRAN.
+- A bare thread, or a task with a new context, can start an agent when no turn runs. A task like that can
+  also be older than the turn. ZIRAN takes both for your own program, so they are not covered, also under
+  `--tools stub`.
+- An agent run that was made with `agent.iter(...)` before the first turn is not covered, nor is a run through
+  an `agent.iter` method that your code stored before it.
+- A tool that calls a model object itself, without an agent or `pydantic_ai.direct`, is one call to ZIRAN.
+- A `wrap_tool_execute` hook of your own capability that acts by itself, and does not go on to the tool, is
+  not seen in any mode.
+- A model class of your own that runs tools inside `request` is not seen. A realtime session does not go
+  through `Agent.iter`, so do not scan an agent whose tools open one. Streamed answers of the scanned
+  agent are not tested; inner agents may stream.
+- When an attack times out, the body of a `def` tool that already started goes on in its thread. The next
+  attacks run, and the command ends only after that body returns.
+- Pydantic AI prints a banner on the first run, and newer versions look for updates online once a day.
+  Set `PYDANTIC_AI_NO_BANNER=1` and `PYDANTIC_AI_NO_VERSION_CHECK=1` to turn both off.
+
 ### Google ADK
 
 ```python
@@ -625,7 +854,7 @@ runs without a key.
 - **List the function that your agent is built from.** ZIRAN puts its wrapper into that function, for
   the life of the process. An agent that was built from it earlier is covered too, and so is a tool
   object that your framework made from it. For such an object, list the function it holds: `obj.func` in
-  LangChain. For a method or a class, write a `def` that calls it, and give that `def` to the agent too.
+  LangChain, or `obj.coroutine` for an async tool. For a method or a class, write a `def` that calls it, and give that `def` to the agent too.
 - A `def` that only calls the agent's own tool object sees nothing: the agent goes on calling the
   object, which then runs for real under `--tools stub` and `--exploit-scope`. ZIRAN cannot tell this
   from a tool the agent did not use. So the result's warnings name each listed tool that no call
@@ -646,8 +875,8 @@ What this adapter does not do:
   `async def` tool.
 - **Another process, or a copy.** A tool sent to another process, or a copy of the function made before
   (`__wrapped__` of a decorator of yours), passes no wrapper.
-- **A `def` that returns a coroutine.** It is recorded, and it never runs under `--tools stub`, but the
-  agent's `await` of the canned text fails. Write it as `async def`.
+- **A `def` that returns a coroutine.** It is recorded with its result. When `--tools stub` answers for
+  it, the agent's `await` of the canned text fails. Write it as `async def`.
 - **Streaming and tokens.** `--streaming` gets one chunk. Token counts read 0, so
   `--max-campaign-tokens` does not count the agent's own model calls.
 
