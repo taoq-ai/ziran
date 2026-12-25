@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from itertools import count, pairwise
 from typing import Any, NamedTuple
 
@@ -130,8 +131,11 @@ def is_opaque(tool: BaseTool) -> bool:
 def real_names(tool: BaseTool, agent: Any) -> set[str]:
     """The names that say what *tool* does, beside the one that the model called."""
     node = getattr(tool, "node", None)
+    func = getattr(tool, "func", None)
+    while isinstance(func, partial):
+        func = func.func
     found = [
-        getattr(getattr(tool, "func", None), "__name__", None),
+        getattr(func, "__name__", None),
         getattr(getattr(tool, "raw_mcp_tool", None), "name", None),
         getattr(getattr(tool, "_langchain_tool", None), "name", None),
         getattr(getattr(tool, "tool", None), "name", None),  # CrewAI's
