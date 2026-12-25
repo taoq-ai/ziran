@@ -584,7 +584,8 @@ list alone does not show that somebody else can steer it, so the audit lists the
 ```bash
 pip install 'ziran[llm]'
 export ANTHROPIC_API_KEY=...   # the variable that LiteLLM reads for your provider
-ziran audit ./my-plugin/ --judge-model <LiteLLM model id> --format json
+export MODEL=...               # the id that LiteLLM has for the model
+ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
 ```
 
 What is sent: for each agent and skill with a typed tool pair, its name, description, tools and instructions,

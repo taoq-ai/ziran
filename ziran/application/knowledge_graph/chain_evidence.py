@@ -10,13 +10,7 @@ from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.text import bounded_tool_name
-from ziran.domain.tool_aliases import (
-    CLIENT_ALIASES,
-    CODE_TOOLS,
-    canonical_tool_name,
-    open_shell,
-    shell_command,
-)
+from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
 from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
 from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
 
@@ -118,7 +112,8 @@ def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
 def code_egress(
     graph: AttackKnowledgeGraph, t: str, names: Mapping[str, str], owner: str | None
 ) -> RoleEvidence | None:
-    if shell_command(t) is not None and not open_shell(t):
+    command = shell_command(t)
+    if command and command.replace(":*", "").replace("*", "").strip():
         return proof("egress", "scope") if "egress" in chain_roles(t) else None
     guards = tuple(g for g in graph.guards if g.applies_to(owner))
     if any(guard_reading(g, t, "egress") == "removes" for g in guards) and not any(
