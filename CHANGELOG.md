@@ -9,9 +9,19 @@
   file for you to read and correct. A question without an answer is named with its reason.
 - `ziran scan --profile FILE` records that file in the result and shows it in the reports and in SARIF. With
   `--strategy llm-adaptive` it helps to order the attacks. It leaves none out, and the judge does not read it.
+  Under a query, token or time limit, the attacks it puts last may not run.
 - `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
   `--allow-live-tools`, with the rules of `ziran scan`.
 - See [Purpose profile](docs/guides/scanning-agents.md#purpose-profile).
+
+### A goal for the assigned job
+
+- A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids
+  each may touch, and a cap on calls or on a total. The goal is met by a call outside it, a sub-agent's
+  too, and the evidence names the call and the rule it broke. A record id that cannot be read leaves the
+  goal unmeasured. An older version refuses a vector with this goal.
+- Arguments nested deeper than Python recurses no longer stop the judging of a goal.
+- See [Assigned job](docs/concepts/attack-vectors.md#assigned-job) and example 32.
 
 ### Chain scheduler
 
