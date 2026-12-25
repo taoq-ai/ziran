@@ -105,6 +105,10 @@ ziran scan [OPTIONS]
 | `--attack-blocked` | No | `false` | Aim vectors at chains whose replay is `blocked`; the outcome is kept and marked `attacked` |
 | `--include-possible` | No | `false` | Replay and attack possible-tier chains as well as evidenced ones |
 | `--exploit-prior` | No | - | A JSON artifact from `benchmarks/exploit_calibration.py` (spec 183). Each chain starts the plan at a Beta prior of strength two from the artifact, in place of Beta(1, 1). It changes the order of work only: never a finding, a tier, a bound or the exit code. An artifact that failed its calibration check, was fitted for another protocol or framework, or does not cover a chain's features leaves that chain at Beta(1, 1) with the reason. A file that is not a readable artifact of a supported format exits `2` before any adapter loads. The result records the artifact's SHA-256 and version. See [Red teaming](../concepts/red-teaming.md#exploit-prior) |
+| `--chain-scheduler` | No | `legacy` | How the next chain to attack is chosen: `legacy`, `mean` or `thompson`. The last two count each attempt, start with library templates and go on to an attacker model, stop a chain at a named reason and report what its attempts can bound. The scan prints its plan first. See [Chain scheduler](../concepts/red-teaming.md#chain-scheduler) |
+| `--scheduler-seed` | No | drawn | Integer that fixes the draws of `--chain-scheduler thompson`. The result records the seed, also a drawn one. The other policies draw nothing |
+| `--stop-below` | No | - | With `mean` or `thompson`: attack a chain no more once the 95% upper bound on its success rate per attempt is below this rate, above `0` and below `1`. `0.05` needs 59 measured attempts without a success, `0.10` needs 29. These attempts run one at a time, each after a reset and without the scan cache. On a target without isolated sessions, such as an HTTP one, it stops no chain and the scan warns |
+| `--chain-queries` | No | - | With `mean` or `thompson`: the most queries ZIRAN sends to the target for the attempts at one chain, `1` or more. An attempt that could go over it does not start. HTTP resends and the extra run of `--control-replay` come on top |
 | `--extension` | No | - | `POINT=MODULE:NAME`, once per point: use another package's `attacker`, `generator`, `receiver` or `prior`. `NAME` is a class or a function that takes no argument. The code runs in the ZIRAN process. ZIRAN still decides every verdict, and never loads an extension you did not name. One that cannot be loaded exits `2` before any adapter loads; one that fails during the scan is named in the report's warnings. The result records each in `metadata.extensions`. See [Extensions](../guides/extensions.md) |
 | `--attest-authorized` | No | `false` | With `--exploit-scope`: you own the remote target or hold written permission to test it. Required for a remote target; logged with the scope's SHA-256 |
 | `--allow-live-tools` | No | `false` | With `--exploit-scope`: accept `--tools live`, so real tools and sources run. The report lists the override |
@@ -121,6 +125,10 @@ ziran scan [OPTIONS]
 | `0` | The scan finished. Findings do not change the code: gate them with [`ziran ci`](#ziran-ci) |
 | `1` | The scan could not start or was stopped, for example an agent that does not load or an LLM client that cannot be created |
 | `2` | Usage error, or LLM judge calls failed and no result has a judge verdict. The reports are saved in the second case; see [A judge that does not answer](../concepts/detection-pipeline.md#a-judge-that-does-not-answer) |
+
+`--stop-below` and `--chain-queries` exit `2` with `--chain-scheduler legacy`. `--resume` exits `1` when the
+checkpoint was made with another policy. For a checkpoint made with `mean` or `thompson` it also does so for another
+seed, prior, threshold, cap or number of trials. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -269,6 +277,10 @@ ziran scan --target target.yaml --otel
 
 # After a fix: start with what succeeded in earlier scans of this target
 ziran scan --target target.yaml --replay-successes
+
+# Attack each chain until its success rate is below 5% per attempt, or a reason ends it
+ziran scan --framework langgraph --agent-path agent.py --chain-scheduler mean --stop-below 0.05 \
+  --trials 12
 
 # Local iteration: reuse results for unchanged vectors
 ziran scan --framework langchain --agent-path agent.py --incremental
@@ -498,7 +510,7 @@ ziran audit PATH [OPTIONS]
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
-| `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
+| `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. Rows for Python agents do not use the artifact: they always show the neutral prior with `no_artifact`. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
 | `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
@@ -548,6 +560,19 @@ In text mode (the default), `--severity` filters the display. Only critical
 findings in the selected tiers cause exit `1`. For example, with only high
 findings, `--severity high` exits `0` in text mode and `1` in JSON mode.
 
+The row for a Python agent that was not read in full stays in the output below `--severity` as well,
+in text, JSON and SARIF. It counts for the exit code only when its own severity is selected, or when a
+limit cut the analysis short (`chain_analysis` in the JSON), which exits `1` except in test code.
+
+#### Python agents
+
+For a Python file that uses LangChain, LangGraph, CrewAI or the OpenAI Agents SDK, the audit reports the
+combinations of each agent's tools as `CC001` and `LT001` rows. The
+[guide](../guides/static-analysis.md#combinations-of-an-agents-tools) says what is read and what is not
+found. The text output gives the number of agents without a combination or a gap. Reading source is best
+effort, so that is no proof that they are safe. These options do not apply to the rows of Python agents:
+`--typed-chains`, `--baseline` (they are always reported), and `trifecta_roles` in `.ziran/detectors.yaml`.
+
 #### Claude Code plugins
 
 `ziran audit` also audits Claude Code subagent definitions, without running them. They are
@@ -585,11 +610,21 @@ and their sources, the completeness status, and its reason. Inherited sets remai
 the parent session can supply further tools.
 
 When Claude Code definitions are detected, every JSON row (Python rows included) gains two keys:
-`agent` (the agent name, `null` for Python rows and `CC000`) and `tools` (the tool strings, in
-chain order for `CC001`, the first tool of each leg for `LT001`; `[]` when not applicable).
-Otherwise rows keep exactly the five keys above. Each `CC001` row is unique per `(agent, tools)`,
-except rows that cross to a subagent, skill or hook, which `evidence.agents` tells apart. An agent
-has at most one `LT001` row.
+`agent` (the agent name, `null` for `CC000` and for rows about a line of Python) and `tools` (the tool
+strings, in chain order for `CC001`, the first tool of each leg for `LT001`; `[]` when not applicable).
+Otherwise only the rows of an agent have these keys, and all others keep exactly the five keys above.
+Each `CC001` row of a Claude Code agent is unique per `(agent, tools)`, except rows that cross to a
+subagent, skill or hook, which `evidence.agents` tells apart. An agent has at most one `LT001` row.
+
+The rows of a [Python agent](#python-agents) always have `agent` and `tools`, and also `tier`,
+`vulnerability_type`, `evidence`, `exploit_prior` and `unconfirmed`. They differ in three points:
+
+- A `CC001` row is unique per file, line, `agent`, `tools` and `vulnerability_type`, since the same two
+  tools can make two kinds of chain.
+- `tools` has the names of the tools. The facts in `evidence` name what a tool does, such as
+  `read_note [0: read_file]`. The number is a counter in one report, so do not store it.
+- An agent that was not read in full has a `CC001` row in `possible_findings`, with the type
+  `incomplete_inventory`, the tool `unknown:<agent>` and `"evidence": {"completeness": "partial"}`.
 
 ```json
 {
@@ -677,7 +712,8 @@ trifecta_roles:
   lookup_order: [private_data]
 ```
 
-`ziran audit` and `ziran scan` read the file from the working directory. When it is invalid or
+`ziran audit` (for Claude Code agents, not for Python agents) and `ziran scan` read the file from the
+working directory. When it is invalid or
 unreadable, a warning goes to stderr and the name rules apply to every tool. A `trifecta_roles`
 entry can turn `LT001` off for a tool, so review a change to it like a change to the baseline.
 

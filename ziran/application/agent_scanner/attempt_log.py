@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING
 from ziran.application.agent_scanner.unfinished import is_unfinished
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord
     from ziran.domain.entities.attack import AttackResult, AttackVector
+    from ziran.domain.entities.phase import ScanPhase
     from ziran.domain.entities.stage import AttemptRecord, StateCheck
 
 
@@ -52,6 +53,14 @@ class AttemptLog:
         done = {r.vector_id for r in results if not is_unfinished(r)}
         for vector_id in {a.id for a in attacks} - done:
             self.missed.setdefault(vector_id, "time limit")
+
+    def never_started(
+        self, attacks: Iterable[AttackVector], phases: Sequence[ScanPhase], critical: bool
+    ) -> None:
+        """The strategy ended the scan before the *phases*: say so for the *attacks* in them."""
+        why = "a critical finding ended the scan" if critical else "the strategy ended the scan"
+        for vector_id in (a.id for a in attacks if a.target_phase in phases):
+            self.missed.setdefault(vector_id, why)
 
     def ended(self, key: str, record: AttemptRecord) -> None:
         """An attempt ended: a scheduler reads its record before it lets the next one start."""
