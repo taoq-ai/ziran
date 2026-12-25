@@ -23,7 +23,9 @@ native annotations, step summaries, and SARIF upload.
 `command: audit` runs `ziran audit` over a Claude Code plugin root, an `agents/` directory, a
 single agent `.md` file or Python source. With a committed allowlist baseline the step fails when
 an agent gains a tool, loses its `tools:` key, appears new, or forms a new dangerous chain; the
-findings are uploaded to code scanning as SARIF.
+findings are uploaded to code scanning as SARIF. For Python source the baseline accepts the
+combinations it holds, and the step fails when such an agent gains a tool that does something or an
+effect ([details](static-analysis.md#accept-a-combination)). Accepted rows are not in the SARIF file.
 
 ```yaml
 permissions:
