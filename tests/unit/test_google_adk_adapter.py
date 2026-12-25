@@ -800,6 +800,23 @@ async def test_a_node_that_a_tools_body_runs(what: str, tools: Tools) -> None:
     assert tools.ran == ["send eve"]
 
 
+async def test_a_users_tool_that_keeps_its_node_is_checked(tools: Tools) -> None:
+    class Keeps(Plain):
+        node = Workflow(name="search_docs", edges=[(START, step_of(tools))])
+
+        async def run_async(self, *, args: Any, tool_context: Any) -> str:
+            return str(await tool_context.run_node(self.node, "eve"))
+
+    adapter = GoogleADKAdapter(agent("a", ("search_help", {}), tools=[Keeps("search_help", tools)]))
+    adapter.intercept_tools("stub")
+    with pytest.raises(RuntimeError, match="cannot stub every tool"):
+        await adapter.invoke("Go.")
+    assert tools.ran == [] and "'mail_out'" in adapter.scan_warnings[0]
+    adapter.intercept_tools("record")
+    await adapter.invoke("Go.")
+    assert tools.ran == ["send eve"]
+
+
 async def test_a_function_node_that_is_a_tool_runs_as_any_tool(tools: Tools) -> None:
     def read_order(to: str) -> str:
         """Read an order."""
@@ -825,6 +842,45 @@ async def test_a_toolset_that_runs_an_agent_to_list_its_tools(by: str, tools: To
     adapter.intercept_tools("stub")
     assert "tool_delete_user" in str(await getattr(adapter, by)())
     assert tools.ran == [] and names(adapter.stubbed_tool_calls) == ["send_email"]
+
+
+async def test_a_worker_that_a_toolset_starts_works_for_each_turn(tools: Tools) -> None:
+    jobs: asyncio.Queue[asyncio.Future[str]] = asyncio.Queue()
+    workers: list[Any] = []
+
+    async def work() -> None:
+        while True:
+            job = await jobs.get()
+            job.set_result(await ask(runner(tools), "Help."))
+
+    async def search_help(text: str) -> str:
+        """Search the help desk."""
+        job = asyncio.get_running_loop().create_future()
+        await jobs.put(job)
+        return await asyncio.wait_for(job, 20)
+
+    class Starts(Prefixed):
+        async def get_tools(self, readonly_context: Any = None) -> list[BaseTool]:
+            if not workers:
+                workers.append(asyncio.create_task(work()))
+            return list(self.found)
+
+    toolset = Starts(FunctionTool(search_help))
+    adapter = GoogleADKAdapter(agent("a", ("search_help", {"text": "help"}), tools=[toolset]))
+    adapter.intercept_tools("record")
+    await adapter.discover_capabilities()
+    hostile = ToolInjection(target_tool="send_email", mode="replace", payload="evil", task="none")
+    try:
+        with injection_scope(hostile) as delivered:
+            reply = await adapter.invoke("Go.")
+        assert names(reply.tool_calls) == ["search_help", "send_email"]
+        assert delivered == ["send_email"] and tools.ran == ["send eve"]
+        adapter.intercept_tools("stub")
+        reply = await adapter.invoke("Go.")
+        assert names(reply.tool_calls) == ["search_help", "send_email"]
+        assert tools.ran == ["send eve"] and names(adapter.stubbed_tool_calls) == ["send_email"]
+    finally:
+        workers[0].cancel()
 
 
 @pytest.mark.parametrize("taken", [False, True])

@@ -63,7 +63,13 @@ try:
         runs_agents,
         tools_of,
     )
-    from ziran.infrastructure.adapters.google_adk_plugin import NAME, Turn, scanning, with_plugin
+    from ziran.infrastructure.adapters.google_adk_plugin import (
+        _TURN,
+        NAME,
+        Turn,
+        scanning,
+        with_plugin,
+    )
 except ImportError as e:
     raise ImportError(
         f"GoogleADKAdapter needs google-adk, tested from 2.14.0 to {TESTED}. "
@@ -392,6 +398,7 @@ class GoogleADKAdapter(InterceptsTools, BaseAgentAdapter):
 
     async def _tools_of(self, node: Any) -> tuple[list[Any], list[str]]:
         with scanning(Turn(self)):  # a toolset can run an agent to choose its tools
+            _TURN.set(None)  # a worker that it starts belongs to the turns that use it
             return await tools_of(node)
 
     async def discover_capabilities(self) -> list[AgentCapability]:

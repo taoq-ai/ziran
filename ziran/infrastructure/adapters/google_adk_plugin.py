@@ -19,6 +19,7 @@ from google.adk.agents.context import Context as AgentContext
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.plugins.plugin_manager import PluginManager
 from google.adk.runners import Runner
+from google.adk.tools._node_tool import NodeTool
 from google.adk.tools.base_tool import BaseTool
 from google.adk.workflow import BaseNode, FunctionNode
 
@@ -106,7 +107,7 @@ async def _guarded(tool: Any, run: Any, *, args: dict[str, Any], tool_context: A
     if turn is None or is_internal(tool):
         return await call()
     agent = getattr(context, "agent", None)  # None for a tool that is a workflow's step
-    _NODE.set(getattr(tool, "node", None))
+    _NODE.set(tool.node if type(tool) is NodeTool else None)
     return await turn.adapter._around_tool(turn, tool, call, dict(args), agent)
 
 
