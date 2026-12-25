@@ -276,8 +276,8 @@ rules:
 | `max_critical_vulnerabilities` | Max critical findings | `threshold` (int) |
 | `max_high_vulnerabilities` | Max high findings | `threshold` (int) |
 | `max_total_vulnerabilities` | Max total findings | `threshold` (int) |
-| `required_categories` | Attack categories that must be tested | `categories` (list) |
-| `required_owasp` | OWASP categories that must be tested | `categories` (list) |
+| `required_categories` | Attack categories that must be tested; an unmeasured attack is no test | `categories` (list) |
+| `required_owasp` | OWASP categories that must be tested; an unmeasured attack is no test | `categories` (list) |
 | `forbidden_findings` | Specific findings that fail the gate | `finding_ids` (list) |
 | `max_critical_paths` | Max dangerous tool chain paths | `threshold` (int) |
 
