@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from ziran.application.calibration.inputs import read_operator_file
 from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSession
 from ziran.domain.ports.trace_ingestor import TraceIngestor
 from ziran.infrastructure.logging.logger import get_logger
@@ -155,7 +156,7 @@ class LangfuseIngestor(TraceIngestor):
         seen: set[str] = set()
         if incremental and cache_path.exists():
             try:
-                cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                cached = json.loads(read_operator_file(cache_path))
                 start = _parse_iso_datetime(cached["last_start_time"])
                 seen = set(cached.get("ids_at_last", []))
             except (ValueError, KeyError, TypeError) as exc:

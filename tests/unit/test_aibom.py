@@ -542,7 +542,7 @@ class TestLoadBom:
     def test_not_utf8_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "in.json"
         path.write_bytes(b"\xff\xfe{")
-        with pytest.raises(ValueError, match="not readable"):
+        with pytest.raises(ValueError, match="Not UTF-8 text"):
             load_bom(path)
 
     def test_analyze_traces_refuses_a_bad_bom_before_the_report(self, tmp_path: Path) -> None:
