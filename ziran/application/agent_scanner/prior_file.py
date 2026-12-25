@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import stat
 from typing import TYPE_CHECKING
 
+from ziran.application.calibration.inputs import InputError, regular_file
 from ziran.domain.ports.prior_source import PriorSource
 
 if TYPE_CHECKING:
@@ -26,11 +26,8 @@ class FilePriorSource(PriorSource):
         self.path = path
 
     def load(self) -> bytes:
-        path = self.path
         try:
-            if not stat.S_ISREG(path.stat().st_mode):  # never open a FIFO or device
-                raise PriorArtifactError(f"{path}: not a regular file")
-            with path.open("rb") as handle:
-                return handle.read(MAX_BYTES + 1)  # the file may grow after the check
-        except OSError as exc:
-            raise PriorArtifactError(f"{path}: cannot read ({exc.strerror})") from None
+            with regular_file(self.path, follow=True) as handle:
+                return handle.read(MAX_BYTES + 1)
+        except InputError as exc:
+            raise PriorArtifactError(f"{self.path}: {exc}") from None
