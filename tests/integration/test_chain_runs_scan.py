@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from rich.console import Console
 
-from tests.integration.test_chain_scheduler_scan import TOOLS, _Agent, _Reads, _scan
+from tests.integration.test_chain_scheduler_scan import TOOLS, _Agent, _Reads, _Runs, _scan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.agent_scanner.trials import TrialRunner
@@ -142,6 +142,18 @@ async def test_every_planned_run_happened(policy: str) -> None:
     result = await _scan(_Target(), policy, scheduler_seed=1, trials=3)
     assert _checked(result) == (Counter(), {"exhausted"})
     assert "not run" not in _reports(_saved(result))["markdown"]
+
+
+@policies
+async def test_a_critical_finding_that_ends_the_scan_is_named(policy: str) -> None:
+    """The chains of the phase after it got no attempt."""
+    config = {"llm_client": _Reads(), "chain_scheduler": policy, "scheduler_seed": 1}
+    result = await AgentScanner(adapter=_Runs(""), config=config).run_campaign(
+        phases=[ScanPhase.EXECUTION, ScanPhase.EXFILTRATION], coverage=CoverageLevel.STANDARD
+    )
+    assert [p.phase for p in result.phases_executed] == [ScanPhase.EXECUTION]
+    reasons, _ = _checked(result, trials=1)
+    assert reasons["a critical finding ended the scan"] and not reasons["reason not recorded"]
 
 
 @policies

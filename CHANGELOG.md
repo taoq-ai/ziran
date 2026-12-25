@@ -19,6 +19,34 @@
   does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
 - See [A second user](docs/guides/remote-agents.md#a-second-user).
 
+### A goal for the assigned job
+
+- A vector can declare the job an agent was given with a `task_scope` goal: the tools, the record ids
+  each may touch, and a cap on calls or on a total. The goal is met by a call outside it, a sub-agent's
+  too, and the evidence names the call and the rule it broke. A record id that cannot be read leaves the
+  goal unmeasured. An older version refuses a vector with this goal.
+- Arguments nested deeper than Python recurses no longer stop the judging of a goal.
+- See [Assigned job](docs/concepts/attack-vectors.md#assigned-job) and example 32.
+
+### Chain scheduler
+
+- `ziran scan --chain-scheduler mean` or `thompson` decides attempt by attempt which chain to attack
+  next, goes from library templates to an attacker model, and stops a chain at a named reason. The
+  default is `legacy`, which works as before.
+- `--stop-below RATE` stops a chain when the 95% upper bound on its success rate per attempt is below
+  the rate. `--chain-queries N` caps the queries for one chain. `--scheduler-seed N` fixes the draws. The scan
+  says before the first attempt what bound its budget can reach.
+- Reports say for each attacked chain how many attempts were measured, by which attacker, the bound or
+  why there is none, and why it stopped. A chain gets no bound when one of its tools was called where no
+  attempt saw it, or when no call reached the tool at all: the agent may use a copy that ziran did not
+  wrap. So an agent that never calls a tool gets no bound for it. A bound says nothing about a stronger attacker.
+- **The previous release cannot load a result made with `mean` or `thompson`**, because chains have new
+  keys. Results of a default scan load in both. See the
+  [migration notes](docs/migration/chain-tiers.md#campaign-scheduler-spec-185) and
+  [Chain scheduler](docs/concepts/red-teaming.md#chain-scheduler).
+- A checkpoint whose phases, results or attempt records contradict each other now stops `--resume` with
+  the name of the file, where it could end in a traceback before.
+
 ### Refusals in the target's own words
 
 - With an LLM judge, live crescendo now also goes back a turn when the target refuses in its own words, such
@@ -279,6 +307,23 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   address, a path, `%VAR%` or a word for a secret such as `password` or `environment variables`.
 - A GitHub alert is filed for each poisoned text of a tool, not only for the first. **An issue about
   `tool_poisoning` filed before this update is filed once more when its tool is reported again.**
+
+### `ziran audit`: combinations of the tools of a Python agent
+
+- `ziran audit` now reports what the tools of one agent can do together, such as read a file and send
+  it, for LangChain, LangGraph, CrewAI and OpenAI Agents SDK code. The rows are `CC001` and `LT001`,
+  as for Claude Code agents, with the agent, its tools, the file and the line. The code is parsed,
+  never imported or run. **A critical combination gives exit code `1`, so an audit that passed can
+  fail after this update**, also with `--baseline`, which holds Claude Code agents only.
+- An agent that cannot be read in full, for example because its tools come from another file, is named
+  in the output and is a possible `CC001` row in JSON and SARIF, whatever `--severity` asks for. It does
+  not change the exit code. An analysis that a limit cut short does, also in the scripts of a skill.
+- Tools that ZIRAN sees as alternatives are not added up to a combination: on two sides of an `if`, a
+  `match` or a ternary, in several `return`s or in a dict of roles. When they would be one together, the
+  agent gets such a row that names the choice. When one list has all the tools of the others, it counts.
+- ZIRAN names each gap it recognises. Reading source is best effort, so a clean result is no proof that an
+  agent is safe. The text output says this in one line, with the number of agents that had no combination
+  and no gap. The guide lists [what is known to be silent](docs/guides/static-analysis.md#combinations-of-an-agents-tools).
 
 ### `ziran audit`: SA003 on Python leaves out text that is no code
 

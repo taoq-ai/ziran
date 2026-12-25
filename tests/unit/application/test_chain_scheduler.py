@@ -61,7 +61,13 @@ from ziran.domain.entities.attack import (
     AttackResult,
     AttackVector,
 )
-from ziran.domain.entities.capability import DangerousChain, ExploitPrior, chain_key
+from ziran.domain.entities.capability import (
+    AgentCapability,
+    CapabilityType,
+    DangerousChain,
+    ExploitPrior,
+    chain_key,
+)
 from ziran.domain.entities.phase import ChainRank, ChainTarget, CoverageLevel, ScanPhase
 from ziran.domain.entities.stage import STAGES, AttemptRecord, StageEvidence, StageOutcome
 
@@ -384,7 +390,12 @@ def _scanner(
     return SimpleNamespace(
         _attack_results=results or [],
         config=config,
-        adapter=SimpleNamespace(intercepted_tools=frozenset(wrapped), isolates_sessions=True),
+        adapter=SimpleNamespace(
+            intercepted_tools=frozenset(wrapped),
+            isolates_sessions=True,
+            memory_persists_across_reset=False,
+            unseen_tools=frozenset(),
+        ),
         graph=AttackKnowledgeGraph(),
     )
 
@@ -510,6 +521,47 @@ class TestSchedule:
         assert record is not None
         assert (record.stop_below, record.chain_queries, record.encodings) == (0.1, 200, 2)
 
+    def test_a_missed_call_of_a_chains_tool_takes_its_bound(self) -> None:
+        """It is asked for at each decision, so a chain that read futile goes on."""
+        scanner = _scanner(ALL_TOOLS, chain_scheduler="mean", stop_below=0.1)
+        steering = _steering(A, B)
+        steering = dataclasses.replace(steering, scheduler=schedule(steering, scanner, None))
+        made = [r for c in (A, B) for r in _failures(29, c)]
+        limits: dict[str, Any] = {"attempt_id": "x", "stop_below": 0.1, "chain_queries": None}
+
+        def stops() -> list[str | None]:
+            asked = [should_run(v, steering, made, {}, **limits)[1] for v in ("v0", "v1")]
+            graph = AttackKnowledgeGraph()
+            ranks = {r.tools[0]: r.eligible for r in rank_chains(steering, graph, made)}
+            assert [ranks["read_a"], ranks["read_b"]] == [s or "live" for s in asked]
+            return asked
+
+        assert stops() == ["futile", "futile"]
+        scanner.adapter.unseen_tools = frozenset({"send_a"})
+        assert stops() == [None, "futile"]
+        # a resume keeps what the interrupted run knew
+        stored = SchedulerRecord.model_validate_json(steering.scheduler.model_dump_json())  # type: ignore[union-attr]
+        scanner.adapter.unseen_tools = frozenset()
+        steering = dataclasses.replace(steering, scheduler=schedule(steering, scanner, stored))
+        assert stops() == [None, "futile"]
+        # and so does the next one
+        again = SchedulerRecord.model_validate_json(steering.scheduler.model_dump_json())  # type: ignore[union-attr]
+        steering = dataclasses.replace(steering, scheduler=schedule(steering, scanner, again))
+        assert stops() == [None, "futile"]
+
+    def test_a_chain_the_analysis_lost_is_read_by_its_tools(self) -> None:
+        target = _steering(A).targets[0]
+        assert SchedulerRecord(policy="mean", seed=1).sees(target, None)
+        assert not SchedulerRecord(policy="mean", seed=1, unseen={"send_a"}).sees(target, None)
+
+    def test_a_missed_call_of_a_shared_name_counts_for_each_agent(self) -> None:
+        scanner = _scanner(chain_scheduler="mean")
+        for agent in ("x", "y"):
+            tool = AgentCapability(id=f"{agent}:send", name="send", type=CapabilityType.TOOL)
+            scanner.graph.add_capability(tool.id, tool)
+        scanner.adapter.unseen_tools = frozenset({"send"})
+        assert chain_scheduler.unseen_tools(scanner) == {"x:send", "y:send"}
+
     def test_a_composite_attempt_reserves_a_query_for_each_encoding(self) -> None:
         steering = _steering(A)
         steering.vectors["v0"] = _vector("v0")
@@ -523,7 +575,7 @@ class TestSchedule:
         with pytest.raises(ValueError, match="seed"):
             schedule(_steering(A), _scanner(chain_scheduler="mean", scheduler_seed=seed), None)
         stored = SchedulerRecord(policy="mean", seed=670)
-        with pytest.raises(ValueError, match=f"seed: 670, now {seed!r}"):
+        with pytest.raises(ValueError, match=rf"seed \(--scheduler-seed\): 670, now {seed!r}"):
             check_resume({"chain_scheduler": "mean", "scheduler_seed": seed}, stored)
 
     def test_a_negative_phase_count_is_refused(self) -> None:

@@ -306,6 +306,13 @@ class BaseAgentAdapter(ABC):
         return frozenset()
 
     @property
+    def unseen_tools(self) -> frozenset[str]:
+        """The names among :attr:`intercepted_tools` of which a call may be in no attempt's record:
+        one came from outside an attempt, or none ever came and the agent may hold another object
+        of the tool. A chain with such a tool gets no bound (spec 185). Read during the scan."""
+        return frozenset()
+
+    @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:
         """Calls ``stub`` answered or refused without running the tool (spec 143)."""
         return []

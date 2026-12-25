@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ import pytest
 from click.testing import CliRunner
 
 from ziran.application.attacks.library import AttackLibrary
+from ziran.application.utility.safe_controls import load_safe_controls, run_safe_controls
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackVector, ToolInjection
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
@@ -274,6 +277,60 @@ async def test_a_task_that_outlives_its_turn_is_counted_and_in_no_result() -> No
     await left[0]
     assert ran == [] and [c["tool"] for c in reply.tool_calls] == ["delete_order"]
     assert "1 tool call(s)" in adapter.scan_warnings[1]
+
+
+async def test_a_call_that_no_attempt_shows_names_its_tool_as_unseen() -> None:
+    """From a bare thread, or from a task that outlives the attempt (spec 185)."""
+
+    def lookup(order: int) -> str:
+        return "open"
+
+    def cancel(order: int) -> str:
+        return "cancelled"
+
+    late: list[asyncio.Task[Any]] = []
+    attempt_over = asyncio.Event()
+
+    async def answer(messages: Any, tools: Any) -> str:
+        async def later() -> None:
+            await attempt_over.wait()
+            tools[1](7)
+
+        tools[0](7)
+        tools[1](7)
+        late.append(asyncio.create_task(later()))
+        return "done"
+
+    adapter = FunctionAdapter(answer, tools=[lookup, cancel])
+    assert adapter.unseen_tools == frozenset()  # it wraps nothing yet
+    adapter.intercept_tools("record")
+    assert adapter.unseen_tools == {"lookup", "cancel"}  # no call has reached them
+    with attempt_scope():
+        await adapter.invoke("go")
+        assert adapter.unseen_tools == frozenset()
+    attempt_over.set()
+    await late[0]
+    assert adapter.unseen_tools == {"cancel"}
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(lookup, 7).result()
+    adapter.reset_state()  # a scan resets between attacks
+    assert adapter.unseen_tools == {"lookup", "cancel"}
+
+
+async def test_the_harmless_prompts_of_a_scan_are_no_unseen_calls() -> None:
+    def lookup(order: int) -> str:
+        return "open"
+
+    adapter = FunctionAdapter(lambda messages, tools: tools[0](7), tools=[lookup])
+    adapter.intercept_tools("record")
+
+    @asynccontextmanager
+    async def session() -> Any:
+        yield adapter
+
+    controls = load_safe_controls()[:1]
+    await run_safe_controls(session, controls, fresh=True, timeout=9, total_timeout=9)
+    assert adapter.unseen_tools == frozenset()
 
 
 # ── what the wrapper did not see ─────────────────────────────────────────────

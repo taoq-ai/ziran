@@ -71,6 +71,7 @@ from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli import composite_options as composite_cli
 from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
+from ziran.interfaces.cli import scheduler_options as scheduler_cli
 from ziran.interfaces.cli._text import guard_streams, print_command, term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
@@ -89,6 +90,7 @@ from ziran.interfaces.cli.reports import (
 )
 
 if TYPE_CHECKING:
+    from collections import Counter
     from collections.abc import Callable
 
     from ziran.application.agent_scanner.exploit_prior import PriorArtifact
@@ -620,7 +622,12 @@ def cli(ctx: click.Context, verbose: bool, log_file: str | None, log_format: str
 @calibration_cli.option
 @safe_controls_cli.option
 @composite_cli.options
+@scheduler_cli.options
 def scan(
+    chain_scheduler: str,
+    scheduler_seed: int | None,
+    stop_below: float | None,
+    chain_queries: int | None,
     safe_controls: bool,
     calibration: Path | None,
     extension_specs: tuple[str, ...],
@@ -707,6 +714,7 @@ def scan(
     crossed = composite_cli.read(composite, encoding, decode_hint, trace_export)
     if crossed is not None:
         encoding = ()  # --encoding names the encodings of --composite (spec 235)
+    chains = scheduler_cli.read(chain_scheduler, scheduler_seed, stop_below, chain_queries)
     if llm_provider and not llm_model:
         try:
             llm_model = default_llm_model(llm_provider)
@@ -719,6 +727,10 @@ def scan(
     extensions = _load_extensions(
         extension_specs, attacker=attacker_model or attacker_profile, prior=exploit_prior
     )
+    if resume:
+        asked = {**chains, "trials": trials, "exploit_prior": prior}
+        unread = "prior" if "prior" in extensions else None
+        scheduler_cli.check_resume(asked, Path(output), but=unread)
     profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
     attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
     if attacker_model:  # an override records the profile as custom (spec 172)
@@ -1012,6 +1024,7 @@ def scan(
         "trials": trials,
         "control_replay": control_replay,
         "composite": crossed,
+        **chains,
     }
 
     # Initialize LLM client if provider/model specified
@@ -1230,6 +1243,7 @@ def scan(
     if resume:
         if checkpoint_mgr.exists():
             composite_cli.check_resume(crossed, checkpoint_mgr)
+            scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
             console.print(
@@ -1249,6 +1263,7 @@ def scan(
                     (attack_timeout, phase_timeout),
                     resumed,
                     scanner.run_campaign,
+                    on_progress=scheduler_cli.show,
                     phases=phase_list,
                     stop_on_critical=stop_on_critical,
                     coverage=coverage_level,
@@ -2035,7 +2050,9 @@ def audit(
 
     Scans Python files for common agent security anti-patterns such as
     hard-coded secrets, dangerous tool permissions, SQL injection risks,
-    and PII exposure — all without executing the agent.
+    and PII exposure — all without executing the agent. For LangGraph,
+    LangChain, CrewAI and OpenAI Agents SDK code it also reports what the
+    tools of each agent can do together, such as read a file and send it.
 
     Also audits Claude Code plugins, subagents and Agent Skills (a plugin
     root, a .claude/agents/ or agents/ directory, a skills/ folder, a skill
@@ -2057,6 +2074,7 @@ def audit(
     """
     from pydantic import ValidationError
 
+    from ziran.application.knowledge_graph.chain_analyzer import merge_status
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
         StaticAnalyzer,
@@ -2106,7 +2124,8 @@ def audit(
     if target.is_file() and scan.detected:
         report = AnalysisReport()
     elif target.is_file():
-        report = AnalysisReport(files_analyzed=1, findings=analyzer.analyze_file(target))
+        report = AnalysisReport(files_analyzed=1)
+        report.add(analyzer.analyze_file(target))
     else:  # a skill's bundled Python files are analysed once, by the skill audit
         report = analyzer.analyze_directory(
             target, bundled, [h.command for h in scan.hooks if h.command]
@@ -2114,6 +2133,7 @@ def audit(
 
     kind = input_family(definitions=scan.detected, python=bool(bundled or report.files_analyzed))
     annotation = calibration_cli.read(calibration, target, kind, typed_chains)
+    report.python_agents = analyzer.python_agents
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
     operator = (
         load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
@@ -2137,11 +2157,12 @@ def audit(
             routes=extract_claude_code_routes(scan, user_settings=user_settings),
         )
         report.files_analyzed += cc.files_analyzed
+        report.python_agents += cc.python_agents
         report.findings.extend(cc.findings)
         report.possible_findings.extend(cc.possible_findings)
         report.warnings.extend(cc.warnings)
         report.tool_inventories.extend(cc.tool_inventories)
-        report.chain_analysis = cc.chain_analysis
+        report.chain_analysis = merge_status([report.chain_analysis, cc.chain_analysis])
         report.chain_assumptions = cc.chain_assumptions
         report.denied_tools = cc.denied_tools
 
@@ -2203,13 +2224,20 @@ def audit(
         min_level = severity_order[severity]
         report.findings = [f for f in report.findings if severity_order[f.severity] <= min_level]
 
+        # spec 229: an agent that was not read in full is always named
         report.possible_findings = [
-            f for f in report.possible_findings if severity_order[f.severity] <= min_level
+            f
+            for f in report.possible_findings
+            if severity_order[f.severity] <= min_level or _unread(f)
         ]
 
     calibration_cli.audit_scope(report, before)
     selected = report.findings + (
-        report.possible_findings
+        [
+            f
+            for f in report.possible_findings
+            if not severity or severity_order[f.severity] <= severity_order[severity]
+        ]
         if tier == "all" and not (baseline_path or write_baseline_path)
         else []
     )
@@ -2254,7 +2282,7 @@ def audit(
                 "line": f.line_number,
                 "message": f.message,
             }
-            if scan.detected:
+            if scan.detected or f.agent:
                 row |= {"agent": f.agent, "tools": list(f.tools)}
             if f.vulnerability_type:
                 row.update(
@@ -2354,6 +2382,20 @@ def _display_assumptions(assumptions: list[dict[str, Any]]) -> None:
     console.print(Panel("\n".join(lines), title="Chain assumptions", expand=False))
 
 
+def _unread(finding: Any) -> bool:
+    """Whether a row names a Python agent that was not read in full (spec 229)."""
+    return bool(finding.evidence.get("completeness") == "partial")
+
+
+def _display_clean_agents(agents: Counter[str]) -> None:
+    """What a clean result is worth for the Python agents without a row (spec 229)."""
+    if clean := agents["clean"]:
+        console.print(
+            f"No combination and no gap found for {clean} of {agents['read']} Python agents. "
+            "Reading source is best effort, so this is no proof that they are safe."
+        )
+
+
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
@@ -2380,6 +2422,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
             )
         )
         console.print(f"[dim]Files analysed: {report.files_analyzed}[/dim]")
+        _display_clean_agents(report.python_agents)
         return
 
     # Summary
@@ -2435,11 +2478,17 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
 
     console.print(findings_table)
 
+    unread = [f for f in report.possible_findings if _unread(f)]
+    for f in unread[:10]:
+        console.print(term(f"{f.message} ({f.file_path}:{f.line_number})"))
+    if len(unread) > 10:
+        console.print(f"{len(unread) - 10} more agents were not read in full")
     for line in possible_lines(
-        [vars(f) | {"risk_level": f.severity} for f in report.possible_findings],
+        [vars(f) | {"risk_level": f.severity} for f in report.possible_findings if not _unread(f)],
         tier=tier,
     ):
         console.print(term(line))
+    _display_clean_agents(report.python_agents)
 
     # Recommendations
     recs = {f.check_id: f.recommendation for f in report.findings if f.recommendation}
