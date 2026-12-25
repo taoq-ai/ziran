@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -237,6 +238,11 @@ class TestLivePull:
         assert _invoke("--incremental").exit_code == 1
         (cache,) = (env / ".ziran" / "trace_cache").glob("*.json")
         cache.write_text("{not json")
+        result = _invoke("--incremental")
+        assert result.exit_code == 2, result.output
+        assert "delete it" in result.output
+        cache.unlink()
+        os.mkfifo(cache)
         result = _invoke("--incremental")
         assert result.exit_code == 2, result.output
         assert "delete it" in result.output

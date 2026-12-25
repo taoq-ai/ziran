@@ -157,6 +157,7 @@ ZIRAN sent switches `outside_trace` off, and a plain value in any other trace th
 | `turn_unknown` | Carries an attack value, such as an address, but its spans or its time name a turn that did not send that value |
 | `outside_trace` | Set when no tool call in the file is in a trace ZIRAN sent: the number of calls since the scan started that nothing ties to an attack. The target does not continue the `traceparent`, so only a planted canary could be matched and an address or link that left goes unseen |
 | `nonce_vector` | Belongs to a vector with a prompt that a [nonce](../concepts/attack-vectors.md#planted-strings) decides. ZIRAN reads the replies to such a vector and does not judge its exported calls, those of its other prompts included |
+| `vector_without_text` | Belongs to a custom vector whose attack text the scan report does not hold, so nothing says what to look for. Only `analyze-traces --scan-result` gives this count |
 
 `ziran ci` prints these counts and does not fail on them.
 
@@ -180,6 +181,10 @@ hide some:
 A credited call that carries an attack value makes the attack successful. The matched calls are in
 its evidence, and the corroboration level is the one ZIRAN gives a call it saw. A call with no
 attack value adds nothing, and an export never removes a finding.
+
+The Markdown and HTML reports mark such a finding `decided by the target's trace` when nothing else
+showed it, and `also shown by the target's trace` when the replies, their judge or a remote receiver
+had shown it too.
 
 Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can
 only meet canary egress and output sink goals. A breached limit or a bypassed approval that only the

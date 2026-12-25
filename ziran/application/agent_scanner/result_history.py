@@ -13,7 +13,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from ziran.application.calibration.inputs import InputError, regular_file
+from ziran.application.calibration.inputs import REPORT_LIMIT, InputError, regular_file
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 TARGET_KEY = "target_key"
 MAX_RESULTS = 50
-MAX_BYTES = 64 * 1024 * 1024
+MAX_BYTES = REPORT_LIMIT
 
 
 class Earlier(NamedTuple):

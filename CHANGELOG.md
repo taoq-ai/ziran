@@ -12,6 +12,17 @@
   `code_executor` or a remote agent, is named in the result's warnings and stops a stub scan at the start.
 - See [Google ADK](docs/guides/adapters.md#google-adk).
 
+### Trace evidence
+
+- The Markdown and HTML reports say which findings the target's trace decided or also showed.
+- `ziran analyze-traces` refuses a FIFO, a device or a file over its limit for `--scan-result`,
+  `--predeploy-result`, `--aibom` and `--config`, and names the file. The limit is 64 MiB, and 1 MiB
+  for `--config`. Save the output of a shell's `<(...)` to a file first. `.ziran/detectors.yaml` is
+  held to 1 MiB in every command that reads it. `--exploit-prior` checks the open file too.
+- `--scan-result` counts the calls of a custom vector whose attack text the report does not hold, as
+  `vector_without_text`.
+- The parent ids of a LangSmith export match when they are span ids padded to a UUID with zeros.
+
 ### Strands agents
 
 - `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
