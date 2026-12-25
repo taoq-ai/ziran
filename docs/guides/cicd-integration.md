@@ -376,6 +376,19 @@ ziran ci results.json --github-annotations
 
 This places warning/error annotations directly on PR diffs.
 
+### Names in the log and the reports
+
+A target chooses the names of its tools, and the Actions runner obeys an output line that starts with
+`::` or holds `##[`. No line that a ziran command prints does either, apart from ziran's own
+annotations: the mark's last character is written as its escape, so a tool named `::warning::x` prints
+as `:\u003awarning::x`. A program that parses JSON from stdout still gets the exact name.
+
+In SARIF a message shows `[text](target)` as text, `[text]\(target)`. Rule ids and `properties` keep
+the exact names. The step summary escapes them too.
+
+Commands of other systems, such as `##vso[` in Azure Pipelines and `##teamcity[` in TeamCity, are not
+covered. Neither are the scripts that `ziran poc` writes.
+
 ### Step Summary
 
 ```bash

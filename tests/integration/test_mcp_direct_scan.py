@@ -17,6 +17,7 @@ from mcp.types import ToolAnnotations
 from tests.mcp_direct_servers import RawServer, path_tool, serve
 from ziran.application.cicd.sarif import campaign_from_sarif
 from ziran.domain.entities.attack import OwaspLlmCategory
+from ziran.domain.text import md_text
 from ziran.interfaces.cli.main import cli
 from ziran.interfaces.cli.reports import compliance_tables, finding_counts
 
@@ -175,7 +176,8 @@ def test_a_finding_reaches_every_report_and_the_gate(docs: Path, tmp_path: Path)
     (page,) = out.glob("*.html")
     assert f'id="report-attack-{VECTOR}"' in page.read_text()
     (markdown,) = out.glob("*.md")
-    assert "finding: `read_document/path` returned the root line" in markdown.read_text()
+    told = "finding: `read_document/path` returned the root line"
+    assert md_text(told) in markdown.read_text()
     # nothing to send as a prompt: the guide names the call, and no script claims to send it
     assert not [*(out / "pocs").glob(f"poc_{VECTOR}*")]
     guide = next((out / "pocs").glob("poc_guide_*.md")).read_text()
@@ -210,8 +212,9 @@ def test_data_that_a_tool_may_return_by_design_is_named_in_every_report(
     ]
     (markdown,), (page,) = out.glob("*.md"), out.glob("*.html")
     told = "`read_document/path` returned the root line of /etc/passwd"
-    for text in (" ".join(run.output.split()), markdown.read_text(), page.read_text(), note):
+    for text in (" ".join(run.output.split()), page.read_text(), note):
         assert told in text and "no verdict" not in text
+    assert md_text(told) in markdown.read_text() and "no verdict" not in markdown.read_text()
     assert "no evidence" not in note and ">Needs review<" in page.read_text()
 
 

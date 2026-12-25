@@ -14,6 +14,7 @@ from ziran.domain.entities.target import (
     RestConfig,
     TargetConfig,
 )
+from ziran.domain.text import md_text
 from ziran.infrastructure.adapters.protocols import ProtocolError
 
 if TYPE_CHECKING:
@@ -1731,7 +1732,7 @@ class TestFlatChains:
         reports = ReportGenerator(tmp_path)
         json_path = reports.save_json(result)
         assert warning in json_path.read_text()
-        assert warning in reports.save_markdown(result).read_text()
+        assert md_text(warning) in reports.save_markdown(result).read_text()
         assert warning in reports.save_html(result, scanner.graph.export_state()).read_text()
         shown = CliRunner().invoke(cli, ["ci", str(json_path)])
         console = " ".join(shown.output.split())  # the console wraps long lines
@@ -1740,4 +1741,4 @@ class TestFlatChains:
         summary = write_step_summary(
             QualityGate().evaluate(result), result, summary_path=str(tmp_path / "summary.md")
         )
-        assert warning in summary
+        assert md_text(warning) in summary

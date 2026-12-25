@@ -50,6 +50,16 @@
 - `ziran.testing.check_adapter` checks an adapter against the rules a scan relies on.
 - All three are provisional. See [Any other framework](docs/guides/adapters.md#any-other-framework).
 
+### Names from a target in CI logs and reports
+
+- No line that a ziran command prints is a command to the GitHub Actions runner because of a name or text
+  from the target. A `::` at the start of a line prints as `:\u003a`, and `##[` as `##\u005b`. The
+  annotations of `ziran ci` work as before, and JSON on stdout still parses to the exact name.
+- A Markdown link in a name shows as text in SARIF messages and rule texts.
+- The step summary and the Markdown files of `ziran scan`, `ziran analyze-traces`, `ziran watch-registry`
+  and `ziran pentest` escape text from the target that they still wrote as Markdown.
+- See [Names in the log and the reports](docs/guides/cicd-integration.md#names-in-the-log-and-the-reports).
+
 ### Proofs of concept that send the whole attack
 
 - The Python scripts of `ziran poc` now send every message of the attack in the sessions of the scan.
