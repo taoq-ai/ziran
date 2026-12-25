@@ -90,7 +90,8 @@ Run this release once and review the result before you let it block a merge.
 - **MCP servers.** The new vector `mcp_direct_path_traversal` can add a `high` finding. Findings about tool
   descriptions do not fail `ziran ci` unless you set `count_tool_poisoning: true`.
 - **Changed ids of chains.** Where a guard names an agent, or a tool asks for permission, a chain finding can
-  get a new scope, such as `*|w3`. A suppression for the old id does not match it, so accept it again. See
+  get a new scope, such as `*|w3`. A suppression for the old id does not match it, so accept it again. A
+  guard with `agent: ""` is now skipped, so findings that such a deny hid come back. See
   [Guards of one agent](#guards-of-one-agent).
 - **Exploitation scope.** More tool calls are refused, some of them harmless, and a state check with an unclear
   URL stops the scan. See [Exploitation scope](#exploitation-scope).
