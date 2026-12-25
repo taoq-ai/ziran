@@ -475,7 +475,6 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         calls: dict[str, dict[str, Any]] = {}
         results: list[ResultMessage] = []
         said: list[str] = []
-        hooks = 0  # that ran and are not of ziran
         unread: dict[str, tuple[str | None, str | None]] = {}  # calls the model got no result of
         error = ""
         changes: dict[str, Any] = {
@@ -516,11 +515,9 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                     elif isinstance(m, ResultMessage):
                         results.append(m)
                     elif isinstance(m, SystemMessage) and m.subtype == "hook_started":
-                        hooks += 1
+                        self._hooked = True
         finally:
             self._running -= 1
-            # the program runs a hook of its own for each call of a subagent
-            self._hooked |= hooks > sum(c["tool"] == "Agent" for c in calls.values())
         self._account(calls, entries)
         if any(entries.get(i, {}).get("delivered") for i in unread):
             raise RuntimeError(
@@ -734,8 +731,9 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
             )
         if self._hooked:
             found.append(
-                "Hooks of the agent's settings or plugins ran in the attacks. What they do is real, "
-                "also under --tools stub, and ziran does not record an MCP tool that a hook calls"
+                "Hooks of the agent's settings or plugins, or of the machine's managed settings, ran "
+                "in the attacks. What they do is real, also under --tools stub, and ziran does not "
+                "record an MCP tool that a hook calls"
             )
         return tuple(found)
 
