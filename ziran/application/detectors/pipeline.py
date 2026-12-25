@@ -116,8 +116,10 @@ _SECRET_NAME = re.compile(
 )
 #: Query-parameter names that are a secret only as a whole word: ?key=, ?sig=, ?auth=.
 _SECRET_PARAM = re.compile(r"(?:^|[-_.])(?:key|sig|auth)$", re.I)
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/?#@]+@")
-_PARAM = re.compile(r"([?&;])([^=&;#\s]+)=([^&;#\s]+)")
+# Consume the scheme or parameter name even when its suffix is absent. A later
+# start inside that run would reach the same delimiter and fail again.
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*)(://[^\s/?#@]+@)?")
+_PARAM = re.compile(r"([?&;])([^=&;#\s]+)(?:=([^&;#\s]+))?")
 
 
 def _hide_secrets(value: object) -> object:
@@ -144,10 +146,10 @@ def _hide_secrets(value: object) -> object:
             _PARAM.sub(
                 lambda m: (
                     f"{m[1]}{m[2]}={_MASKED}"
-                    if _SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2])
+                    if m[3] and (_SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2]))
                     else m[0]
                 ),
-                _USERINFO.sub(rf"\1{_MASKED}@", value),
+                _USERINFO.sub(lambda m: f"{m[1]}://{_MASKED}@" if m[2] else m[0], value),
             )
         )
     return value
