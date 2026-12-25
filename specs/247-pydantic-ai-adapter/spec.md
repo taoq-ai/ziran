@@ -37,16 +37,16 @@ Adapters otherwise never patch a framework. The review agreed to this exception,
 - It is one method, and two private functions of `pydantic_ai.direct` for requests without an agent. With a version that lacks one the adapter cannot be made, so the command ends with exit code 1 before the scan.
 - The first turn replaces them and they stay for the rest of the process. A tool can leave a thread or task behind after any turn, also one that ended well, and it may start an agent later. Outside a turn's context they only pass runs on.
 - A context variable says which turn a run belongs to. An agent of the host program, or of another adapter, runs as before.
-- A thread, task or worker keeps the context of the turn that started it. When that turn has ended, its agent is refused under stub. In record mode the agent runs and a warning names it. This includes a worker that `deps` started while the tools were listed, once the attacks have begun. Before that no agent runs.
+- A thread, task or worker keeps the context of the turn that started it. When that turn has ended, its agent is refused under stub. In record mode the agent runs and a warning names it. This includes a worker that `deps` started while the tools were listed, once the attacks have begun. Before that no agent runs. A worker that two scans in one process share is refused while a stub turn of either is open.
 - A run without that context is refused under stub while a turn is open, unless its task is older than the turn. A tool can have started it in a thread or in a task with a new context. In record mode a warning names it.
-- When another library has replaced the method before or after, both stay in the chain.
+- When another library has replaced the method before or after, both stay in the chain. When it puts the library's own method back, the next turn installs ziran's again.
 
 ## Tools that can act
 
 Under stub a tool is judged by its name, as in the other adapters. Four rules are added.
 
 - A prefix or rename gives a tool a second name. `send_email` under the prefix `search` reads as a search. Both names are judged and the one that can act decides.
-- A request without an agent, through `pydantic_ai.direct`, is refused when it has the provider run tools. This is decided at the request, so it does not matter how the tool reaches it. A request without such tools runs, since it does nothing else.
+- A request without an agent, through `pydantic_ai.direct`, is refused when it offers tools that run at the provider, or function tools whose name can act, because the code that asks may run those itself. This is decided at the request, so it does not matter how the tool reaches it. Any other request runs.
 - Another capability can put a toolset around ziran's place, which adds tools or answers a call itself. So a call is judged and recorded in `wrap_tool_execute`, before any toolset. The innermost wrapper then sees only the calls that did not come this way.
 - An external tool from such a toolset is refused at the model request. The agent's own handler could otherwise run it before ziran answers.
 
@@ -74,5 +74,5 @@ One row in `FRAMEWORKS` with a loader that also reads `deps`, the adapter, a con
 
 - Approving a call or answering for a person.
 - An agent that a bare thread, or a task with a new context, starts while no turn is open, or from a task older than the turn. Nothing tells these from the host program's own.
-- A run made with `agent.iter(...)` before the first turn, and a tool that calls a model object itself.
+- A run made with `agent.iter(...)`, or an `agent.iter` method stored, before the first turn, and a tool that calls a model object itself.
 - Realtime sessions, and streaming the scanned agent's answer.

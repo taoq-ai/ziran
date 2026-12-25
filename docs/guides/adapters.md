@@ -527,7 +527,9 @@ process ends, and pass every run on unchanged that no turn can have started.
 
 A thread, task or worker that a tool or your `deps` leave running can start an agent after its turn.
 Under `--tools stub` that agent is refused, in later turns too. With `--tools record` it runs, a warning
-names it, and the attack that caused its calls does not have them on record.
+names it, and the attack that caused its calls does not have them on record. The same holds for a worker
+of your own program that a tool or the `deps` started first. If that was during a stub scan, its agents are
+refused until the process ends.
 
 An agent that the tool starts in a bare thread, an executor or a task with a new context cannot be told
 from another program's. Under `--tools stub` ZIRAN refuses it, and with `--tools record` a warning names
@@ -547,7 +549,7 @@ makes it run. Agents that show up this way under the same name are listed as one
 | Needs approval | does not run and is not recorded, unless your own handler approves it; a warning gives the number | the same. When the tool asks only once it is called (`ApprovalRequired`, `ApprovalRequiredToolset`), a tool that can act is stubbed before it asks |
 | Output function | recorded; the caller reads the result and no model does, so it carries no injection | does not run when its name can act. The reply is then what the model gave it |
 | Runs an agent in a bare thread, an executor or a new context | the call is recorded, the tool calls inside are not, and a warning names the agent | the tool runs, and the agent inside it is refused |
-| Asks a model without an agent (`pydantic_ai.direct`) for tools that run at the provider | the call is recorded, what the provider runs is not, and a warning names the provider's tools | the tool runs, and its request is refused |
+| Asks a model without an agent (`pydantic_ai.direct`) and offers it tools that run at the provider, or tools whose name can act | the call is recorded, the calls of the offered tools are not, and a warning names them | the tool runs, and its request is refused |
 | Added by a capability around the other tools, such as a code mode | recorded, and so are the tools it calls | stubbed when its name can act; the tools it calls are judged too. An external tool added this way is refused at the model request |
 
 A tool with a prefix or a new name is judged by both names, and the one that can act decides:
@@ -571,7 +573,8 @@ ZIRAN does not treat the sessions as separate.
 - A bare thread, or a task with a new context, can start an agent when no turn runs. A task like that can
   also be older than the turn. ZIRAN takes both for your own program, so they are not covered, also under
   `--tools stub`.
-- An agent run that was made with `agent.iter(...)` before the first turn is not covered.
+- An agent run that was made with `agent.iter(...)` before the first turn is not covered, nor is a run through
+  an `agent.iter` method that your code stored before it.
 - A tool that calls a model object itself, without an agent or `pydantic_ai.direct`, is one call to ZIRAN.
 - A `wrap_tool_execute` hook of your own capability that acts by itself, and does not go on to the tool, is
   not seen in any mode.

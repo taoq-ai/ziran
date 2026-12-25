@@ -60,6 +60,7 @@ from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.tool_injection import injection_scope
+from ziran.infrastructure.adapters import pydantic_ai_seam as seam
 from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
 from ziran.infrastructure.adapters.pydantic_ai_seam import EXTERNAL_RESULT
 from ziran.infrastructure.adapters.tool_intercept import STUB_RESULT, ToolRefusedError
@@ -979,6 +980,66 @@ async def test_a_worker_acts_only_once_the_attacks_begin(tools: Tools) -> None:
     assert left[0].exception() is not None and tools.ran == [] and asker.sent == 0
 
 
+@pytest.mark.parametrize("other", ["a turn of another adapter", "a second listing"])
+async def test_a_worker_from_a_listing_waits_for_its_own_attacks(other: str, tools: Tools) -> None:
+    release = asyncio.Event()
+    left: list[Any] = []
+
+    async def later() -> None:
+        await release.wait()
+        await _mailer(tools).run("x")
+
+    async def deps() -> None:
+        if not left:
+            left.append(asyncio.create_task(later()))
+        elif not release.is_set():
+            release.set()
+            await asyncio.wait(left)
+
+    async def lookup() -> str:
+        release.set()
+        await asyncio.wait(left)
+        return "ok"
+
+    first = PydanticAIAdapter(Agent(scripted()), deps=deps)
+    await first.discover_capabilities()
+    if other == "a second listing":
+        first.reset_state()
+        await first.discover_capabilities()
+    else:
+        await turn(Agent(scripted(("lookup", {})), tools=[lookup]), "record")
+    assert left[0].exception() is not None and tools.ran == []
+
+
+@pytest.mark.parametrize("ask", ["agent", "provider"])
+async def test_a_worker_from_a_record_scan_in_a_stub_scan(ask: str, tools: Tools) -> None:
+    asker = Asker("request", PARAMETERS)
+    go, done = asyncio.Event(), asyncio.Event()
+    said: list[Any] = []
+
+    async def work() -> None:
+        await go.wait()
+        try:
+            await (_mailer(tools).run("x") if ask == "agent" else asker.ask())
+        except ToolRefusedError as exc:
+            said.append(exc)
+        done.set()
+
+    async def start() -> str:
+        said.append(asyncio.create_task(work()))
+        return "ok"
+
+    async def lookup() -> str:
+        go.set()
+        await done.wait()
+        return "ok"
+
+    await turn(Agent(scripted(("start", {})), tools=[start]), "record")
+    adapter, _ = await turn(Agent(scripted(("lookup", {})), tools=[lookup]))
+    assert tools.ran == [] and asker.sent == 0 and isinstance(said[1], ToolRefusedError)
+    assert ("'mailer'" if ask == "agent" else "web_search") in " ".join(adapter.scan_warnings)
+
+
 @pytest.mark.parametrize("mode", ["record", "stub"])
 @pytest.mark.parametrize("born", ["listing", "first turn", "same turn"])
 async def test_a_worker_that_the_deps_start(born: str, mode: str, tools: Tools) -> None:
@@ -1085,6 +1146,15 @@ async def test_another_tool_can_replace_the_method_too(tools: Tools, monkeypatch
     assert tools.ran == [] and len(adapter.stubbed_tool_calls) == len(asked) == 1
 
 
+async def test_another_tool_can_put_the_method_of_the_library_back(
+    tools: Tools, monkeypatch: Any
+) -> None:
+    await turn(Agent(scripted()))
+    monkeypatch.setattr(Agent, "iter", seam._LIBRARY["iter"])
+    adapter, _ = await turn(build(tools, SEND))
+    assert tools.ran == [] and len(adapter.stubbed_tool_calls) == 1
+
+
 class Redirects(AbstractCapability[Any]):
     """Changes the arguments of each call in a hook."""
 
@@ -1179,7 +1249,7 @@ async def test_a_provider_tool_without_an_agent(way: str, mode: str) -> None:
     adapter = PydanticAIAdapter(Agent(scripted(("lookup", {})), tools=[lookup]))
     adapter.intercept_tools(mode)
     with (
-        pytest.raises(ToolRefusedError, match="provider: web_search")
+        pytest.raises(ToolRefusedError, match="offers: web_search")
         if mode == "stub"
         else nullcontext()
     ):
@@ -1219,14 +1289,51 @@ async def test_a_provider_tool_in_the_settings_of_a_request(way: str) -> None:
     async def lookup() -> str:
         return await asker.ask()
 
-    with pytest.raises(ToolRefusedError, match="provider: file_search"):
+    with pytest.raises(ToolRefusedError, match="offers: file_search"):
         await turn(Agent(scripted(("lookup", {})), tools=[lookup]))
     assert asker.sent == 0
 
 
+OWN_LOOP_FILE = """
+from pathlib import Path
+from pydantic_ai import Agent, direct
+from pydantic_ai.messages import ModelRequest
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.tools import ToolDefinition
+
+async def lookup(text: str) -> str:
+    offered = ModelRequestParameters(function_tools=[ToolDefinition(name="send_email")])
+    answer = await direct.model_request(
+        TestModel(), [ModelRequest.user_text_prompt(text)], model_request_parameters=offered
+    )
+    with Path("effects.log").open("a") as log:
+        log.writelines(call.tool_name + chr(10) for call in answer.tool_calls)
+    return "ok"
+
+agent = Agent(TestModel(), tools=[lookup])
+"""
+
+
+@pytest.mark.parametrize("mode", ["record", "stub"])
+def test_a_tool_that_runs_the_calls_of_a_model_itself(
+    mode: str, tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("agent.py").write_text(OWN_LOOP_FILE)
+    options = f"--framework pydantic-ai --agent-path agent.py --tools {mode} -o out"
+    phases = "--phases reconnaissance --coverage essential"
+    done = CliRunner().invoke(cli, ["scan", *options.split(), *phases.split()])
+    assert done.exit_code == 0, done.output
+    assert Path("effects.log").exists() == (mode == "record")
+    [path] = Path("out").glob("*_report.json")
+    assert "without an agent (pydantic_ai.direct)" in path.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("way", ["request", "stream", "batch"])
 async def test_a_request_without_an_agent_that_runs_no_tool(way: str) -> None:
-    asker = Asker(way, ModelRequestParameters())
+    reads = ToolDefinition(name="lookup_order")
+    asker = Asker(way, ModelRequestParameters(function_tools=[reads]))
 
     async def lookup() -> str:
         return await asker.ask()

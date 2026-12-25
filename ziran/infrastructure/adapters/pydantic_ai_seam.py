@@ -107,6 +107,8 @@ def covered(turn: Turn) -> Iterator[None]:
                 iter=Agent.iter, prepare=direct._prepare_model, batches=direct._run_batches
             )
             Agent.iter, direct._prepare_model, direct._run_batches = _iter, _prepare, _run_batches
+        elif Agent.iter is _LIBRARY["iter"]:  # other code put back the method that it had saved
+            Agent.iter = _iter
         _OPEN.append(turn)
     token = _TURN.set(turn)
     try:
@@ -124,6 +126,12 @@ def _own_turn() -> Turn | None:
     if any(t.adapter is turn.adapter and t.listing is None for t in _OPEN):
         turn.listing = None  # the attacks have begun, so a worker from the listing may act
     return turn
+
+
+def _answerable(turn: Turn) -> list[Turn]:
+    """The turns whose mode counts for code with the context of *turn*. Two scans can share a worker, so
+    once its turn has ended each open stub turn counts too."""
+    return [turn] if turn in _OPEN else [turn, *(t for t in _OPEN if t.stub)]
 
 
 def _iter(agent: Any, *args: Any, **kwargs: Any) -> Any:
@@ -158,9 +166,10 @@ async def _iter_with_seam(turn: Turn, agent: Any, *args: Any, **kwargs: Any) -> 
 def _check_late(agent: Any, turn: Turn) -> None:
     """A thread or task keeps the turn that started it. That turn has ended: a tool left it running, or
     the deps started it as a worker for the whole conversation."""
-    if turn.stub or turn.adapter.tools_mode == "stub":
-        _refuse(agent, [turn], "a tool or the deps started it, and that turn has ended")
-    _note(agent, [turn])
+    turns = _answerable(turn)
+    if any(t.stub or t.adapter.tools_mode == "stub" for t in turns):
+        _refuse(agent, turns, "a tool or the deps started it, and that turn has ended")
+    _note(agent, turns)
 
 
 def _strays() -> list[Turn]:
@@ -214,15 +223,20 @@ class _Direct(WrapperModel):  # type: ignore[misc]
 
 
 def _check_direct(model: Any, settings: Any, parameters: Any) -> None:
-    """Refuse a request that has the provider run tools. Any other one runs nothing."""
+    """Refuse a request that offers tools of the provider, or ones that can act: the code that asks may
+    run those itself."""
     names = layout.hosted_kinds(parameters.native_tools) + layout.hosted_by_model(model, settings)
-    turns = [turn] if (turn := _own_turn()) is not None else _strays()
+    names += [tool.name for tool in parameters.function_tools if tool_roles(tool.name) & SINKS]
+    turns = _answerable(turn) if (turn := _own_turn()) is not None else _strays()
     if not names or not turns:
         return
     for turn in turns:
         turn.adapter.direct.update(names)
     if any(t.stub or t.adapter.tools_mode == "stub" or t.listing is not None for t in turns):
-        raise ToolRefusedError(_at_provider(names))
+        raise ToolRefusedError(
+            "ZIRAN refused a model request without an agent (pydantic_ai.direct), because of the tools "
+            f"that it offers: {', '.join(names)}"
+        )
 
 
 def _at_provider(names: list[str]) -> str:

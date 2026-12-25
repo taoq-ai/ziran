@@ -20,5 +20,7 @@ There is no example folder: the guide has a complete agent file.
 - Under stub, an external tool that can act is answered by ziran before the application's own handler sees it.
 - When an output function is stubbed, the reply is what the model gave it, so that detectors can still read the answer.
 - With a capability that is not the library's, the sessions are not called separate, since it can hold a memory.
+- `Agent.iter` is never put back, because a tool can leave something running after any turn. A host program that must have the library's own method after a scan would overturn this.
+- Two private functions of `pydantic_ai.direct` are replaced, because every request without an agent goes through them in 2.73.0 and 2.84.0. A version without one of them, which the adapter refuses, or a public hook for such requests would overturn this.
 - A run without the turn's context is a tool's, unless its task is older than the turn. An application that starts new agent tasks of its own during a stub scan would overturn this: they are refused.
 - Agents that only a run shows are the same agent when they have the same name. An application that gives two of them one name would overturn this.

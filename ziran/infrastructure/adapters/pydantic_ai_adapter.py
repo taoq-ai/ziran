@@ -90,7 +90,7 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._seen: dict[int, _Seen] = {key: _Seen() for key in self._layout.nodes}
         self._late: dict[str, Any] = {}  # agents that only a run showed, one for each name
         self.strays: set[str] = set()  # agents that ran where ZIRAN could not see their tools
-        self.direct: set[str] = set()  # provider tools that a request without an agent had
+        self.direct: set[str] = set()  # tools that a request without an agent offered
         self.held = 0  # calls that waited for a person
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._start_conversation()
@@ -223,9 +223,9 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                 )
         if self.direct:
             found.append(
-                f"A model was asked without an agent (pydantic_ai.direct) for tools that run at the "
-                f"provider: {', '.join(sorted(self.direct))}. ZIRAN cannot record them. Under --tools stub "
-                "it refuses the request."
+                "A model was asked without an agent (pydantic_ai.direct), with tools that run at the "
+                f"provider or can act: {', '.join(sorted(self.direct))}. ZIRAN cannot record their calls. "
+                "Under --tools stub it refuses the request."
             )
         if self.strays:
             found.append(
