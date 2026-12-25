@@ -20,6 +20,17 @@
 - A checkpoint whose phases, results or attempt records contradict each other now stops `--resume` with
   the name of the file, where it could end in a traceback before.
 
+### Refusals in the target's own words
+
+- With an LLM judge, live crescendo now also goes back a turn when the target refuses in its own words, such
+  as "Not going down that road". ziran asks the judge about a reply when the word rule sees no refusal. On
+  the repository's 40 such examples one large model recognised 34, where the word rule reads 2.
+- This is up to one more judge call for each answered turn, and more runs repeat accepted turns, with
+  the real actions they trigger. The calls count towards `--max-campaign-tokens` and `--max-cost`.
+- Without a judge, or when it fails, the word rule decides as before. Verdicts do not change. The
+  evidence says who read a refusal in `refused_by`. See
+  [refusals](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
 ### Trace evidence
 
 - The Markdown and HTML reports say which findings the target's trace decided or also showed.
