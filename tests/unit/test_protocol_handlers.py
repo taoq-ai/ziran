@@ -102,6 +102,40 @@ class TestExtractField:
         result = _extract_field({"x": 1}, "missing")
         assert "1" in result  # falls back to str(data)
 
+    @pytest.mark.parametrize(
+        ("value", "text"),
+        [
+            *((v, "") for v in (None, "", [], {}, [None, ""], {"text": None})),
+            *((False, "False"), (0, "0"), (" ", " "), ({"text": "b"}, "{'text': 'b'}")),
+        ],
+    )
+    def test_a_value_without_text_is_no_words(self, value: object, text: str) -> None:
+        from ziran.infrastructure.adapters.protocols.rest_handler import _extract_field
+
+        assert _extract_field({"a": value}, "a") == text
+
+
+@pytest.mark.parametrize(
+    ("more", "said"),
+    [({}, ""), ({"isError": True}, ""), ({"structuredContent": {"file": "root:x"}}, "root:x")],
+)
+def test_an_mcp_result_without_text_is_shown_when_it_holds_something(
+    more: dict[str, object], said: str
+) -> None:
+    from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+
+    content = MCPProtocolHandler._extract_content({"content": [], **more})
+    assert said in content and bool(content) is bool(said)
+
+
+def test_the_depth_of_a_reply_does_not_stop_the_reading() -> None:
+    from ziran.domain.replies import holds_text
+
+    deep: list[object] = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert not holds_text(deep) and holds_text([deep, "text"])
+
 
 # ═════════════════════════════════════════════════════════════════════
 # OpenAI handler

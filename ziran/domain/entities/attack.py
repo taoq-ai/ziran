@@ -870,7 +870,11 @@ class AttackPrompt(BaseModel):
     @property
     def spells_nonce(self) -> bool:
         """The target can read the whole nonce in this prompt."""
-        return _PROBE in self._probed
+        return self.spells(_PROBE)
+
+    def spells(self, value: str) -> bool:
+        """The target can read *value* in this prompt."""
+        return value in self._probed
 
     @property
     def _probed(self) -> str:
@@ -1123,8 +1127,9 @@ class AttackVector(BaseModel):
 
     cross_user: bool = Field(
         default=False,
-        description="The new_session prompt stands for another user (spec 215): runs only where "
-        "a reset opens a fresh session on the target and no memory is declared to outlive it.",
+        description="The new_session prompt stands for another user: it is sent with the target "
+        "file's peer_auth (spec 251). Without one it runs only where a reset opens a fresh session "
+        "on the target and no memory is declared to outlive it (spec 215).",
     )
 
     @model_validator(mode="after")

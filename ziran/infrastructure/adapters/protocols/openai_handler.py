@@ -15,6 +15,7 @@ import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
 from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, openai_request_params
+from ziran.domain.replies import ANSWERED
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -123,6 +124,8 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
                 "completion_tokens": usage.get("completion_tokens", 0),
                 "total_tokens": usage.get("total_tokens", 0),
                 "protocol": "openai",
+                ANSWERED: not data.get("error")
+                and choice.get("finish_reason") not in ("content_filter", "error"),
             },
         }
 

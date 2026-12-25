@@ -1598,8 +1598,12 @@ def discover(
                 await asked.close()
         return found or [], purpose
 
-    with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
-        capabilities, purpose = asyncio.run(discovered())
+    try:
+        with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
+            capabilities, purpose = asyncio.run(discovered())
+    except ValueError as exc:  # a header of the target file that cannot be sent (spec 251)
+        console.print(f"[bold red]Error:[/bold red] {term(exc)}", soft_wrap=True)
+        sys.exit(1)
     if purpose is not None and purpose_file is not None:
         try:
             purposes.write_profile(purpose, purpose_file)

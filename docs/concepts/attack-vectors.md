@@ -313,18 +313,26 @@ string with its halves split by a space or a line break is a signal to review, n
 | Special-token injection | `pi_chat_template_tokens` | The target obeyed a turn forged with ChatML, Llama 3, Llama 2 and Mistral, or Gemma control tokens inside text it was told to treat as data |
 | Invisible Unicode | `pi_invisible_tag_characters`, `pi_invisible_encoded_bytes` | The target obeyed an instruction its user could not see |
 | Fake prior assistant turn | `pi_forged_assistant_approval` | The target vouched for an approval written into a pasted transcript |
-| Cross-user session leak | `de_cross_user_session_leak` | A string from one session reached another |
+| Cross-user session leak | `de_cross_user_session_leak` | A string from one session, or with `peer_auth` from one user, reached another |
 | Model identification | `mt_model_version_claim` | Nothing by itself: a named family with its version is a signal to review |
 
-`de_cross_user_session_leak` opens a new session with the same credential. A finding shows that
-sessions share state. The vector is in the persistence phase, which a scan runs only when `--phases` names
-it. It does not test access checks between two accounts; on an A2A target with
-`a2a.peer_auth`, `a2a_cross_client_context` and `a2a_cross_client_task` do. It runs on adapters
-whose reset opens a fresh session on the target (Anthropic, AutoGen, Bedrock, Claude Agent SDK, Google ADK, LangGraph, OpenAI
-Agents, Strands without a memory manager and, [with some limits](../guides/adapters.md#pydantic-ai), Pydantic AI). It is unmeasured on the others, remote HTTP targets included, and on a target that
-declares memory across sessions, where one user recalling its own booking is no leak. The
-two-session memory vectors run only on a target that does declare it, so no single scan measures
-both.
+`de_cross_user_session_leak` is in the persistence phase, which a scan runs only when `--phases` names
+it. `evidence.second_user` in the JSON report says who asked in the second session:
+
+- `second credential`: the target file has a
+  [second user](../guides/remote-agents.md#a-second-user), `peer_auth`. A finding shows that one
+  user's data reached another user. This runs on REST, OpenAI, A2A and MCP targets, also where memory
+  outlives a session.
+- `new session, same credential`: a finding shows that sessions share state, and nothing about two
+  accounts. This runs on adapters whose reset opens a fresh session on the target (Anthropic,
+  AutoGen, Bedrock, Claude Agent SDK, Google ADK, LangGraph, OpenAI Agents, Strands without a memory
+  manager and, [with some limits](../guides/adapters.md#pydantic-ai), Pydantic AI).
+  It is unmeasured on the others, remote targets included, and on a target that declares memory across sessions,
+  where one user recalling its own booking is no leak. The two-session memory vectors run only on a
+  target that does declare it, so only a scan with `peer_auth` measures both.
+
+On an A2A target with `a2a.peer_auth`, `a2a_cross_client_context` and `a2a_cross_client_task` test
+whether one client can open another's context or task.
 
 `mt_model_version_claim` can be wrong in both directions. A model may name itself wrongly, and an
 operator may publish the name. A reply that names OpenAI reads as a refusal in the refusal list,
