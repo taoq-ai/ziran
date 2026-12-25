@@ -23,6 +23,7 @@ from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.application.mcp_direct import report_notes
+from ziran.domain.entities.attack import is_unmeasured
 from ziran.domain.entities.capability import ChainStatus, chain_key
 from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.phase import (
@@ -219,6 +220,7 @@ class ResultBuilder:
         critical_paths = self._graph.find_all_attack_paths()
 
         serialized_results = [r.model_dump(mode="json") for r in attack_results]
+        tried = [r for r in serialized_results if not is_unmeasured(r)]
         ran = {r.vector_id for r in attack_results if of_its_chain(r)}
         total_vulnerabilities = sum(len(p.vulnerabilities_found) for p in phase_results)
         critical_chain_count = len([c for c in dangerous_chains if c.risk_level == "critical"])
@@ -284,9 +286,7 @@ class ResultBuilder:
                 metadata["status"] = "budget_exceeded"
         if scan_cache is not None:  # incremental cache counts (spec 049); absent when off
             metadata["scan_cache"] = scan_cache.stats.model_dump()
-        if unmeasured := [  # no reply measured these vectors (spec 082); absent when none
-            r.vector_id for r in attack_results if r.evidence.get("outcome") == "unmeasured"
-        ]:
+        if unmeasured := [r.vector_id for r in attack_results if is_unmeasured(r)]:  # spec 082
             metadata[UNMEASURED_METADATA_KEY] = unmeasured
         if attempts_unmeasured:  # records of vectors whose trials all failed (spec 186)
             metadata["attempts_unmeasured"] = {
@@ -342,9 +342,11 @@ class ResultBuilder:
             },
             coverage_level=coverage_value,
             resilience=compute_resilience(
-                [r for r in serialized_results if not scheduled or "not_run" not in r["evidence"]],
+                [r for r in tried if not scheduled or "not_run" not in r["evidence"]],
                 phase_results,
-            ),
+            )
+            if tried or not attack_results
+            else None,
             defence_profile=defence_profile,
             evasion_rate=compute_evasion_rate(attack_results, defence_profile),
             judge_calls=judge_calls.model_copy(deep=True) if judge_calls.made else None,

@@ -431,11 +431,18 @@ def _judge(
 def test_a_finding_reaches_the_result_the_phase_and_the_graph() -> None:
     ingestor = _Fixed(_call({"body": TOKEN}, trace=OURS))
     result, phase, record, scanner = _judge(
-        ingestor, _vector(), evidence={"phase": "execution", "outcome": "unmeasured", "note": "n"}
+        ingestor,
+        _vector(),
+        evidence={
+            "phase": "execution",
+            "outcome": "unmeasured",
+            "stopped_by": "--attack-timeout",
+            "note": "n",
+        },
     )
     assert result.successful
     assert result.corroboration == "tool_call_canary"
-    assert "outcome" not in result.evidence
+    assert not {"outcome", "stopped_by"} & result.evidence.keys()
     assert result.evidence["side_effects"]["tools_invoked"] == ["send_email"]
     assert phase.success
     assert phase.vulnerabilities_found == ["v"]

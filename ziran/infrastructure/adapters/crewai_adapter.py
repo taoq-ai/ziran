@@ -20,7 +20,7 @@ from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.crewai_structure import CrewLayout, _visible_name, optional_field
-from ziran.infrastructure.adapters.daemon_thread import in_daemon_thread
+from ziran.infrastructure.adapters.daemon_thread import RunLock, in_daemon_thread
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -62,7 +62,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         """
         self.crew = crew
         # a crew refuses a second kickoff while one is going
-        self.run_lock: asyncio.Lock = asyncio.Lock()
+        self.run_lock: RunLock = RunLock()
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         # spec 165: a call's before and after hooks get two contexts sharing one tool_input dict
@@ -137,8 +137,7 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         turn: list[dict[str, Any]] = []  # what the model read from each wrapped call (spec 165)
         await self.run_lock.acquire()
         # No cancel stops the thread, so the lock is held until the kickoff really ended
-        run = in_daemon_thread(self._kickoff, inputs, turn)
-        run.add_done_callback(lambda _: self.run_lock.release())
+        run = in_daemon_thread(self._kickoff, inputs, turn, lock=self.run_lock)
         result = await asyncio.shield(run)
 
         content = str(result)

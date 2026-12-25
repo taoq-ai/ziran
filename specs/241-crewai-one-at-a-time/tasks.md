@@ -12,6 +12,8 @@
 - [x] Limit every wait for a busy agent outside the phases, and list them.
 - [x] Keep the warning of a phase limit in a resumed scan.
 - [x] Scan a crew that is slower than the attack limit, and one that never ends, through the command line.
+- [x] Read every consumer of attack results, and keep an unmeasured one out of tested and resisted.
+- [x] Free the crew when its kickoff outlives the event loop.
 - [x] Reverse each guard once and see a test fail.
 - [x] Update the guide, the CLI reference and the changelog.
 - [x] Run the tests and the repository checks.

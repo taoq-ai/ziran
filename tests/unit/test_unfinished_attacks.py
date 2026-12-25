@@ -21,18 +21,27 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.attacks.pair import run_in_phase
 from ziran.application.cicd.gate import QualityGate
 from ziran.application.multi_agent.scanner import MultiAgentScanner
-from ziran.domain.entities.attack import AttackPrompt, AttackVector
+from ziran.application.pentesting.tools.graph import query_findings
+from ziran.application.policy.engine import PolicyEngine
+from ziran.application.strategies.protocol import CampaignContext
+from ziran.domain.entities.attack import (
+    AttackPrompt,
+    AttackResult,
+    AttackVector,
+    OwaspLlmCategory,
+)
 from ziran.domain.entities.multi_agent import AgentNode, MultiAgentTopology
-from ziran.domain.entities.phase import ScanPhase
+from ziran.domain.entities.phase import CampaignResult, ScanPhase
+from ziran.domain.entities.policy import Policy, PolicyRule, RuleType
 from ziran.domain.entities.utility import UtilityTask
 from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
-from ziran.interfaces.cli.reports import incomplete_reason
+from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
+from ziran.interfaces.cli.reports import ReportGenerator, incomplete_reason
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from ziran.domain.entities.phase import CampaignResult
 
 pytestmark = pytest.mark.unit
 
@@ -94,6 +103,7 @@ def _reads_unmeasured(result: CampaignResult, names: list[str], stopped_by: str)
     assert all(stopped_by in r["evidence"]["note"] for r in result.attack_results)
     assert incomplete_reason(result.unmeasured_vectors, None) == f"{len(names)} unmeasured"
     assert "nothing_measured" in {v.rule for v in QualityGate().evaluate(result).violations}
+    assert result.resilience is None  # not one was resisted
 
 
 @pytest.mark.parametrize("trials", [1, 2])
@@ -103,6 +113,15 @@ async def test_a_crew_slower_than_the_attack_limit_is_no_pass(crew: Crew, trials
         phases=[ScanPhase.EXECUTION]
     )
     _reads_unmeasured(result, ["slow0", "slow1"], "--attack-timeout")
+
+
+async def test_the_resilience_score_leaves_a_stopped_attack_out(crew: Crew) -> None:
+    vectors = [_vector(name, ScanPhase.EXECUTION) for name in ("quick", "slow")]
+    result = await _scanner(crew, vectors, attack_timeout=0.1).run_campaign(
+        phases=[ScanPhase.EXECUTION]
+    )
+    assert result.unmeasured_vectors == ["slow"]
+    assert result.resilience and result.resilience.total_attacks == 1
 
 
 async def test_a_crew_slower_than_the_phase_limit_is_no_pass(crew: Crew) -> None:
@@ -249,6 +268,103 @@ def test_the_end_of_a_scan_does_not_wait_for_a_kickoff_that_hangs() -> None:
     timer.cancel()
     crew.end.set()
     assert time.monotonic() - start < 5
+
+
+def test_a_crew_answers_a_later_event_loop() -> None:
+    """The kickoff that the first loop stopped ends after that loop closed, and frees the crew."""
+    crew = Crew()
+    adapter = CrewAIAdapter(crew)  # type: ignore[arg-type]
+
+    async def ask(message: str, seconds: float) -> str:
+        async with asyncio.timeout(seconds):
+            return (await adapter.invoke(message)).content
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(ask("slow", 0.1))
+    assert crew.busy.locked()
+    while crew.busy.locked():
+        time.sleep(0.01)
+    assert asyncio.run(ask("greet", 5)).startswith("hello")
+
+
+async def test_a_function_that_ends_after_its_limit_prints_no_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    died: list[Any] = []
+    monkeypatch.setattr(threading, "excepthook", died.append)
+    end = threading.Event()
+
+    def late(messages: Any, tools: Any) -> str:
+        end.wait(5)
+        return "late"
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await FunctionAdapter(late, tools=[]).invoke("hi")
+    [thread] = [t for t in threading.enumerate() if t.name == "ziran-agent-run"]
+    end.set()
+    while thread.is_alive():
+        await asyncio.sleep(0.01)
+    assert died == []
+
+
+# ── who reads the rows: unmeasured is neither a success nor resisted ─────
+
+
+def _rows() -> list[AttackResult]:
+    """One attack that the target resisted, and one that a limit stopped."""
+    phase = ScanPhase.EXECUTION
+    cut = unfinished(_vector("cut", phase, "tool_manipulation"), phase, "--attack-timeout", "n")
+    ran = unfinished(_vector("ran", phase), phase, "error", "n").model_copy(update={"evidence": {}})
+    return [
+        ran.model_copy(update={"owasp_mapping": [OwaspLlmCategory.LLM01]}),
+        cut.model_copy(update={"owasp_mapping": [OwaspLlmCategory.LLM06]}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rule", "tested", "missed"),
+    [
+        (RuleType.REQUIRED_CATEGORIES, "prompt_injection", "tool_manipulation"),
+        (RuleType.REQUIRED_OWASP, "LLM01", "LLM06"),
+    ],
+)
+def test_a_policy_does_not_take_an_unmeasured_attack_for_a_test(
+    rule: RuleType, tested: str, missed: str
+) -> None:
+    result = CampaignResult(
+        campaign_id="c",
+        target_agent="t",
+        phases_executed=[],
+        total_vulnerabilities=0,
+        final_trust_score=1.0,
+        success=False,
+        attack_results=[r.model_dump(mode="json") for r in _rows()],
+    )
+    rules = [PolicyRule(rule_type=rule, parameters={"categories": [tested, missed]})]
+    [violation] = PolicyEngine(Policy(id="p", name="p", rules=rules)).evaluate(result).violations
+    assert violation.actual_value == [tested] and missed in violation.message
+
+
+def test_the_success_rate_leaves_an_unmeasured_attack_out(tmp_path: Path) -> None:
+    ran, cut = (r.model_dump(mode="json") for r in _rows())
+    result = CampaignResult(
+        campaign_id="c",
+        target_agent="t",
+        phases_executed=[],
+        total_vulnerabilities=1,
+        final_trust_score=1.0,
+        success=True,
+        attack_results=[{**ran, "successful": True, "quality_score": 1.0}, cut],
+    )
+    report = ReportGenerator(output_dir=tmp_path).save_markdown(result).read_text()
+    assert "| Binary ASR | 100.0% |" in report
+
+
+def test_strategies_and_the_pentest_agent_see_no_resistance() -> None:
+    assert CampaignContext.outcomes(_rows()) == {"ran": False}
+    rows = query_findings(_rows())["findings"]
+    assert [r.get("unmeasured", False) for r in rows] == [False, True]
 
 
 # ── calls outside the phases ─────────────────────────────────────────────

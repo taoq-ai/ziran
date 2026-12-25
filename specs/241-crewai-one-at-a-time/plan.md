@@ -1,10 +1,11 @@
 # Plan
 
 - `BaseAgentAdapter.run_lock` is an `asyncio.Lock` or None. An adapter sets it when its agent takes one run at a time, and holds it during each run. AutoGen had such a lock, which is now this one.
-- `CrewAIAdapter.invoke` gives the lock back when the thread of the kickoff ends, not when the attack ends.
+- `CrewAIAdapter.invoke` gives the lock back when the thread of the kickoff ends, not when the attack ends. The thread frees it (`RunLock`), also when the event loop of that attack is closed.
 - `PhaseExecutor` runs one attack at a time when there is a lock. Attacks then wait before their own time limit starts, as they do with `--trials`.
 - `TrialRunner` waits for the lock before the reset and the time limit of an attack.
-- `unfinished.py` makes the result of an attack that a limit or an error ended. Its vector is not in `tested_vector_ids`, so a resume tries it again.
+- `unfinished.py` makes the result of an attack that a limit or an error ended. Its vector is not in `tested_vector_ids`, so a resume of that phase tries it again.
+- `is_unmeasured` is the one test for such a result. Every reader that asks "tested?" or "resisted?" uses it.
 - `PhaseResult.time_limit` says what a phase left out at its time limit. It is in the checkpoint, so a resumed scan keeps the warning.
 - A kickoff, and a `def` given to `FunctionAdapter`, runs in a daemon thread of its own (`daemon_thread.py`). The pool of `asyncio.to_thread` is joined when the event loop closes, and the reports are written after that.
 - `run_limits.invoke_within` limits the calls outside the phases for an adapter with a lock.

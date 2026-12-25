@@ -21,10 +21,33 @@ In other words: every attack of a scan reaches the crew, whatever the number of 
 | A phase reaches `--phase-timeout` | The terminal and the reports say how many of its attacks did not finish. An attack that was running is an unmeasured result that names `--phase-timeout`. One that never started has no result and is in the count. |
 | An attack ends with an error of ZIRAN | It is an unmeasured result with the type of the error. |
 | Nothing was measured | The scan reads `INCOMPLETE`, and `ziran ci` exits with 1. |
-| A scan is resumed, or a phase runs again | An attack that a limit or an error ended is tried again, and its new result replaces the old one. The warning of a phase that reached its limit stays. |
+| An interrupted scan is resumed | An attack that a limit or an error ended in the interrupted phase is tried again, and its new result replaces the old one. One of a finished phase stays unmeasured. The warning of a phase that reached its limit stays too. A finished scan has no checkpoint. |
+| A phase runs again in the same scan | The same: a new result replaces the unmeasured one. |
+| A function returns after its attack was stopped | Its answer is dropped, without an error in the output. |
 | Such a result belongs to an attack chain | It does not count as an attempt at the chain. |
 
 The rows about unmeasured results hold for every target.
+
+## Who reads the results of attacks
+
+An unmeasured attack is neither a success nor resisted. `is_unmeasured` says which results that are: those that a limit or an error ended, and those whose text never reached the agent.
+
+| Reader | What it does with an unmeasured result |
+|---|---|
+| Policy: `required_categories`, `required_owasp` | Leaves it out, so its category is not tested |
+| Policy: the rules on findings | They read successes only |
+| Resilience score | Leaves it out. No score when nothing was measured |
+| `metadata.unmeasured`, terminal, Markdown and HTML | Name or count it, and the scan reads `INCOMPLETE` |
+| Compliance tables and OWASP counts | Do not count it as tested |
+| Binary attack success rate | Leaves it out |
+| Adaptive strategies | Do not see it, so a vector of a chain reads as not run. `adaptive` still counts a phase without a finding as a failed one |
+| Chain status and attempts | It is no attempt at the chain |
+| Evasion rate, data flows, SARIF, proofs of concept | They read successes or recorded tool calls, and it has none |
+| `ziran ci` | Counts it as run and warns. Fails when all are unmeasured |
+| Replay line | Counts it as without a result. The next replay reads successes only |
+| Pentest agent | May send it again, and `query_findings` marks it as unmeasured |
+| Checkpoint | Keeps it. A resume of the interrupted phase tries it again |
+| Trace evidence | The attack may have been sent, so a trace can still prove it. It is then a finding |
 
 ## Every wait has a limit
 
@@ -67,6 +90,7 @@ The limits outside the phases are for agents that take one run at a time. Other 
 - Attacks of one phase share the target's conversation until a reset, as before, also one at a time.
 - A kickoff that never ends holds the crew for the rest of the scan. Each phase then ends at its time limit and says what it left out. The scan then writes its reports. After that the process waits at its exit for a thread that CrewAI started itself, as before this change, and has to be stopped by hand. ZIRAN cannot stop a thread of CrewAI.
 - A plain function in a `FunctionAdapter` that never returns goes on in its thread, and the scan and the process end without it. The entry point of an `AgentCoreAdapter` still runs in the pool of `asyncio.to_thread`, so one that never returns holds the reports.
-- A lock belongs to one event loop. An adapter that is used in a second `asyncio.run` while a kickoff of the first still runs raises an error.
+- An adapter answers in a second `asyncio.run` once the kickoff of the first has ended. If attacks waited for the crew in the first loop, an attack that has to wait in the second ends with an error and is unmeasured, because `asyncio.Lock` belongs to the loop of its first wait.
+- A utility task that is sent to a wrapped function has no time limit. If the function never returns, the scan does not end, as before.
 - `--safe-controls` sends one question at a time, and a question after one that timed out can lose time to its kickoff.
 - `metadata.max_concurrent_attacks` keeps the value of `--concurrency`.

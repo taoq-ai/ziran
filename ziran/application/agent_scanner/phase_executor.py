@@ -197,7 +197,7 @@ class PhaseExecutor:
 
             strategy_context = CampaignContext(
                 graph_state=self._graph.export_state(),
-                attack_results_summary={r.vector_id: r.successful for r in attack_results},
+                attack_results_summary=CampaignContext.outcomes(attack_results),
                 dangerous_chains=steering.chains if steering else [],
                 chain_vectors=steering.vectors if steering else {},
             )
