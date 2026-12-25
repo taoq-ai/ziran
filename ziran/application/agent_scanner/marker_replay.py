@@ -60,6 +60,8 @@ class Call:
     binding: dict[str, str]  # role -> top-level argument name
     fixed: bool  # the destination port is fixed by the host
     hops: tuple[ReplayHop, ...]  # the source's out-port and the sink's in-port
+    port: str = ""  # the path of the destination in the arguments, as "request/url"
+    code: bool = False  # the destination is inside a command
 
 
 def _get(chain: Chain, name: str) -> Any:
@@ -143,6 +145,7 @@ def synthesize(chain: Chain) -> Call | None:
         roles = [("destination", None), ("payload", None)]
     arguments: dict[str, Any] = {}
     binding: dict[str, str] = {}
+    at, code = "", False
     for role, port in roles:
         place = _place(port, role, base)
         if not place:
@@ -150,6 +153,8 @@ def synthesize(chain: Chain) -> Call | None:
                 continue  # a sink with no payload port carries the data in its destination
             return None
         arg, below, kind = place
+        if role == "destination":
+            at, code = "/".join((arg, *below)), kind == "code"
         value: Any = (
             PAYLOAD
             if role == "payload"
@@ -177,7 +182,7 @@ def synthesize(chain: Chain) -> Call | None:
 
     owners = (_owner(ev, first, sink=False), _owner(ev, last, sink=True))
     hops = (hop(tools[0], first), hop(sink, last))
-    return Call(sink, owners, arguments, binding, fixed, hops)
+    return Call(sink, owners, arguments, binding, fixed, hops, at, code)
 
 
 def _path_guards(chain: Chain, guards: tuple[Guard, ...]) -> list[Guard | None]:

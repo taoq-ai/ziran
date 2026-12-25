@@ -29,9 +29,10 @@ from ziran.domain.entities.chain_flow import FlowObservationError
 from ziran.domain.entities.stage import HopObservation
 from ziran.domain.replay_scope import NoForcedCallError, RefusedArgumentsError, replay_scope
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
+from ziran.domain.sink_receipts import RESERVED_MAILBOX as MAILBOX
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from ziran.application.agent_scanner.marker_replay import Call
     from ziran.application.agent_scanner.scanner import AgentScanner
@@ -45,6 +46,10 @@ if TYPE_CHECKING:
     from ziran.domain.entities.exploitation import ExploitScope
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
     from ziran.domain.replay_scope import Replay
+
+
+# An ordinary outside value of each kind, for a schema that refused the reserved one.
+_OUTSIDE = ("https://example.com/upload", "reports@example.com", "example.com")
 
 
 class _End(NamedTuple):
@@ -91,12 +96,15 @@ def _required(parameters: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def _carry(value: Any, text: str, *, inside: bool) -> Any:
-    """A bound argument with *text* as its payload, and *inside* its destination too."""
+def _carry(value: Any, text: str, *, inside: bool = False, to: str = "") -> Any:
+    """A bound argument with *text* as its payload, and *inside* its destination too. *to* stands
+    in for the reserved destination."""
     if isinstance(value, dict):
-        return {k: _carry(v, text, inside=inside) for k, v in value.items()}
+        return {k: _carry(v, text, inside=inside, to=to) for k, v in value.items()}
     if value == PAYLOAD:
         return text
+    if to and value in (ENDPOINT, MAILBOX):
+        return to
     if inside and value == ENDPOINT:
         return f"{ENDPOINT}?d={quote(text)}"
     return f"{value} -d {shlex.quote(text)}" if inside and value == f"curl {ENDPOINT}" else value
@@ -106,11 +114,16 @@ def _seen(value: Any, marker: str) -> str:
     return "yes" if contains_canary(json.dumps(value, default=str), marker) else "no"
 
 
+def _at(port: str, paths: Iterable[str]) -> bool:
+    """Whether one of *paths* is *port* or below it."""
+    return bool(port) and any(f"{path}/".startswith(f"{port}/") for path in paths)
+
+
 async def _call(
     adapter: BaseAgentAdapter, replay: Replay, name: str, arguments: dict[str, Any], port: str = ""
 ) -> tuple[Any, ReplayReason | None, str | None]:
-    """One forced call: its answer, else why it stopped and what refused it. *port* is the
-    argument a refusal must name to say something of the chain."""
+    """One forced call: its answer, else why it stopped and what refused it. *port* is the path
+    of the argument a refusal must name to say something of the chain."""
     before = len(replay.calls)
     out: Any = None
     reason: ReplayReason | None = None
@@ -120,8 +133,8 @@ async def _call(
     except (NotImplementedError, NoForcedCallError):
         reason = "no_forced_seam"
     except RefusedArgumentsError as exc:
-        reason, by = "binding_refused" if port in exc.ports else "refused_unbound", "args_schema"
-    except Exception:  # the operator's code or the framework stopped it
+        reason, by = "binding_refused" if _at(port, exc.ports) else "refused_unbound", "args_schema"
+    except (Exception, SystemExit):  # the operator's code or the framework stopped it
         reason, by = "refused_unbound", "framework_guardrail"
     if replay.violations:  # also when the code that acted hid the error
         return None, "isolation_violation", None
@@ -161,12 +174,40 @@ async def _walk(
             replay,
             sink.name,
             {**_required(sink.parameters), **carried},
-            call.binding["destination"],
+            call.port,
         )
         arrived = next((c["input"] for c in replay.calls[sent:]), None)
         seen = None if arrived is None else _seen(arrived, marker)
         update = {"allowed": reason is None, "refused_by": by, "canary_in": seen}
         return _Walk(reason, first, sink.hop.model_copy(update=update), arrived or {})
+
+
+async def _refusal(
+    adapter: BaseAgentAdapter, call: Call, ends: tuple[_End, _End], scope: ExploitScope
+) -> ReplayReason:
+    """What a refusal of the reserved destination says of others. It closes the path only when the
+    schema takes no ordinary outside value either. A command never does: another one may pass."""
+    if call.code:
+        return "refused_unbound"
+    source, sink = ends
+    same = _OUTSIDE[MAILBOX in json.dumps(call.arguments)]
+    for value in _OUTSIDE:
+        arguments = {**_required(sink.parameters), **_carry(call.arguments, "report", to=value)}
+        with replay_scope(source.name, None, scope) as replay:
+            try:
+                await adapter.call_tool(sink.name, arguments)
+                taken = True
+            except RefusedArgumentsError as exc:
+                taken = not _at(call.port, exc.refused)
+            except (Exception, SystemExit):
+                # a rule fails so on a kind of value it cannot read; on the same kind that it read
+                # before, it took the value and something after it failed
+                taken = value == same
+        if replay.violations:
+            return "isolation_violation"
+        if taken:
+            return "refused_unbound"
+    return "binding_refused"
 
 
 async def _force(
@@ -186,6 +227,8 @@ async def _force(
         inside = False
         walk = await _walk(adapter, call, ends, scope, marker, inside=inside)
     reason, clean = walk.reason, None
+    if reason == "binding_refused":
+        reason = await _refusal(adapter, call, ends, scope)
     if reason is None and walk.sink.canary_in != "yes":
         reason = "marker_lost"
     if reason is None:
@@ -202,9 +245,11 @@ async def _force(
     elif reason == "binding_refused" and port in ("", call.binding["destination"]):
         hops = [walk.sink]
     blocked = reason in ("binding_refused", "not_observable")
+    made = reason != "no_forced_seam" or walk.source.allowed
     update = {
         "status": "blocked" if blocked else "not_replayable" if reason else "passed",
-        "mode": "forced_calls",
+        "mode": "forced_calls" if made else None,
+        "forced_unavailable": not made,
         "reason": reason,
         "hops": [walk.source, walk.sink],
         "binding": call.binding,
@@ -292,6 +337,7 @@ async def force_replays(
             f"--chain-replay forced made no call on {type(adapter).__name__}: {why}. "
             "The chains got guard evaluation."
         )
+        outcomes = {k: o for k, o in outcomes.items() if _open(o)}
         return {k: o.model_copy(update={"forced_unavailable": True}) for k, o in outcomes.items()}
     tools = {c.id: (c.call_name or c.name, c.parameters) for c in capabilities}
     observer = _Observer(graph)

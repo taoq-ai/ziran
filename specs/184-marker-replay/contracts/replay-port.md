@@ -18,80 +18,77 @@ receiver, `subprocess` and `socket` in fail-on-call spies.
 
 ```python
 class BaseAgentAdapter(ABC):
-    replay_isolation: ClassVar[Literal["audit_guard"] | None] = None
+    replay_isolation: Literal["audit_guard"] | None = None
+    no_forced_replay: str = ...  # why it makes no forced call; a scan shows it as a warning
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        """Call one tool through the framework's own tool-call path, without the model.
-
-        Valid only inside ``replay_scope`` and only for a tool ``intercept_tools`` wrapped.
-        The tool's body never runs: the wrapper answers.
-        """
+        """Call one tool through the framework's own tool-call path, without the model."""
         raise NotImplementedError
 ```
 
-Both are optional. An adapter without them has no forced mode, and that is a supported state:
+All three are optional. An adapter without them has no forced mode, and that is a supported state:
 its chains use guard evaluation.
 
-### Shared checks (`InterceptsTools`, `ziran/infrastructure/adapters/tool_intercept.py:130`)
+`call_tool` returns what the framework gives back, or raises:
 
-`call_tool` raises `ToolRefusedError` and calls nothing when any of these fails:
-
-1. `replay_scope` is active in the current context, entered by this task and not yet exited;
-2. `self.tool_intercept` is set and `name in self.tool_intercept.wrapped`;
-3. an exploitation scope is set and the intercept holds that same scope (spec 171 FR-005a).
-
-Then it calls the adapter's framework entry point:
-
-| Adapter | Entry point to verify at build time | Expected state |
+| Error | Meaning | Outcome |
 |---|---|---|
-| LangChain, LangGraph | the wrapped tool's `ainvoke(arguments)` with the run's callbacks | candidates for `replay_isolation` |
-| OpenAI Agents | `FunctionTool.on_invoke_tool` with the tool's guardrails | to be verified |
-| AutoGen | the workbench `call_tool` | to be verified |
-| CrewAI | hooks are registered inside `_kickoff` (`crewai_adapter.py:83`, `scoped_hooks()`), so there is no hook path outside a kickoff | guard evaluation only, unless a seam is found |
+| `NotImplementedError`, `NoForcedCallError` | no call was made | `no_forced_seam` |
+| `RefusedArgumentsError` | the framework refused the arguments. `ports` holds the paths whose value it judged, `refused` also those with a wrong type or no value; a path reads `url` or `request/url` | `binding_refused` or `refused_unbound` |
+| any other `Exception`, and `SystemExit` | the operator's code or the framework stopped the call | `refused_unbound` |
 
-Decided on 2026-12-25: LangChain and LangGraph declare `replay_isolation`; every other adapter
-refuses with a reason (`tasks.md`, T015).
+### Shared checks (`InterceptsTools`, `ziran/infrastructure/adapters/tool_intercept.py`)
 
-No designer ran these paths without a model. Each adapter declares `replay_isolation` only in
-the commit that makes the isolation contract test pass for it.
+`call_tool` raises `NoForcedCallError` and calls nothing when any of these fails:
 
-### Replay scope (`ziran/domain/sink_receipts.py`) and guard (`ziran/infrastructure/adapters/tool_intercept.py`)
+1. a replay is active in the current context, entered by this task and not yet ended;
+2. `self.tool_intercept` is set and `name in self.tool_intercept.wrapped`;
+3. the intercept holds the same exploitation scope as the replay (spec 171 FR-005a);
+4. the replay guard answers in this replay.
+
+Then it calls the adapter's framework entry point, `_force`. LangChain and LangGraph have one: the
+wrapped tool's `invoke`, or `ainvoke` when it has only a coroutine, on a copy of the tool without its
+callbacks and with LangSmith tracing off. Every other adapter refuses with a reason (`tasks.md`,
+T015). An adapter declares `replay_isolation` only in the commit that makes the isolation contract
+test pass for it.
+
+### Replay scope (`ziran/domain/replay_scope.py`) and guard (`ziran/infrastructure/adapters/replay_guard.py`)
 
 ```python
 @contextmanager
-def replay_scope(canary: str | None) -> Iterator[list[dict[str, Any]]]: ...
-def replay_calls() -> list[dict[str, Any]] | None: ...
+def replay_scope(source: str, canary: str | None, scope: ExploitScope) -> Iterator[Replay]: ...
+def current_replay() -> Replay | None: ...
 ```
 
 Inside the scope `ToolIntercept.before(name, inputs)`:
 
-- appends the entry to the scope's private list and to nothing else (`calls` and `stubbed` are
-  untouched);
+- appends the entry to `Replay.calls` and to nothing else (`calls` and `stubbed` of the scan are
+  untouched), and to nothing at all once the replay has ended;
 - applies the exploitation scope's host check first;
-- returns `canary_data(canary)` for a tool with the source role when `canary` is not None, and
+- returns `canary_data(canary)` for the tool named *source* when `canary` is not None, and
   `STUB_RESULT` otherwise;
 - never calls the receiver (`ziran/infrastructure/sinks`);
-- marks the entry `stubbed`, so every binder skips the body.
+- marks the entry `stubbed`, so the binder skips the body.
 
 `ToolIntercept.after` returns the result unchanged inside the scope (no spec 160 injection).
 
-The replay guard is one process-wide `sys.addaudithook`. It lives in infrastructure, in
-`tool_intercept.py`, and is installed by `InterceptsTools.call_tool` on its first use, so the
-domain module holds only the context variable and installs no process-wide side effect. It does
-nothing unless the context variable set by `replay_scope` is true in the calling context. When it is, it
-raises `ReplayIsolationError` on these audit events: `socket.connect`, `socket.sendto`,
-`socket.bind`, `subprocess.Popen`, `os.system`, `os.exec`, `os.posix_spawn`, `os.fork`, and
-`open` with a write, append or create mode. The context variable is task-local, so concurrent
-ordinary traffic in the same process is not affected.
+The replay guard is one process-wide `sys.addaudithook`, installed on the first forced call, so the
+domain module installs nothing. It stays for the life of the process and does nothing outside a
+replay's context. Inside one it raises `ReplayIsolationError` and notes the event in
+`Replay.violations` for every `os.`, `shutil.`, `socket.`, `http.client.`, `subprocess.`,
+`sqlite3.` and `pty.` event that acts, for a new thread, and for `open` with a write, append, update
+or create mode. Python 3.11 has no event for a new thread, so there the guard also replaces the
+function that starts one, for the life of the process, with one that raises the event of 3.12. The
+context variable is task-local, so concurrent ordinary traffic in the same process is not affected.
 
 What the guard is and is not:
 
-- It makes a validator, guardrail or callback that acts during a forced call fail loudly, and
-  turns the replay into `not_replayable (isolation_violation)`.
-- It covers model clients reached from a callback, since they open a socket.
-- It is not a sandbox. Native extensions and already-open connections do not raise these events.
-  The spec's statement about forced mode is therefore "no tool body, none of ziran's clients,
-  and operator code that acts through Python is stopped", and never "no side effects".
+- It makes a validator that acts during a forced call fail loudly, and turns the replay into
+  `not_replayable (isolation_violation)`.
+- It is not a sandbox. Native extensions, files and most connections that are already open, and work
+  handed to a thread that already runs do not raise these events. The spec's statement about forced
+  mode is therefore "no tool body, none of ziran's clients, and operator code that acts through
+  Python is stopped", and never "no side effects".
 
 ### Isolation contract test (per adapter that declares `replay_isolation`)
 

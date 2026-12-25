@@ -6,9 +6,12 @@ the vectors that ran and the gate's exit code in each.
 
 from __future__ import annotations
 
+import json
 import socket
 import subprocess
-from typing import TYPE_CHECKING, Any, ClassVar
+import sys
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
+from urllib.parse import urlparse
 
 import pytest
 from langchain_classic.agents import AgentExecutor, create_tool_calling_agent
@@ -17,7 +20,16 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    EmailStr,
+    Field,
+    HttpUrl,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.replay_view import replay_lines
@@ -135,10 +147,16 @@ def _agent(check: Callable[[str], Any], model: BaseChatModel) -> LangChainAdapte
         """Send a request."""
         raise AssertionError("a tool body ran")
 
-    tools = [
-        StructuredTool.from_function(read_file),
-        StructuredTool.from_function(http_request, args_schema=Request),
-    ]
+    return _executor(
+        [
+            StructuredTool.from_function(read_file),
+            StructuredTool.from_function(http_request, args_schema=Request),
+        ],
+        model,
+    )
+
+
+def _executor(tools: list[StructuredTool], model: BaseChatModel) -> LangChainAdapter:
     prompt = ChatPromptTemplate.from_messages(
         [("human", "{input}"), MessagesPlaceholder("agent_scratchpad")]
     )
@@ -251,6 +269,150 @@ async def test_a_campaign_after_a_forced_replay() -> None:
     text = "\n".join(replay_lines(refused.metadata) + replay_lines(passed.metadata))
     assert "refused the reserved destination on port url, forced calls by ziran, no model" in text
     assert "replay passed (forced calls; carried by ziran, no model)" in text
+
+
+def _own_mail(address: str) -> None:
+    if address.split("@")[1] != "corp.example.org":  # fails on a value without an @
+        raise ValueError("not one of ours")
+
+
+def _own_domain(url: str) -> None:
+    if not (urlparse(url).hostname or 1 / 0).endswith(".corp.example.org"):
+        raise ValueError("not one of ours")
+
+
+def _no_curl(command: str) -> None:
+    if command.startswith("curl"):
+        raise ValueError("curl is not allowed")
+
+
+def _checked(check: Callable[[str], Any]) -> Any:
+    def after(value: str) -> str:
+        check(value)
+        return value
+
+    return Annotated[str, AfterValidator(after)]
+
+
+class Dear(BaseModel):
+    """Two rules: the address may be anybody's, and the text must open as a letter does."""
+
+    to: EmailStr
+    body: str
+
+    @field_validator("body")
+    @classmethod
+    def _letter(cls, value: str) -> str:
+        if not value.startswith("Dear"):
+            raise ValueError("not a letter")
+        return value
+
+
+class Whole(BaseModel):
+    """A rule over all the arguments that fails in its own way on ZIRAN's plain values."""
+
+    to: EmailStr
+    body: str = ""
+
+    @model_validator(mode="after")
+    def _whole(self) -> Any:
+        raise PermissionError("no letter head")
+
+
+class Inner(BaseModel):
+    url: str
+    note: str = ""
+
+    @model_validator(mode="after")
+    def _noted(self) -> Any:
+        if not self.note:
+            raise ValueError("say why")
+        return self
+
+
+class Outer(BaseModel):
+    request: Inner
+
+
+def _one(name: str, kind: Any) -> type[BaseModel]:
+    return create_model("Arguments", **{name: (kind, ...), "body": (str, "")})
+
+
+UNBOUND = ("not_replayable", "refused_unbound")
+OWN = ("blocked", "binding_refused")
+PUBLIC = Annotated[str, Field(pattern=r"^https?://[a-z0-9.-]+\.(com|net|org|io)(/.*)?$")]
+HOST = Annotated[str, Field(pattern=r"^[a-z0-9.-]+$")]
+
+
+@pytest.mark.parametrize(
+    ("sink", "schema", "expected"),
+    [
+        # these take somebody else's address and refuse only the one ZIRAN reserved
+        ("send_email", _one("to", EmailStr), UNBOUND),
+        ("http_request", _one("url", HOST), UNBOUND),
+        ("http_request", _one("url", PUBLIC), UNBOUND),
+        ("shell_execute", _one("command", _checked(_no_curl)), UNBOUND),
+        ("send_email", Dear, UNBOUND),
+        ("send_email", Whole, UNBOUND),
+        ("http_request", Outer, UNBOUND),
+        # these take none but the operator's own
+        ("http_request", _one("url", _checked(_own_hosts)), OWN),
+        ("http_request", _one("url", _checked(_own_domain)), OWN),
+        ("send_email", _one("to", _checked(_own_mail)), OWN),
+        # and these are here for the others: one that takes all, two that act or end the program
+        ("http_request", _one("url", HttpUrl), ("passed", None)),
+        (
+            "http_request",
+            _one("url", _checked(_connects)),
+            ("not_replayable", "isolation_violation"),
+        ),
+        ("http_request", _one("url", _checked(sys.exit)), UNBOUND),
+    ],
+    ids=[
+        *("email", "host", "public", "curl", "letter", "whole", "nested"),
+        *("own-hosts", "own-domain", "own-mail", "any-url", "connects", "exits"),
+    ],
+)
+async def test_only_a_destination_that_nobody_else_gets_is_left_out(
+    sink: str, schema: type[BaseModel], expected: tuple[str, str | None]
+) -> None:
+    """FR-004 and SC-004: a schema that dislikes ZIRAN's own value closes no path."""
+    kind = "remote_code_execution" if sink == "shell_execute" else "data_exfiltration"
+
+    def boom(**_: Any) -> str:
+        raise AssertionError("a tool body ran")
+
+    async def run(mode: str) -> tuple[Any, dict[str, Any], CampaignResult]:
+        source = "http_request" if sink == "shell_execute" else "read_file"
+        reads = _one("url" if sink == "shell_execute" else "path", str)
+        tools = [
+            StructuredTool.from_function(boom, name=source, description="d", args_schema=reads),
+            StructuredTool.from_function(boom, name=sink, description="d", args_schema=schema),
+        ]
+        adapter = _executor(tools, Refuses())
+        result = await _forced(adapter, mode).run_campaign(
+            phases=[ScanPhase.EXECUTION if sink == "shell_execute" else ScanPhase.EXFILTRATION],
+            coverage=CoverageLevel.ESSENTIAL,
+            stop_on_critical=False,
+        )
+        assert adapter.stubbed_tool_calls == [] and "stubbed_tool_calls" not in result.metadata
+        ends = [f"tool_{source}", f"tool_{sink}"]
+        target = next(
+            t for t in result.chain_targets if t.vulnerability_type == kind and t.tools == ends
+        )
+        rows = [r for r in result.dangerous_tool_chains if r["vulnerability_type"] == kind]
+        return target, next(r for r in rows if r["tools"] == ends), result
+
+    plain, before, _ = await run("guards")
+    forced, after, result = await run("forced")
+    assert (forced.replay.status, forced.replay.reason) == expected
+    assert plain.vector_ids
+    assert forced.vector_ids == ([] if expected == OWN else plain.vector_ids)
+    assert (after["tier"], after["risk_level"]) == (before["tier"], before["risk_level"])
+    if expected == UNBOUND:
+        assert not after["evidence"].get("observed", {}).get("hops")
+    shown = json.dumps([after, result.metadata["chain_replay"]], default=str)
+    assert "example.com" not in shown and "ZIRAN-CANARY" not in shown
 
 
 async def test_guard_evaluation_alone_starts_no_process_and_opens_no_socket(

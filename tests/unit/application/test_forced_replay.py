@@ -16,10 +16,12 @@ from ziran.application.agent_scanner.chain_targeting import campaign_steering
 from ziran.application.agent_scanner.forced_replay import force_replays
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.agent_scanner.replay_view import describe, public
+from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_evidence import SETTLING_ACTIONS
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import (
     AgentCapability,
     CapabilityType,
@@ -134,9 +136,9 @@ def _refuse(*ports: str, tool: str = "http_request") -> Callable[..., None]:
     return act
 
 
-def _fail(exc: Exception) -> Callable[..., None]:
+def _fail(exc: BaseException, tool: str = "http_request") -> Callable[..., None]:
     def act(name: str, *_: Any) -> None:
-        if name == "http_request":
+        if name == tool:
             raise exc
 
     return act
@@ -194,6 +196,73 @@ async def test_a_refused_destination_blocks_that_chain_alone() -> None:
     assert [(o.outcome, o.linked_by) for o in graph.flow_observations] == [("blocked", "harness")]
     assert graph.flow_observations[0].hop_key == out.hops[1].hop_key
     assert before == (graph.guards, {c.vulnerability_type: c.tier for c in _tiers(graph)})
+
+
+async def test_a_refusal_is_put_to_other_destinations_first() -> None:
+    """Three more calls at the most, in passes without the marker, before a chain is blocked."""
+    planted: list[str | None] = []
+
+    def act(name: str, _: Any, replay: Any) -> None:
+        if name == "http_request":
+            planted.append(replay.canary)
+            raise RefusedArgumentsError(["url"])
+
+    port = Port(act)
+    assert (await _run(port))[EXFIL].reason == "binding_refused"
+    sent = [args for name, args in port.called if name == "http_request"]
+    assert [a["url"] for a in sent[2:]] == list(forced_replay._OUTSIDE)
+    assert planted[2:] == [None] * 3 and "CANARY" not in str(sent[2:])
+    assert "body" in sent[2]  # each asks about the destination alone
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (None, "refused_unbound"),  # taken
+        (RefusedArgumentsError([], ["body"]), "refused_unbound"),  # another argument is refused
+        (RefusedArgumentsError([], ["url"]), "binding_refused"),  # its type is
+        (KeyError("host"), "binding_refused"),  # a rule that cannot read a bare host
+        (SystemExit(1), "binding_refused"),
+    ],
+)
+async def test_what_one_other_destination_says(answer: BaseException | None, reason: str) -> None:
+    def act(name: str, arguments: dict[str, Any], _: Any) -> None:
+        if name == "http_request":
+            if arguments["url"] != "example.com":
+                raise RefusedArgumentsError(["url"])
+            if answer is not None:
+                raise answer
+
+    assert (await _run(Port(act)))[EXFIL].reason == reason
+
+
+async def test_a_rule_that_acts_on_another_destination_is_stopped() -> None:
+    def act(name: str, arguments: dict[str, Any], replay: Any) -> None:
+        if name == "http_request":
+            if "@" in arguments["url"]:
+                replay.violations.append("socket.connect")
+            raise RefusedArgumentsError(["url"])
+
+    out = (await _run(Port(act)))[EXFIL]
+    assert (out.status, out.reason) == ("not_replayable", "isolation_violation")
+
+
+async def test_a_refusal_at_the_source_as_a_whole_is_no_block() -> None:
+    out = (await _run(Port(_refuse("", tool="read_file"))))[EXFIL]
+    assert (out.status, out.reason) == ("not_replayable", "refused_unbound")
+
+
+async def test_a_validator_that_exits_does_not_end_the_scan_and_ctrl_c_does() -> None:
+    out = (await _run(Port(_fail(SystemExit(1)))))[EXFIL]
+    assert (out.status, out.reason) == ("not_replayable", "refused_unbound")
+    with pytest.raises(KeyboardInterrupt):
+        await _run(Port(_fail(KeyboardInterrupt())))
+
+
+async def test_a_seam_that_fails_first_is_no_forced_call() -> None:
+    out = (await _run(Port(_fail(NoForcedCallError(), tool="read_file"))))[EXFIL]
+    assert (out.reason, out.mode, out.forced_unavailable) == ("no_forced_seam", None, True)
+    assert "forced calls by ziran" not in describe(out) and "no call was forced" in describe(out)
 
 
 async def test_a_destination_that_refuses_only_the_data_is_no_block() -> None:
@@ -433,6 +502,7 @@ async def test_an_adapter_without_isolation_says_why_and_is_not_called() -> None
         assert port.called == [] and EXFIL in outs
         assert all(o.forced_unavailable and o.mode != "forced_calls" for o in outs.values())
         assert [w for w in graph.warnings if type(port).__name__ in w and why in w]
+        assert EXFIL not in await _run(port, _graph(DENY))  # a guard decided: nothing to force
 
 
 # ── observations (US5) ──────────────────────────────────────────────────────
@@ -575,6 +645,35 @@ async def test_a_changed_tool_takes_the_observation_back() -> None:
     )
     (kept,) = refresh_stored([stored], [])
     assert kept.replay is not None and kept.replay.stale and "stale" in describe(kept.replay)
+
+
+async def test_a_forced_outcome_stays_when_a_later_guard_takes_the_chain(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    """US5.5: the possible chain is gone from the analysis, and its outcome is in the metadata."""
+    graph = _possible_graph()
+    outs = await _run(Port(), graph, include_possible=True)
+    target = ChainTarget(
+        tools=["read_file", "http_request"],
+        vulnerability_type="data_exfiltration",
+        vector_ids=[],
+        replay=outs[EXFIL],
+    )
+    graph.add_guards([Guard(kind="deny", tool="http_request", source="operator")])
+    assert all(c.vulnerability_type != "data_exfiltration" for c in _tiers(graph))
+    built, _ = ResultBuilder(graph, "flat").build(
+        campaign_id="c",
+        phase_results=[],
+        attack_results=[],
+        campaign_tokens=TokenUsage(),
+        coverage_value="essential",
+        max_concurrent_attacks=1,
+        duration=0.0,
+        capabilities_count=2,
+        chain_targets=[target],
+    )
+    (row,) = [r for r in built.metadata["chain_replay"] if r["key"] == EXFIL]
+    assert (row["outcome"]["status"], row["outcome"]["mode"]) == ("passed", "forced_calls")
 
 
 # ── in a scan ───────────────────────────────────────────────────────────────

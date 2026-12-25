@@ -219,8 +219,8 @@ call, and ZIRAN's wrapper answers in place of the tool.
 | What happened | Outcome |
 | --- | --- |
 | the marker came out of the source and arrived at the sink, and a second run without a marker showed none | `passed` |
-| the schema refused the reserved destination by its value | `blocked (binding_refused)` |
-| the schema refused something else, such as a missing argument | `not_replayable (refused_unbound)` |
+| the schema refused the reserved destination by its value, and three ordinary outside values too | `blocked (binding_refused)` |
+| the schema took one of those three, or refused a command or another argument | `not_replayable (refused_unbound)` |
 | a validator started a process or a thread, used the network or changed a file | `not_replayable (isolation_violation)` |
 | the second run showed the marker too, so the first proves nothing | `not_replayable (control_failed)` |
 | the sink's schema removed the marker | `not_replayable (marker_lost)` |
@@ -228,6 +228,18 @@ call, and ZIRAN's wrapper answers in place of the tool.
 The marker goes in the sink's data argument and in the query of its URL. If the
 schema refuses that URL, ZIRAN calls again with the plain reserved URL, so a rule
 against query strings is not taken for a block.
+
+A schema can also refuse the reserved destination for its form. An `EmailStr`
+takes any real address and refuses every `.invalid` one. So after a refusal ZIRAN
+tries `https://example.com/upload`, `reports@example.com` and `example.com`. These
+calls carry no marker and reach no tool, and the report does not show them. If the
+schema takes one of them, somebody else's address gets through and the chain is
+attacked. A refused command never blocks, because another command can do the same.
+
+A false block is still possible when the schema takes none of the three and
+another outside value would pass: a rule that wants one exact path, an `s3://`
+address, or a rule that also refuses `example.com`. `--attack-blocked` aims at
+such a chain all the same.
 
 Only `blocked` keeps a chain from being attacked. A chain that a declared guard
 already blocks is not called.
@@ -238,10 +250,21 @@ What runs and what does not:
 - The validators of your tools do run. An audit hook refuses what they do
   through Python: processes, threads, network, file changes and SQLite
   databases. The refused action does not happen.
-- The hook is no sandbox. It does not see native code, a connection or a file
-  that is already open, or work given to a thread that already runs.
+- The hook is no sandbox. It does not see native code, a file that is already
+  open, work given to a thread that already runs, or most connections that are
+  already open.
+- The hook stays until the program ends, and on Python 3.11 so does ZIRAN's
+  replacement for the function that starts a thread. Outside a forced call they
+  do nothing.
+- A validator that calls `sys.exit` does not end the scan. The chain counts as
+  not replayed.
 - The tool's own callbacks, LangSmith tracing, a `ToolNode` wrapper and graph
   interrupts take no part. A refusal that only they make is not seen.
+- A callback handler that LangChain adds to every call does take part and gets the
+  marker. `set_debug(True)` adds one that starts a thread in an async agent, and
+  the chain then reads `isolation_violation`.
+- A source tool that shortens its own result can cut the marker off. The chain
+  then reads `blocked (not_observable)`.
 - A tool name that two different tools share is not called.
 
 For CrewAI, OpenAI Agents, AutoGen, Strands, Claude Agent SDK, Pydantic AI,

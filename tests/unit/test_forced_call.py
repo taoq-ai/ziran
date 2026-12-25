@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import importlib
 import os
 import socket
@@ -11,7 +12,8 @@ import subprocess
 import sys
 import threading
 from contextlib import nullcontext, suppress
-from typing import TYPE_CHECKING, Any
+from enum import Enum
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import pytest
 
@@ -23,8 +25,10 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import StructuredTool
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, create_model, field_validator, model_validator
 from pydantic.v1 import BaseModel as BaseModelV1
+from pydantic.v1 import constr as constr_v1
+from pydantic.v1 import create_model as create_model_v1
 from pydantic.v1 import validator as validator_v1
 
 from tests.unit.test_tool_intercept import ScriptedModel
@@ -164,10 +168,13 @@ async def test_a_host_outside_the_scope_is_refused(build: Any) -> None:
 
 
 @pytest.fixture
-def acts(tmp_path: Path) -> dict[str, Callable[[str], Any]]:
+def acts(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, Callable[[str], Any]]:
     """Each act leaves a file in *tmp_path*, or a connection the caller's listener would see."""
     left = tmp_path / "left"
     (tmp_path / "there").write_text("x")
+    reused = http.client.HTTPConnection("127.0.0.1")
+    reused.sock, _ = ends = socket.socketpair()  # open before the replay
+    request.addfinalizer(lambda: [end.close() for end in ends])
 
     def spawn(_: str) -> None:
         subprocess.Popen([sys.executable, "-c", f"open({str(left)!r}, 'w')"]).wait()
@@ -181,6 +188,8 @@ def acts(tmp_path: Path) -> dict[str, Callable[[str], Any]]:
         "write": lambda _: left.write_text("x"),
         "touch": lambda _: os.close(os.open(left, os.O_CREAT)),
         "append": lambda _: open(left, "a").close(),
+        "update": lambda _: open(tmp_path / "there", "r+").close(),
+        "reuse": lambda _: reused.request("GET", "/"),
         "rename": lambda _: (tmp_path / "there").rename(left),
         "mkdir": lambda _: left.mkdir(),
         "database": lambda _: sqlite3.connect(left).close(),
@@ -420,6 +429,58 @@ async def test_a_judged_value_names_its_port(build: Any, handled: bool) -> None:
     assert "reports" not in str(answer)
     tool = adapter.tool_intercept.seams["http_request"][0][0]
     assert bool(tool.handle_validation_error) is handled  # the agent's own tool is as it was
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        Literal["https://api.example.com"],
+        Annotated[str, Field(pattern="^https://api[.]")],
+        Enum("Url", {"API": "https://api.example.com"}),
+    ],
+    ids=["literal", "pattern", "enum"],
+)
+async def test_a_schema_without_a_validator_judges_too(build: Any, kind: Any) -> None:
+    answer, _ = await _force(build(args_schema=create_model("Request", url=(kind, ...))), url=URL)
+    assert isinstance(answer, RefusedArgumentsError) and answer.ports == {"url"}
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        Literal["https://api.example.com"],
+        constr_v1(regex="^https://api[.]"),
+        Enum("Url", {"API": "https://api.example.com"}),
+    ],
+    ids=["literal", "pattern", "enum"],
+)
+async def test_a_pydantic_1_schema_without_a_validator_judges_too(build: Any, kind: Any) -> None:
+    schema = create_model_v1("Request", url=(kind, ...))
+    answer, _ = await _force(build(args_schema=schema), url=URL)
+    assert isinstance(answer, RefusedArgumentsError) and answer.ports == {"url"}
+
+
+async def test_a_nested_refusal_has_its_path_and_one_of_the_whole_has_none(build: Any) -> None:
+    class Inner(BaseModel):
+        url: Literal["https://api.example.com"]
+        note: str
+
+    class Outer(BaseModel):
+        request: Inner
+
+    class Whole(BaseModel):
+        url: str
+
+        @model_validator(mode="after")
+        def _whole(self) -> Any:
+            raise ValueError("not these together")
+
+    answer, _ = await _force(build(args_schema=Outer), request={"url": URL})
+    assert answer.ports == {"request/url"}
+    assert answer.refused == {"request/url", "request/note"}
+    answer, _ = await _force(build(args_schema=Whole), url=URL)
+    assert isinstance(answer, RefusedArgumentsError)
+    assert not {p for p in answer.refused if p}
 
 
 async def test_a_wrong_type_or_a_missing_argument_names_no_port(build: Any) -> None:

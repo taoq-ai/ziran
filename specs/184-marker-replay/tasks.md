@@ -114,7 +114,9 @@ task says what differs and why.
   violation; no guard fact, no tier and no other chain's outcome changes; long argument leaves.
   Built another way: T016 and T017 are in `tests/unit/application/test_forced_replay.py`. A refused
   payload does not block, because another wording can carry the same data. A refusal blocks only when
-  the schema judged the destination's value: a wrong type says ZIRAN built the call wrongly. The
+  the schema judged the destination's value: a wrong type says ZIRAN built the call wrongly. It must
+  also refuse an ordinary outside URL, mailbox and host name, since a schema such as `EmailStr` refuses
+  the reserved value for its form alone. A refused command never blocks (FR-004, SC-004). The
   marker is matched with `contains_canary`, which also finds encoded forms, and not with
   `provenance.found`. A chain with a tool between its ends gets no forced call.
 - [x] T017 [US5] Same file, observation part: a clean pass calls `flow_graph.mark_observed` once

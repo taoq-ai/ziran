@@ -191,8 +191,9 @@ class InterceptsLangChainTools(InterceptsTools):
                     return tool.invoke(arguments)
                 return await tool.ainvoke(arguments)
         except (ValidationError, ValidationErrorV1) as exc:
+            at = [("/".join(map(str, e["loc"])), e["type"]) for e in exc.errors()]
             raise RefusedArgumentsError(
-                str(e["loc"][0]) for e in exc.errors() if e["loc"] and e["type"] in _JUDGED
+                (path for path, kind in at if kind in _JUDGED), (path for path, _ in at)
             ) from None
 
     def _wrap_tools(

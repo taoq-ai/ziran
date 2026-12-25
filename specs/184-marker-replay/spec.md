@@ -277,7 +277,8 @@ field from that table.
 - **FR-004**: `blocked` needs a refusal that does not depend on the particular reserved value: an
   allow-list that excludes the host, a fixed destination port, a deny proven for every host or
   the whole call, a proven-applicable approval, or (forced mode) a framework refusal that names
-  the bound destination or payload port. A scoped deny that matches only the synthesized call is
+  the bound destination port, of the reserved value and of an ordinary outside URL, mailbox and host
+  name as well. A refused command or payload does not block. A scoped deny that matches only the synthesized call is
   recorded and does not block.
 - **FR-005**: `BaseAgentAdapter.call_tool(name, arguments)` is an optional port method that raises
   `NotImplementedError` by default, and `BaseAgentAdapter.replay_isolation` is a class attribute

@@ -25,11 +25,13 @@ class NoForcedCallError(RuntimeError):
 
 
 class RefusedArgumentsError(ValueError):
-    """The framework refused a forced call's arguments before the tool. ``ports`` names the
-    top-level arguments whose value it judged; a wrong type or a missing argument is not there."""
+    """The framework refused a forced call's arguments before the tool. Each is a path, such as
+    ``url`` or ``request/url``: ``ports`` holds those whose value it judged, and ``refused`` also
+    those with a wrong type or no value."""
 
-    def __init__(self, ports: Iterable[str]) -> None:
+    def __init__(self, ports: Iterable[str], others: Iterable[str] = ()) -> None:
         self.ports = frozenset(ports)
+        self.refused = self.ports | frozenset(others)
         super().__init__("the framework refused the arguments")  # never the value
 
 
