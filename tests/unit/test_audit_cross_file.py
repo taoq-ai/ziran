@@ -14,7 +14,8 @@ from click.testing import CliRunner
 from tests.unit.audit_agent_cases import COMBINED
 from tests.unit.audit_agent_cases import TOOLS as TOOLS_229
 from tests.unit.audit_agent_values import VALUES
-from ziran.application.static_analysis import python_imports
+from ziran.application.static_analysis import python_imports, python_scopes
+from ziran.application.static_analysis.analyzer import StaticAnalyzer
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -486,6 +487,125 @@ def test_no_neighbour_takes_a_row_away(tmp_path: Path, neighbour: str) -> None:
     alone = rows(_audit(tmp_path)[1])
     _write(tmp_path, files)
     assert alone and not alone - rows(_audit(tmp_path)[1])
+
+
+def _thirty(tools: str, last: str = "") -> dict[str, str]:
+    """Thirty agents, each with a tool of its own that calls a costly import."""
+    source = SDK + SEARCH + SEND + "from helpers import huge\n"
+    for i in range(30):
+        given = f"own{i}, {tools if i < 29 else last or tools}"
+        source += f"def own{i}(x):\n    return huge(x)\n"
+        source += f'create_react_agent("openai:gpt-6-luna", [{given}], name="A{i}")\n'
+    return {"helpers.py": HUGE.replace("x, " * 10_000, "", 1), "agent.py": source}
+
+
+def test_agents_behind_the_limit_of_their_file_keep_their_rows(tmp_path: Path) -> None:
+    _write(tmp_path, _thirty("search, send"))
+    code, doc = _audit(tmp_path)
+    assert code == 1
+    assert [(name, tools) for _, name, tools in _chains(doc)] == [
+        (f"A{i}", ("search", "send")) for i in range(30)
+    ]
+
+
+def test_agents_behind_the_limit_of_their_file_are_named(tmp_path: Path) -> None:
+    _write(tmp_path, _thirty(""))
+    code, doc = _audit(tmp_path)
+    named = [row["agent"] for row in doc["possible_findings"]]
+    read = 30 - len(named)  # those before the limit, of which nothing is left to say
+    assert (code, named) == (0, [f"A{i}" for i in range(read, 30)])
+    assert 0 < read < 10
+
+
+def test_agents_without_an_import_share_the_row_of_a_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As before: one row for those that end before they have a name."""
+    monkeypatch.setattr(python_scopes, "_MAX_STEPS_OF_FILE", 0)
+    source = AGENT.format(SEARCH, "[search]") + 'create_react_agent("m", [search], name="Two")\n'
+    _write(tmp_path, {"agent.py": source})
+    code, doc = _audit(tmp_path)
+    assert (code, len(doc["possible_findings"])) == (1, 1)
+
+
+def test_an_agent_behind_the_limit_of_its_file_cannot_gain_a_tool(tmp_path: Path) -> None:
+    root, file = tmp_path / "app", tmp_path / "baseline.json"
+    _write(root, _thirty("search, send", last="search"))
+    _audit(root, "--write-baseline", str(file))
+    assert _audit(root, "--baseline", str(file))[0] == 0
+    _write(root, _thirty("search, send"))
+    code, doc = _audit(root, "--baseline", str(file))
+    rows = {(r["rule"], r.get("agent")) for r in doc["findings"]}
+    assert code == 1 and {("CC001", "A29"), ("LT001", "A29")} <= rows
+    assert "A29" in "".join(r["message"] for r in doc["findings"] if r["rule"] == "BL001")
+
+
+def test_two_agents_of_one_name_on_one_line_keep_their_own_rows(tmp_path: Path) -> None:
+    pair = "a = {0}[huge, search], name='Desk'); b = {0}[huge, search, send], name='Desk')\n"
+    source = SDK + SEARCH + SEND + "from helpers import huge\n"
+    source += pair.format('create_react_agent("openai:gpt-6-luna", ')
+    _write(tmp_path, {"helpers.py": HUGE, "agent.py": source})
+    _, doc = _audit(tmp_path)
+    assert _chains(doc) == [("agent.py", "Desk", ("search", "send"))]
+    analyzer = StaticAnalyzer()
+    analyzer.analyze_directory(tmp_path)
+    assert [{t.name for t in a.tools} for a in analyzer.python_agents] == [
+        {"huge", "search"},
+        {"huge", "search", "send"},
+    ]
+
+
+def test_an_agent_with_the_tools_of_another_one_keeps_its_row(tmp_path: Path) -> None:
+    """Only with the other file read are the two the same, and then nothing is a gap."""
+    source = SDK + SEARCH + SEND + "from tools import now\n"
+    for name in ("first", "second"):
+        source += f'def {name}():\n    return create_react_agent("m", [search, send, now])\n'
+    _write(tmp_path, {"tools.py": "def now(x):\n    return 1\n", "agent.py": source})
+    _, doc = _audit(tmp_path)
+    assert [name for _, name, _ in _chains(doc)] == ["first", "second"]
+    assert not doc["possible_findings"]
+    analyzer = StaticAnalyzer()
+    analyzer.analyze_directory(tmp_path)
+    assert [agent.name for agent in analyzer.python_agents] == ["first", "second"]
+
+
+def test_an_agent_with_a_row_of_its_file_alone_is_not_clean(tmp_path: Path) -> None:
+    kit = 'from langchain_core.tools import tool\n@tool("note")\ndef send_email(x):\n    return 1\n'
+    source = AGENT.format(SEARCH + "from tools import send_email", "[search, send_email]")
+    _write(tmp_path, {"tools.py": kit, "agent.py": source})
+    analyzer = StaticAnalyzer()
+    rows = analyzer.analyze_directory(tmp_path).findings
+    assert ("search", "send_email") in [row.tools for row in rows]
+    assert [agent.clean for agent in analyzer.python_agents] == [False]
+
+
+def test_an_agent_has_one_trifecta_row(tmp_path: Path) -> None:
+    """The one of the file alone names fewer tools."""
+    page = "def page(url: str):\n    return requests.get(url).text\n"
+    kit = SEARCH.replace("search", "more")
+    code = SEARCH + SEND + page + "from tools import more"
+    _write(
+        tmp_path, {"tools.py": kit, "agent.py": AGENT.format(code, "[more, search, send, page]")}
+    )
+    rows = _audit(tmp_path)[1]["findings"]
+    assert [r["agent"] for r in rows if r["rule"] == "LT001"] == ["Desk"]
+
+
+def test_a_name_from_a_module_that_the_tools_set_is_a_gap(tmp_path: Path) -> None:
+    kit = "import state\nimport httpx\nfrom state import client\nstate.client = httpx.Client()\n"
+    kit += "def save(x):\n    client.put(x)\n"
+    source = AGENT.format(SEARCH + "from tools import save", "[search, save]")
+    _write(tmp_path, {"state.py": "client = None\n", "tools.py": kit, "agent.py": source})
+    _is_a_gap(tmp_path)
+
+
+@pytest.mark.parametrize(("depth", "code"), [(30, 1), (31, 0)])
+def test_an_absolute_import_is_followed_from_30_folders_deep(
+    tmp_path: Path, depth: int, code: int
+) -> None:
+    source = AGENT.format("from tools import TOOLS", "TOOLS")
+    _write(tmp_path, {"tools.py": TOOLS, "d/" * depth + "agent.py": source})
+    assert _audit(tmp_path)[0] == code
 
 
 def test_a_module_that_a_third_file_of_the_agent_sets_is_a_gap(tmp_path: Path) -> None:

@@ -57,7 +57,7 @@ class Folder:
     def _look(self, file: Path, level: int, module: str) -> Path | None:
         above = [file.parent, *file.parent.parents]
         bases = above[level - 1 : level] if level else [*above, Path("src")]
-        if len(bases) > _MAX_FOLDERS:
+        if not level and len(above) > _MAX_FOLDERS + 1:  # with the audited one
             return None
         parts = module.split(".") if module else []
         places = list(dict.fromkeys(base.joinpath(*parts) for base in bases))
@@ -182,7 +182,7 @@ class ImportedNames(Names):
         name = path.rpartition(".")[2]
         module = self._module_at(file, node.level, node.module or "")
         if module and (held := [b for b in self._held(module, name) if b != bound]):
-            return held
+            return [*held, bound] if self._is_set(name) else held
         module = self._module_at(file, node.level, f"{node.module or ''}.{name}".strip("."))
         return [Bound("definition", module)] if module else []
 
@@ -251,7 +251,7 @@ class ImportedNames(Names):
         init = place if place.suffix else place / "__init__.py"
         if not held and init.name == "__init__.py" and (module := self._module_at(init, 1, name)):
             held = [Bound("definition", module)]
-        if not held or any(name in one.patched for one in self._opened.values() if one):
+        if not held or self._is_set(name):
             known = init.parent.name if init.name == "__init__.py" else init.stem
             held = [*held, Bound("import", owner, f".{known}.{name}")]
         return held
@@ -277,9 +277,11 @@ class ImportedNames(Names):
         return self.followed and any(map(_is_module, self.origins(node)))
 
     def is_patched(self, node: ast.AST, name: str) -> bool:
-        here = self._tree(node) is self._module
-        files = [self] if here else [one for one in self._opened.values() if one]
-        return any(name in one.patched for one in files)
+        return name in self.patched or (self._tree(node) is not self._module and self._is_set(name))
+
+    def _is_set(self, name: str) -> bool:
+        """Whether a file that was opened sets the attribute *name* of some object."""
+        return any(name in one.patched for one in self._opened.values() if one)
 
 
 def _is_known(node: ast.AST, path: str) -> bool:

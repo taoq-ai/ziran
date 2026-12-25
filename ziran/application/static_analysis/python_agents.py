@@ -52,6 +52,8 @@ _TOOL_ARGUMENT = re.compile(r"\w*tool(?:s|sets?|kits?)|mcps|mcp_servers|function
 _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render")
 _SAME_TOOLS = ("list", "tuple", "set", "sorted", "reversed", "filter", "copy", "values", "dict")
 
+_ENDED = "it is too large to read in full"
+
 
 @dataclass
 class PythonAgent:
@@ -62,6 +64,7 @@ class PythonAgent:
     gaps: list[str] = field(default_factory=list)
     too_large: bool = False  # a limit was hit, so the rest of it is unknown
     scope: int = 0  # the function or class around it
+    call: int = 0  # that makes it, the same in each reading of a tree
     picks: int = 0  # looks at the sides of its tools, for the limit of the analysis
     # by the id of a tool that is not always there: each way to it over the sides of an if, in the
     # order of the file, since a limit can cut them
@@ -108,7 +111,10 @@ def find_agents(
     file.close()
     kept: dict[object, PythonAgent] = {}
     for agent in sorted(found, key=lambda a: not a.named):
-        same = frozenset(map(id, agent.tools)), tuple(agent.gaps), agent.scope if agent.gaps else 0
+        where = agent.scope if agent.gaps else 0
+        if agent.followed and _ENDED in agent.gaps:  # the rest of it is not known
+            where = agent.call
+        same = frozenset(map(id, agent.tools)), tuple(agent.gaps), where
         if agent.named or same not in kept:
             kept[same if same not in kept else id(agent)] = agent
     return sorted(kept.values(), key=lambda a: a.line)
@@ -162,7 +168,7 @@ class SourceFile(ImportedNames):
         if not (makes or given):
             return None
         scope = id(self.scope(call))
-        agent = PythonAgent(fallback, call.lineno, named=False, scope=scope)
+        agent = PythonAgent(fallback, call.lineno, named=False, scope=scope, call=id(call))
         self._taken, self._steps_of_agent = set(), 0
         try:
             self.spend()  # before the next line, which takes long in a deep file
@@ -205,7 +211,7 @@ class SourceFile(ImportedNames):
                 self._place(agent, call, [Bound("value", call), Bound("added", value)], "'tools'")
                 self._collect(agent, value, 0)
         except Exception:  # whatever a hostile file provokes, the other agents are still read
-            agent.gaps.append("it is too large to read in full")
+            agent.gaps.append(_ENDED)
             agent.too_large = True
         agent.tools = list({id(t): t for t in agent.tools}.values())
         agent.when = {k: ways for k, ways in agent.when.items() if self._own not in ways}

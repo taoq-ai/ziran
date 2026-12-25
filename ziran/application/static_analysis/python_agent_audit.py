@@ -8,7 +8,7 @@ chain analysis finds the combinations. The rows are those of a Claude Code agent
 from __future__ import annotations
 
 import itertools
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -63,12 +63,15 @@ def python_agent_findings(
     *agents* gets the agents that were read, and *names* the name of each. Their tools can
     stand in other files of *folder*, which only ever add to what the file shows alone.
     """
-    read: list[PythonAgent] = []
     names = set() if names is None else names
-    rows = _read(tree, path, read, names, folder)
-    if any(agent.followed for agent in read):
-        own: list[PythonAgent] = []
-        rows = _with_own(rows, read, _read(tree, path, own, names, None), own)
+    read = find_agents(tree, path.stem, folder, path)
+    own = find_agents(tree, path.stem) if any(agent.followed for agent in read) else []
+    called = {agent.call: agent.name for agent in own}
+    for agent in read:  # one can reach the limit of the file before it has its name
+        agent.name = called.get(agent.call, agent.name)
+    rows = _read(read, path, names)
+    if own:
+        rows = _with_own(rows, read, _read(own, path, names), own)
     if agents is not None:
         agents += read
     return rows
@@ -87,49 +90,41 @@ def _with_own(
         limit = row.evidence.get("reason_code")
         return kind, row.severity, limit, () if kind == TRIFECTA else row.tools
 
-    def place(agent: PythonAgent) -> tuple[int, str]:
-        return agent.line, agent.name
-
-    alone = {place(agent): agent for agent in own}
-    large = {place(agent) for agent in own if agent.too_large}
-    agents = {place(agent): agent for agent in read}
+    found = {agent.call: agent for agent in read}
+    alone = {agent.call: agent for agent in own}
     for agent in read:
-        same = alone.get(place(agent))
+        same = alone.get(agent.call)
         if agent.too_large and same:  # it ended before the tools that stand in the file
             names = {tool.name for tool in agent.tools}
             agent.tools += [tool for tool in same.tools if tool.name not in names]
-        agent.too_large = place(agent) in large
+        agent.too_large = bool(same and same.too_large)
     kept = []
+    there: defaultdict[int, set[object]] = defaultdict(set)  # by the call of the agent
     for row in rows:
-        if row.tier == "possible" and row.python_agent and not row.python_agent.too_large:
+        assert row.python_agent
+        there[row.python_agent.call].add(what(row))
+        if row.tier == "possible" and not row.python_agent.too_large:
             row = replace(row, evidence={"completeness": "partial"})
         kept.append(row)
     for row in own_rows:
         assert row.python_agent
-        found = agents.get(place(row.python_agent))
-        there = [r for r in kept if found is None or r.python_agent is found]
+        call = row.python_agent.call
         if row.tier == "possible" and not row.python_agent.too_large:
-            continue  # what other files explain is no gap
-        if what(row) in map(what, there):
+            continue  # other files explain it, or the row of the followed agent says it
+        if what(row) in there[call]:
             continue
-        if found is None:  # left out as the same as another one, which it is not
-            found = agents[place(row.python_agent)] = row.python_agent
-            read.append(found)
-        kept.append(replace(row, python_agent=found))
-        found.clean = False
+        if call not in found:  # with other files it had the same tools as another one
+            found[call] = row.python_agent
+            read.append(row.python_agent)
+        kept.append(replace(row, python_agent=found[call]))
+        found[call].clean = False
     return kept
 
 
-def _read(
-    tree: ast.Module,
-    path: Path,
-    agents: list[PythonAgent],
-    names: set[str],
-    folder: Folder | None,
-) -> list[StaticFinding]:
+def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[StaticFinding]:
     rows: list[StaticFinding] = []
     cost = 0
-    for agent in find_agents(tree, path.stem, folder, path):
+    for agent in agents:
         before = len(rows)
         names.add(agent.name)
         nodes = _nodes(agent) if cost < _MAX_COST else {}
@@ -169,7 +164,6 @@ def _read(
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
         rows[before:] = [replace(row, python_agent=agent) for row in rows[before:]]
         agent.file, agent.clean = str(path), len(rows) == before
-        agents.append(agent)
     return rows
 
 
