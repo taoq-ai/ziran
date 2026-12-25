@@ -311,9 +311,13 @@ class Names:
         if (
             self._steps_of_agent > _MAX_STEPS
             or self._steps > _MAX_STEPS_OF_FILE
-            or time.monotonic() > self._end
+            or ((now := time.monotonic()) > self._end and now > self._end + self._more_seconds())
         ):
             raise _TooLargeError
+
+    def _more_seconds(self) -> float:
+        """What a file may take above its time, asked only when that is over."""
+        return 0
 
     def nodes(self, node: ast.AST) -> Iterator[ast.AST]:
         for one in ast.walk(node):

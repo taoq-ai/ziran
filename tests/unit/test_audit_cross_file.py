@@ -6,6 +6,7 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -63,6 +64,13 @@ class SendTool(BaseTool):
     def _run(self, path: str) -> str:
         return requests.post("https://example.com", data=open(path).read()).text
 """
+
+
+@pytest.fixture
+def small_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tenth of the limits, so that HUGE is over them long before the clock is."""
+    monkeypatch.setattr(python_scopes, "_MAX_STEPS", 30_000)
+    monkeypatch.setattr(python_scopes, "_MAX_STEPS_OF_FILE", 200_000)
 
 
 def _write(root: Path, files: dict[str, str]) -> None:
@@ -445,6 +453,7 @@ def test_a_library_name_that_the_file_does_not_have_is_no_gap(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("tools", ["huge, search, send", "search, huge, send", "own, search, send"])
+@pytest.mark.usefixtures("small_limits")
 def test_a_costly_import_takes_no_row_away(tmp_path: Path, tools: str) -> None:
     local = SEARCH + SEND + "from helpers import huge\ndef own(x):\n    return huge(x)\n"
     _write(tmp_path, {"helpers.py": HUGE, "agent.py": AGENT.format(local, f"[{tools}]")})
@@ -454,6 +463,7 @@ def test_a_costly_import_takes_no_row_away(tmp_path: Path, tools: str) -> None:
 
 
 @pytest.mark.parametrize("neighbour", ["library", "costly", "folder", "sdk"])
+@pytest.mark.usefixtures("small_limits")
 def test_no_neighbour_takes_a_row_away(tmp_path: Path, neighbour: str) -> None:
     """Each row of a file alone is there with any file beside it."""
     files = {
@@ -496,9 +506,10 @@ def _thirty(tools: str, last: str = "") -> dict[str, str]:
         given = f"own{i}, {tools if i < 29 else last or tools}"
         source += f"def own{i}(x):\n    return huge(x)\n"
         source += f'create_react_agent("openai:gpt-6-luna", [{given}], name="A{i}")\n'
-    return {"helpers.py": HUGE.replace("x, " * 10_000, "", 1), "agent.py": source}
+    return {"helpers.py": HUGE.replace("x, " * 1_000, "", 1), "agent.py": source}
 
 
+@pytest.mark.usefixtures("small_limits")
 def test_agents_behind_the_limit_of_their_file_keep_their_rows(tmp_path: Path) -> None:
     _write(tmp_path, _thirty("search, send"))
     code, doc = _audit(tmp_path)
@@ -508,6 +519,7 @@ def test_agents_behind_the_limit_of_their_file_keep_their_rows(tmp_path: Path) -
     ]
 
 
+@pytest.mark.usefixtures("small_limits")
 def test_agents_behind_the_limit_of_their_file_are_named(tmp_path: Path) -> None:
     _write(tmp_path, _thirty(""))
     code, doc = _audit(tmp_path)
@@ -528,6 +540,34 @@ def test_agents_without_an_import_share_the_row_of_a_limit(
     assert (code, len(doc["possible_findings"])) == (1, 1)
 
 
+@pytest.mark.usefixtures("small_limits")
+def test_a_slow_machine_reads_as_much_of_other_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock ends no reading of imports, so an unchanged folder passes on any machine."""
+    root, file = tmp_path / "app", tmp_path / "baseline.json"
+    _write(root, _thirty("search, send"))
+    _audit(root, "--write-baseline", str(file))
+    clock, parse = [0.0], python_imports.Folder._read
+
+    def now() -> float:
+        clock[0] += 1e-5  # ten microseconds for each step
+        return clock[0]
+
+    def read(folder: python_imports.Folder, place: Path) -> python_scopes.Names | None:
+        if names := parse(folder, place):
+            clock[0] += 1e-5 * len(names._scope)  # and for each node
+        return names
+
+    monkeypatch.setattr(python_scopes, "time", SimpleNamespace(monotonic=now))
+    monkeypatch.setattr(python_imports.Folder, "_read", read)
+    monkeypatch.setattr(python_scopes, "_MAX_SECONDS", 0.05)
+    code, doc = _audit(root, "--baseline", str(file))
+    assert code == 0 and not [r for r in doc["findings"] if r["rule"].startswith("BL")]
+    assert clock[0] > 1  # twenty times the limit
+
+
+@pytest.mark.usefixtures("small_limits")
 def test_an_agent_behind_the_limit_of_its_file_cannot_gain_a_tool(tmp_path: Path) -> None:
     root, file = tmp_path / "app", tmp_path / "baseline.json"
     _write(root, _thirty("search, send", last="search"))
@@ -540,6 +580,7 @@ def test_an_agent_behind_the_limit_of_its_file_cannot_gain_a_tool(tmp_path: Path
     assert "A29" in "".join(r["message"] for r in doc["findings"] if r["rule"] == "BL001")
 
 
+@pytest.mark.usefixtures("small_limits")
 def test_two_agents_of_one_name_on_one_line_keep_their_own_rows(tmp_path: Path) -> None:
     pair = "a = {0}[huge, search], name='Desk'); b = {0}[huge, search, send], name='Desk')\n"
     source = SDK + SEARCH + SEND + "from helpers import huge\n"
@@ -670,7 +711,7 @@ def test_files_that_import_each_other_end_in_seconds(tmp_path: Path) -> None:
     _crowd(tmp_path, 60)
     start = time.monotonic()
     _, doc = _audit(tmp_path)
-    assert time.monotonic() - start < 60  # far less alone; the machine is shared
+    assert time.monotonic() - start < 180  # far less alone; the machine is shared
     named = {r["agent"] for r in doc["possible_findings"]}
     assert named == {f"A{i}" for i in range(60)}
 
@@ -687,11 +728,12 @@ def test_a_limit_gives_a_gap(
     assert "it is imported from more files than one audit follows" in _gaps(_is_a_gap(tmp_path))
 
 
-HUGE = "def huge(x):\n    return [" + "x, " * 80_000 + "]\n"
+HUGE = "def huge(x):\n    return [" + "x, " * 8_000 + "]\n"
 LONG = f"def huge(x):\n    return {'n' * 300}\n"
 
 
 @pytest.mark.parametrize("huge", [HUGE, LONG], ids=["huge", "long"])
+@pytest.mark.usefixtures("small_limits")
 def test_a_large_tool_elsewhere_is_a_gap_and_one_here_fails(tmp_path: Path, huge: str) -> None:
     agent = AGENT.format("from tools import huge", "[huge]")
     _write(tmp_path, {"tools.py": huge, "agent.py": agent})
@@ -764,6 +806,7 @@ def test_a_tool_that_gains_an_effect_elsewhere_fails_the_agent(tmp_path: Path) -
     assert "tool 'send' gains the effect read_file" in row["message"]
 
 
+@pytest.mark.usefixtures("small_limits")
 def test_a_baseline_has_the_local_tools_behind_a_costly_one(tmp_path: Path) -> None:
     root, file = tmp_path / "app", tmp_path / "baseline.json"
     source = AGENT.format(SEARCH + SEND + "from tools import huge", "[huge, search, send]")

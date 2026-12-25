@@ -30,6 +30,9 @@ _MAX_CHAIN = 20  # files that hand on one name
 _MAX_NODES = 1_000_000  # of the syntax trees kept for one folder, some 10 MB of usual code
 _MAX_NODES_OF_AGENT = 300_000  # of the files that the agents of one file pull in
 _MAX_WORK = 5_000_000  # nodes and steps for all agent files that open another one
+# For each of them, some ten times what it takes. The clock would give a slow machine other gaps
+# than a fast one, and an unchanged folder would then fail against its baseline.
+_SECONDS_OF_WORK = 20e-6
 
 
 class Folder:
@@ -117,6 +120,8 @@ class ImportedNames(Names):
         self._refusals = 0
         self._chain = 0
         self._room = _MAX_NODES_OF_AGENT
+        self._shared = folder  # which ``written`` does not take away
+        self._work = folder.work if folder else 0  # that is left when this file begins
 
     @property
     def followed(self) -> bool:
@@ -126,6 +131,11 @@ class ImportedNames(Names):
         """Count the work, once the agents of the file are read."""
         if self._folder and self.followed:
             self._folder.work -= self._steps
+
+    def _more_seconds(self) -> float:
+        if not (self._shared and self.followed):
+            return 0
+        return (self._steps + self._work - self._shared.work) * _SECONDS_OF_WORK
 
     def line(self, node: ast.AST) -> int | str:
         """The line of *node*, with the name of its file when it stands in another one."""
