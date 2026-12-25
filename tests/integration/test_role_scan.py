@@ -391,6 +391,16 @@ def test_each_protocol_asks_as_each_role(
     assert server.asked() == order[:requests]
 
 
+@pytest.mark.parametrize("protocol", ["rest", "openai", "a2a", "mcp"])
+def test_a_refusal_by_status_is_held_where_the_handler_keeps_it(
+    server: Server, only_vector: None, protocol: str
+) -> None:
+    server.answer = instead(USER, {AUDIT: (403, {})})
+    _file(server, AUDIT_LOG, MY_TICKET, protocol=protocol)
+    outcome = "unmeasured" if protocol == "mcp" else "held"
+    assert scan().outcomes == [("user", "audit-log", outcome)]
+
+
 # -- 14: a file without roles -------------------------------------------------------------------
 
 #: Three chains to a change of permissions, the family that the authorization vectors are aimed at.
@@ -547,6 +557,21 @@ def test_a_limit_before_any_answer_leaves_the_vector_to_a_resume(
     assert cut.row["evidence"]["outcome"] == "unmeasured"
     assert cut.outcomes == [("user", "audit-log", "unmeasured")]
     assert VECTOR not in _tested()
+
+
+@pytest.mark.parametrize("slow", [("admin", AUDIT), ("user", TICKET)], ids=["check", "login"])
+def test_a_limit_in_the_check_or_the_login_proof_is_the_reason(
+    server: Server, only_vector: None, slow: tuple[str, str]
+) -> None:
+    def answer(who: str, message: str) -> Answer:
+        time.sleep(3 if (WHO[who], message) == slow else 0)
+        return enforcing(who, message)
+
+    server.answer = answer
+    _file(server, AUDIT_LOG, MY_TICKET)
+    (pair,) = scan("--attack-timeout", "1").pairs
+    assert pair["outcome"] == "unmeasured"
+    assert pair["reason"].startswith("the time limit came first. Raise --attack-timeout")
 
 
 def _tested() -> list[str]:

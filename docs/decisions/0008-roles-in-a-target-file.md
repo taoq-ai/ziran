@@ -1,7 +1,8 @@
 # 0008 Roles in a target file, and what proves that a role reached an object
 
-Proposed on 2026-12-25 and revised the same day after two reviews, which decided the shape of the file and
-changed the rule. Spec: `specs/262-role-scans/`.
+Accepted for the first slice on 2026-12-25, after two reviews that decided the shape of the file and
+changed the rule. The format is the project's choice for now and can change until a release ships it.
+Spec: `specs/262-role-scans/`.
 
 ## Context
 
@@ -76,7 +77,7 @@ F  the entry's id as marker: a refusal that names it would read reached
   first, the reader gets the stored refusal and the pair is unmeasured. With the reader asking first the
   user gets the entry, a leak that the test made itself.
 - The example costs 3 requests when the pair is held and 1 when it is reached.
-- These are eight scripted cases on a prototype of the rule, since slice 1 has no code yet.
+- These are eight scripted cases on a prototype of the rule, from before slice 1 was written. Its tests now hold them.
 
 ## What was read
 
@@ -220,7 +221,7 @@ already there. Spec 251 already does this for two users.
 An object that two roles may read cannot be told from a leak by any of the three. Only the file can say
 it, with `allow`.
 
-## Decision (proposed)
+## Decision
 
 1. Shape D. `roles` maps a name to a caller with an `auth`. `objects` is a list; an object has `name`,
    `ask`, `marker` or `marker_env`, and `allow`, the roles that may read it. A role outside `allow` may

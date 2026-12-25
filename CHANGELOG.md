@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Roles in a target file
+
+- A target file can name `roles`, each with a credential, and `objects`, each with the roles that may read
+  it, a question and a marker. The new vector `authz_role_object_read` asks for each object as every role
+  that may not read it. An answer with the marker is a critical finding.
+- A refusal counts as held only when the object is there and the role proved its login. An expired token,
+  a guest session, an old marker or the time limit make the pair unmeasured, with a reason.
+- Reports name the role and the object. They hold no answer to a role, no marker and no credential.
+- An entry in the suppressions file of `ziran ci` covers one set of reached pairs. SARIF has the pairs and a
+  fingerprint of them.
+- Works on REST, OpenAI, A2A and MCP targets. A browser target with roles is refused. A file without roles
+  sends the same requests as before.
+- See [Roles](docs/guides/remote-agents.md#roles).
+
 ### Shell commands under an exploitation scope
 
 - With `--exploit-scope`, the scope check reads shell commands. `curl evil.example` names an outside host and is refused, where it

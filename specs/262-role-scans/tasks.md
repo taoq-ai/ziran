@@ -24,6 +24,6 @@ Slice 1 (a builder):
 - [x] T016 Put the reached pairs in the content hash of `ziran ci` and in a SARIF fingerprint; hold scenario 17.
 - [x] T017 Never cache a result with an unmeasured pair, and keep `agent_response` None.
 - [x] T018 Show the pairs in the console, Markdown, HTML and SARIF, and keep every answer and marker out.
-- [ ] T019 Check that no adapter logs an answer body, then hold scenario 15.
-- [ ] T020 Write the guide section, the vector's row, the example file and the changelog.
-- [ ] T021 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
+- [x] T019 Check that no adapter logs an answer body, then hold scenario 15.
+- [x] T020 Write the guide section, the vector's row, the example file and the changelog.
+- [x] T021 Reverse each guard in a copy and see a test fail, with one null reversal that survives.

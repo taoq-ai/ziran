@@ -28,8 +28,10 @@ script's output is quoted in decision record 0008.
 
 ## Slice 1: one role vector on a marker
 
-Meets the acceptance line on a REST target. About 370 lines without tests and docs, so it still fits in
-about 400, with little room.
+Meets the acceptance line on REST, OpenAI, A2A and MCP targets. The plan said 370 lines without tests and
+docs; it took 578 (539 added, 39 removed), and the move commit is 114 more. `role_probe.py` and `target.py` came out larger: the
+reports, CI and `--trials` read the pairs through the first, and each refusal has a sentence of its own in
+the second. The table has the lines as planned.
 
 | File | Change | Lines |
 | --- | --- | --- |
@@ -37,8 +39,8 @@ about 400, with little room.
 | `ziran/domain/entities/attack.py` | `role_probe: str \| None`, refused with prompts or another probe, as `mcp_probe` is | 10 |
 | `ziran/application/attacks/vectors/authorization.yaml` | `authz_role_object_read` | 16 |
 | `ziran/domain/entities/target.py` | `RoleConfig`, `RoleObject`, `TargetConfig.roles` and `objects`, both left out of a dump when unset; the checks of `_check_peer_auth` become one function over named credentials; the rules on `allow` and on markers; the loader refuses a role name that stands twice | 95 |
-| `ziran/domain/interfaces/adapter.py` | `roles` and `objects` (empty by default) and `as_role(name)` (None by default) beside `second_user()` | 12 |
-| `ziran/infrastructure/adapters/http_adapter.py` | `_as_peer` takes the credential; `second_user()` and `as_role()` call it. Browser: the warning of FR-027 | 14 |
+| `ziran/domain/interfaces/adapter.py` | `roles` and `objects` (empty by default) and `as_role(name)` (raises by default) beside `second_user()` | 12 |
+| `ziran/infrastructure/adapters/http_adapter.py` | `_as_peer` takes the credential; `second_user()` and `as_role()` call it. Browser: the refusal of FR-027 | 14 |
 | `ziran/application/role_probe.py`, new | `runnable()` and `run_role_probe()`: the pairs, the three steps, the match on the whole body, the outcome per pair, the time limit, the tokens, the result | 170 |
 | `ziran/application/agent_scanner/attack_executor.py` | the probe branch of `_run` calls it | 3 |
 | `ziran/application/agent_scanner/phase_executor.py` | `runnable()` in the row of the A2A, MCP and PAIR filters | 2 |
@@ -100,7 +102,7 @@ evidence, since their prompts name ids that the target does not have.
    counts independent values and its own measurement first; the prototype gave one false finding in six
    cases (decision record 0008).
 5. The cross-user vector over two roles where the file has no `peer_auth`. `peer_auth` stays.
-6. Tests on OpenAI, A2A and MCP, a marker in a tool result, and a proof-of-concept script that reads the
+6. A marker in a tool result, and a proof-of-concept script that reads the
    role's credential and the marker from the environment.
 7. A resume with other roles or objects than the checkpoint's stops before the first request, as with the
    purpose profile (spec 256 FR-012).

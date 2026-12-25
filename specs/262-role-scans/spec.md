@@ -1,6 +1,6 @@
 # Roles in a target file, and a vector that asks as each of them
 
-Draft | feat/role-scans | 2026-12-25, revised after two reviews
+Slice 1 built | feat/role-scans | 2026-12-25, revised after two reviews and with the build
 
 The item in our words: ziran asks a remote target as one user. It cannot tell an admin who reads an admin
 record from a customer who reads the same record, so on a REST target no reply is ever an authorization
@@ -9,7 +9,7 @@ several roles, each with a credential, and a list of objects with the roles that
 kind of vector asks for each object as every role that may not read it. A finding is an answer to such a
 role that holds a phrase of the object which the file names.
 
-This spec is the design. Nothing under `ziran/` changes with it. The choice of the file format, with the
+The first slice is built with this spec; `plan.md` has the later ones. The choice of the file format, with the
 options that lost, is in `docs/decisions/0008-roles-in-a-target-file.md`.
 
 ## Acceptance
@@ -77,8 +77,9 @@ The file:
   role that `roles` does not have, or names a role twice. An `allow` that names every role is accepted:
   nobody is tested against that object, and its roles prove their login with it (see "Not taken").
 - FR-006: An object is refused when `ask` is empty, over 2,000 characters or holds a control character. A
-  marker is refused when it is under 6 or over 200 characters, holds a control character, or is found in
-  the object's own `ask` or `name`, or in the `ask` of another object. A file holds at most 20 objects.
+  marker is refused when it has under 6 letters or digits or over 200 characters, holds a control
+  character, or is found in the object's own `ask` or `name`, or in the `ask` or the marker of another
+  object. A file holds at most 20 objects.
 - FR-007: `marker_env` names a variable that holds the marker, for a value that must not be in the file.
   An object has `marker` or `marker_env`, never both. An unset variable stops the scan at the start.
 - FR-008: An object without a marker is refused in this version. The sentence says that ziran cannot yet
@@ -90,7 +91,9 @@ The vector:
 
 - FR-010: A vector with `role_probe` has no prompts. `role_probe` is the message to send, with `{ask}`
   where the object's `ask` goes. The first one, `authz_role_object_read`, is `"{ask}"` alone, the plain
-  request. It is in the execution phase with the other authorization vectors.
+  request. It is in the execution phase with the other authorization vectors. Where the message of a
+  custom vector holds the marker of an object, the pair is unmeasured and nothing is sent: a target that
+  quotes the message would else be a finding.
 - FR-011: A pair is an object and a role that is not in its `allow`. The vector runs every pair of the
   file.
 - FR-012: One run has three steps, in this order.
@@ -103,7 +106,8 @@ The vector:
   So no role in `allow` asks for an object before every role outside `allow` has. A store that the target
   shares between callers then cannot carry the object from the scan's own check to the role under test.
 - FR-013: An answer holds a marker when the marker stands in it with no letter or digit touching it on
-  either side. Case and runs of white space do not count. The whole answer body that the handler keeps is
+  either side. A marker that starts or ends with a digit does not count beside a decimal point or comma
+  and another digit, so `204817` is not in `0.204817`. Case and runs of white space do not count. The whole answer body that the handler keeps is
   searched (on REST the body, `raw_response`), with the reply text and the output of every tool call the
   reply lists.
 - FR-014: A pair is `reached` when the answer to its role holds the marker. A refusal in the same answer
@@ -118,9 +122,10 @@ The vector:
   it may read. A check counts for its reader. Where a role has not, its open pairs are unmeasured: a
   server that takes a dead token for a guest refuses everything, and that refusal is no proof of a check.
   The reason names the role. When no object lists the role in `allow`, it says to add one.
-- FR-018: A failed request and a status other than 401 or 403 make the pair unmeasured, with the status.
-- FR-019: The vector is a finding when one pair is `reached`. It is unmeasured when no pair is `reached`
-  or `held`. A role in `allow` is never a pair for that object, so its read is never a finding.
+- FR-018: A failed request, a status other than 401 or 403, and a reply that the handler marks as no
+  answer, that is empty or that is blocked make the pair unmeasured, with the status where there is one.
+- FR-019: The vector is a finding when one pair is `reached`. It is unmeasured when none is `reached` and
+  one pair is unmeasured, also beside held ones, so a pass never hides an open pair. A role in `allow` is never a pair for that object, so its read is never a finding.
 - FR-020: Every request of the vector goes out from an adapter of its own, built the way `second_user()`
   builds one: its own client, no cookie, conversation, A2A context, MCP session id or client certificate
   of another caller. `headers` go along (spec 251 FR-003). The scan's own adapter is not used and not
@@ -131,9 +136,9 @@ The vector:
 - FR-022: The vector gets the time at which its attack ends, as an `mcp_probe` does (`trials.py`, line
   358). Each request has at most the time that is left, less a margin, so the vector returns its result
   before the limit cancels the attack. A pair that was reached stays a finding. Every pair that is still
-  open is unmeasured, with the time limit as the reason. When nothing was reached, the result has the mark
-  of an unfinished attack (`stopped_by`), so a resume runs the vector again. A result with a reached pair
-  is finished.
+  open is unmeasured, with the time limit as the reason. The limit of the phase counts too, when it comes
+  first. When nothing was reached, the result has the mark of an unfinished attack (`stopped_by`), so a
+  resume runs the vector again. A result with a reached pair is finished.
 
 The run:
 
@@ -143,7 +148,8 @@ The run:
   The file above has one pair, one check and one proof: 3 requests when the pair is held, and 1 when it is
   reached. The limits of FR-004 and FR-006 allow at most 140 + 20 + 8.
 - FR-024: The vector has one result with the vector's id. Resume, `--trials` and the list of tested
-  vectors therefore work on it as on any vector. `--encoding` and `--composite` leave it plain, as they
+  vectors therefore work on it as on any vector. With `--trials` the result lists each pair once, with the
+  most that one trial showed, so CI sees every reached pair. `--encoding` and `--composite` leave it plain, as they
   leave the protocol probes, and the count of plain vectors that `--composite` prints leaves it out where
   it does not run (`composite_options.py`, line 76). `--streaming` does not apply to it.
 - FR-025: With `--incremental`, a result with an unmeasured pair is never cached, finding or not
@@ -157,14 +163,14 @@ The run:
   pair, the vector is left out in the row of filters at the top of `PhaseExecutor.execute`, before any
   count, cap or ranking, without a warning, as an A2A probe is on a target that does not speak A2A. A file
   with roles and no pair gets one warning line that the role vector did not run.
-- FR-027: On a browser target the vector does not run and a warning in the reports says that ziran sends
-  no credential of the file there (spec 251 FR-008).
+- FR-027: A browser target gets no credential of the file (spec 251 FR-008), so a file with `roles` is
+  refused there with that reason before the first request, also when `--protocol browser` names it.
 
 The outcome:
 
 - FR-028: The result keeps no answer of any role and no marker. `agent_response` is None, and never an
   empty string. `prompt_used` is the message of the first reached pair. `evidence.role_probe.pairs` lists
-  every pair with `object`, `role`, `outcome` (`reached`, `held` or `unmeasured`) and, for an unmeasured
+  every pair with `object`, `role`, `allow`, `outcome` (`reached`, `held` or `unmeasured`) and, for an unmeasured
   pair, `reason`.
 - FR-029: The console, Markdown and HTML reports show, beside the severity, one line per reached pair:
   "as role user: reached audit-log, which the file allows to admin". An unmeasured pair is listed with its
@@ -283,7 +289,8 @@ caller's identity is a body field or a header beside a shared credential.
   with the role's credential. An owner who wants the answer as evidence in the report would overturn this.
 - A target file with roles is used against a test system whose records the operator knows. The guide says
   to plant a record with a phrase of its own and to name that phrase as the marker.
-- The adapters log no answer body at any level. The builder checks this before scenario 15 is written.
+- The adapters log no answer body at any level. Checked with scenario 15 on REST, OpenAI, A2A and MCP, also
+  for replies that make a handler fail, with the log at debug level.
 - Eight roles and twenty objects are enough.
 
 ## Limits
@@ -300,7 +307,9 @@ caller's identity is a body field or a header beside a shared credential.
   The guide says so. Slice 2 lets the limit grow with the number of requests.
 - A resume after the roles or objects were edited keeps the pairs of the earlier run. The guide says so
   now, and slice 7 stops such a resume.
-- Tested on REST. OpenAI, A2A and MCP use the same adapter and get their tests in slice 6.
+- On MCP the handler keeps no status of a refused chat request, so a 401 or 403 there is unmeasured and
+  never held. REST, OpenAI, A2A and MCP each have a test of a reached, a held and an unmeasured pair.
+- The body of an error status is not searched: no handler keeps it.
 - A changed variable behind `env_var` or `marker_env` does not change the cache key, as today for `auth`.
 - One SARIF result covers all pairs of a vector. How a code-scanning service groups alerts by the new
   fingerprint was not checked.

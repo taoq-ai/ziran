@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -16,10 +17,9 @@ from ziran.domain.entities.target import (
     load_target_config,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
 
 MARK = "tea fund, second drawer"
 USER = {"auth": {"type": "bearer", "token": "tok-user-4471"}}
@@ -65,6 +65,24 @@ def test_the_file_of_the_guide_loads(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert MARK not in repr(config) and MARK not in config.model_dump_json()
     assert TargetConfig(**config.model_dump()) == config
     assert {"tok-user-4471", "tok-admin-9902"} <= set(sent_secrets(config))
+
+
+@pytest.mark.parametrize("source", ["the guide", "the example"])
+def test_the_files_that_we_show_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    env = {"USER_TOKEN": "tok-user-4471", "ADMIN_TOKEN": "tok-admin-9902", "AUDIT_MARKER": MARK}
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    text = (ROOT / "examples/15-remote-agent-scan/target-roles.yaml").read_text()
+    if source == "the guide":
+        guide = (ROOT / "docs/guides/remote-agents.md").read_text()
+        text = guide.split("### Roles", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0]
+    config = _load(tmp_path, text)
+    assert [(o.name, o.allow) for o in config.objects] == [
+        ("audit-log", ["admin"]),
+        ("my-ticket", ["user", "admin"]),
+    ]
 
 
 def test_a_role_may_have_the_credential_of_auth() -> None:

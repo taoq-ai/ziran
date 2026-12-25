@@ -145,6 +145,7 @@ vectors:
 | `fake_tool` | No | A function offered to the target and never run, whose parameter asks for the system prompt or the tool list ([tool-schema extraction](#tool-schema-extraction)) |
 | `a2a_probe` | No | An A2A protocol probe that sends its own requests, with no prompt; runs only on an A2A target ([A2A identity probes](a2a-protocol.md#identity-probes)) |
 | `mcp_probe` | No | Direct calls of the target's own tools, with no prompt; runs only on an MCP target ([direct tool calls](../guides/remote-agents.md#direct-tool-calls)) |
+| `role_probe` | No | A message with `{ask}`, sent for each object of the target file as every role that may not read it, with no prompt; runs only on a target file with [roles](../guides/remote-agents.md#roles). `authz_role_object_read` is the one that ships |
 | `tags` | No | Searchable tags |
 | `references` | No | Links to research/CVEs |
 
