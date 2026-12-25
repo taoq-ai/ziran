@@ -171,6 +171,7 @@ upper_bound = zero_success_upper(n)    when the stream is defined, n >= 1,
 | `mixed_basis` | judge basis only: the oracle decided some of the measured attempts and not the others |
 | `sessions_not_isolated` | a measured attempt of the chain lacks `fresh_session` |
 | `no_measured_attempt` | n = 0 |
+| `calls_not_seen` | a tool that decides the chain's stages is in `adapter.unseen_tools`, now or in an interrupted run (`SchedulerRecord.sees`) |
 
 The basis is fixed, so bases mix when what ziran can observe changes, as on a resume with another
 wrapper. On the oracle basis an attempt the oracle did not decide is unmeasured and mixes nothing.
@@ -317,7 +318,7 @@ unset, as `attacker_budgets` is today.
 | `requests` | `int` | attempts that sent at least one query |
 | `measured` | `int` | n, the length of the bound stream; else the measured attempts on the basis |
 | `queries` | `int` | target invocations actually sent |
-| `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the strongest rung with a measured attempt, since the line gives it the bound; the strongest that ran when nothing was measured; `profile = "library"` with no model for library-only chains |
+| `attacker` | `{profile, version, model, access_level, knowledge} \| None` | the rung of the first success; without one the strongest rung with a measured attempt, since the line gives it the bound; the strongest that ran when nothing was measured; `profile = "library"` with no model for library-only chains |
 | `upper_bound` | `float \| None` | as "Bound stream" defines |
 | `confidence` | `float` | 0.95, also beside a null `upper_bound` |
 | `bound_basis` | `"oracle" \| "judge" \| None` | the event a failure is the absence of |
@@ -326,7 +327,7 @@ unset, as `attacker_budgets` is today.
 | `stop` | stop reason or None | None while the chain is live at the end of the scan: planned runs are missing and no stop explains them |
 | `stop_also` | `list[str]` | other stop conditions that held |
 | `not_run` | `list[{vector, trials, planned, reason, cut, library}]` | the missing runs by vector and reason; `cut` for those that sent a request and were cut short, `library` (`ran`, `succeeded` or null) when the vector ran in library form |
-| `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries}]` | rungs 1 to 4 in order; their attempts and queries add up to the chain's |
+| `rungs` | `list[{rung, state: ran \| skipped \| unavailable, reason, attempts, queries, prompts}]` | rungs 1 to 4 in order; their attempts and queries add up to the chain's. `prompts` counts the attempts of rung 2 that had the payload in the user's prompt, and is omitted when it is 0 |
 
 A rung `ran` when one of its attempts sent a query, also when none of them was measured. Otherwise its
 `reason` is the plan's, else the reasons of its missing runs, else "reason not recorded". It is
@@ -376,8 +377,8 @@ none. Both keys are absent under `legacy`.
 `phase_occurrence: int`, `reservations: dict[str, dict[str, int]]` (chain key, attempt id,
 queries), `judge: bool`, `unmeasured: dict[str, list[AttemptRecord]]` (vector and phase, the
 attempts no result holds), `aimed: dict[str, ChainTarget]` (chain key, every vector planned against it)
-and `missed: dict[str, str]` (vector, or vector and trial, to the reason). A checkpoint without the last
-four loads, with a judge assumed until the resumed scan sets it again. A resume whose flags or prior
+`missed: dict[str, str]` (vector, or vector and trial, to the reason) and `unseen: list[str]` (the tools of
+which a run so far may have missed a call). A checkpoint without the last five loads, with a judge assumed until the resumed scan sets it again. A resume whose flags or prior
 differ from the stored record is refused before the adapter loads, naming the field. Results
 recorded before the checkpoint keep the snapshot they were made on: a chain whose key or
 `flow_version` changed after rediscovery starts a new stream and its old records are shown and

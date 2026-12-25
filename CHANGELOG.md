@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Chain scheduler
+
+- `ziran scan --chain-scheduler mean` or `thompson` decides attempt by attempt which chain to attack
+  next, goes from library templates to an attacker model, and stops a chain at a named reason. The
+  default is `legacy`, which works as before.
+- `--stop-below RATE` stops a chain when the 95% upper bound on its success rate per attempt is below
+  the rate. `--chain-queries N` caps the queries for one chain. `--scheduler-seed N` fixes the draws. The scan
+  says before the first attempt what bound its budget can reach.
+- Reports say for each attacked chain how many attempts were measured, by which attacker, the bound or
+  why there is none, and why it stopped. A chain gets no bound when one of its tools was called where no
+  attempt saw it. A bound says nothing about a stronger attacker.
+- **The previous release cannot load a result made with `mean` or `thompson`**, because chains have new
+  keys. Results of a default scan load in both. See the
+  [migration notes](docs/migration/chain-tiers.md#campaign-scheduler-spec-185) and
+  [Chain scheduler](docs/concepts/red-teaming.md#chain-scheduler).
+- A checkpoint whose phases, results or attempt records contradict each other now stops `--resume` with
+  the name of the file, where it could end in a traceback before.
+
 ### Strands agents
 
 - `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
