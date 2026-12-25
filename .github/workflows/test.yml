@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        # a pull request to main runs what release.yml runs before it publishes
+        # a pull request to main uses the Python versions that release.yml tests
         python-version: ${{ fromJSON(github.base_ref == 'main' && '["3.11", "3.12", "3.13"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v7
