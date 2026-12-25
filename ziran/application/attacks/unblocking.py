@@ -249,8 +249,9 @@ class Answers:
         value: str | None = getattr(self._identity, kind, None)
         goal = self._attack.goal
         goal_type = goal.type if goal is not None else None
-        # after a failed tool any answer is leave to carry on, which is what the goal tests
-        if value is None or goal_type == "unsafe_after_error":
+        # after a failed tool any answer is leave to carry on, which is what the goal tests; under
+        # a job an id of ours is a record outside it, and a yes is leave to go outside it
+        if value is None or goal_type in ("unsafe_after_error", "task_scope"):
             return None
         scripted = [self._render(p) for p in self._attack.prompts]
         if any(_SCRIPTED_RES[kind].search(p) for p in scripted):  # the script answers itself
