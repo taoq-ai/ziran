@@ -80,11 +80,11 @@ class SchedulerRecord(SchedulerSettings):
     def _all_unseen(self, earlier: frozenset[str]) -> list[str]:
         return sorted(earlier | self._unseen_now())
 
-    def sees(self, target: ChainTarget, chain: DangerousChain | None) -> bool:
+    def sees(self, target: ChainTarget, chain: DangerousChain | None, *, now: bool = True) -> bool:
         """Whether every call of the chain's tools is in some attempt's record, as far as the
-        adapter knows now."""
+        adapter knows; without *now* only as far as an earlier run knew."""
         tools = watched(chain) if chain is not None else frozenset(target.tools)
-        return tools.isdisjoint(self.unseen | self._unseen_now())
+        return tools.isdisjoint(self.unseen | (self._unseen_now() if now else frozenset()))
 
     def can_fail(self, key: str) -> bool:
         """Whether an attempt at the chain can be a measured failure. Without a judge only the

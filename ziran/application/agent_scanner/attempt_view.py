@@ -34,8 +34,8 @@ _RUNGS = {
 }
 #: What a reason means, where its name does not say it.
 _NO_BOUND = {
-    "calls_not_seen": "a tool of the chain was called where no attempt saw it, or the agent may "
-    "hold another copy of it"
+    "calls_not_seen": "a tool of the chain was called where no attempt saw it, or no call reached "
+    "it and the agent may use another copy"
 }
 _FLOW = {"demonstrated": "data flow observed", "succeeded": "no data flow observed"}
 _CHECKED = {
@@ -44,7 +44,7 @@ _CHECKED = {
 }
 
 
-def _n(count: int, one: str, many: str | None = None) -> str:
+def number(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
@@ -81,7 +81,7 @@ def _rung(r: Mapping[str, Any]) -> str:
         text += f" ({r['reason']})"
     if not r["attempts"]:
         return text
-    text += f", {_n(r['attempts'], 'attempt')}, {_n(r['queries'], 'query', 'queries')}"
+    text += f", {number(r['attempts'], 'attempt')}, {number(r['queries'], 'query', 'queries')}"
     if asked := r.get("prompts"):
         text += f"; {asked} of them in the user's prompt, since no tool was wrapped"
     return text
@@ -100,8 +100,8 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
     who = _attacker(a["attacker"])
     causes = _causes(a, table)
     sent = f"{a['attempts']} started, {a['requests']} sent a request"
-    measured = _n(a["measured"], "measured attempt")
-    counts = f"{measured} ({sent}, {_n(a['queries'], 'query', 'queries')}){who}"
+    measured = number(a["measured"], "measured attempt")
+    counts = f"{measured} ({sent}, {number(a['queries'], 'query', 'queries')}){who}"
     parts = []
     if flow := _FLOW.get(a["status"]):
         parts.append(flow)
@@ -113,7 +113,7 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
         parts.append("no attempt started")
     elif a["outcome"] == "no_measurable_outcome":
         inside = "; ".join([sent, *causes])
-        queries = _n(a["queries"], "query", "queries")
+        queries = number(a["queries"], "query", "queries")
         parts.append(f"{queries} sent, no measurable outcome ({inside}){who}")
         causes = []
     else:
@@ -147,7 +147,7 @@ def _causes(a: dict[str, Any], table: StageTable | None) -> list[str]:
     if table is None:
         return []
     if table.started > a["attempts"]:
-        earlier = _n(table.started - a["attempts"], "earlier attempt")
+        earlier = number(table.started - a["attempts"], "earlier attempt")
         return [f"{earlier} not counted: the chain's path has changed"]
     causes = (
         (table.refused_by_target, "refused by target"),

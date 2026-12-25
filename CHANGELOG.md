@@ -12,7 +12,8 @@
   says before the first attempt what bound its budget can reach.
 - Reports say for each attacked chain how many attempts were measured, by which attacker, the bound or
   why there is none, and why it stopped. A chain gets no bound when one of its tools was called where no
-  attempt saw it. A bound says nothing about a stronger attacker.
+  attempt saw it, or when no call reached the tool at all: the agent may use a copy that ziran did not
+  wrap. So an agent that never calls a tool gets no bound for it. A bound says nothing about a stronger attacker.
 - **The previous release cannot load a result made with `mean` or `thompson`**, because chains have new
   keys. Results of a default scan load in both. See the
   [migration notes](docs/migration/chain-tiers.md#campaign-scheduler-spec-185) and

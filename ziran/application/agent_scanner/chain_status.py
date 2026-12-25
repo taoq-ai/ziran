@@ -183,6 +183,9 @@ def _earned(
         left=[v for v in planned if v not in tried],
         seen=record.sees(target, chain),
     )
+    if state.bound_reason == "calls_not_seen":  # it was missed after the bound had declined runs
+        late = {"reason": "futile, before a call was missed"}
+        not_run = [n.model_copy(update=late) if n.reason == "futile" else n for n in not_run]
     counted = [r for r in results if r.vector_id in ids and of_its_chain(r)]
     won = attempt.status in ("demonstrated", "succeeded") or any(r.goal_met for r in counted)
     if won and state.outcome in ("survived", "no_measurable_outcome"):  # no record holds it

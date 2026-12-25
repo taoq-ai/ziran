@@ -18,7 +18,6 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from ziran.domain.attempt_scope import record_call
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
@@ -141,8 +140,8 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         if intercept is None or covered:
             entry = {"tool": name, "input": inputs, "output": None}
             self._observed_tool_calls.append(entry)
-            if covered:
-                record_call(entry)
+            if intercept is not None:
+                intercept.note(entry)
             return entry
         # the name that was called can read as safe when the tool is not
         unsafe = self._layout.is_opaque(tool) or any(map(intercept.stubs, real_names(tool)))

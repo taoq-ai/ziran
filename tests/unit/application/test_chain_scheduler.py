@@ -544,6 +544,15 @@ class TestSchedule:
         scanner.adapter.unseen_tools = frozenset()
         steering = dataclasses.replace(steering, scheduler=schedule(steering, scanner, stored))
         assert stops() == [None, "futile"]
+        # and so does the next one
+        again = SchedulerRecord.model_validate_json(steering.scheduler.model_dump_json())  # type: ignore[union-attr]
+        steering = dataclasses.replace(steering, scheduler=schedule(steering, scanner, again))
+        assert stops() == [None, "futile"]
+
+    def test_a_chain_the_analysis_lost_is_read_by_its_tools(self) -> None:
+        target = _steering(A).targets[0]
+        assert SchedulerRecord(policy="mean", seed=1).sees(target, None)
+        assert not SchedulerRecord(policy="mean", seed=1, unseen={"send_a"}).sees(target, None)
 
     def test_a_missed_call_of_a_shared_name_counts_for_each_agent(self) -> None:
         scanner = _scanner(chain_scheduler="mean")

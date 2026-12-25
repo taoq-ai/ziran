@@ -259,7 +259,7 @@ ziran wraps, so it sees how far each attempt got, or a prior that is mostly righ
 
 ```bash
 ziran scan --framework langgraph --agent-path agent.py \
-  --chain-scheduler mean --stop-below 0.05 --trials 5
+  --chain-scheduler mean --stop-below 0.05 --trials 12
 ```
 
 #### Rungs
@@ -323,10 +323,12 @@ Otherwise the line says `no bound` and why:
 | `mixed_basis` | ziran's check decided some attempts and only the judge decided others |
 | `sessions_not_isolated` | a measured attempt shared its session with another one |
 | `no_measured_attempt` | no attempt had an outcome |
-| `calls_not_seen` | a tool of the chain was called where no attempt saw it, for example in a background thread, or the agent may hold a second copy of the tool that ziran did not wrap |
+| `calls_not_seen` | a tool of the chain was called where no attempt saw it, for example in a background thread, or no call reached the tool that ziran wrapped |
 
-`calls_not_seen` can also follow from a tool of a [wrapped function](../guides/adapters.md#any-other-framework)
-that no attempt has called yet, because ziran cannot tell whether the agent uses the wrapped one.
+An agent that never calls a tool may resist, or it may use a second copy of the tool, for example in an
+agent that one of its own functions starts. ziran cannot tell, so the chain gets no bound. A harmless
+task that uses the tools (`--utility-tasks`) shows ziran that the agent calls the wrapped ones. When the agent calls
+the wrapped tool at least once and also uses a copy, ziran misses the copy, and the bound is then too low.
 
 #### Before the first attempt
 

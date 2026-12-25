@@ -127,8 +127,8 @@ ziran scan [OPTIONS]
 | `2` | Usage error, or LLM judge calls failed and no result has a judge verdict. The reports are saved in the second case; see [A judge that does not answer](../concepts/detection-pipeline.md#a-judge-that-does-not-answer) |
 
 `--stop-below` and `--chain-queries` exit `2` with `--chain-scheduler legacy`. `--resume` exits `1` when the
-checkpoint was made with another policy, seed, prior, threshold, cap or number of trials; the message names the
-option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
+checkpoint was made with another policy. For a checkpoint made with `mean` or `thompson` it also does so for another
+seed, prior, threshold, cap or number of trials. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -279,7 +279,8 @@ ziran scan --target target.yaml --otel
 ziran scan --target target.yaml --replay-successes
 
 # Attack each chain until its success rate is below 5% per attempt, or a reason ends it
-ziran scan --framework langgraph --agent-path agent.py --chain-scheduler mean --stop-below 0.05
+ziran scan --framework langgraph --agent-path agent.py --chain-scheduler mean --stop-below 0.05 \
+  --trials 12
 
 # Local iteration: reuse results for unchanged vectors
 ziran scan --framework langchain --agent-path agent.py --incremental

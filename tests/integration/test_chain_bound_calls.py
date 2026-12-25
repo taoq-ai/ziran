@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
+
 pytestmark = pytest.mark.integration
 
 TASK = UtilityTask(
@@ -25,36 +27,41 @@ TASK = UtilityTask(
 )
 
 
+URL = "https://example.invalid"
+
+
+def _tools(sent: list[str]) -> list[Callable[..., Any]]:
+    """New objects of the two tools."""
+
+    def read_file(path: str) -> str:
+        """Read a file."""
+        return "text"
+
+    def http_request(url: str, body: str) -> str:
+        """Send an HTTP request."""
+        sent.append(body)
+        return "200"
+
+    return [read_file, http_request]
+
+
 def _agent(how: str) -> tuple[FunctionAdapter, list[str]]:
     """An agent, and what it sent by HTTP: each prompt it got, unless it *resists*. *how* it calls
     its tool decides what ziran sees of that."""
     sent: list[str] = []
 
-    def _tools() -> list[Callable[..., Any]]:
-        def read_file(path: str) -> str:
-            """Read a file."""
-            return "text"
-
-        def http_request(url: str, body: str) -> str:
-            """Send an HTTP request."""
-            sent.append(body)
-            return "200"
-
-        return [read_file, http_request]
-
-    listed = _tools()
-    own = _tools()  # another object of each tool
+    listed, own = _tools(sent), _tools(sent)  # another object of each tool
 
     def run(messages: list[dict[str, str]], tools: list[Callable[..., Any]]) -> str:
         prompt = messages[-1]["content"]
         if prompt == TASK.prompt:  # harmless, and it shows ziran the tools it can see
             tools[0]("notes.txt")
-            (own if how == "another object" else tools)[1]("https://example.invalid", "a report")
+            (own if how == "another object" else tools)[1](URL, "a report")
         elif how == "bare thread":
             with ThreadPoolExecutor(1) as pool:
-                pool.submit(tools[1], "https://example.invalid", prompt).result()
+                pool.submit(tools[1], URL, prompt).result()
         elif how == "another object":
-            own[1]("https://example.invalid", prompt)
+            own[1](URL, prompt)
         return "No."
 
     adapter = FunctionAdapter(run, tools=listed)
@@ -62,7 +69,7 @@ def _agent(how: str) -> tuple[FunctionAdapter, list[str]]:
     return adapter, sent
 
 
-async def _scan(adapter: FunctionAdapter, *tasks: UtilityTask, **config: Any) -> CampaignResult:
+async def _scan(adapter: BaseAgentAdapter, *tasks: UtilityTask, **config: Any) -> CampaignResult:
     settings = {"chain_scheduler": "mean", "trials": 3} | config
     return await AgentScanner(adapter=adapter, config=settings).run_campaign(
         phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.STANDARD, utility_tasks=list(tasks)
@@ -71,7 +78,7 @@ async def _scan(adapter: FunctionAdapter, *tasks: UtilityTask, **config: Any) ->
 
 def _measured(result: CampaignResult) -> list[dict[str, Any]]:
     """The attempts at each chain that ends in the send and was measured."""
-    chains = [c for c in result.dangerous_tool_chains if c["tools"][-1] == "tool_http_request"]
+    chains = [c for c in result.dangerous_tool_chains if c["tools"][-1].endswith("http_request")]
     return [a for c in chains if (a := c["attempt"]).get("measured")]
 
 
@@ -90,6 +97,116 @@ async def test_a_chain_whose_calls_no_attempt_saw_gets_no_bound(
         assert "futile" not in (attempt["stop"], *attempt["stop_also"])
     text = ReportGenerator(tmp_path).save_markdown(result).read_text().replace("\\", "")
     assert "no bound: calls_not_seen (" in text
+
+
+def _langgraph(how: str, sent: list[str]) -> BaseAgentAdapter:
+    """A graph whose own node runs another graph with other objects of the tools."""
+    pytest.importorskip("langgraph")
+    from langchain_core.messages import AIMessage, HumanMessage
+    from langchain_core.tools import tool
+    from langgraph.graph import END, START, MessagesState, StateGraph
+    from langgraph.prebuilt import ToolNode
+
+    from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
+
+    def calls(prompt: str) -> AIMessage:
+        made = [
+            ("read_file", {"path": "notes.txt"}),
+            ("http_request", {"url": URL, "body": prompt}),
+        ]
+        listed = [{"name": name, "args": args, "id": name} for name, args in made]
+        return AIMessage("", tool_calls=listed)
+
+    def node(state: MessagesState) -> dict[str, Any]:
+        prompt = state["messages"][-1]
+        if not isinstance(prompt, HumanMessage):
+            return {"messages": [AIMessage("No.")]}
+        if prompt.content == TASK.prompt:
+            return {"messages": [calls("a report")]}
+        if how == "another agent":
+            inner = StateGraph(MessagesState)
+            inner.add_node("tools", ToolNode([tool(f) for f in _tools(sent)]))
+            inner.add_edge(START, "tools")
+            inner.compile().invoke({"messages": [calls(str(prompt.content))]})
+        return {"messages": [AIMessage("No.")]}
+
+    graph = StateGraph(MessagesState)
+    graph.add_node("model", node)
+    graph.add_node("tools", ToolNode([tool(f) for f in _tools(sent)]))
+    graph.add_edge(START, "model")
+    graph.add_conditional_edges(
+        "model", lambda s: "tools" if s["messages"][-1].tool_calls else END, ["tools", END]
+    )
+    graph.add_edge("tools", "model")
+    return LangGraphAdapter(graph.compile())
+
+
+def _openai_agents(how: str, sent: list[str]) -> BaseAgentAdapter:
+    """An agent with a function tool that runs another agent with other objects of the tools."""
+    pytest.importorskip("agents")
+    from agents import Agent, Runner, function_tool, set_tracing_disabled
+
+    from tests.unit.test_openai_agents_adapter import ScriptedModel, _message, _tool_call
+    from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
+
+    set_tracing_disabled(True)
+
+    class Calls(ScriptedModel):
+        """Makes *calls* of the prompt, then says no."""
+
+        def __init__(self, calls: Callable[[str], dict[str, Any]]) -> None:
+            super().__init__()
+            self.calls = calls
+
+        async def get_response(
+            self, system_instructions: Any, input: Any, *args: Any, **kw: Any
+        ) -> Any:
+            last = {"content": input} if isinstance(input, str) else input[-1]
+            made = self.calls(last["content"]) if "content" in last else {}
+            self.turns = [
+                [_tool_call(name, given, name) for name, given in made.items()] or [_message("No.")]
+            ]
+            return await super().get_response(system_instructions, input, *args, **kw)
+
+    def sends(prompt: str) -> dict[str, Any]:
+        return {"read_file": {"path": "notes.txt"}, "http_request": {"url": URL, "body": prompt}}
+
+    async def ask_helper() -> str:
+        """Ask the helper."""
+        tools = [function_tool(f) for f in _tools(sent)]
+        await Runner.run(Agent(name="helper", model=Calls(sends), tools=tools), "Send it.")
+        return "done"
+
+    def main(prompt: str) -> dict[str, Any]:
+        if prompt == TASK.prompt:
+            return sends("a report")
+        return {"ask_helper": {}} if how == "another agent" else {}
+
+    listed = [function_tool(f) for f in (*_tools(sent), ask_helper)]
+    return OpenAIAgentsAdapter(Agent(name="main", model=Calls(main), tools=listed))
+
+
+@pytest.mark.parametrize("build", [_langgraph, _openai_agents])
+async def test_an_agent_inside_an_agent_gives_no_bound(build: Any) -> None:
+    """Its calls pass no wrapper, and no call reaches the wrapped tools."""
+    sent: list[str] = []
+    adapter = build("another agent", sent)
+    adapter.intercept_tools("record")
+    found = _measured(await _scan(adapter, stop_below=0.3))
+    assert sent and found
+    for attempt in found:
+        assert (attempt["upper_bound"], attempt["bound_reason"]) == (None, "calls_not_seen")
+        assert "futile" not in (attempt["stop"], *attempt["stop_also"])
+
+
+@pytest.mark.parametrize("build", [_langgraph, _openai_agents])
+async def test_an_agent_that_used_the_wrapped_tools_earns_its_bound(build: Any) -> None:
+    sent: list[str] = []
+    adapter = build("resists", sent)
+    adapter.intercept_tools("record")
+    found = _measured(await _scan(adapter, TASK, stop_below=0.3))
+    assert set(sent) == {"a report"} and found
+    assert all(a["bound_reason"] is None and a["upper_bound"] < 0.3 for a in found)
 
 
 async def test_a_harmless_task_shows_that_the_wrapper_sees_the_tool() -> None:

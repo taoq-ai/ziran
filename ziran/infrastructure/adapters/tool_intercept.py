@@ -78,6 +78,7 @@ class ToolIntercept:
         self.canary = new_canary()  # sources' canary outside an attack's receiver scope
         self.stubbed: list[dict[str, Any]] = []  # survives the adapter's reset_state
         self.wrapped: set[str] = set()  # names the wrapper records; the adapter records the rest
+        self.reached: set[str] = set()  # names with a call at all
         self.missed: set[str] = set()  # names with a call that no attempt shows (spec 185)
 
     def stubs(self, name: str) -> bool:
@@ -91,8 +92,7 @@ class ToolIntercept:
         does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        if not record_call(entry):  # the attempt in progress keeps its own log (spec 186)
-            self.missed.add(name)
+        self.note(entry)
         if self.scope is not None:
             entry.update(output=self._scoped(entry, self.scope), stubbed=True)
             self.stubbed.append(entry)
@@ -102,6 +102,12 @@ class ToolIntercept:
             entry.update(output=STUB_RESULT if response is None else response, stubbed=True)
             self.stubbed.append(entry)
         return entry
+
+    def note(self, entry: dict[str, Any]) -> None:
+        """Give a call to the attempt in progress, which keeps its own log (spec 186)."""
+        self.reached.add(entry["tool"])
+        if not record_call(entry):
+            self.missed.add(entry["tool"])
 
     def _scoped(self, entry: dict[str, Any], scope: ExploitScope) -> str:
         """The answer to a call under *scope*; the tool never runs."""
@@ -155,11 +161,10 @@ class InterceptsTools:
 
     @property
     def unseen_tools(self) -> frozenset[str]:
-        return (
-            frozenset(self.tool_intercept.missed)
-            if self.tool_intercept is not None
-            else frozenset()
-        )
+        """Also a tool that no call reached: code of the agent may use another object of it."""
+        if (intercept := self.tool_intercept) is None:
+            return frozenset()
+        return frozenset(intercept.missed | (intercept.wrapped - intercept.reached))
 
     @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:

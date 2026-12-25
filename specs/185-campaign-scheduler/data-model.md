@@ -249,7 +249,7 @@ Where a planned run can end without a request, and what the reports then say:
 | `phase_executor`, before a vector | the campaign's budget is spent | budget, noted there: a time limit in the same phase would otherwise name itself |
 | `phase_executor`, phase time limit | later vectors never start, the running one loses its result | time limit, unless they were refused before |
 | `phase_executor`, strategy filter, `max_attacks`, `max_attack_results` | the vector is left out, or its result is not kept | reason not recorded |
-| a phase that never began | the budget or the strategy ended the scan | budget, else reason not recorded |
+| a phase that never began | the budget or the strategy ended the scan | budget, "a critical finding ended the scan" or "the strategy ended the scan" |
 | `AttackExecutor`: no prompts; `CarrierExecutor`, `TacticExecutor`: `evidence.skipped`; many-shot prompts over the context | nothing is sent | "no request sent"; "declined: " and the executor's reason |
 | `AttackExecutor`: a prompt fails and the next one runs | a request was sent | none missing |
 | `run_products` (`--composite`): some products lost, or all | a request was sent | none missing |

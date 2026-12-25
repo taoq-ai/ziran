@@ -7,8 +7,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING, NamedTuple
 
-from ziran.application.agent_scanner.attempt_view import _n, rate, scheduler_line
-from ziran.application.agent_scanner.chain_attempts import max_queries
+from ziran.application.agent_scanner.attempt_view import number, rate, scheduler_line
+from ziran.application.agent_scanner.chain_attempts import chain_finder, max_queries
 from ziran.application.agent_scanner.chain_rungs import fresh_sessions
 from ziran.application.stats import attempts_needed, zero_success_upper
 from ziran.domain.text import printable
@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 _ASSUMES = (
     "assumes: every chain stays eligible, every attempt is measurable, the adapter stays available, "
-    "every call of the chains' tools is seen and the campaign budget is not spent first; only then "
-    "does every chain get a first attempt"
+    "the agent calls each tool of the chains and every call is seen, and neither a critical finding "
+    "nor the campaign budget ends the scan first; only then does every chain get a first attempt"
 )
 
 
@@ -41,18 +41,18 @@ def plan_lines(steering: ChainSteering, scanner: AgentScanner) -> list[str]:
         return []
     basis = Counter[str](record.basis[key] for key in record.aimed if key in record.basis)
     decided = ", ".join(f"{name} for {basis[name]}" for name in ("oracle", "judge") if basis[name])
-    aimed, found = _n(len(record.aimed), "chain"), len(steering.chains)
+    aimed, found = number(len(record.aimed), "chain"), len(steering.chains)
     lines = [
         scheduler_line({"scheduler": record.model_dump()}),
         f"{aimed} targeted, {found} found ({_analysis(scanner)})"
         + (f"; basis {decided}" if decided else ""),
     ]
-    if not record.aimed:
-        return lines
     budgets, blind = [], Counter[str]()
-    fresh = fresh_sessions(scanner.adapter)
+    fresh, find = fresh_sessions(scanner.adapter), chain_finder(steering.chains)
     for key, target in record.aimed.items():
         why = _no_bound(record, key, fresh)
+        if why is None and not record.sees(target, find(target), now=False):
+            why = "calls_not_seen (the interrupted run may have missed a call of its tools)"
         if why is not None:
             blind[why] += 1
             continue
@@ -63,7 +63,7 @@ def plan_lines(steering: ChainSteering, scanner: AgentScanner) -> list[str]:
     lines += [_bound(b, n, record) for b, n in sorted(Counter(budgets).items(), reverse=True)]
     if record.stop_below is not None and budgets:
         lines.append(_threshold(record.stop_below, budgets))
-    lines += [f"{_n(n, 'chain')} cannot earn a bound: {why}" for why, n in blind.items()]
+    lines += [f"{number(n, 'chain')} cannot earn a bound: {why}" for why, n in blind.items()]
     if budgets:
         lines.append(_ASSUMES)
     return lines
@@ -82,7 +82,7 @@ def _no_bound(record: SchedulerRecord, key: str, fresh: bool) -> str | None:
     if not fresh:
         return "sessions_not_isolated (the adapter gives no fresh session)"
     if record.stop_below is None and record.trials == 1:
-        return "sessions_not_isolated (--stop-below gives each attempt a fresh session)"
+        return "sessions_not_isolated (--stop-below, or --trials above 1, gives fresh ones)"
     if not record.can_fail(key):
         return "nothing can see a failure (--llm-model sets a judge)"
     return None
@@ -92,7 +92,7 @@ def _budget(needs: list[int | None], record: SchedulerRecord, held: int) -> _Bud
     planned = len(needs) * record.trials
     if record.chain_queries is None:
         return _Budget(planned, planned, planned)
-    left = record.chain_queries - held
+    left = max(0, record.chain_queries - held)  # an edited checkpoint can hold more
     # a vector without a known most, or with a higher one than what is left, is never admitted
     fits = [n for n in needs if n is not None and n <= left]
     runs = len(fits) * record.trials
@@ -100,7 +100,7 @@ def _budget(needs: list[int | None], record: SchedulerRecord, held: int) -> _Bud
 
 
 def _bound(budget: _Budget, chains: int, record: SchedulerRecord) -> str:
-    at = f"at {'each of ' if chains > 1 else ''}{_n(chains, 'chain')}"
+    at = f"at {'each of ' if chains > 1 else ''}{number(chains, 'chain')}"
     n, bound = budget.sure, zero_success_upper(budget.sure)
     if bound is None:
         return (
@@ -112,7 +112,7 @@ def _bound(budget: _Budget, chains: int, record: SchedulerRecord) -> str:
         f"tightest 95% bound {rate(bound)} if {all_of} measured in fresh sessions with no success"
     )
     if n == budget.planned:
-        return f"{_n(n, 'attempt')} planned {at}; {text}"
+        return f"{number(n, 'attempt')} planned {at}; {text}"
     more = "" if budget.most == n else f"; up to {budget.most} fit when they send fewer"
     return (
         f"--chain-queries {record.chain_queries} guarantees {n} of {budget.planned} planned "
@@ -124,10 +124,10 @@ def _threshold(stop_below: float, budgets: list[_Budget]) -> str:
     need = attempts_needed(stop_below)
     sure = sum(b.sure >= need for b in budgets)
     maybe = sum(b.most >= need for b in budgets) - sure
-    text = f"--stop-below {stop_below} needs {_n(need, 'measured attempt')} per chain: "
+    text = f"--stop-below {stop_below} needs {number(need, 'measured attempt')} per chain: "
     if not sure + maybe:
         return text + "it will not be reached at this budget"
-    said = f"the budget covers them for {sure} of {_n(len(budgets), 'chain')}"
+    said = f"the budget covers them for {sure} of {number(len(budgets), 'chain')}"
     if maybe:
         said += f", and for {maybe} more when attempts send fewer queries than their maximum"
     return text + said

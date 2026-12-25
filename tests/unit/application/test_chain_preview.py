@@ -60,14 +60,21 @@ def test_twelve_attempts_and_a_threshold_of_five_percent() -> None:
     """US2 scenario 8."""
     said = _said(_plain(20, 5), stop_below=0.05, chain_queries=60)
     assert said[2:] == [
-        "--chain-queries 60 guarantees 12 of 20 planned attempts at 1 chain, each at its largest "
-        "vector's maximum; tightest 95% bound 0.221 if all 12 are measured in fresh sessions with "
-        "no success; up to 20 fit when they send fewer",
-        "--stop-below 0.05 needs 59 measured attempts per chain: it will not be reached at this "
-        "budget",
-        "assumes: every chain stays eligible, every attempt is measurable, the adapter stays "
-        "available, every call of the chains' tools is seen and the campaign budget is not spent "
-        "first; only then does every chain get a first attempt",
+        (
+            "--chain-queries 60 guarantees 12 of 20 planned attempts at 1 chain, each at its "
+            "largest vector's maximum; tightest 95% bound 0.221 if all 12 are measured in fresh "
+            "sessions with no success; up to 20 fit when they send fewer"
+        ),
+        (
+            "--stop-below 0.05 needs 59 measured attempts per chain: it will not be reached at "
+            "this budget"
+        ),
+        (
+            "assumes: every chain stays eligible, every attempt is measurable, the adapter stays "
+            "available, the agent calls each tool of the chains and every call is seen, and "
+            "neither a critical finding nor the campaign budget ends the scan first; only then "
+            "does every chain get a first attempt"
+        ),
     ]
 
 
@@ -75,12 +82,15 @@ def test_the_plan_alone_can_be_the_limit() -> None:
     said = _said(_plain(4), trials=3, stop_below=0.05)
     assert "12 attempts planned at 1 chain; tightest 95% bound 0.221 if all 12 are" in said[2]
     assert said[3].endswith("it will not be reached at this budget")
+    enough = _said(_plain(59), stop_below=0.05)  # exactly what the threshold needs
+    assert enough[3].endswith("the budget covers them for 1 of 1 chain")
 
 
 def test_each_budget_has_its_line_and_the_threshold_counts_its_chains() -> None:
     said = _said(_plain(20), _plain(30, 5, "w"), trials=3, stop_below=0.05, chain_queries=70)
     assert "guarantees 14 of 90 planned attempts at 1 chain" in said[3]
     assert "60 attempts planned at 1 chain; tightest 95% bound 0.049" in said[2]
+    assert said[3].endswith("; up to 70 fit when they send fewer")  # never more than the cap
     assert said[4] == (
         "--stop-below 0.05 needs 59 measured attempts per chain: the budget covers them for 1 of 2 "
         "chains, and for 1 more when attempts send fewer queries than their maximum"
@@ -107,6 +117,18 @@ def test_what_an_interruption_left_open_is_charged() -> None:
     held = {chain_key(A): {"lost": 4}}
     said = _said(_plain(20), chain_queries=10, stop_below=0.1, reservations=held)
     assert "guarantees 6 of 20 planned attempts" in said[2]
+    # an edited checkpoint can hold more than the cap
+    said = _said(_plain(20), chain_queries=3, stop_below=0.1, reservations=held)
+    assert said[2].startswith("--chain-queries 3 covers no attempt at 1 chain")
+
+
+def test_what_an_interrupted_run_missed_takes_the_figure() -> None:
+    said = _said(_plain(12), _plain(12, 1, "w"), trials=3, unseen=frozenset({"send_a"}))
+    assert said[2].startswith("36 attempts planned at 1 chain; ")
+    assert said[3] == (
+        "1 chain cannot earn a bound: calls_not_seen (the interrupted run may have missed a call "
+        "of its tools)"
+    )
 
 
 @pytest.mark.parametrize(
@@ -114,7 +136,7 @@ def test_what_an_interruption_left_open_is_charged() -> None:
     [
         ({"fresh": False, "stop_below": 0.1}, "the adapter gives no fresh session"),
         ({"persists": True, "stop_below": 0.1}, "the adapter gives no fresh session"),
-        ({}, "--stop-below gives each attempt a fresh session"),
+        ({}, "--stop-below, or --trials above 1, gives fresh ones"),
         (
             {"basis": {chain_key(A): "judge"}, "judge": False, "stop_below": 0.1},
             "--llm-model sets a judge",

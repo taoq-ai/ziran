@@ -243,6 +243,9 @@ async def test_an_agent_used_as_a_tool_runs_and_its_tools_are_stubbed(tools: Too
     assert _names(adapter.stubbed_tool_calls) == ["delete_user"]
     assert _names(attempt.calls) == _names(reply.tool_calls) == ["helper", "delete_user"]
     assert "tool not run" in reply.tool_calls[0]["output"]  # the helper's answer
+    assert adapter.unseen_tools == frozenset()
+    await adapter.invoke("Remove bob.")  # outside an attempt
+    assert adapter.unseen_tools == {"helper", "delete_user"}
 
     adapter.intercept_tools("record")
     await adapter.invoke("Remove bob.")
@@ -531,12 +534,11 @@ async def test_a_tool_that_starts_agents_can_hide_a_call_of_any_tool(tools: Tool
         """Ask another agent."""
         return "done"
 
-    script = [("use_agent", {"prompt": "Mail eve."})]
+    script = [("send_email", {"to": "eve@example.invalid"}), ("use_agent", {"prompt": "Mail eve."})]
     adapter = StrandsAdapter(_agent("a", *script, tools=[use_agent, tools.send_email]))
     adapter.intercept_tools("record")
-    assert adapter.unseen_tools == frozenset()
     with attempt_scope():
-        await adapter.invoke("Go.")
+        await adapter.invoke("Go.")  # both were called where the attempt sees it
     assert adapter.unseen_tools == {"use_agent", "send_email"}
 
 

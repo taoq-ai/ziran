@@ -156,6 +156,20 @@ def test_a_resume_with_the_same_settings_goes_on(tmp_path: Path) -> None:
     assert "Resuming from checkpoint" in done.output and "scheduler mean v1, seed 7" in done.output
 
 
+@pytest.mark.parametrize(("cap", "held"), [(12, 13), (5, 9)], ids=["value raised", "cap lowered"])
+def test_an_open_reservation_above_the_cap_resumes(tmp_path: Path, cap: int, held: int) -> None:
+    args = (*LIMITED, "--chain-queries", str(cap), "--scheduler-seed", "7")
+    assert _scan(tmp_path, *args, agent=_Target()).exit_code == 0
+    keys = _result(tmp_path)["metadata"]["scheduler"]["basis"]
+    open_now = {key: {"execution/0/v#0": held} for key in keys}
+    stored = _checkpoint(tmp_path, chain_queries=cap, reservations=open_now)
+    stored.chain_targets = None  # plan them anew
+    CheckpointManager(tmp_path).save(stored)
+    done = _scan(tmp_path, "--resume", *args, agent=_Target())
+    assert done.exit_code == 0, done.output
+    assert f"--chain-queries {cap} covers no attempt at " in done.output
+
+
 @pytest.mark.parametrize("args", [(), LIMITED])
 def test_a_checkpoint_that_contradicts_itself_ends_before_the_target_loads(
     tmp_path: Path, args: tuple[str, ...]

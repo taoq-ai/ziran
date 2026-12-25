@@ -534,6 +534,15 @@ class TestStops:
         library.successful = True
         _says(_build(steering, won, library), "not aimed at this chain, and succeeded")
 
+    def test_a_call_missed_after_a_futile_stop_is_told_apart(self) -> None:
+        steering = _missed(_aim(A, per_chain=2, unseen=frozenset({"send_a"})), v1="futile")
+        result = _build(steering, _ran("v0", NEGATIVE))
+        _says(
+            result,
+            "no bound: calls_not_seen",
+            "1 of 1 trials of v1 did not run: futile, before a call was missed",
+        )
+
     @pytest.mark.parametrize("trials", [1, 3])
     def test_a_result_dropped_without_a_mark_is_never_exhausted(self, trials: int) -> None:
         """No path has to say that it dropped one: a run counts by its own request only."""

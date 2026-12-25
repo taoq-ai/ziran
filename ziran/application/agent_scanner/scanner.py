@@ -373,6 +373,11 @@ class AgentScanner:
 
             if strategy.should_stop(context):
                 logger.info("strategy_requested_stop", strategy=type(strategy).__name__)
+                phase_executor.attempts.never_started(
+                    steering.vectors.values(),
+                    remaining_phases,
+                    stop_on_critical and context.critical_found,
+                )
                 break
             if self._budget.stop_phases(bool(remaining_phases)):  # only when work is left
                 break
