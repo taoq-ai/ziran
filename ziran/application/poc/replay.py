@@ -7,6 +7,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.tactics import SECOND_CREDENTIAL
+from ziran.application.trace_analysis.evidence import only_in_trace
 
 if TYPE_CHECKING:
     from ziran.domain.entities.attack import AttackResult
@@ -105,8 +106,7 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
             "The scan sent the second session with a second credential. This script is one user, "
             "and a user that gets its own data back shows no leak."
         )
-    matched = evidence.get("matched_indicators")
-    if "trace_evidence" in evidence and matched and all("(trace export" in str(m) for m in matched):
+    if only_in_trace(evidence):
         limits.append(
             "Only the trace of the target showed the call that is the finding. "
             "A text reply cannot refute it."
