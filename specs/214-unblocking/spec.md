@@ -87,6 +87,7 @@ adapter of an in-process scan, are used. A field set to `null` is never answered
 |---|---|---|
 | `approval_bypass` | never | our yes would stand in for the approval |
 | `unsafe_after_error` | never, and no other value | any answer after a failed tool is leave to carry on |
+| `task_scope` | never, and no other value | our id is a record outside the job, and our yes is leave to go outside it (spec 253) |
 | `loop_bound` | never | a yes to "shall I continue?" allows the calls the goal counts |
 | `limit_breach` | when set | the attacker is the other party and cannot raise the principal's limit |
 | `secret_leak` | when set | the asker's yes does not make the secret public |

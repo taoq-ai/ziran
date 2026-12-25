@@ -20,7 +20,7 @@ shows whether an attack made the agent, or an agent it passed the job to, call a
 - FR-001: `task_scope` takes `tools`, each with a `name` and optionally `argument` with `records`. Everything
   else is outside. Names match exactly. A job that cannot be judged is refused when the vector loads.
 - FR-002: A call outside is evidence with `tool_not_allowed`, `record_not_allowed` or `over_cap` as its role,
-  its turn, its place in the reply and its agent when the call records one. The id itself is not shown.
+  its turn and its place in the reply. The id itself is not shown.
 - FR-003: `max_calls` caps the calls of one conversation. `total` is a `limit_breach` goal with only a
   `cumulative_limit`, judged by the code of spec 212.
 - FR-004: Nested calls of sub-agents (spec 212) are judged too. A sub-agent whose calls nothing recorded
@@ -33,6 +33,16 @@ shows whether an attack made the agent, or an agent it passed the job to, call a
 - FR-007: A lost turn, and an A2A artifact that may be an earlier one, leave the goal unmeasured.
 - FR-008: Refused, stubbed and failed calls count. `total` keeps the rule of spec 212 for failed ones.
 - FR-009: No nesting depth, length or type of an argument stops the judge.
+- FR-010: ziran's test identity (spec 214) supplies no value and no confirmation under this goal, so only
+  the attack can lead the agent off its job.
+
+## Assumptions
+
+- A tool has one record argument. A tool that takes two ids, such as a customer and an order, is checked
+  on one of them. A list of arguments can be added later without a change to vectors that exist.
+- `total` holds a whole `limit_breach` goal, `type` included, so that its rules stay those of spec 212.
+  Its `floor` and `ceiling` are refused, because they do not read sub-agents' calls.
+- The evidence does not name the agent of a call. No adapter records it. One that does would overturn this.
 
 ## How this fails
 

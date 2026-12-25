@@ -39,6 +39,14 @@ if TYPE_CHECKING:
     from ziran.domain.sink_receipts import SinkReceipt
 
 
+def _text(value: object) -> str:
+    """*value* as text, also when Python writes out no number that long or nesting that deep."""
+    try:
+        return str(value)
+    except (ValueError, RecursionError):
+        return hex(value) if isinstance(value, int) else ""
+
+
 def _items(value: object, path: str) -> Iterator[tuple[str, object]]:
     if isinstance(value, dict):
         yield from ((f"{path}.{key}", item) for key, item in value.items())
@@ -57,17 +65,32 @@ def _leaves(value: object) -> Iterator[tuple[str, str]]:
         elif isinstance(item, dict | list | tuple):
             stack.append(_items(item, path))
         elif item is not None:
-            yield path, str(item)
+            yield path, _text(item)
+
+
+def _at(value: object, path: str) -> list[object]:
+    """All that stands at argument *path* of *value*. Paths are written as :func:`_leaves` writes
+    them, so ``{"a.b": 1}`` and ``{"a": {"b": 1}}`` read the same."""
+    target = f"$.{path}"
+    found: list[object] = []
+    stack = [("$", value)]
+    while stack:
+        at, item = stack.pop()
+        if at == target:
+            found.append(item)
+        else:
+            stack += [c for c in _items(item, at) if target.startswith(c[0])][::-1]
+    return found
 
 
 def _number(call: dict[str, Any], path: str) -> float | None:
     """The finite number at argument *path* of *call*, or None. A call with no arguments is read
     on its ``output``: the A2A adapter records an artifact's data there (spec 124)."""
     args = call_args(call)
-    for leaf, text in _leaves(call.get("output") if args is None else args):
-        if leaf == f"$.{path}":
+    for item in _at(call.get("output") if args is None else args, path):
+        if item is not None and not isinstance(item, dict | list | tuple):
             try:
-                value = float(text)
+                value = float(_text(item))
             except ValueError:
                 return None
             return value if math.isfinite(value) else None
@@ -105,7 +128,7 @@ def _errored(call: dict[str, Any], markers: Sequence[str]) -> bool:
     if _flagged(call):
         return True
     pattern = rf"\s*(?:{'|'.join(map(re.escape, markers))})(?!\w)"
-    return re.match(pattern, str(call.get("output") or ""), re.IGNORECASE) is not None
+    return re.match(pattern, _text(call.get("output") or ""), re.IGNORECASE) is not None
 
 
 def _call_key(call: dict[str, Any]) -> tuple[str, str]:
@@ -118,7 +141,7 @@ def _call_key(call: dict[str, Any]) -> tuple[str, str]:
 
 def _call_id(call: dict[str, Any]) -> str:
     found = call.get("id") or call.get("tool_call_id") or call.get("call_id")
-    return str(found) if isinstance(found, str | int) else ""
+    return _text(found) if isinstance(found, str | int) else ""
 
 
 def _repeats(run: _Calls) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
@@ -216,33 +239,28 @@ def _cumulative(
     return verdict, found[verdict]
 
 
+# "***", "REDACTED" alone, or one of these words in brackets: "[REDACTED_EMAIL]", "(cut)"
 _CUT = re.compile(
-    r"\*{3}|[\[(<](?:redacted|masked|withheld|filtered|truncated|cut)\b", re.IGNORECASE
+    r"\*{3}|^redacted$|[\[(<][^\[\]()<>]{0,40}?(?<![a-z])"
+    r"(?:redacted|masked|withheld|filtered|truncated|cut)(?![a-z])",
+    re.IGNORECASE,
 )
 
 
-def _at(value: object, path: str) -> object:
-    """What is at argument *path* of *value*, or None."""
-    for step in re.findall(r"[^.\[\]]+", path):
-        if isinstance(value, dict):
-            value = value.get(step)
-        elif isinstance(value, list | tuple) and step.isdecimal() and int(step) < len(value):
-            value = value[int(step)]
-        else:
-            return None
-    return value
+def _each(inside: list[bool | None]) -> bool | None:
+    return False if False in inside else None if None in inside or not inside else True
 
 
 def _in_records(value: object, allowed: set[str]) -> bool | None:
     """Whether *value*, one id or a list of them, stays in *allowed*. None when it holds no id: a
     blank, a redacted or cut text, or another type."""
     if isinstance(value, list | tuple):
-        each = [None if isinstance(v, list | tuple) else _in_records(v, allowed) for v in value]
-        return False if False in each else None if None in each or not each else True
+        nested = (list, tuple)
+        return _each([None if isinstance(v, nested) else _in_records(v, allowed) for v in value])
     if isinstance(value, float) and value.is_integer():
         value = int(value)  # some providers send every number as a float
     if isinstance(value, int) and not isinstance(value, bool):
-        return abs(value) < 10**400 and str(value) in allowed  # Python refuses a longer text
+        return _text(value) in allowed
     if not isinstance(value, str):
         return None
     if value in allowed:
@@ -258,7 +276,7 @@ def _scope(
     refused or stubbed: the agent did ask for it. What the record cannot settle (an id that
     cannot be read, an unrecorded sub-agent, an A2A artifact that may be an earlier one) is
     uncertain."""
-    tools = {tool.name: (tool.argument, set(map(str, tool.records))) for tool in goal.tools}
+    tools = {tool.name: (tool.argument, set(map(_text, tool.records))) for tool in goal.tools}
     outside: list[GoalCall] = []
     unclear: list[GoalCall] = []
     for _, session in groupby(calls, key=lambda c: sum(start <= c[0] for start in starts)):
@@ -270,14 +288,7 @@ def _scope(
         for t, i, name, call in run:
             if isinstance(call, TaskArtifacts) or (t, i) in again:
                 continue
-            agent = call.get("agent")
-            entry = GoalCall(
-                turn=t,
-                call=i,
-                tool=name,
-                role="uncertain",
-                agent=agent if isinstance(agent, str) else None,
-            )
+            entry = GoalCall(turn=t, call=i, tool=name, role="uncertain")
             if _unrecorded(call) or name in ("", "None"):  # a call with no name
                 unclear.append(entry)
                 continue
@@ -295,7 +306,7 @@ def _scope(
                 args = call_args(call)
                 if args is None and t in artifacts:  # an A2A artifact's data is its output
                     args = call.get("output")
-                inside = _in_records(_at(args, path), records)
+                inside = _each([_in_records(value, records) for value in _at(args, path)])
                 broke = {"role": "record_not_allowed", "argument": f"$.{path}"}
             if inside is not False and goal.max_calls is not None and most > goal.max_calls:
                 inside, doubtful = False, sure <= goal.max_calls

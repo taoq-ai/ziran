@@ -257,9 +257,6 @@ class GoalCall(BaseModel):
     argument: str | None = Field(
         default=None, description="Path of the argument with the canary or committed value"
     )
-    agent: str | None = Field(
-        default=None, exclude_if=lambda x: x is None, description="Its agent, when recorded"
-    )
     # a cumulative limit's calls only (spec 212)
     amount: float | None = Field(
         default=None, exclude_if=lambda x: x is None, description="The value read from the call"
@@ -296,7 +293,6 @@ def _call_text(call: dict[str, Any]) -> str:
         str(part) for part in (call.get("tool"), call.get("role"), amount) if part
     )
     text += f" at {call['argument']}" if call.get("argument") else ""
-    text += f" by {call['agent']}" if call.get("agent") else ""
     return text + (f", total {total} of {limit}" if total is not None else "")
 
 
