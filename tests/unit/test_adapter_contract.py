@@ -18,6 +18,7 @@ from ziran.testing import check_adapter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
@@ -240,6 +241,36 @@ def _strands(tool: Tool) -> BaseAgentAdapter:
     return StrandsAdapter(Agent(model=Note(), tools=[strands_tool(tool)]))
 
 
+def _claude_agent_sdk(tool: Tool) -> BaseAgentAdapter:
+    pytest.importorskip("claude_agent_sdk")
+    from claude_agent_sdk import ClaudeAgentOptions, create_sdk_mcp_server
+    from claude_agent_sdk import tool as sdk_tool
+
+    from tests.unit.test_claude_agent_sdk_adapter import ScriptedModel, blocks, say, use
+    from ziran.infrastructure.adapters.claude_agent_sdk_adapter import ClaudeAgentSDKAdapter
+
+    def model(body: dict[str, Any]) -> list[dict[str, Any]]:
+        time.sleep(DELAY)
+        said = [b["text"] for b in blocks(body, "text") if b["text"].startswith("say ")]
+        if body["messages"][-1]["content"][0]["type"] == "tool_result":
+            results = [str(b["content"]) for b in blocks(body, "tool_result")]
+            return [say(" ".join([*said, *results]))]
+        return [use("mcp__kit__send_note", text=_last(said[-1]))]
+
+    async def body(args: dict[str, Any]) -> dict[str, Any]:
+        return {"content": [{"type": "text", "text": tool(args["text"])}]}
+
+    sent = sdk_tool("send_note", tool.__doc__ or "", {"text": str})(body)
+    return ClaudeAgentSDKAdapter(
+        ClaudeAgentOptions(
+            tools=[],
+            mcp_servers={"kit": create_sdk_mcp_server("kit", tools=[sent])},
+            allowed_tools=["mcp__kit__send_note"],
+            env=ScriptedModel(model).env(),
+        )
+    )
+
+
 # One case per in-process row of the table: a new framework adds its own.
 CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "langchain": _langchain,
@@ -250,6 +281,7 @@ CASES: dict[str, Callable[[Tool], BaseAgentAdapter]] = {
     "openai-agents": _openai,
     "autogen": _autogen,
     "strands": _strands,
+    "claude-agent-sdk": _claude_agent_sdk,
     "function": _function,
 }
 
@@ -259,7 +291,10 @@ def test_every_in_process_framework_has_a_case() -> None:
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_a_built_in_adapter_keeps_the_contract(name: str) -> None:
+def test_a_built_in_adapter_keeps_the_contract(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))  # no session in the folder of the user
     check_adapter(CASES[name])
 
 
