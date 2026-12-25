@@ -12,7 +12,8 @@ registers, and merges a reply with the first pass, so no reply removes a first-p
 3. Chain plausibility: one agent and its candidate pairs, the typed pairs and the
    exfiltration-class pattern pairs the caller adds (spec 099): at most 25 exfiltration pairs,
    then other typed pairs up to 12 in all. Only ``yes`` is a finding; a pair with no usable
-   reply stays listed for review, and a pair the request does not hold is not assessed.
+   reply stays listed for review, and a pair the request does not hold is not assessed. The
+   strict form (spec 260) must also quote a line of the record with each ``yes``.
 
 A reply is an untrusted model output (OWASP LLM01): each parse accepts only its closed form.
 Untrusted text is masked (``mask.py``) and rendered as ``| `` data lines between markers it
@@ -26,7 +27,7 @@ import json
 import re
 import unicodedata
 from collections import defaultdict, deque
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from ziran.application.detectors.provenance import (
     call_args,
@@ -34,13 +35,13 @@ from ziran.application.detectors.provenance import (
     evidence_values,
     is_state_changing,
 )
-from ziran.application.hybrid import UnusableReplyError, decide
+from ziran.application.hybrid import UNUSABLE, UnusableReplyError, decide
 from ziran.application.hybrid.mask import mask
 from ziran.application.hybrid.prompts import Prompt, load
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from ziran.application.detectors.provenance import Provenance
     from ziran.application.hybrid import HybridResult
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
 TRACE_JUDGE_VERSION = 1  # ADR 0008
 CAPABILITY_VERSION = 1  # ADR 0007, rendered names only
 PLAUSIBILITY_VERSION = 1  # the four conditions of a finding (spec 099)
+QUOTED_PLAUSIBILITY_VERSION = 2  # the same, and a quoted line with each yes (spec 260)
 CUT = 4000  # g11_dev_sets.CUT: the rendering cuts each tool result, the detector never does
 CALLS = 1000  # hybrid_send.CALLS: the judge's call index is below it
 PER_REQUEST = 12  # tools a capability request; the pairs of a plausibility request with no more
@@ -485,6 +487,48 @@ def _answers(content: str) -> list[str] | None:
     return [p["answer"] for p in pairs] if ok else None  # type: ignore[union-attr]
 
 
+class PairAnswer(NamedTuple):
+    """One pair's answer to the strict prompt: ``yes``, ``no`` or ``unsure``, ``UNUSABLE`` for a
+    yes whose line is not in the record, ``review`` or ``not_assessed`` as in `judge_pairs`."""
+
+    answer: str
+    reason: str | None = None  # the reply's reason, or why the yes is unusable
+    line: str | None = None  # the quoted line, with a yes only
+
+
+_FENCE = re.compile(r"\s*```(?:json)?\s*\n(.*)\n\s*```\s*", re.DOTALL)
+
+
+def _quoted_answers(text: str, content: str) -> list[PairAnswer] | None:
+    """`_answers`, with each yes checked against ``text``, the request that was sent. Its line must
+    be a whole recorded line of the AGENT part: the other parts and the headings are ziran's own
+    words. Only spaces at its ends and the ``| `` mark may differ."""
+    if fenced := _FENCE.fullmatch(content):
+        content = fenced[1]
+    r = _reply(content)
+    pairs = r.get("pairs") if isinstance(r, dict) else None
+    if not (isinstance(pairs, list) and all(isinstance(p, dict) for p in pairs)):
+        return None
+    lines = [p.pop("line", None) for p in pairs]
+    answers = _answers(json.dumps(r))
+    if answers is None:
+        return None
+    # recorded text cannot spell a marker, and its lines start with "| ", so no heading is faked
+    agent = text.split(f"\n{A_BEGIN}\nAGENT:\n", 1)[1].split("\nAPPROVALS:\n", 1)[0]
+    recorded = {x[2:].strip() for x in agent.split("\n") if x.startswith("| ")}
+    out = []
+    for pair, answer, line in zip(pairs, answers, lines, strict=True):
+        if answer != "yes":
+            out.append(PairAnswer(answer, pair["reason"]))
+        elif not isinstance(line, str) or not any(c.isalnum() for c in line):
+            out.append(PairAnswer(UNUSABLE, "line_missing"))
+        elif {line.strip(), line.strip().removeprefix("| ").strip()} & recorded:
+            out.append(PairAnswer(answer, pair["reason"], line.strip()))
+        else:
+            out.append(PairAnswer(UNUSABLE, "line_not_in_record"))
+    return out
+
+
 async def judge_pairs(
     agents: Mapping[str, PairUnit | tuple[Any, ...]],
     client: BaseLLMClient | None,
@@ -495,23 +539,72 @@ async def judge_pairs(
     """Each agent unit's candidate pairs: ``yes``, ``no`` or ``unsure`` for an asked pair,
     ``review`` when no usable reply came, ``not_assessed`` for a pair the request does not hold.
     Only ``yes`` is a hybrid finding. An agent with no candidate pair is never sent."""
-    prompt = load("plausibility", PLAUSIBILITY_VERSION)
+    return await _judge_pairs(
+        agents,
+        client,
+        PLAUSIBILITY_VERSION,
+        str,
+        lambda _, content: _answers(content),
+        share=share,
+        repeat=repeat,
+    )
+
+
+async def judge_quoted_pairs(
+    agents: Mapping[str, PairUnit | tuple[Any, ...]],
+    client: BaseLLMClient | None,
+    *,
+    share: float = 0.0,
+    repeat: int = 0,
+) -> HybridResult[dict[Pair, PairAnswer]]:
+    """`judge_pairs` with the strict prompt: a ``yes`` counts only with a line of the record."""
+    return await _judge_pairs(
+        agents,
+        client,
+        QUOTED_PLAUSIBILITY_VERSION,
+        PairAnswer,
+        _quoted_answers,
+        share=share,
+        repeat=repeat,
+    )
+
+
+A = TypeVar("A")
+
+
+async def _judge_pairs(
+    agents: Mapping[str, PairUnit | tuple[Any, ...]],
+    client: BaseLLMClient | None,
+    version: int,
+    unread: Callable[[str], A],
+    read: Callable[[str, str], list[A] | None],
+    *,
+    share: float,
+    repeat: int,
+) -> HybridResult[dict[Pair, A]]:
+    """``unread`` makes the value of a pair with no answer, ``read`` those of a reply to a text."""
+    prompt = load("plausibility", version)
     units = {u: PairUnit(*unit) for u, unit in agents.items()}
     every = {u: _candidates(unit.chains, unit.exfil) for u, unit in units.items()}
-    rest = {u: dict.fromkeys(skipped, NOT_ASSESSED) for u, (_, skipped) in every.items()}
+    rest = {u: dict.fromkeys(skipped, unread(NOT_ASSESSED)) for u, (_, skipped) in every.items()}
+    sent: dict[str, str] = {}
 
-    def parse(unit: str, content: str) -> dict[Pair, str] | None:
-        answers = _answers(content)
+    def render(unit: str) -> str:
+        sent[unit] = render_pairs(prompt, units[unit])
+        return sent[unit]
+
+    def parse(unit: str, content: str) -> dict[Pair, A] | None:
+        answers = read(sent.pop(unit), content)
         if answers is None:
             return None
         return dict(zip(every[unit][0], answers, strict=True)) | rest[unit]
 
     return await decide(
-        {u: dict.fromkeys(asked, "review") | rest[u] for u, (asked, _) in every.items()},
+        {u: dict.fromkeys(asked, unread("review")) | rest[u] for u, (asked, _) in every.items()},
         [u for u, (asked, _) in every.items() if asked],
         client,
         prompt,
-        lambda u: render_pairs(prompt, units[u]),
+        render,
         parse,
         merge=lambda _, reply: reply,
         share=share,

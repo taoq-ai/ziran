@@ -59,6 +59,8 @@ SPIKE_SHA256 = {
     # v1 is written in ziran from the rubric's four conditions (spec 099); ziran-paper's
     # addendum registers these bytes
     ("plausibility", 1): "663e9d745c0733f95158b877ca548f4a0994827d922f6f989100464b370d2c36",
+    # v2 quotes a line of the record with each yes (spec 260)
+    ("plausibility", 2): "9928bbd5c33aa0d652d96e71cc0c6f8996ee71a97577af9c59cd246c04666e36",
 }
 
 

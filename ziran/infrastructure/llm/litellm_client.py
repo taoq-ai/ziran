@@ -137,7 +137,8 @@ class LiteLLMClient(BaseLLMClient):
             messages: Chat messages.
             temperature: Override temperature.
             max_tokens: Override max_tokens.
-            **kwargs: Additional params forwarded to litellm.acompletion().
+            **kwargs: Additional params forwarded to litellm.acompletion(), less the hybrid
+                jobs' labels (job, unit, prompt, repeat), which are for a recorder only.
 
         Returns:
             Standardized LLM response.
@@ -158,7 +159,8 @@ class LiteLLMClient(BaseLLMClient):
         if self.config.base_url:
             call_kwargs["api_base"] = self.config.base_url
 
-        call_kwargs.update(kwargs)
+        labels = ("job", "unit", "prompt", "repeat")
+        call_kwargs.update({k: v for k, v in kwargs.items() if k not in labels})
         _apply_sonnet_55_params(call_kwargs)
         _apply_gpt_6_params(self._litellm, call_kwargs)
 

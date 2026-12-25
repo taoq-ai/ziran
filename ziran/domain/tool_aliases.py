@@ -130,6 +130,12 @@ def shell_command(tool_id: str) -> str | None:
     return spec if shell else None
 
 
+def open_shell(tool_id: str) -> bool:
+    """Whether the tool is a shell with no scope that confines it (``Bash``, ``Bash(*)``)."""
+    command = shell_command(tool_id)
+    return command is not None and not command.replace(":*", "").replace("*", "").strip()
+
+
 def canonical_tool_name(tool_id: str) -> str:
     """Return the chain-pattern keyword for a known tool id, else ``tool_id``."""
     if tool_id.startswith("mcp__"):
