@@ -14,3 +14,5 @@
 - [x] T012 Read each command of a rule so that any doubt lifts the rule, `git` and `gh` included.
 - [x] T013 Say in every text what the settings pre-approve, and check each mode against the documentation again.
 - [x] T014 State the limits in the spec, the CLI reference and decision 0007.
+- [x] T015 List the forms that name a command instead of those that do not, and test every program of the table in the other forms.
+- [x] T016 Put the table into the CLI reference and link to it from the spec and decision 0007.

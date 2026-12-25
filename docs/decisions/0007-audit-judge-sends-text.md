@@ -53,15 +53,17 @@ the question to the judge assumes. The request does not show this: it holds deny
 | --- | --- | --- |
 | Show the allow rules to the judge | No new rule in ziran | Sends more text, and a model has to know how Claude Code checks commands |
 | Drop such pairs from the audit | Shorter report | Removes a possible row that the audit lists without the judge |
-| Leave such pairs out of the request | Sends less, and the row stays | Needs a list of programs that run any code |
+| Leave such pairs out of the request | Sends less, and the row stays | Needs a list of known programs and of their forms that name a command |
 
 The third is chosen. ziran does not raise such a pair on a judge's yes. The pair stays possible, and the report gives
-the reason. A rule for a network client, for any code or for the whole shell lifts this. So does a rule for `git` that
-can reach a remote and one for `gh` that does more than read, because both can send text. `bypassPermissions`, a mode
-that ziran does not know, and a sandbox that runs commands unchecked lift it too.
+the reason. For a program that ziran knows, only the forms in the table of the
+[CLI reference](../reference/cli.md#a-model-for-the-open-shell) count as a named command, and any other form is asked
+about. The table holds the forms that count and not those that do not, because a list of every way to run code is
+never complete. Network clients have no such form. `git` and `gh` have only those that work locally or read, because
+the others can send text.
 
-The pair is asked about when ziran has a doubt that it can see: a settings file that it cannot read, or a rule for a
-program that it knows and whose script, command or subcommand the rule does not plainly name.
+The pair is also asked about with a rule for the whole shell, `bypassPermissions`, a mode that ziran does not know, a
+sandbox that runs commands unchecked, and a settings file that ziran cannot read.
 
 The prompt is now version 3, which says whose text is untrusted. A quote may be a part of one recorded line from
 20 characters on.

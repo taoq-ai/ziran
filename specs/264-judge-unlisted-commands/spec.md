@@ -2,7 +2,7 @@
 
 Status: Active
 
-In our words: `ziran audit --judge-model` asks a model whether a stranger can steer an agent that has an open shell. Two things made its answers worse than they need to be. The prompt did not say whose text counts as untrusted, so a model said yes to agents that only read their owner's own work. And some projects list the shell commands that may run unchecked. For any other command Claude Code asks a person, lets its classifier decide or refuses, so that shell is not open in the way the question assumes. The new prompt says whose text counts. ziran does not raise a pair with such a shell on a judge's yes: the pair is not asked about, stays possible, and the report says why. A user without the option notices nothing.
+In our words: `ziran audit --judge-model` asks a model whether a stranger can steer an agent that has an open shell. Two things made its answers worse than they need to be. The prompt did not say whose text counts as untrusted, so a model said yes to agents that only read their owner's own work. And some projects pre-approve only named shell commands in their settings, so that shell is not open in the way the question assumes. The new prompt says whose text counts. ziran does not raise a pair with such a shell on a judge's yes: the pair is not asked about, stays possible, and the report says why. A user without the option notices nothing.
 
 ## Acceptance
 
@@ -20,7 +20,7 @@ In our words: `ziran audit --judge-model` asks a model whether a stranger can st
 - FR-002: The quote of a yes is a whole recorded line of the AGENT part, or a part of one such line with at least 20 characters. Spaces at its ends and the `| ` mark do not count. Headings, the other parts of the record and the prompt are no source for a quote. This replaces FR-006 of spec 260.
 - FR-003: The settings pre-approve only named commands of a shell when all of this holds for the settings that govern the audited definitions:
   - at least one rule in `permissions.allow` names a command of this shell, and none allows the whole shell;
-  - every such rule plainly names what may run (FR-010);
+  - every command of every such rule counts as a named command (FR-010);
   - no mode and no sandbox runs commands unchecked;
   - ziran can read every settings file that exists. A file behind a link and a file that ziran cannot parse can allow anything.
 - FR-004: `Bash` and `PowerShell` each follow their own rules.
@@ -29,14 +29,12 @@ In our words: `ziran audit --judge-model` asks a model whether a stranger can st
 - FR-007: The JSON row of such a pair has `state: not_asked`, `judge_decides: false` and `reason: unlisted_commands_checked`. The text report counts these pairs in one line and says why. The row in `possible_findings` is unchanged.
 - FR-008: The settings files are those of `settings_files`: the project's settings, the user's own with `--user-settings`, and no project settings for a plugin, because they do not govern its installations.
 - FR-009: Without `--judge-model` the allow rules are not read for this. No finding, tier, order or exit code changes, with or without the option, except that a pair is not confirmed.
-- FR-010: Each command of an allow rule is read by itself. It plainly names what may run unless one of these holds. Without a wildcard, a program that is no network client and is only asked for its version or help text is named too.
-  - The program is a wildcard or a variable, or a wildcard can finish the name of a program below.
-  - A network client is any word of the command: `curl`, `wget`, `ssh`, `scp`, `sftp`, `rsync`, `nc`, `ncat`, `telnet`, `ftp`, and `Invoke-WebRequest`, `Invoke-RestMethod` and their aliases.
-  - An interpreter or a shell is any word and its script or module does not follow directly, as it does in `python x.py *`, `python -m pytest *`, `deno run x.ts` and `pwsh -File x.ps1`. Any other option before the script lifts the rule. When no wildcard follows, any plain word counts as the script, such as `bun test`.
-  - A launcher such as `env`, `sudo`, `timeout`, `xargs`, `npx`, `npm exec` or `uv run` has a wildcard behind it, and no program follows directly or after one number. Or nothing but options follows it, as in `sudo -s`. An interpreter that follows is read by its own rule, so `uv run python x.py *` names a command.
-  - `find`, `awk`, and `run` or `exec` of `docker`, `podman`, `direnv`, `devbox` and `mise` have a wildcard behind them, because what follows is no program.
-  - `git` is not followed directly by a subcommand that works on the local repository, such as `log`, `diff`, `status`, `add` or `commit`. `rebase` and `grep` do not count, because `--exec` and `-O` run a program.
-  - `gh` is not `gh status` or a group followed by `view`, `list`, `status`, `diff` or `checks`. `gh api` never is.
+- FR-010: Each command of an allow rule is read by itself. For a program that ziran knows, only the forms in the table of the [CLI reference](../../docs/reference/cli.md#a-model-for-the-open-shell) count as a named command. Any other form lifts the rule.
+  - Each word of the command that is the name of such a program has to stand in one of its forms. Quotes, a folder, a version and the endings `.exe`, `.cmd`, `.bat` and `.ps1` do not hide the name.
+  - A wildcard that can finish the name of such a program lifts the rule, at any place in the command.
+  - The program is the first word after plain assignments and words of the shell such as `if`. A wildcard, a variable or a quoted word in its place lifts the rule.
+  - What ziran cannot split lifts the rule: quotes that do not pair, a backtick, and an assignment with quotes, a variable or a wildcard.
+  - Any other program reads as a named command.
 
 ## What Claude Code documents
 
@@ -70,9 +68,10 @@ The pages say that `bypassPermissions` in a project's settings has no effect in 
 - Does the request still show such a pair, beside others of the same definition? No. It takes no place in the request, and no answer about it is paid for.
 - Does a local settings file with another mode undo `bypassPermissions` in the project's file? No. A person without that local file runs in the project's mode.
 - What about a sandbox? With `sandbox.enabled` a sandboxed command can run unchecked. The key `autoAllowBashIfSandboxed` decides, and before version 2.1.324 its default was to run. So the pair is asked about unless that key is `false`.
-- Which rules name a command? `npm run *`, `make *`, `npx jest *`, `docker ps *`, a local `git` subcommand, a reading `gh` command or a fixed script. They name a program, or run what the project itself defines. `npm *` does not, because it covers `npm exec`.
+- Why a list of the forms that count, and not of those that do not? Each program has options, aliases and subcommands that run what follows, and a list of them is never complete. A form that is missing from the list of those that count costs one question to the model.
+- Which rules name a command? `npm run *`, `make *`, `npx jest *`, `git log *`, `gh pr view *` or `python scripts/x.py *`. They name a program, or run what the project itself defines. `npm *` does not, because it covers `npm exec`.
 - Why is `git push` no named command, also without a wildcard? It sends data. `git fetch` and `git config` can choose or change the remote, and `gh api` or `gh pr comment` post text.
-- What if ziran has a doubt about a rule? The pair is asked about, as without this rule. So `sudo -u x make *` and `python -u x.py *` lift the rule although they name a command.
+- What if ziran has a doubt about a rule? The pair is asked about, as without this rule. So `sudo systemctl restart x`, `timeout 30 pytest *`, `docker ps *` and `python -u x.py *` lift the rule although they name a command.
 
 ## Assumptions
 
@@ -82,8 +81,8 @@ The pages say that `bypassPermissions` in a project's settings has no effect in 
 
 ## Limits
 
-- ziran knows common programs only. Any other program reads as a named command, also when it can send data or run any code, such as `aws *` or `go run *`.
-- ziran does not look at what a named command does by itself: `make *`, `npm install *` or a module that takes code, such as `python -m timeit *`.
+- ziran knows the programs of the table only. Any other program reads as a named command, also when it can send data or run any code, such as `aws *` or `go run *`.
+- ziran does not look at what a named command does by itself: `make *`, or a module that takes code, such as `python -m timeit *`.
 - The user's own settings count only with `--user-settings`.
 
 Rollback: revert the pull request. The option, the settings and the stored reports need no change.

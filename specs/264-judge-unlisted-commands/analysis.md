@@ -13,7 +13,7 @@ Read across the spec, the plan, the tasks and the code of the branch.
 | FR-006, FR-007 | none | covered | `test_a_shell_with_named_commands_only_is_not_asked_about`, `test_one_definition_can_hold_both_kinds_of_pair` |
 | FR-008 | none | covered for project, local, user and plugin files | `test_your_own_settings_count_with_their_option`, `test_the_local_settings_count_too`, `test_only_your_own_settings_hold_the_agents_of_a_plugin` |
 | FR-009 | none | covered | `test_the_allow_rules_are_not_read_for_the_judge_without_the_option`, and a comparison of the output with that of the base |
-| FR-010 | none | covered, each shape with a near miss | `test_a_rule_that_can_send_or_run_any_code_leaves_the_shell_open`, `test_a_rule_for_a_named_command_keeps_the_check`, `test_each_shell_follows_its_own_rules` |
+| FR-010 | none | covered, each row of the table with near misses, and every program of it in forms that no row allows | `test_a_rule_that_is_not_plain_leaves_the_shell_open`, `test_a_rule_for_a_named_command_keeps_the_check`, `test_a_program_that_ziran_knows_is_open_in_every_form_that_no_row_allows`, `test_each_shell_follows_its_own_rules` |
 | FR-010 | LOW | open: a program that ziran does not know can send data or run any code | stated in the spec, the CLI reference and decision 0007 |
 
 No finding is CRITICAL or HIGH.
