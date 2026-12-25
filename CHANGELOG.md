@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.49.0](https://github.com/taoq-ai/ziran/compare/v0.48.0...v0.49.0) (2026-12-25)
 
 ### What is new
 
@@ -29,7 +29,7 @@ Upgrade if one of these applies to you. All are fixed in this release.
 
 - **Credentials sent to another host.** When a remote target redirected to another host, 0.48.0 and earlier
   sent the target file's `headers` and an `api_key` credential along, and on a redirect that repeats the
-  request (307 or 308) also `rest.extra_body`. A bearer or basic credential in `auth` was not sent to
+  request (307 or 308, or 301 with `rest.method: PUT`) also `rest.extra_body`. A bearer or basic credential in `auth` was not sent to
   another host. If your target redirects to a host you do not trust, replace those keys. See
   [redirects](docs/guides/remote-agents.md#redirects).
 - **Credentials in the log.** A credential or header with a line break or a space at its edge, for example
@@ -115,8 +115,9 @@ Run this release once and review the result before you let it block a merge.
   tools of its later pages as `tool_added` once, and checks them too. When a server lists one tool name twice,
   each entry is compared, so a change that was hidden before can show.
 - **Servers and alerts.** `watch-registry` exits `2` for a server that answers with too much, too slowly or
-  without a list of tools, or that repeats a page cursor. It also does for an alert that fails again or is
-  dropped after 30 days, and when GitHub's search for an existing issue is incomplete. The
+  without a list of tools, or whose list cannot be read to its end, for example because a page cursor repeats.
+  It also does for an alert that fails again or is dropped after 30 days. Both commands exit `2` when GitHub's
+  search for an existing issue is incomplete. The
   [CLI reference](docs/reference/cli.md#ziran-watch-registry) has the limits.
 - **Issues filed again.** GitHub issues about `tool_poisoning`, and about a tool name that two servers share and
   that is close to an allowed name, are filed once more when the finding comes back.
@@ -734,9 +735,6 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - The parent ids of a LangSmith export match when they are span ids padded to a UUID with zeros.
 - `ziran scan --trace-export` and `ziran analyze-traces --scan-result` name the tools called in the
   export: on the "Trace evidence" line and in `metadata.trace_evidence.tools`.
-
-## [0.49.0](https://github.com/taoq-ai/ziran/compare/v0.48.0...v0.49.0) (2026-12-25)
-
 
 ### Features
 
