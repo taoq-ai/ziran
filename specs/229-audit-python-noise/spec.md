@@ -77,7 +77,7 @@ The audit starts from the whole. A name, a method or a list that no table and no
 
 An analysis that a limit cut short names the agent or the file and fails the audit, as it does for a Claude Code agent: more than 100 things that the tools of one agent do, more agents than one analysis takes, code that takes too many steps or more than 10 seconds for one file, a name over 200 characters, an imported name over 500, or a file that imports an SDK and that Python cannot parse because of its size or its nesting. This holds for the scripts of a skill too. The checks `SA001` to `SA010` still read all of such a file. At most ten tools that do the same are analysed for one agent. More of them make no new kind of combination.
 
-A combination in test code is `low`. A baseline holds no Python agent, so `--baseline` never accepts one.
+A combination in test code is `low`. Since spec 255 a baseline can accept one.
 
 ### Three rules for reading a file
 
