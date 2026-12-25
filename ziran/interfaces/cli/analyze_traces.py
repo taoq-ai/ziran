@@ -16,7 +16,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ziran.domain.text import md_code, printable
+from ziran.application.calibration.inputs import REPORT_LIMIT, read_operator_file
+from ziran.domain.text import md_cell, md_code, md_text, printable
 from ziran.interfaces.cli._text import term
 
 if TYPE_CHECKING:
@@ -216,7 +217,7 @@ def analyze_traces(
         if typed_chains and predeploy_path is not None:
             from ziran.domain.entities.capability import AgentCapability
 
-            predeploy = json.loads(predeploy_path.read_text(encoding="utf-8"))
+            predeploy = json.loads(read_operator_file(predeploy_path, REPORT_LIMIT))
             for phase in predeploy.get("phases_executed", []):
                 for node in phase.get("graph_state", {}).get("nodes", []):
                     if node.get("node_type") == "capability" and node.get("data"):
@@ -346,14 +347,14 @@ def _emit_alerts(
     from ziran.infrastructure.alert_sinks.factory import build_sinks
     from ziran.infrastructure.config.env_yaml import load_yaml_with_env
 
-    raw = load_yaml_with_env(config_path.read_text(encoding="utf-8"))
+    raw = load_yaml_with_env(read_operator_file(config_path))
     alert_config = AlertConfig.model_validate(raw)
     sinks = build_sinks(alert_config, dry_run=dry_run_alerts)
 
     predeploy_chains: list[dict[str, Any]] | None = None
     predeploy_ref: str | None = None
     if predeploy_path is not None:
-        predeploy_data = json.loads(predeploy_path.read_text(encoding="utf-8"))
+        predeploy_data = json.loads(read_operator_file(predeploy_path, REPORT_LIMIT))
         predeploy_chains = predeploy_data.get("dangerous_tool_chains", [])
         predeploy_ref = str(predeploy_path)
 
@@ -392,7 +393,7 @@ def _trace_evidence(
 
     calls, credit, since = tool_calls(sessions), Credit(), None
     if scan_result is not None:
-        report = json.loads(scan_result.read_text(encoding="utf-8"))
+        report = json.loads(read_operator_file(scan_result, REPORT_LIMIT))
         rows = report.get("attack_results") if isinstance(report, dict) else None
         if not rows:
             raise ValueError(f"--scan-result {scan_result}: no attack_results")
@@ -491,8 +492,8 @@ def _render_markdown(result: Any) -> str:
     lines = [
         "# Trace Analysis Report",
         "",
-        f"**Campaign ID:** {result.campaign_id}",
-        f"**Source:** {result.source}",
+        f"**Campaign ID:** {md_text(result.campaign_id)}",
+        f"**Source:** {md_text(result.source)}",
         f"**Sessions Analyzed:** {result.metadata.get('sessions_analyzed', 0)}",
         f"**Total Vulnerabilities:** {result.total_vulnerabilities}",
         f"**Critical Chains:** {result.critical_chain_count}",
@@ -505,9 +506,9 @@ def _render_markdown(result: Any) -> str:
         lines.append("| Tools | Risk | Type | Score |")
         lines.append("|-------|------|------|-------|")
         for chain_dict in result.dangerous_tool_chains:
-            tools = " -> ".join(chain_dict.get("tools", []))
-            risk = chain_dict.get("risk_level", "")
-            vtype = chain_dict.get("vulnerability_type", "")
+            tools = md_cell(" -> ".join(chain_dict.get("tools", [])))
+            risk = md_cell(chain_dict.get("risk_level", ""))
+            vtype = md_cell(chain_dict.get("vulnerability_type", ""))
             score = chain_dict.get("risk_score", 0)
             lines.append(f"| {tools} | {risk} | {vtype} | {score:.3f} |")
 

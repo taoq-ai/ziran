@@ -125,7 +125,7 @@ class TestUnreachedTags:
         assert "get_weather" in result.warnings[0]
         page = build_html_report(result.model_dump(mode="json"), {"nodes": [], "edges": []})
         assert "Warning: " in page and "get_weather" in page
-        assert f"> **Warning:** {result.warnings[0]}" in _markdown(result)
+        assert f"> **Warning:** {_md_text(result.warnings[0])}" in _markdown(result)
 
     async def test_reached_tags_are_not_named(self) -> None:
         result, _ = await _scan(sensitive_data=PII, read_file=PII, sensitve_data=PII)
@@ -432,7 +432,7 @@ class TestMarkdown:
         result = _result([], {}, chain_targets=[target], metadata={"warnings": [bad]})
         text = _markdown(result)
 
-        assert "> **Warning:** t\\n# OWNED\\x1b]0;x\\x07\\u202e\n" in text
+        assert f"> **Warning:** {_md_text(bad)}\n" in text
         assert "| `a → t\\n# OWNED\\x1b]0;x\\x07\\u202e` | rce |" in text
         assert not [c for c in text if c != "\n" and not c.isprintable() and c != "\ufe0f"]
 

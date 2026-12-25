@@ -127,7 +127,8 @@ async def test_the_reports_hold_what_the_attempts_earned(
     class Fresh(_Runs):
         isolates_sessions = True
 
-    result = await _scan(Fresh(""), policy, scheduler_seed=1, **limits)
+    # nothing hangs here, and an attack that a limit cuts off leaves no attempts to compare
+    result = await _scan(Fresh(""), policy, scheduler_seed=1, attack_timeout=30, **limits)
     reports = ReportGenerator(tmp_path)
     result = CampaignResult.model_validate_json(reports.save_json(result).read_text())
     made: dict[str, list[dict[str, Any]]] = {}

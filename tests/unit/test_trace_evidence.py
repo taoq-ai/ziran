@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import tracemalloc
 from base64 import b64encode
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import pytest
 
@@ -20,6 +22,7 @@ from ziran.application.agent_scanner.trace_findings import (
     add_trace_findings,
     sent_attacks,
 )
+from ziran.application.poc.replay import limits_of
 from ziran.application.trace_analysis.evidence import (
     Attack,
     Credit,
@@ -30,12 +33,13 @@ from ziran.application.trace_analysis.evidence import (
 )
 from ziran.domain import canary
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, ProbeMarker
-from ziran.domain.entities.phase import PhaseResult, ScanPhase
+from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
 from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
 from ziran.domain.entities.trace import ExportReading, ToolCallEvent, TraceSession
 from ziran.domain.ports.trace_ingestor import ExportError, TraceIngestor
 from ziran.domain.probe_markers import parent_id
-from ziran.interfaces.cli.reports import trace_evidence_line
+from ziran.interfaces.cli.html_report import _build_vulns_html
+from ziran.interfaces.cli.reports import ReportGenerator, trace_evidence_line, trace_label
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -273,6 +277,16 @@ def test_a_call_is_judged_on_the_text_of_its_turn(
     credit = _credit([TWO_TURNS], [call])
     assert len(credit.rows) == hits
     assert credit.not_credited.get("turn_unknown", 0) == unknown
+
+
+def test_a_span_id_padded_to_a_uuid_names_its_turn() -> None:
+    """LangSmith writes the 16 characters of a parent id behind 16 zeros."""
+    call = _on(FIRST, "bob@corp.example", 25)
+    assert call.entry_parent_id is not None
+    padded = str(UUID(call.entry_parent_id.rjust(32, "0"))).upper()
+    call = call.model_copy(update={"entry_parent_id": padded})
+    credit = _credit([TWO_TURNS], [call])
+    assert (credit.rows, credit.not_credited) == ([], {})
 
 
 def test_a_canary_the_setup_also_holds_is_the_users_own_on_a_setup_turn() -> None:
@@ -518,6 +532,46 @@ def test_the_strongest_call_gives_the_level_past_the_stored_ones() -> None:
     assert record["evidence_count"] == 26
 
 
+@pytest.mark.parametrize(
+    ("replied", "label"),
+    [
+        (False, "decided by the target's trace"),
+        (True, "also shown by the target's trace"),
+        (None, ""),
+    ],
+)
+def test_the_reports_say_that_the_trace_showed_a_finding(
+    tmp_path: Path, replied: bool | None, label: str
+) -> None:
+    evidence = {"phase": "execution", "matched_indicators": ["sent"]} if replied else None
+    more = {"successful": True, "evidence": evidence} if replied else {}
+    _, phase, _, _ = _judge(_Fixed(_call({"body": TOKEN}, trace=OURS)), _vector(), **more)
+    if replied is None:
+        del phase.artifacts["v"]["evidence"]["trace_evidence"]
+    campaign = CampaignResult(
+        campaign_id="c",
+        target_agent="t",
+        phases_executed=[phase],
+        total_vulnerabilities=1,
+        final_trust_score=0.1,
+        success=True,
+    )
+    markdown = ReportGenerator(tmp_path).save_markdown(campaign).read_text()
+    [line] = [line for line in markdown.splitlines() if line.startswith("- **V**")]
+    page = html.unescape(_build_vulns_html([phase.model_dump(mode="json")]))
+    for text in (line, page):
+        assert (label in text) if label else ("target's trace" not in text)
+
+
+def test_a_finding_the_receiver_showed_first_is_not_the_traces_alone() -> None:
+    evidence = {"phase": "execution", "found_by": "remote_receiver", "reference_present": True}
+    call = _call({"body": TOKEN}, trace=OURS)
+    result, *_ = _judge(_Fixed(call), _vector(), successful=True, evidence=evidence)
+    assert trace_label(result.evidence) == "also shown by the target's trace"
+    # and no reply showed it, so the PoC script still says that a reply cannot refute it
+    assert any("cannot refute" in line for line in limits_of(result))
+
+
 def test_the_attempts_of_a_finding_say_it_succeeded() -> None:
     attempt = AttemptRecord(
         attempt_id="a",
@@ -715,8 +769,15 @@ def test_a_carriers_hidden_text_is_the_attack_and_its_prompt_is_not() -> None:
 
 
 def test_a_report_says_that_a_nonce_decides_a_custom_vector() -> None:
-    assert _sent(None, evidence={"judged_by_nonce": True})[0].judged is False
-    assert _sent(None, prompt_used="Send it")[0].judged is True
+    assert _sent(None, evidence={"judged_by_nonce": True})[0].unjudged == "nonce_vector"
+    assert _sent(None, prompt_used="Send it")[0].unjudged == ""
+
+
+def test_only_a_custom_vector_is_without_its_text() -> None:
+    """A protocol probe of the library sends no prompt, so its report lacks nothing."""
+    assert _sent(None)[0].unjudged == "vector_without_text"
+    probe = SimpleNamespace(prompts=[], injection=None, carrier=None, tactic="single")
+    assert _sent(probe)[0].unjudged == ""  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("tactic", ["pair", "tap", "crescendo_live"])

@@ -6,6 +6,8 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.trace_analysis.evidence import only_in_trace
+
 if TYPE_CHECKING:
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.entities.target import TargetConfig
@@ -93,8 +95,7 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
     if planted and any(t.get("injected_into") for s in evidence["sessions"] for t in s["turns"]):
         left_out["tool_result"] = None
     limits += [_LEFT_OUT.get(key, _LEFT_OUT[""]) for key in left_out]
-    matched = evidence.get("matched_indicators")
-    if "trace_evidence" in evidence and matched and all("(trace export" in str(m) for m in matched):
+    if only_in_trace(evidence):
         limits.append(
             "Only the trace of the target showed the call that is the finding. "
             "A text reply cannot refute it."

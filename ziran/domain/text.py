@@ -57,6 +57,32 @@ def printable(value: str) -> str:
     )
 
 
+# What .NET's comparison skips, so what may stand before or inside a mark the Actions runner looks
+# for: controls and Unicode's default-ignorable characters, without the two line breaks.
+_SKIPPED = (
+    "\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f"
+    "\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
+    "\U000e0000-\U000e0fff"
+)
+_BLANK = rf"(?:\x1b\[[0-9;]*m|(?![\r\n])[\s{_SKIPPED}])*"
+_COLON, _HASH = rf":[{_SKIPPED}]*", rf"#[{_SKIPPED}]*"
+_MARK = re.compile(rf"(?:^|(?<=\r)){_BLANK}{_COLON}:|{_HASH}{_HASH}\[", re.MULTILINE)
+_MARK_BEGUN = re.compile(rf"\A{_BLANK}({_COLON})?\Z|((?:{_HASH}){{1,2}})\Z")
+
+
+def plain_line(text: str, line: str = "") -> tuple[str, str]:
+    """*text* with no line that the GitHub Actions runner obeys (spec 249), and the state it ends in.
+
+    The runner reads ``::`` at the start of a line and ``##[`` anywhere in it. The last character
+    of either is spelled as its escape, which JSON reads as the same character. *line* is the state
+    the text before this one left, so a mark cut over two writes is found too.
+    """
+    plain = _MARK.sub(lambda m: f"{m[0][:-1]}\\u{ord(m[0][-1]):04x}", line + text)
+    last = re.split(r"[\r\n]", line + text)[-1]
+    begun = _MARK_BEGUN.search(last)
+    return plain[len(line) :], (begun[1] or begun[2] or "") if begun else "x"
+
+
 def quoted(value: str) -> str:
     """*value* as one double-quoted Python string literal on one line.
 
@@ -82,6 +108,11 @@ def md_text(text: str) -> str:
         lambda m: f"`{m[0]}`" if m[0][0] == "@" else "\\" + m[0],
         printable(text),
     )
+
+
+def md_cell(text: object) -> str:
+    """*text* as :func:`md_text` escapes it, in one table cell."""
+    return md_text(str(text)).replace("|", "\\|")
 
 
 def _longest(char: str, text: str) -> int:

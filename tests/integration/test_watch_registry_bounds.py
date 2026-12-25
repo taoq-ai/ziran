@@ -168,7 +168,7 @@ def test_too_large_server_is_named_and_the_others_are_read(
     assert reason in result.output
     assert "No drift detected on the servers that could be read." in " ".join(result.output.split())
     text = (tmp_path / "out" / "registry-watch-report.md").read_text("utf-8")
-    assert "Could not reach server(s):** big (too large: " in text
+    assert r"Could not reach server(s):** big \(too large\: " in text
     assert "No drift detected on the servers that could be read." in text
     assert [p.stem for p in (tmp_path / "snapshots").iterdir()] == ["good"]
 
