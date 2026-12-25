@@ -64,6 +64,7 @@ class Bound(NamedTuple):
     at: tuple[int, int] = (0, 0)  # the place from which on it holds
     block: int = _NOWHERE  # the statements it stands in
     loop: int = 0  # that gives it another value in each turn
+    passed: int = 0  # the modules between the name that was looked up and this one
 
 
 class _TooLargeError(Exception):
@@ -310,9 +311,13 @@ class Names:
         if (
             self._steps_of_agent > _MAX_STEPS
             or self._steps > _MAX_STEPS_OF_FILE
-            or time.monotonic() > self._end
+            or ((now := time.monotonic()) > self._end and now > self._end + self._more_seconds())
         ):
             raise _TooLargeError
+
+    def _more_seconds(self) -> float:
+        """What a file may take above its time, asked only when that is over."""
+        return 0
 
     def nodes(self, node: ast.AST) -> Iterator[ast.AST]:
         for one in ast.walk(node):
@@ -398,18 +403,22 @@ class Names:
 
     def full(self, bound: Bound, parts: list[str]) -> str:
         """The full name of *parts*, of which the first is the import *bound*."""
-        path = ".".join([bound.path, *parts[1:]])
+        path = ".".join([bound.path, *parts[1 + bound.passed :]])
         self.spend(len(path) // 5)  # patterns read it
         return self.name(path, MAX_PATH)
 
-    def member(self, owner: ast.ClassDef, name: str, depth: int = 0) -> list[Bound]:
+    def is_patched(self, node: ast.AST, name: str) -> bool:
+        """Whether something sets the attribute *name* of an object of *node* from outside."""
+        return name in self.patched
+
+    def member(self, owner: ast.ClassDef | ast.Module, name: str, depth: int = 0) -> list[Bound]:
         """What the class *owner*, or else one that it is made from, holds as *name*."""
         held = self._live(self._bound.get((id(owner), name), []), None, {id(owner.body)})
         held += self._bound.get((id(owner), f"self.{name}"), [])
         self.spend(1 + len(held))
         if held or depth > _MAX_VISITS:
             return held
-        bases = [b.node for one in owner.bases for b in self.origins(one)]
+        bases = [b.node for one in getattr(owner, "bases", ()) for b in self.origins(one)]
         return [
             b for o in bases if isinstance(o, ast.ClassDef) for b in self.member(o, name, depth + 1)
         ]
@@ -489,9 +498,14 @@ class Names:
                     held = self.member(one, path[0])
                     for b in held:
                         self._follow(b, path[1:], stack, found)
-                    if not held or path[0] in self.patched:
+                    if not held or self.is_patched(one, path[0]):
                         part = path[0] in DATA_METHODS  # state.get("cart") of a TypedDict
                         found.append(Bound("parameter", one, "part" if part else ""))
+                case ast.Module():  # another file, which only the names over its border give
+                    for b in self.member(one, path[0]) if path else ():
+                        self._follow(b, path[1:], stack, found)
+                    if not path:
+                        found.append(Bound("definition", one))
                 case ast.Name(id="self" | "cls") if owner := self._class_of(self.scope(one)):
                     stack.append((owner, path))
                 case ast.Name():

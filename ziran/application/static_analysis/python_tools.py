@@ -148,9 +148,9 @@ _PRIVATE = ("read_file", "read_env", "read_email", "database_query", "vector_sto
 @dataclass
 class PythonTool:
     name: str
-    line: int
+    line: int | str  # with the name of its file when that is not the one of the agent
     #: the keyword of each thing its code does, with the line
-    effects: dict[str, int] = field(default_factory=dict)
+    effects: dict[str, int | str] = field(default_factory=dict)
     gaps: list[str] = field(default_factory=list)
     #: no argument of it can carry text, and it uses no value that another tool may change
     closed: bool = False
@@ -196,7 +196,7 @@ class _Reading:
 
     def __init__(self, tool: PythonTool, file: SourceFile) -> None:
         self.tool = tool
-        self.fixed: dict[str, int] = {}  # what it reads under a name that no argument changes
+        self.fixed: dict[str, int | str] = {}  # what it reads under a name that no argument changes
         self.keeps_state = False
         self.selects = 0  # calls of execute with a fixed SELECT
         self.other = False  # any other use of something that a database may have
@@ -281,6 +281,9 @@ class _Reading:
             case ast.Subscript(slice=key) if self._file.path(node.value) == "os.environ":
                 if isinstance(node.ctx, ast.Load):
                     self._environment(node, key)
+                    parts = self._file.names(node.value)[1]
+                    for bound in self._file.find(node.value, parts):
+                        self._doubt(bound, parts)
             case ast.AnnAssign():
                 self._stack += [node.value] if node.value else []
             case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.Lambda():
@@ -302,6 +305,8 @@ class _Reading:
                     self._stack += node.body if isinstance(node.body, list) else [node.body]
             case ast.Import() | ast.ImportFrom():
                 pass
+            case ast.Module():
+                self._gap("a module is handed on as a whole")
             case _:
                 self._stack += ast.iter_child_nodes(node)
 
@@ -331,6 +336,7 @@ class _Reading:
                 self._later.append((parts[0], group))
         for one in bound:
             if one.kind == "import":
+                self._doubt(one, parts)
                 self._import(whole, self._file.full(one, parts), call)
             elif one.kind == "parameter":  # def find(db: sqlite3.Connection)
                 typed = getattr(one.node, "annotation", None)
@@ -349,6 +355,10 @@ class _Reading:
                 self.keeps_state |= not self._inside(one.node)
         if call and all(b.kind != "import" for b in bound):
             self._called(call.func, call)
+
+    def _doubt(self, bound: Bound, parts: list[str]) -> None:
+        if why := self._file.doubt(bound, parts):
+            self._gap(why)
 
     def _statement(self, attributes: list[str], call: ast.Call | None) -> None:
         text = (string(call.args[0], _MAX_TEXT) if call and call.args else None) or ""
@@ -396,7 +406,7 @@ class _Reading:
     def _called(self, func: ast.expr, call: ast.Call | None) -> None:
         """What a call of *func* does, when no import tells: its code is read, or it is a gap."""
         on, method = func, ""
-        if isinstance(func, ast.Attribute):
+        if isinstance(func, ast.Attribute) and not self._file.is_module(func.value):
             on, method = func.value, self._file.name(func.attr)
         origins = self._file.origins(on)
         if method and self._reads_all(origins, method):
@@ -426,7 +436,9 @@ class _Reading:
                     self._gap(f"'{self._file.name(one.node.id)}' is not defined in this file")
                 else:
                     what = method or _last(func) or "a call"
-                    self._gap(f"what '{what}' does at line {func.lineno} is not known", func)
+                    self._gap(
+                        f"what '{what}' does at line {self._file.line(func)} is not known", func
+                    )
 
     def _run_by(self, call: ast.Call) -> list[ast.expr]:
         """What *call* is known to run of the things that it is given."""
@@ -461,7 +473,7 @@ class _Reading:
                 return False
             found += code
         self._used += found
-        return bool(found) and method not in self._file.patched
+        return bool(found) and not any(self._file.is_patched(n, method) for n in found)
 
     def _is_unknown(self, one: Bound, method: str) -> bool:
         """Whether nothing tells what *method* of *one* does."""
@@ -469,7 +481,11 @@ class _Reading:
             self._used.append(one.node)  # with what it is made from, which has the method
             held = self._file.member(one.node, method)
             missing = not held and method not in DATA_METHODS and not _OF_A_MODEL.match(method)
-            return missing or method in self._file.patched or not all(_acts(b.node) for b in held)
+            return (
+                missing
+                or self._file.is_patched(one.node, method)
+                or not all(_acts(b.node) for b in held)
+            )
         if id(one.node) in self._wrapped:
             return False
         if one.kind == "import":
@@ -481,6 +497,8 @@ class _Reading:
         return method not in DATA_METHODS or (method == "get" and one.path != "part")
 
     def _handed_on(self, node: ast.Attribute) -> None:
+        if self._file.is_module(node.value):  # a function of another file, which is read
+            return
         method = self._file.name(node.attr)
         keyword = _match(_METHODS, method)
         if keyword and not self._reads_all(self._file.origins(node.value), method):
@@ -499,7 +517,7 @@ class _Reading:
         if name is None and string(key, None) is None:
             self._add("read_env", node)
         elif name is None or _SECRET.search(name):
-            self.fixed.setdefault("read_env", getattr(node, "lineno", 0))
+            self.fixed.setdefault("read_env", self._file.line(node))
 
     def _add(self, keyword: str, node: ast.AST) -> None:
         if self._found and keyword not in _PRIVATE:
@@ -511,7 +529,7 @@ class _Reading:
             for n in self._file.nodes(node)
         ):
             where = self.fixed
-        where.setdefault(keyword, getattr(node, "lineno", 0))
+        where.setdefault(keyword, self._file.line(node))
 
     def _inside(self, node: ast.AST) -> bool:
         """Whether *node* belongs to a function that was read, and not to the file around it."""

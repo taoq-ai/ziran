@@ -579,7 +579,8 @@ limit cut the analysis short (`chain_analysis` in the JSON), which exits `1` exc
 For a Python file that uses LangChain, LangGraph, CrewAI or the OpenAI Agents SDK, the audit reports the
 combinations of each agent's tools as `CC001` and `LT001` rows. The
 [guide](../guides/static-analysis.md#combinations-of-an-agents-tools) says what is read and what is not
-found. The text output gives the number of agents without a combination or a gap. Reading source is best
+found. When `PATH` is a folder, tools that an agent imports from its files are read too. The text output gives
+the number of agents without a combination or a gap. Reading source is best
 effort, so that is no proof that they are safe. These options do not apply to the rows of Python agents:
 `--typed-chains`, and `trifecta_roles` in `.ziran/detectors.yaml`. A
 [baseline](#python-agents-in-a-baseline) can accept them.

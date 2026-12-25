@@ -8,7 +8,7 @@ chain analysis finds the combinations. The rows are those of a Claude Code agent
 from __future__ import annotations
 
 import itertools
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from ziran.application.static_analysis.analyzer import StaticFinding
     from ziran.application.static_analysis.python_agents import PythonAgent
+    from ziran.application.static_analysis.python_imports import Folder
     from ziran.application.static_analysis.python_scopes import When
     from ziran.application.static_analysis.python_tools import PythonTool
 
@@ -45,7 +46,7 @@ TOO_LARGE = "too_large"
 _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit what it can reach."
 _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent."
 
-_Nodes = dict[str, tuple["PythonTool", str, int]]  # id -> the tool, what it does, where
+_Nodes = dict[str, tuple["PythonTool", str, int | str]]  # id -> the tool, what it does, where
 _ALWAYS: frozenset[When] = frozenset({frozenset()})  # the way to a tool without an if around it
 _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that they need
 
@@ -55,17 +56,77 @@ def python_agent_findings(
     path: Path,
     agents: list[PythonAgent] | None = None,
     names: set[str] | None = None,
+    folder: Folder | None = None,
 ) -> list[StaticFinding]:
     """The rows for the agents in *tree*; those of the possible tier are the unread agents.
 
-    *agents* gets the agents that were read, and *names* the name of each.
+    *agents* gets the agents that were read, and *names* the name of each. Their tools can
+    stand in other files of *folder*, which only ever add to what the file shows alone.
     """
+    names = set() if names is None else names
+    read = find_agents(tree, path.stem, folder, path)
+    own = find_agents(tree, path.stem) if any(agent.followed for agent in read) else []
+    called = {agent.call: agent.name for agent in own}
+    for agent in read:  # one can reach the limit of the file before it has its name
+        agent.name = called.get(agent.call, agent.name)
+    rows = _read(read, path, names)
+    if own:
+        rows = _with_own(rows, read, _read(own, path, names), own)
+    if agents is not None:
+        agents += read
+    return rows
+
+
+def _with_own(
+    rows: list[StaticFinding],
+    read: list[PythonAgent],
+    own_rows: list[StaticFinding],
+    own: list[PythonAgent],
+) -> list[StaticFinding]:
+    """*rows*, with each one that the file gives alone. Its own limits alone fail the audit."""
+
+    def what(row: StaticFinding) -> tuple[object, ...]:
+        kind = row.vulnerability_type  # an agent has one trifecta row, whatever tools it names
+        limit = row.evidence.get("reason_code")
+        return kind, row.severity, limit, () if kind == TRIFECTA else row.tools
+
+    found = {agent.call: agent for agent in read}
+    alone = {agent.call: agent for agent in own}
+    for agent in read:
+        same = alone.get(agent.call)
+        if agent.too_large and same:  # it ended before the tools that stand in the file
+            names = {tool.name for tool in agent.tools}
+            agent.tools += [tool for tool in same.tools if tool.name not in names]
+        agent.too_large = bool(same and same.too_large)
+    kept = []
+    there: defaultdict[int, set[object]] = defaultdict(set)  # by the call of the agent
+    for row in rows:
+        assert row.python_agent
+        there[row.python_agent.call].add(what(row))
+        if row.tier == "possible" and not row.python_agent.too_large:
+            row = replace(row, evidence={"completeness": "partial"})
+        kept.append(row)
+    for row in own_rows:
+        assert row.python_agent
+        call = row.python_agent.call
+        if row.tier == "possible" and not row.python_agent.too_large:
+            continue  # other files explain it, or the row of the followed agent says it
+        if what(row) in there[call]:
+            continue
+        if call not in found:  # with other files it had the same tools as another one
+            found[call] = row.python_agent
+            read.append(row.python_agent)
+        kept.append(replace(row, python_agent=found[call]))
+        found[call].clean = False
+    return kept
+
+
+def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[StaticFinding]:
     rows: list[StaticFinding] = []
     cost = 0
-    for agent in find_agents(tree, path.stem):
+    for agent in agents:
         before = len(rows)
-        if names is not None:
-            names.add(agent.name)
+        names.add(agent.name)
         nodes = _nodes(agent) if cost < _MAX_COST else {}
         cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
         if cost > _MAX_COST:
@@ -94,21 +155,25 @@ def python_agent_findings(
             )  # fmt: skip
         cost += agent.picks // 10
         gaps = [
-            *dict.fromkeys(agent.gaps),
-            *(f"{t.name}: {g}" for t in agent.tools for g in t.gaps),
+            *map(safe_id, dict.fromkeys(agent.gaps)),
+            *(_gap(t, g) for t in agent.tools for g in t.gaps),
         ]
         if gaps:
-            shown = "; ".join(map(safe_id, gaps[:_SHOWN_GAPS]))
+            shown = "; ".join(gaps[:_SHOWN_GAPS])
             more = f"; and {len(gaps) - _SHOWN_GAPS} more" if len(gaps) > _SHOWN_GAPS else ""
             rows.append(unread(path, agent.line, name, f"{shown}{more}", large=agent.too_large))
         rows[before:] = [replace(row, python_agent=agent) for row in rows[before:]]
         agent.file, agent.clean = str(path), len(rows) == before
-        if agents is not None:
-            agents.append(agent)
     return rows
 
 
-def _does(tool: PythonTool, keyword: str, line: int) -> str:
+def _gap(tool: PythonTool, gap: str) -> str:
+    if isinstance(tool.line, int):
+        return safe_id(f"{tool.name}: {gap}")
+    return f"{safe_id(tool.name)} (line {tool.line}): {safe_id(gap)}"  # with its file
+
+
+def _does(tool: PythonTool, keyword: str, line: int | str) -> str:
     what = "" if keyword not in tool.effects else f"{keyword}, "  # else only its name says so
     return f"{safe_id(tool.name)} ({what}line {line})"
 

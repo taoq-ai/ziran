@@ -583,10 +583,10 @@ def test_one_file_that_breaks_the_reader_hides_no_other(
 ) -> None:
     real = python_agent_audit.find_agents
 
-    def find(tree: Any, fallback: str) -> Any:
+    def find(tree: Any, fallback: str, *where: Any) -> Any:
         if fallback == "a":
             raise RecursionError
-        return real(tree, fallback)
+        return real(tree, fallback, *where)
 
     monkeypatch.setattr(python_agent_audit, "find_agents", find)
     for name in "ab":

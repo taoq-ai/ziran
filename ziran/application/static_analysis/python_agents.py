@@ -10,15 +10,16 @@ import ast
 import itertools
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ziran.application.static_analysis.python_imports import Folder, ImportedNames
 from ziran.application.static_analysis.python_names import _dotted
 from ziran.application.static_analysis.python_scopes import (
     _NOWHERE,
     AGAIN,
     Bound,
     Function,
-    Names,
     When,
     _is_field,
     _is_property,
@@ -51,6 +52,8 @@ _TOOL_ARGUMENT = re.compile(r"\w*tool(?:s|sets?|kits?)|mcps|mcp_servers|function
 _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render")
 _SAME_TOOLS = ("list", "tuple", "set", "sorted", "reversed", "filter", "copy", "values", "dict")
 
+_ENDED = "it is too large to read in full"
+
 
 @dataclass
 class PythonAgent:
@@ -61,12 +64,14 @@ class PythonAgent:
     gaps: list[str] = field(default_factory=list)
     too_large: bool = False  # a limit was hit, so the rest of it is unknown
     scope: int = 0  # the function or class around it
+    call: int = 0  # that makes it, the same in each reading of a tree
     picks: int = 0  # looks at the sides of its tools, for the limit of the analysis
     # by the id of a tool that is not always there: each way to it over the sides of an if, in the
     # order of the file, since a limit can cut them
     when: dict[int, dict[When, None]] = field(default_factory=dict)
     choices: dict[int, str] = field(default_factory=dict)  # what an if or another choice is about
     unsure: set[int] = field(default_factory=set)  # those of which one side may never be taken
+    followed: bool = False  # other files were opened for the agents of its file
     file: str = ""
     clean: bool = False  # no combination and no gap
     unread: dict[str, set[int]] = field(default_factory=dict)  # as that of a tool
@@ -90,28 +95,36 @@ def uses_sdk(tree: ast.Module) -> bool:
     )
 
 
-def find_agents(tree: ast.Module, fallback: str) -> list[PythonAgent]:
+def find_agents(
+    tree: ast.Module, fallback: str, folder: Folder | None = None, path: Path = Path()
+) -> list[PythonAgent]:
     """The agents of a file; *fallback* names one that nothing names.
 
     A LangGraph model and its ``ToolNode`` get the same tools, so an agent without a name of its
     own is left out when another one has exactly its tools. Tools that are not known are the same
-    in one function only.
+    in one function only. With a *folder* the file at *path* is followed into the others there.
     """
-    file = SourceFile(tree)
+    file = SourceFile(tree, folder, path)
     found = [a for call in file.calls if (a := file.agent(call, fallback))]
+    for agent in found:
+        agent.followed = file.followed
+    file.close()
     kept: dict[object, PythonAgent] = {}
     for agent in sorted(found, key=lambda a: not a.named):
-        same = frozenset(map(id, agent.tools)), tuple(agent.gaps), agent.scope if agent.gaps else 0
+        where = agent.scope if agent.gaps else 0
+        if agent.followed and _ENDED in agent.gaps:  # the rest of it is not known
+            where = agent.call
+        same = frozenset(map(id, agent.tools)), tuple(agent.gaps), where
         if agent.named or same not in kept:
             kept[same if same not in kept else id(agent)] = agent
     return sorted(kept.values(), key=lambda a: a.line)
 
 
-class SourceFile(Names):
+class SourceFile(ImportedNames):
     """The names of a file, and the agents and the tools built from them."""
 
-    def __init__(self, tree: ast.Module) -> None:
-        super().__init__(tree)
+    def __init__(self, tree: ast.Module, folder: Folder | None = None, path: Path = Path()) -> None:
+        super().__init__(tree, folder, path)
         self._made: dict[int, PythonTool] = {}
         self._taken: set[tuple[int, When]] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
@@ -128,8 +141,10 @@ class SourceFile(Names):
             return []
         held = []
         for one in self.origins(node.value):
-            if isinstance(one.node, ast.ClassDef) and one.kind == "definition":
+            if isinstance(one.node, ast.ClassDef | ast.Module) and one.kind == "definition":
                 held += self.member(one.node, parts[-1])
+                if isinstance(one.node, ast.Module):  # tools.TOOLS.append(search)
+                    held += [Bound("added", v) for v in self._fields.get(".".join(parts), ())]
             elif one.kind in ("import", "parameter"):
                 held.append(one)
         return held
@@ -153,21 +168,25 @@ class SourceFile(Names):
         if not (makes or given):
             return None
         scope = id(self.scope(call))
-        agent = PythonAgent(fallback, call.lineno, named=False, scope=scope)
+        agent = PythonAgent(fallback, call.lineno, named=False, scope=scope, call=id(call))
         self._taken, self._steps_of_agent = set(), 0
         try:
             self.spend()  # before the next line, which takes long in a deep file
             self._around = self.around(call)
             self._own = self._when = self.sides(call, self._around)
             # prompt.partial(tools="...") writes a text, functools.partial(Agent, ...) does not
-            if last in _TEXT_CALLS and not self.path(func):
+            if last in _TEXT_CALLS and not self.written(func):
                 return None
+            base, parts = self.names(func)
+            for one in [] if base else self.find(func, parts):
+                if one.kind == "import" and (why := self.doubt(one, parts)):
+                    agent.gaps.append(why)
             cut = self.cut
             self._name_agent(agent, call, keywords)
             self.cut = cut  # a role can be a long text, and hides nothing
             if not given and (last[:1].islower() or last in _TOOLS_FIRST):
                 given = [a for a in call.args if self._is_list(a)][:1]
-                sure = last in _TOOLS_FIRST or SDK.fullmatch(self.path(func).partition(".")[0])
+                sure = last in _TOOLS_FIRST or SDK.fullmatch(self.written(func).partition(".")[0])
                 if sure and not given:
                     given = call.args[last not in _TOOLS_FIRST :][:1]
             for argument in given:
@@ -175,7 +194,7 @@ class SourceFile(Names):
             if (
                 makes
                 and not (_PLAIN_MAKER.fullmatch(last) or "toolkit" in keywords)
-                and SDK.fullmatch(self.path(func).partition(".")[0])
+                and SDK.fullmatch(self.written(func).partition(".")[0])
             ):
                 agent.gaps.append(f"'{last}' adds tools of its own")
             if "apps" in keywords:
@@ -192,7 +211,7 @@ class SourceFile(Names):
                 self._place(agent, call, [Bound("value", call), Bound("added", value)], "'tools'")
                 self._collect(agent, value, 0)
         except Exception:  # whatever a hostile file provokes, the other agents are still read
-            agent.gaps.append("it is too large to read in full")
+            agent.gaps.append(_ENDED)
             agent.too_large = True
         agent.tools = list({id(t): t for t in agent.tools}.values())
         agent.when = {k: ways for k, ways in agent.when.items() if self._own not in ways}
@@ -227,7 +246,8 @@ class SourceFile(Names):
             if key == "config" and isinstance(value, ast.Subscript):  # self.agents_config["x"]
                 value = value.slice
             elif isinstance(value, ast.Name) and (bound := self.find(value, [value.id])):
-                value = bound[0].node
+                # a name from another file is left out, since a baseline knows an agent by it
+                value = bound[0].node if self._tree(bound[0].node) is self._module else None
             if name := self._text(value):
                 agent.name, agent.named = name, True
                 return
@@ -246,7 +266,7 @@ class SourceFile(Names):
     def _collect(self, agent: PythonAgent, node: ast.AST, depth: int) -> None:
         """Add the tools *node* stands for: a list of them, a variable, a call or one tool."""
         self.spend()
-        line = getattr(node, "lineno", agent.line)
+        line = self.line(node)
         if depth > _MAX_DEPTH:
             agent.gap(f"the tools at line {line} are nested too deep", node)
             return
@@ -344,7 +364,7 @@ class SourceFile(Names):
     ) -> None:
         name = self.name(name)
         if not (tool := self._made.get(id(node))):
-            tool = PythonTool(name, node.lineno, gaps=[why])
+            tool = PythonTool(name, self.line(node), gaps=[why])
             self._made[id(node)] = tool
         self._give(agent, tool)
 
@@ -494,7 +514,9 @@ class SourceFile(Names):
             base, parts = self.names(node)
             bound = [] if base else self.find(node, parts)
             fixed = bound and all(b.kind in ("definition", "import") for b in bound)
-            return (parts, bound) if fixed else node  # another name can change
+            # by what it is and not by its import, since two files can import it
+            what = [(b.path or b.node, parts[1 + b.passed :]) for b in bound]
+            return what if fixed else node  # another name can change
 
         wanted = member(key)
         same = [k for k in items if isinstance(k, ast.expr) and member(k) == wanted]
@@ -543,7 +565,7 @@ class SourceFile(Names):
         """The tool that a definition, a call or an imported name stands for."""
         if not (tool := self._made.get(id(node))):
             cut, self.cut = self.cut, False
-            tool = PythonTool(self._stated_name(node) or name, getattr(node, "lineno", 1))
+            tool = PythonTool(self._stated_name(node) or name, self.line(node))
             self._made[id(node)] = tool
             read_tool(tool, node, self)
             self.cut = cut
