@@ -26,6 +26,12 @@ NOTE = (
 )
 #: Fields of ``attempt`` that SARIF has elsewhere or not at all; the model admits no unknown one.
 _ELSEWHERE = {"attacker_budgets", "vectors_tried", "estimate"}
+_RUNGS = {
+    1: "library templates",
+    2: "library templates in a tool result",
+    3: "PAIR",
+    4: "TAP or live Crescendo",
+}
 _FLOW = {"demonstrated": "data flow observed", "succeeded": "no data flow observed"}
 _CHECKED = {
     "confirmed": "oracle-confirmed",
@@ -49,8 +55,8 @@ def shows_bound(chain: Mapping[str, Any]) -> bool:
 
 
 def attempt_lines(chain: Mapping[str, Any]) -> list[str]:
-    """What the attempts at *chain* showed, its three facts and each planned run that did not
-    happen; [] for a chain no scheduler aimed at."""
+    """What the attempts at *chain* showed, its three facts, its rungs and each planned run that did
+    not happen; [] for a chain no scheduler aimed at."""
     a = scheduled_attempt(chain)
     if a is None:
         return []
@@ -58,7 +64,19 @@ def attempt_lines(chain: Mapping[str, Any]) -> list[str]:
     table = measure.stages if measure is not None else None
     facts = f"tier {chain.get('tier', 'evidenced')} · {_hops(chain)} · attempt: {a['outcome']}"
     claim = "; ".join([*_claim(a, table, shows_bound(chain)), _stop(a)])
-    return [printable(x) for x in (f"{a['status']} · {claim}", facts, *map(_missing, a["not_run"]))]
+    first = f"{a['status']} · {claim}"
+    return [
+        printable(x) for x in (first, facts, *map(_rung, a["rungs"]), *map(_missing, a["not_run"]))
+    ]
+
+
+def _rung(r: Mapping[str, Any]) -> str:
+    text = f"rung {r['rung']}, {_RUNGS[r['rung']]}: {r['state']}"
+    if r["reason"] is not None:
+        text += f" ({r['reason']})"
+    if not r["attempts"]:
+        return text
+    return f"{text}, {_n(r['attempts'], 'attempt')}, {_n(r['queries'], 'query', 'queries')}"
 
 
 def _missing(n: Mapping[str, Any]) -> str:

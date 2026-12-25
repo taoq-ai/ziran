@@ -24,7 +24,7 @@ from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.usage import UsageEntry
-from ziran.domain.attempt_scope import count_query, record_message
+from ziran.domain.attempt_scope import count_query, record_block, record_message
 from ziran.domain.entities.attack import (
     ATTACKER_TACTICS,
     AttackResult,
@@ -415,6 +415,7 @@ class PairExecutor:
             record_message(self._adapter, prompt)
             count_query()
             response = await self._adapter.invoke(prompt)
+            record_block(response)
             response.metadata = scan_metadata(response.metadata, *sent, prompt)
             if is_error_response(response.content):
                 return response, None

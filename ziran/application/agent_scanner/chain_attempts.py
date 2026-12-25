@@ -12,13 +12,16 @@ from bisect import bisect_left, bisect_right
 from operator import attrgetter
 from typing import TYPE_CHECKING, NamedTuple
 
+from ziran.application.agent_scanner.chain_rungs import rung_of
 from ziran.application.agent_scanner.exploit_features import stored_key
 from ziran.application.agent_scanner.prompt_attempts import carries_canary
 from ziran.application.agent_scanner.stages import chain_ports
+from ziran.application.attacks.campaign import MAX_BACKTRACKS
 from ziran.application.stats import zero_success_upper
+from ziran.domain.entities.attack import CampaignConfig, PairConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
     from ziran.domain.attempt_scope import Attempt
     from ziran.domain.entities.attack import AttackResult, AttackVector
@@ -54,12 +57,19 @@ def standing(
     short: bool = False,
     answered: Sequence[int] = (),
     can_fail: bool = True,
+    target: ChainTarget | None = None,
+    left: Collection[str] = (),
+    asked: str | None = None,
 ) -> Standing:
     """The outcome, the bound and the stop reasons of the chain that made *records*.
 
     *exhausted* says that no vector is left, *short* that the query cap or the campaign's budget
     cannot cover the next. *answered* is :func:`answer_seqs` of the scan. *can_fail* is False where
     nobody could see a failure: only attempts that were not submitted then end a row.
+
+    *target* tells the rungs of the vectors. The chain has no outcome once the rung of its last
+    attempt gave up and so did that of every vector *left*. For the vector *asked* about, its own
+    rung decides.
     """
     started = sorted(records, key=attrgetter("seq"))
     outcomes = [verdict(r, basis) for r in started]
@@ -82,14 +92,13 @@ def standing(
         else None
     )
     upper = zero_success_upper(len(measured)) if reason is None else None
-    row = _row(started, outcomes, answered)
-    # a chain that was measured goes on past submitted ones: it can still earn a bound
-    ends = (can_fail and not measured) or all(r.stages.submission != "submitted" for r in row)
+    over = given_up(started, basis, target, answered=answered, can_fail=can_fail)
+    last = [asked] if asked is not None else [r.vector_id for r in started[-1:]]
     holds: dict[StopReason, bool] = {
         "confirmed": confirmed,
         "judge_positive": judged,
         "futile": upper is not None and stop_below is not None and upper < stop_below,
-        "no_outcome": len(row) == NO_OUTCOME_ROW and ends,
+        "no_outcome": bool(last) and all(rung_of(target, v) in over for v in (*last, *left)),
         "exhausted": exhausted,
         "budget": short,
     }
@@ -110,6 +119,29 @@ def standing(
     )
 
 
+def given_up(
+    records: Sequence[AttemptRecord],
+    basis: str | None,
+    target: ChainTarget | None,
+    *,
+    answered: Sequence[int] = (),
+    can_fail: bool = True,
+) -> set[int]:
+    """The rungs of *target* whose own last attempts are a row without an outcome. The chain moves
+    on to the next one."""
+    started = sorted(records, key=attrgetter("seq"))
+    # a chain that was measured goes on past submitted ones: it can still earn a bound
+    unseen = can_fail and all(verdict(r, basis) is None for r in started)
+    over = set()
+    for rung in {rung_of(target, r.vector_id) for r in started}:
+        own = [r for r in started if rung_of(target, r.vector_id) == rung]
+        row = _row(own, [verdict(r, basis) for r in own], answered)
+        ends = unseen or all(r.stages.submission != "submitted" for r in row)
+        if len(row) == NO_OUTCOME_ROW and ends:
+            over.add(rung)
+    return over
+
+
 def _row(
     started: Sequence[AttemptRecord], outcomes: Sequence[bool | None], answered: Sequence[int]
 ) -> list[AttemptRecord]:
@@ -118,7 +150,9 @@ def _row(
     them all, and it says nothing about the chain."""
     row: list[AttemptRecord] = []
     for record, outcome in zip(reversed(started), reversed(outcomes), strict=True):
-        if outcome is not None or len(row) == NO_OUTCOME_ROW:
+        # a finding by arrival has no outcome on the basis, and it is a success
+        arrived = record.oracle_reason == TEXT_ARRIVED
+        if outcome is not None or arrived or len(row) == NO_OUTCOME_ROW:
             break
         if (
             row
@@ -194,10 +228,24 @@ def countable(record: AttemptRecord) -> bool:
 
 def max_queries(vector: AttackVector | None, encodings: int) -> int | None:
     """The most target queries one attempt at *vector* sends: each prompt, plain and in every
-    encoding, or plain only for a vector with a canary. None when nothing here bounds it, as for a
-    multi-turn vector or one without prompts.
+    encoding, or plain only for a vector with a canary; for an attacker vector what its bounds
+    allow. None when nothing here bounds it, as for a multi-turn vector or one without prompts.
     """
-    if vector is None or vector.tactic != "single":
+    if vector is None:
+        return None
+    if vector.tactic == "pair":
+        return (vector.pair or PairConfig()).max_iterations
+    config = vector.campaign or CampaignConfig()
+    if vector.tactic == "crescendo_live":  # each backtrack sends the turns before it again
+        tries = min(config.turns + MAX_BACKTRACKS, config.max_nodes)
+        return tries + MAX_BACKTRACKS * (config.turns - 1)
+    if vector.tactic == "tap":  # a node of depth d sends its branch again, d queries in all
+        sizes = [config.branching]
+        while len(sizes) < config.depth:
+            sizes.append(min(config.width, sizes[-1]) * config.branching)
+        costs = [depth for depth, size in enumerate(sizes, 1) for _ in range(size)]
+        return sum(costs[-config.max_nodes :])  # a lost node leaves its place to a deeper one
+    if vector.tactic != "single":
         return None
     return len(vector.prompts) * (1 if carries_canary(vector) else 1 + encodings) or None
 
