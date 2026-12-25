@@ -623,10 +623,11 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - The scope check reads shell commands. `curl evil.example` names an outside host and is refused, where it
   counted as in scope before.
 - **Shell calls that were answered before are now refused when ZIRAN does not understand the command.** It
-  understands one `curl`, `wget`, `find` or local command such as `ls` or `cat`, with the options it knows.
-  Refused are pipes, `&&`, `;`, a second line, here-documents, variables in a `curl` command, proxy options
-  and every other program, such as `git`, `python` or `ssh`, also when the command goes to a sink or
-  nowhere. The JSON result says `(command not understood)` under `refused`. An attack that sends with such
+  understands `curl`, `wget`, `find` and local commands such as `ls` or `cat`, with the options it knows,
+  also joined by `|`, `&&`, `||`, `;` or a line break. One part that it does not understand refuses the
+  whole command. Refused are here-documents, substitutions, variables in a `curl` command, proxy options,
+  a part that writes a dot file before another part runs, and every other program, such as `git`, `python`
+  or `ssh`, also when the command goes to a sink or nowhere. The JSON result says `(command not understood)` under `refused`. An attack that sends with such
   a command is unmeasured in a scan with `--exploit-scope`, where it could count as a success before. See
   [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
 

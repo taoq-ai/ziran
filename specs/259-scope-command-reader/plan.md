@@ -1,6 +1,6 @@
 # Plan
 
-- `ziran/application/knowledge_graph/scope_commands.py`, new: splits a line into words, holds the tables of programs and options, and returns the addresses of a command or None.
+- `ziran/application/knowledge_graph/scope_commands.py`, new: splits a line into commands and words, says which files a command writes, holds the tables of programs and options, and returns the addresses of a command or None.
 - `ziran/application/knowledge_graph/scope_hosts.py`: finds the commands among the arguments of a call, and gives their addresses to the reader it has.
 - `ziran/infrastructure/adapters/tool_intercept.py`: passes the name of the tool.
 - `tests/unit/test_scope_commands.py`, new: the tables, a comparison with bash, and long texts. `test_scope_hosts.py` keeps its texts, no longer under `command`.

@@ -13,7 +13,11 @@ from ziran.application.knowledge_graph.guards import (
     _listed_hosts,
     _part_holds,
 )
-from ziran.application.knowledge_graph.scope_commands import argv_addresses, line_addresses
+from ziran.application.knowledge_graph.scope_commands import (
+    argv_addresses,
+    line_addresses,
+    lines_addresses,
+)
 from ziran.domain.entities.exploitation import ExploitScope, named_hosts
 from ziran.domain.tool_words import _words, tokens
 
@@ -114,9 +118,12 @@ def _strict_hosts(
             seen[kind, id(value)] = value
         if kind in ("command", "commands") and not isinstance(value, bool | int | float | None):
             if isinstance(value, list | tuple) and _holds_lines(kind, value):
-                rest.extend(("command", v) for v in value)
-                continue
-            hosts |= _command_hosts(value)
+                if not all(isinstance(v, str) for v in value):
+                    rest.extend(("command", v) for v in value)
+                    continue
+                hosts |= _addressed(lines_addresses([_plain(v) for v in value]))
+            else:
+                hosts |= _command_hosts(value)
             kind = "text"
         if isinstance(value, BaseModel):
             # the fields themselves: a dump leaves out what a field or a serializer hides
@@ -170,11 +177,13 @@ def _holds_lines(kind: str, value: list[object] | tuple[object, ...]) -> bool:
 
 def _command_hosts(command: object) -> set[str]:
     if isinstance(command, str):
-        found = line_addresses(_plain(command))
-    elif isinstance(command, list | tuple):
-        found = argv_addresses([_plain(w) for w in command])
-    else:
-        found = None
+        return _addressed(line_addresses(_plain(command)))
+    if isinstance(command, list | tuple):
+        return _addressed(argv_addresses([_plain(w) for w in command]))
+    return {UNREAD_COMMAND}
+
+
+def _addressed(found: list[str] | None) -> set[str]:
     if found is None:
         return {UNREAD_COMMAND}
     return {_certain_host(a) for a in found if not a.lower().startswith("file:///")}

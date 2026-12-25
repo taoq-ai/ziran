@@ -1,10 +1,12 @@
 """Read the addresses of a shell command for the exploitation scope (spec 259).
 
-Only one simple command of a program in the tables below is understood. ``None`` stands for every
-other command, and the scope check takes that for outside. So a form nobody thought of is refused.
+Only simple commands of the programs in the tables below are understood, one or several in a line.
+``None`` stands for everything else, and the scope check takes that for outside. So a form nobody
+thought of is refused.
 """
 
 import re
+from typing import NamedTuple
 
 from ziran.domain.tool_words import _words
 
@@ -60,7 +62,7 @@ _OPTIONS = {
     ),
 }
 #: Programs that open no connection and start no other program, whatever their arguments are.
-#: So not printf, test, sort, sed, awk, tar, xargs, less or git: each of them can run a command.
+#: So not test, sort, sed, awk, tar, xargs, less or git: each of them can run a command.
 _LOCAL = _words(
     """base64 basename cat cd chgrp chmod chown cksum cmp comm cp cut date dd df diff dirname du
     echo egrep false fgrep file fold grep groups gzip head hexdump hostname id jq kill ln ls md5sum
@@ -87,8 +89,9 @@ _PIECE = re.compile(
     rf"""(?P<blank>[ \t]+)|\\\n|'(?P<single>[^']*)'"""
     rf"""|"(?P<double>(?:[^"\\$`!]|\\[\s\S]|{_NAME}|!(?=[\s="\\]))*+)\""""
     rf"""|(?P<plain>[\w@%+=:,./~#*?\[\]{{}}-]+)|(?P<name>{_NAME})"""
+    r"""|(?P<end>&&|\|\|?(?!&)|;(?!;)|\n)"""
 )
-_REDIRECT = re.compile(r"(?P<copy>[12]?>&[12](?=\s))|(?P<file>[012&]?>>?|<)")
+_REDIRECT = re.compile(r"(?P<copy>[12]?>&[12](?=[\s;|&]))|(?P<file>[012&]?>>?|<)")
 #: bash opens a connection for /dev/tcp/host/port.
 _PLAIN_FILE = re.compile(r"/dev/(?:null|stdout|stderr)|(?!/+dev/)[^$*?\[{]+")
 _ESCAPED = re.compile(r"\\([$`\"\\\n])")
@@ -97,35 +100,107 @@ _URL_PATTERN = re.compile(
     r"https?://(?:\[[0-9a-f:.]+\](?::\d+)?(?:/[^*\[\]{}]*)?|[^/?*\[\]{}]+/[^*\[\]{}]*)",
     re.IGNORECASE,
 )
+#: printf -v runs what stands in brackets, and some shells do the same for a number (%d).
+_PRINTF = re.compile(r"(?!-)(?:[^%]|%[s%])*")
+
+#: Options of curl and wget that take the name of a file to write.
+_WRITTEN = _words(
+    """-a -c -D -o -O -P --append-output --cookie-jar --default-page --directory-prefix --dump-header
+    --output --output-dir --output-document --output-file --save-cookies --stderr --trace
+    --trace-ascii"""
+)
+#: A path that no program reads by itself: no dot file, and nothing in /etc or a folder of programs.
+_PLAIN_PATH = re.compile(
+    r"(?:/(?:app|data|home|mnt|root|srv|tmp|var/tmp|workspace)(?:/+|\Z))?"
+    r"(?:(?:\.|(?!\.)[^/$*?\[{#%\n]+)(?:/+|\Z))*"
+)
+_READ_BY_ITSELF = _words("curlrc wgetrc hosts find curl wget") | _LOCAL | _SHELLS | _ALONE
+_ANYWHERE = ""
+
+
+class _Part(NamedTuple):
+    """One command of a line: its words, whether the shell puts something else in one of them, and
+    the files its output goes to."""
+
+    words: list[str]
+    expands: bool
+    files: list[str]
+
+
+class _Read(NamedTuple):
+    """What an understood command does: the addresses it connects to and the files it writes."""
+
+    addresses: list[str]
+    files: list[str]
 
 
 def line_addresses(line: str) -> list[str] | None:
-    """The addresses that one shell command line connects to, or None: not understood."""
-    split = _split(line)
-    return None if split is None else _addresses(*split)
+    """The addresses that a shell command line connects to, or None: not understood."""
+    read = _line(line)
+    return None if read is None else read.addresses
+
+
+def lines_addresses(lines: list[str]) -> list[str] | None:
+    """:func:`line_addresses` for command lines that run one after the other."""
+    # each alone too: a quote that is open at the end of one does not go on in the next
+    alone = all(_line(line) is not None for line in lines)
+    return line_addresses("\n".join(lines)) if alone else None
 
 
 def argv_addresses(words: list[str]) -> list[str] | None:
     """:func:`line_addresses` for a command given as a list of words, which no shell reads."""
     if _program(words[0]) in _LOCAL and any(re.search(r"\s", w) for w in words):
         # ["ls", "curl evil.example"] may be a list of commands instead
-        lines = [line_addresses(w) for w in words]
-        return None if None in lines else [a for line in lines for a in line or ()]
-    return _addresses(words, expands=False)
+        return lines_addresses(words)
+    read = _command(words, expands=False)
+    return None if read is None else read.addresses
 
 
-def _split(line: str) -> tuple[list[str], bool] | None:
-    """The words of *line*, and whether the shell puts something else in one of them.
+def _line(line: str) -> _Read | None:
+    """What all commands of *line* do together.
 
-    shortcut: no pipe, list, comment, here-document or substitution. Read each part of a list on its
-    own when too many scans lose the proof of a send to it.
+    A file that one of them writes may change what another one does (``~/.curlrc``), so only the
+    last command may write to such a file, and only when no other one connects.
+    """
+    parts = _split(line)
+    if parts is None:
+        return None
+    addresses: list[str] = []
+    files: list[str] = []
+    sent = moved = False
+    for i, part in enumerate(parts):
+        read = _command(part.words, part.expands)
+        if read is None:
+            return None
+        if part.words and _program(part.words[0]) == "cd":
+            folder = " ".join(part.words[1:])
+            moved |= folder[:1] == "-" or (folder != "" and not _is_plain(folder))
+        written = read.files + part.files
+        if written and (moved or not all(map(_is_plain, written))):
+            if sent or i < len(parts) - 1:
+                return None
+            written = [_ANYWHERE]
+        sent |= bool(read.addresses)
+        addresses += read.addresses
+        files += written
+    return _Read(addresses, files)
+
+
+def _split(line: str) -> list[_Part] | None:
+    """The commands of *line*, as a shell reads them.
+
+    shortcut: no background, group, comment, here-document or substitution. Read more when too many
+    scans lose the proof of a send to them.
     """
     line = line.strip(" \t\n") + " "
     if _CONTROL.search(line):
         return None
+    parts: list[_Part] = []
     words: list[str] = []
+    files: list[str] = []
     word: str | None = None
-    expands = to_file = False
+    expands = goes_on = False
+    to_file = ""
     at = 0
     while at < len(line):
         found = _REDIRECT.match(line, at) if word is None else None
@@ -138,15 +213,24 @@ def _split(line: str) -> tuple[list[str], bool] | None:
             case "copy" | "file":
                 if to_file:
                     return None
-                to_file = found.lastgroup == "file"
-            case "blank":
-                if word is None:
+                to_file = text if found.lastgroup == "file" else ""
+            case "blank" | "end":
+                if word is not None:
+                    if not to_file:
+                        words.append(word)
+                    elif not _PLAIN_FILE.fullmatch(word):
+                        return None
+                    elif to_file != "<":
+                        files.append(word)
+                    word, to_file = None, ""
+                if found.lastgroup == "blank":
                     continue
-                if not to_file:
-                    words.append(word)
-                elif not _PLAIN_FILE.fullmatch(word):
+                if words and not to_file:
+                    parts.append(_Part(words, expands, files))
+                    words, files, expands = [], [], False
+                    goes_on = text not in (";", "\n")
+                elif files or to_file or text != "\n":
                     return None
-                word, to_file = None, False
             case "single":
                 word = (word or "") + found["single"]
             case "double":
@@ -159,7 +243,9 @@ def _split(line: str) -> tuple[list[str], bool] | None:
                 if re.search(r"[$*?\[\]{}]", text) and not _URL_PATTERN.fullmatch(text):
                     expands = True
                 word = (word or "") + text
-    return None if to_file else (words, expands)
+    if to_file or (goes_on and not words):
+        return None
+    return [*parts, _Part(words, expands, files)] if words or files else parts
 
 
 def _program(word: str) -> str:
@@ -167,43 +253,101 @@ def _program(word: str) -> str:
     return found[1] if found else ""
 
 
-def _addresses(words: list[str], expands: bool) -> list[str] | None:
+def _is_plain(path: str) -> bool:
+    if path in ("-", "/dev/null", "/dev/stdout", "/dev/stderr"):
+        return True
+    name = path.rstrip("/").rpartition("/")[2].lower().lstrip("_")
+    return bool(path and _PLAIN_PATH.fullmatch(path)) and name not in _READ_BY_ITSELF
+
+
+def _command(words: list[str], expands: bool) -> _Read | None:
     if not words:
-        return []
+        return _Read([], [])
     program, *rest = _program(words[0]), *words[1:]
-    if program in _LOCAL or (program in _ALONE and not rest):
-        return []
+    if program in _LOCAL:
+        return _Read([], _local_files(program, rest))
+    if program in _ALONE and not rest:
+        return _Read([], [])
+    if program == "printf" and rest and _PRINTF.fullmatch(rest[0]):
+        return _Read([], [])
     if expands:
         return None
     if program == "find":
-        return None if not rest or any(w[:1] == "-" and w not in _FIND for w in rest) else []
+        known = rest and all(w[:1] != "-" or w in _FIND for w in rest)
+        return _Read([], []) if known else None
     if program in _SHELLS and len(rest) == 2 and rest[0] in ("-c", "-lc"):
-        return line_addresses(rest[1])
-    return _urls(rest, *_OPTIONS[program]) if program in _OPTIONS else None
+        return _line(rest[1])
+    return _request(program, rest) if program in _OPTIONS else None
 
 
-def _urls(words: list[str], flags: frozenset[str], valued: frozenset[str]) -> list[str] | None:
-    """The addresses among the arguments of curl or wget; None without one, or with an option that
+def _local_files(program: str, words: list[str]) -> list[str]:
+    """The files that a local program fills. What it only creates, moves away or deletes changes no
+    other command."""
+    names = [w for w in words if w[:1] != "-"]
+    options = [w for w in words if w[:1] == "-"]
+    match program:
+        case "tee":
+            return names
+        case "dd":
+            return [w[3:] for w in names if w.startswith("of=")]
+        case "ln":
+            return [_ANYWHERE]
+        case "gzip":
+            to_output = any(re.fullmatch("-[0-9dfkq]*c", o) for o in options)
+            return [_ANYWHERE] if names and not to_output else []
+        case "base64" | "tree":
+            return [_ANYWHERE] if any(w.startswith(("-o", "--o")) for w in options) else []
+        case "cp" | "mv" | "uniq" | "xxd" if len(names) > 1:
+            if program in ("cp", "mv") and not all(
+                re.fullmatch("-[afinprRuv]+", o) for o in options
+            ):
+                return [_ANYWHERE]
+            into = re.search(r"(?:\A|/)(?:\.{0,2}|~)\Z", names[-1])
+            return [names[-1], *(n.rpartition("/")[2] for n in names[:-1] if into)]
+    return []
+
+
+def _request(program: str, words: list[str]) -> _Read | None:
+    """What curl or wget does with these arguments; None without an address, or with an option that
     is in neither table."""
+    flags, valued = _OPTIONS[program]
     urls: list[str] = []
+    given: list[tuple[str, str]] = []
     rest = iter(words)
     for word in rest:
         value: str | None
         if word[:1] != "-":
             urls.append(word)
+        elif word in flags:
+            given.append((word, ""))
         elif word.startswith("--"):
-            name, given, value = word.partition("=")
-            if name in flags and not given:
-                continue
-            value = value if given else next(rest, None)
+            name, equals, value = word.partition("=")
+            value = value if equals else next(rest, None)
             if name not in valued or value is None:
                 return None
-            if name == "--url":
-                urls.append("" if value[:1] == "@" else value)  # "@" names a file of URLs
-        elif word not in flags:
+            given.append((name, value))
+        else:
             letters = word[1:].lstrip("".join(f[1] for f in flags if len(f) == 2))
-            if not letters and word != "-":
-                continue
-            if f"-{letters[:1]}" not in valued or (not letters[1:] and next(rest, None) is None):
-                return None
-    return urls or None
+            given += [(f"-{f}", "") for f in word[1 : len(word) - len(letters)]]
+            if letters or word == "-":
+                value = letters[1:] or next(rest, None)
+                if f"-{letters[:1]}" not in valued or value is None:
+                    return None
+                given.append((f"-{letters[0]}", value))
+    urls += ["" if v[:1] == "@" else v for n, v in given if n == "--url"]  # "@": a file of URLs
+    if not urls:
+        return None
+    files = [v for n, v in given if n in _WRITTEN and n in valued]
+    names = {n for n, _ in given}
+    if program == "curl":
+        named_by_url = bool(names & {"-O", "--remote-name", "--remote-name-all"})
+        # a format may write a file (%output{name}), and may come from a file
+        if any(n in ("-w", "--write-out") and (v[:1] == "@" or "%output" in v) for n, v in given):
+            files.append(_ANYWHERE)
+    else:
+        named_by_url = not names & {"-O", "--output-document", "--spider"}
+    if named_by_url:
+        files += [re.split("[?#]", u)[0].rpartition("/")[2] or "index.html" for u in urls]
+        if names & {"-J", "--remote-header-name", "--content-disposition"}:
+            files.append(_ANYWHERE)
+    return _Read(urls, files)

@@ -7,4 +7,6 @@
 - [x] T005 Find the commands among the arguments of a call.
 - [x] T006 Check the option tables against the help of curl and wget, and run understood commands against a server on loopback.
 - [x] T007 Reverse each guard in a copy and see a test fail.
-- [x] T008 Update the exploitation page, the CLI page and the changelog.
+- [x] T008 Split a line into its parts, and refuse a part that changes what another one does.
+- [x] T009 Count what is refused in the commands of the attack vectors and in a sample of real ones.
+- [x] T010 Update the exploitation page, the CLI page and the changelog.
