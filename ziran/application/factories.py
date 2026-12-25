@@ -273,6 +273,12 @@ FRAMEWORKS: dict[str, Framework] = {
         "strands_adapter:StrandsAdapter",
         _exposed("graph", "swarm", "agent"),
     ),
+    "claude-agent-sdk": Framework(
+        "claude-agent-sdk",
+        "claude-agent-sdk",
+        "claude_agent_sdk_adapter:ClaudeAgentSDKAdapter",
+        _exposed("options"),
+    ),
     "function": Framework("ziran", "all", "function_adapter:FunctionAdapter", _function),
 }
 
