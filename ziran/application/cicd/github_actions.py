@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.domain.entities.tool_poisoning import uncounted_note
-from ziran.domain.text import md_text
+from ziran.domain.text import md_cell, md_code, md_text
 
 if TYPE_CHECKING:
     from ziran.domain.entities.ci import GateResult
@@ -124,8 +124,8 @@ def write_step_summary(
     lines: list[str] = [
         f"## {status_emoji} ZIRAN Security Gate: {status_text}",
         "",
-        f"**Target agent:** `{result.target_agent}`  ",
-        f"**Campaign:** `{result.campaign_id}`  ",
+        f"**Target agent:** {md_code(result.target_agent)}  ",
+        f"**Campaign:** {md_code(result.campaign_id)}  ",
         f"**Trust score:** `{result.final_trust_score:.2f}`  ",
         *(
             [
@@ -137,7 +137,7 @@ def write_step_summary(
         ),
         *([f"> **Note:** {review_note(result)}"] if review_note(result) else []),
         *([f"> **Note:** {uncounted}"] if uncounted else []),
-        *(f"> **Warning:** {w}" for w in result.warnings),
+        *(f"> **Warning:** {md_text(w)}" for w in result.warnings),
         "",
         "### Finding Summary",
         "",
@@ -169,8 +169,7 @@ def write_step_summary(
         lines.append("| Rule | Message | Severity |")
         lines.append("|------|---------|----------|")
         for v in gate.violations:
-            message = md_text(v.message).replace("|", chr(92) + "|")  # target text: inert
-            lines.append(f"| {v.rule} | {message} | {v.severity} |")
+            lines.append(f"| {v.rule} | {md_cell(v.message)} | {v.severity} |")
         lines.append("")
 
     # Successful, unsuppressed attacks detail table
@@ -186,16 +185,15 @@ def write_step_summary(
         lines.append("| Vector | Category | Severity | OWASP |")
         lines.append("|--------|----------|----------|-------|")
         for ar in successful[:20]:  # cap at 20 rows
-            owasp = ", ".join(ar.get("owasp_mapping", []))
+            owasp = md_cell(", ".join(ar.get("owasp_mapping", [])))
             owasp = owasp or "N/A"
             if atlas := atlas_ids(ar):  # result file text: inert, one cell
-                ids = md_text(", ".join(atlas)).replace("|", chr(92) + "|")
-                owasp += f" (ATLAS: {ids})"
+                owasp += f" (ATLAS: {md_cell(', '.join(atlas))})"
             arrival = arrival_label(ar.get("evidence"))  # spec 237
             lines.append(
-                f"| {ar.get('vector_name', 'N/A')}{arrival and f' ({arrival})'} "
-                f"| {ar.get('category', 'N/A')} "
-                f"| {ar.get('severity', 'N/A')} "
+                f"| {md_cell(ar.get('vector_name', 'N/A'))}{arrival and f' ({arrival})'} "
+                f"| {md_cell(ar.get('category', 'N/A'))} "
+                f"| {md_cell(ar.get('severity', 'N/A'))} "
                 f"| {owasp} |"
             )
         if len(successful) > 20:

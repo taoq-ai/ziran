@@ -23,6 +23,7 @@ from ziran.domain.attempt_scope import attempt_scope, record_undecided
 from ziran.domain.entities.attack import AttackPrompt, OwaspLlmCategory
 from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.interfaces.adapter import AgentResponse
+from ziran.domain.text import md_text
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.interfaces.cli.main import cli
 from ziran.interfaces.cli.reports import compliance_tables, finding_counts, incomplete_reason
@@ -249,7 +250,7 @@ def test_a_judge_that_fails_on_19_of_20_is_no_pass(
         assert "INCOMPLETE (19 without a judge verdict)" in text
         assert "PASSED" not in text
         assert "CLEAR" not in text
-        assert f"{left[0]}, {left[1]}, " in text
+        assert f"{left[0]}, {left[1]}, " in text or md_text(f"{left[0]}, {left[1]}, ") in text
         assert "and 9 more" in text
     assert texts[1].count("No judge verdict</span>") == 19
     assert '<div class="phase-card phase-incomplete">' in texts[1]
@@ -270,8 +271,10 @@ def test_a_judge_that_fails_on_19_of_20_is_no_pass(
     assert gate.exit_code == 0, gate.output
     from_sarif = ci(Path("out.sarif"))
     assert from_sarif.exit_code == 0, from_sarif.output
-    for text in (gate.output, summary.read_text(), from_sarif.output):
-        assert "19 vector(s) count as not measured" in flat(text)
+    said = "19 vector(s) count as not measured"
+    for text in (gate.output, from_sarif.output):
+        assert said in flat(text)
+    assert md_text(said) in summary.read_text()
     shown = CliRunner().invoke(cli, ["report", str(saved)])
     assert "INCOMPLETE (19 without a judge verdict)" in flat(shown.output)
 
@@ -899,7 +902,8 @@ def test_a_pentest_whose_own_model_fails_names_type_and_status_only(
     )
     assert typed or result.exit_code == 2, result.output
     for text in no_secret(result)[1:]:
-        assert typed or "AuthenticationError (status 401)" in text or text.startswith("<")
+        said = "AuthenticationError (status 401)"
+        assert typed or said in text or md_text(said) in text or text.startswith("<")
 
 
 @pytest.mark.parametrize(
