@@ -190,6 +190,10 @@ is seen only in `host`, `url` or a `curl` or `wget` command.
 A deny on a host removes a call only when `host`, `url` or a plain `curl` or
 `wget` command names that host and no other address in the call escapes the rule.
 
+A guard with an `agent` applies to that agent only. Use the agent's exact ID in `ziran scan`, its
+name in `ziran audit`, and the agent name of the trace in `ziran analyze-traces`. A guard for an agent
+that the run did not find applies to nothing, and a warning names it.
+
 Use a tool ID or name. A scope can list host, path or command patterns. A
 `deny` with no scope removes the tool from chain results. A scoped deny
 removes a matching concrete call when the scope can be established. Approvals,

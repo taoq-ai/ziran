@@ -26,6 +26,7 @@ from ziran.application.knowledge_graph.guards import (
     host_reader,
     owned_guards,
     sent_outside,
+    unknown_agents,
 )
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
@@ -40,7 +41,12 @@ from ziran.application.trace_analysis.alerting import (
     match_predeploy,
 )
 from ziran.domain.entities.capability import BlastRadiusConfig, CapabilityType
-from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
+from ziran.domain.entities.phase import (
+    WARNINGS_METADATA_KEY,
+    CampaignResult,
+    PhaseResult,
+    ScanPhase,
+)
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
@@ -201,7 +207,9 @@ class AnalyzerService:
 
         # spec 181, FR-016: an incomplete session analysis is never a clean pass
         status = merge_status(statuses)
-        incomplete = {} if status["complete"] else {"chain_analysis": status}
+        extra: dict[str, Any] = {} if status["complete"] else {"chain_analysis": status}
+        if warnings := unknown_agents(self._guards, tools_by_agent):
+            extra[WARNINGS_METADATA_KEY] = warnings
 
         campaign_id = f"trace-{uuid.uuid4().hex[:12]}"
         total_vulns = len(aggregated)
@@ -243,7 +251,7 @@ class AnalyzerService:
             metadata={
                 "sessions_analyzed": len(sessions),
                 "trace_source": (sessions[0].source if sessions else "unknown"),
-                **incomplete,
+                **extra,
             },
         )
 

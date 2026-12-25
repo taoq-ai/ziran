@@ -426,6 +426,7 @@ strongest tier, then the earliest. `occurrence_count` stays the total, and
 | schema nodes visited per tool | 256 | a remainder port |
 | endpoints (source, sink pairs) per agent | 10,000 | keep evidenced first; mark incomplete, `endpoint_cap` |
 | endpoints per analysis | 50,000 | the same |
+| rows added by the split between owners whose guards differ (spec 254) | 50,000 | keep the row whole, drop none; mark incomplete, `endpoint_cap` with `dropped` 0 |
 
 ```python
 # graph.py

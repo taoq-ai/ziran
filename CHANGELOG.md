@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Guards of one agent
+
+- A guard with an `agent` splits a cycle or graph-edge finding only between agents whose guards differ.
+  30 agents with the same seven tools and one such guard gave 53,153 findings and an incomplete
+  analysis. They give 4,556 and a complete one. A finding that no agent's guard reads keeps the id it
+  has without guards. A suppression saved for one pair of agents may no longer match, and its finding
+  then shows again.
+- `ziran scan`, `ziran audit` and `ziran analyze-traces` warn when a guard names an agent they did not
+  find. Findings and exit codes stay the same.
+- The approval guard of a tool that needs permission covers that tool only. The id `tool_send_*` no
+  longer covers `tool_send_email` of another agent.
+- An analysis that stops splitting findings at the row limit says so. It no longer reports "0 findings
+  left out".
+
 ### Trace evidence
 
 - The Markdown and HTML reports say which findings the target's trace decided or also showed.

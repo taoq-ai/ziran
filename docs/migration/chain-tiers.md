@@ -88,7 +88,9 @@ These defaults change:
 - **Very large targets.** Above 10,000 chains per agent or 50,000 per
   analysis the run keeps the evidenced chains first and marks the analysis
   incomplete. `ziran ci` then fails under `chain_analysis_incomplete`, and
-  `ziran audit` exits `1`, also with no findings.
+  `ziran audit` exits `1`, also with no findings. When only the split of
+  findings between agents with different guards reaches the limit, nothing is
+  left out: the message says that findings were kept whole.
 
 New fields, all optional for readers: `evidence.flow` (the hops of the
 witness, each with `basis`), `evidence.sink_ports`, `evidence.observed`,
