@@ -206,7 +206,7 @@ def _multi_agent_scan(path: Path, patch: pytest.MonkeyPatch) -> list[str]:
 
 def session(name: str = NAME) -> PentestSession:
     done = PentestSession(status=PentestStatus.COMPLETE, max_iterations=1)
-    done.plan = PentestPlan(goal="goal")
+    done.plan = PentestPlan(goal=name)
     done.add_step(
         PentestStep(
             step_type=PentestStepType.SCAN,
