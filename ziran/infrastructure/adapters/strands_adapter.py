@@ -148,6 +148,8 @@ class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
         unsafe = self._layout.is_opaque(tool) or any(map(intercept.stubs, real_names(tool)))
         if stub and unsafe and not intercept.stubs(name):
             raise intercept.refuse(name, inputs)
+        if not stub and self._layout.is_opaque(tool):  # it can run any tool out of sight
+            intercept.missed |= intercept.wrapped
         return intercept.before(name, inputs)
 
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:

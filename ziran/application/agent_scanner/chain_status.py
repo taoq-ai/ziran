@@ -179,6 +179,7 @@ def _earned(
         can_fail=record.can_fail(key),
         target=target,
         left=[v for v in planned if v not in tried],
+        seen=record.sees(target, chain),
     )
     counted = [r for r in results if r.vector_id in ids and of_its_chain(r)]
     won = attempt.status in ("demonstrated", "succeeded") or any(r.goal_met for r in counted)

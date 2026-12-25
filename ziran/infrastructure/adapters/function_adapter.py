@@ -255,6 +255,11 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             )
         return tuple(found)
 
+    @property
+    def unseen_tools(self) -> frozenset[str]:
+        """Those :attr:`scan_warnings` names: a call came from outside, or none came at all."""
+        return super().unseen_tools | (self.intercepted_tools - self._reached)
+
     def get_state(self) -> AgentState:
         """The conversation since the last reset."""
         return AgentState(

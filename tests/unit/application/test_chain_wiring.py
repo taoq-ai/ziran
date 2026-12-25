@@ -564,7 +564,9 @@ class TestWithoutAJudge:
                 config={"chain_scheduler": "mean", "stop_below": stop_below}
                 | ({"llm_client": Judge(SUCCESS)} if isolates else {}),
                 adapter=SimpleNamespace(
-                    intercepted_tools=frozenset(A.tools), isolates_sessions=isolates
+                    intercepted_tools=frozenset(A.tools),
+                    isolates_sessions=isolates,
+                    memory_persists_across_reset=False,
                 ),
                 graph=AttackKnowledgeGraph(),
             )

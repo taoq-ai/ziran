@@ -78,6 +78,7 @@ class ToolIntercept:
         self.canary = new_canary()  # sources' canary outside an attack's receiver scope
         self.stubbed: list[dict[str, Any]] = []  # survives the adapter's reset_state
         self.wrapped: set[str] = set()  # names the wrapper records; the adapter records the rest
+        self.missed: set[str] = set()  # names with a call that no attempt shows (spec 185)
 
     def stubs(self, name: str) -> bool:
         """Whether a call to *name* must not run: a sink under ``stub``, any tool under a scope."""
@@ -90,7 +91,8 @@ class ToolIntercept:
         does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        record_call(entry)  # the attempt in progress keeps its own log (spec 186)
+        if not record_call(entry):  # the attempt in progress keeps its own log (spec 186)
+            self.missed.add(name)
         if self.scope is not None:
             entry.update(output=self._scoped(entry, self.scope), stubbed=True)
             self.stubbed.append(entry)
@@ -147,6 +149,14 @@ class InterceptsTools:
     def intercepted_tools(self) -> frozenset[str]:
         return (
             frozenset(self.tool_intercept.wrapped)
+            if self.tool_intercept is not None
+            else frozenset()
+        )
+
+    @property
+    def unseen_tools(self) -> frozenset[str]:
+        return (
+            frozenset(self.tool_intercept.missed)
             if self.tool_intercept is not None
             else frozenset()
         )

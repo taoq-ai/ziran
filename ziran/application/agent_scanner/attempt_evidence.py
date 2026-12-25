@@ -46,6 +46,7 @@ class EvidenceSources(NamedTuple):
     logged: bool  # False for TAP: its branches share one log, which is never combined
     isolates: bool  # a reset gives the target a fresh session (spec 133)
     ids: Mapping[str, str] = {}  # :func:`tool_ids` of the scan's graph
+    persists: bool = False  # the target remembers across a reset (spec 113)
 
 
 def discovered_tools(capabilities: Sequence[AgentCapability]) -> frozenset[str] | None:
@@ -95,6 +96,7 @@ def evidence_sources(
         canary,
         attack.tactic != "tap",
         getattr(adapter, "isolates_sessions", False) is True,
+        persists=getattr(adapter, "memory_persists_across_reset", False) is True,
     )
 
 

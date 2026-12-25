@@ -12,21 +12,22 @@ from __future__ import annotations
 
 import platform
 import secrets
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field, NonNegativeInt
+from pydantic import Field, NonNegativeInt, PrivateAttr, field_serializer
 
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.chain_attempts import chain_finder, outstanding
-from ziran.application.agent_scanner.chain_rungs import merged
+from ziran.application.agent_scanner.chain_rungs import fresh_sessions, merged
 from ziran.application.agent_scanner.stages import chain_ports
 from ziran.domain.entities.capability import chain_key
 from ziran.domain.entities.chain_plan import ChainTarget, SchedulerSettings
-from ziran.domain.entities.stage import AttemptRecord  # noqa: TC001 (pydantic reads it)
+from ziran.domain.entities.stage import SHARED, AttemptRecord
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scanner import AgentScanner
@@ -69,6 +70,21 @@ class SchedulerRecord(SchedulerSettings):
         description="Why planned runs did not happen: by vector for those left, or by "
         "vector#trial for that one",
     )
+    unseen: frozenset[str] = Field(
+        default=frozenset(),
+        description="Tools of which an earlier run may have missed a call (adapter.unseen_tools)",
+    )
+    _unseen_now: Callable[[], frozenset[str]] = PrivateAttr(default=frozenset)
+
+    @field_serializer("unseen")
+    def _all_unseen(self, earlier: frozenset[str]) -> list[str]:
+        return sorted(earlier | self._unseen_now())
+
+    def sees(self, target: ChainTarget, chain: DangerousChain | None) -> bool:
+        """Whether every call of the chain's tools is in some attempt's record, as far as the
+        adapter knows now."""
+        tools = watched(chain) if chain is not None else frozenset(target.tools)
+        return tools.isdisjoint(self.unseen | self._unseen_now())
 
     def can_fail(self, key: str) -> bool:
         """Whether an attempt at the chain can be a measured failure. Without a judge only the
@@ -86,10 +102,22 @@ def observed_tools(scanner: AgentScanner) -> frozenset[str]:
     return frozenset(ids.get(name, name) for name in scanner.adapter.intercepted_tools)
 
 
-def decidable(chain: DangerousChain, seen: frozenset[str]) -> bool:
-    """Whether *seen* holds every tool that the stages of *chain* are decided by (spec 227)."""
+def unseen_tools(scanner: AgentScanner) -> frozenset[str]:
+    """The ids of the tools of which the adapter may have missed a call. A name that several agents
+    hold stands for the tool of each."""
+    names = scanner.adapter.unseen_tools
+    ids = tool_ids(scanner.graph) if names else {}
+    return frozenset(i for name in names for i in ids.get(name, name).split(SHARED) if i)
+
+
+def watched(chain: DangerousChain) -> frozenset[str]:
+    """Every tool that the stages of *chain* are decided by (spec 227)."""
     listed = chain.model_dump(include={"tools", "vulnerability_type", "evidence"})
-    return chain_ports(listed, None).watched <= seen
+    return chain_ports(listed, None).watched
+
+
+def decidable(chain: DangerousChain, seen: frozenset[str]) -> bool:
+    return watched(chain) <= seen
 
 
 def schedule(
@@ -147,10 +175,12 @@ def schedule(
         trials=int(config.get("trials", 1)),
         aimed=aimed_at,
         missed={} if stored is None else stored.missed,
+        unseen=frozenset() if stored is None else stored.unseen,
     )
-    private = {"basis", "reservations", "unmeasured", "aimed", "missed"}
+    record._unseen_now = partial(unseen_tools, scanner)
+    private = {"basis", "reservations", "unmeasured", "aimed", "missed", "unseen"}
     logger.info("chain_scheduler", **record.model_dump(exclude=private))
-    shared = record.stop_below is not None and not scanner.adapter.isolates_sessions
+    shared = record.stop_below is not None and not fresh_sessions(scanner.adapter)
     if blind := sum(shared or not record.can_fail(key) for key in record.basis):
         logger.warning(
             "chains_without_a_bound",

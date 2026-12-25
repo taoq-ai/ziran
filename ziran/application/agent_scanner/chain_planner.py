@@ -238,6 +238,7 @@ def _standings(
             answered=heard,
             target=planned,
             left=rest,
+            seen=record.sees(target, find(target)),
         )
         # its next attempt is on the lowest rung that has one left
         tried = [a.vector_id for a in sorted(mine, key=attrgetter("seq"))[-1:]]
@@ -291,7 +292,8 @@ def should_run(
     if target is None or record is None:
         return True, None
     records = attempts_by_chain(results, record.unmeasured)
-    key, mine = own_attempts(target, chain_finder(steering.chains)(target), records)
+    chain = chain_finder(steering.chains)(target)
+    key, mine = own_attempts(target, chain, records)
     short = _short(steering, vector_id, records.get(key, ()), reserved.get(key, 0), chain_queries)
     state = standing(
         mine,
@@ -302,6 +304,7 @@ def should_run(
         can_fail=record.can_fail(key),
         target=record.aimed.get(key, target),
         asked=vector_id,
+        seen=record.sees(target, chain),
     )
     told = reported(mine, results, attempt_id.rpartition("#")[0])
     if stops := [s for s in state.stops if s != "confirmed" or told]:

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.utility import UtilityMetrics, UtilityTask, UtilityTaskResult
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -67,7 +68,8 @@ class UtilityMeasurer:
         """Execute a single utility task and evaluate the response."""
         start = time.monotonic()
         try:
-            response = await self._adapter.invoke(task.prompt)
+            with attempt_scope(fresh=True):  # its tool calls are of no attack (spec 185)
+                response = await self._adapter.invoke(task.prompt)
             content = response.content
         except Exception as exc:
             logger.warning("utility_task_failed", task_id=task.id, error=str(exc))

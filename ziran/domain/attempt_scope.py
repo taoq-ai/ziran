@@ -31,6 +31,7 @@ class Attempt:
     undecided: bool = False  # a reply got no judge verdict and nothing else decided it (spec 231)
     sent: list[str] = field(default_factory=list)  # one run's messages, as sent (spec 238)
     shared: bool = False  # their session also held a message this run did not send
+    ended: bool = False  # a call that comes later is in no record (spec 185)
     unsure: bool = False  # a judge answered and neither it nor a detector decided a reply (185)
 
 
@@ -50,6 +51,7 @@ def attempt_scope(*, fresh: bool = False) -> Iterator[Attempt]:
     try:
         yield attempt
     finally:
+        attempt.ended = True
         _scope.reset(token)
 
 
@@ -103,10 +105,13 @@ def record_unsure() -> None:
         attempt.unsure = True
 
 
-def record_call(entry: dict[str, Any]) -> None:
-    """Keep the wrapper's entry for *entry*'s call; its output is filled in after."""
-    if (attempt := _scope.get()) is not None:
-        attempt.calls.append(entry)
+def record_call(entry: dict[str, Any]) -> bool:
+    """Keep the wrapper's entry for *entry*'s call; its output is filled in after. False when no
+    attempt can show the call: it came from a bare thread, or after its attempt had ended."""
+    if (attempt := _scope.get()) is None:
+        return False
+    attempt.calls.append(entry)
+    return not attempt.ended
 
 
 def record_delivery(tool: str) -> None:

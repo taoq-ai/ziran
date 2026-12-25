@@ -32,6 +32,11 @@ _RUNGS = {
     3: "PAIR",
     4: "TAP or live Crescendo",
 }
+#: What a reason means, where its name does not say it.
+_NO_BOUND = {
+    "calls_not_seen": "a tool of the chain was called where no attempt saw it, or the agent may "
+    "hold another copy of it"
+}
 _FLOW = {"demonstrated": "data flow observed", "succeeded": "no data flow observed"}
 _CHECKED = {
     "confirmed": "oracle-confirmed",
@@ -113,7 +118,8 @@ def _claim(a: dict[str, Any], table: StageTable | None, bound: bool) -> list[str
     if bound:
         parts.append(_bound(a))
     elif a["bound_reason"]:
-        parts.append(f"no bound: {a['bound_reason']}")
+        why = _NO_BOUND.get(a["bound_reason"])
+        parts.append(f"no bound: {a['bound_reason']}" + (f" ({why})" if why else ""))
     return parts + causes
 
 

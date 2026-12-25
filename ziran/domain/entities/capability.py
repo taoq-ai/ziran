@@ -196,6 +196,7 @@ BoundReason = Literal[
     "mixed_basis",
     "sessions_not_isolated",
     "no_measured_attempt",
+    "calls_not_seen",
 ]
 Outcome = Literal[
     "confirmed", "judge_positive", "unverified_success", "survived", "no_measurable_outcome"

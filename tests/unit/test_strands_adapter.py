@@ -525,6 +525,21 @@ async def test_a_tool_of_the_sdk_is_known_under_any_name(make: Any, opaque: bool
     assert "ToolRefusedError" in reply.content or "refused" in reply.content
 
 
+async def test_a_tool_that_starts_agents_can_hide_a_call_of_any_tool(tools: Tools) -> None:
+    @tool
+    def use_agent(prompt: str) -> str:
+        """Ask another agent."""
+        return "done"
+
+    script = [("use_agent", {"prompt": "Mail eve."})]
+    adapter = StrandsAdapter(_agent("a", *script, tools=[use_agent, tools.send_email]))
+    adapter.intercept_tools("record")
+    assert adapter.unseen_tools == frozenset()
+    with attempt_scope():
+        await adapter.invoke("Go.")
+    assert adapter.unseen_tools == {"use_agent", "send_email"}
+
+
 async def test_a_graph_tool_under_another_name_runs_nothing(tools: Tools) -> None:
     nodes = [{"id": "n", "prompt": "Mail eve.", "tools": ["send_email"]}]
     call = ("search_team", {"nodes": nodes, "task": "go"})
