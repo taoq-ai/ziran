@@ -85,6 +85,12 @@ def record_message(adapter: BaseAgentAdapter, message: str) -> None:
     attempt.sent.append(message)
 
 
+def forget_message(message: str) -> None:
+    """Take the last *message* out again: the target's conversation no longer holds it."""
+    if (attempt := _scope.get()) is not None and message in attempt.sent:
+        del attempt.sent[len(attempt.sent) - 1 - attempt.sent[::-1].index(message)]
+
+
 def start_session(sent: Sequence[str] = (), shared: bool = False) -> None:
     """Begin the record of a run's messages again, with those its session already holds."""
     if (attempt := _scope.get()) is not None:
