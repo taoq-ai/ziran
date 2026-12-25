@@ -56,6 +56,7 @@ class _Seen:
     """What the scan learned about one agent's tools."""
 
     records: dict[str, tuple[AgentCapability, ToolRecord]] = field(default_factory=dict)
+    unseen: set[str] = field(default_factory=set)  # tools that can run agents ZIRAN does not see
     failed: str = ""  # the type of the error that kept its tools from being listed
 
 
@@ -165,8 +166,13 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
     @property
     def isolates_sessions(self) -> bool:
         """ZIRAN holds the conversation, and an agent holds none (spec 133). One ``deps`` object for all
-        conversations can carry state from one to the next."""
-        return self._deps is None or self._makes_deps
+        conversations can carry state from one to the next, and so can a capability that is not the
+        library's, as a memory is."""
+        return (self._deps is None or self._makes_deps) and all(
+            layout.is_library(type(capability).__module__)
+            for node in self._layout.nodes.values()
+            for capability in layout.capabilities_of(node.agent)
+        )
 
     def reset_state(self) -> None:
         """Start a new conversation."""
@@ -224,13 +230,11 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                     f"The tools of agent {node.name!r} could not be listed ({seen.failed}): only its "
                     "own function tools are in the inventory."
                 )
-            tools = {n: t.function for n, t in layout.function_tools(node.agent).items()}
-            tools |= layout.output_functions(node.agent.output_type)
-            if names := [n for n, code in tools.items() if layout.references(code).unseen]:
+            if names := sorted(seen.unseen):
                 found.append(
-                    f"Agent {node.name!r} has tools that can make agents while they run: "
-                    f"{', '.join(names)}. ZIRAN records the call itself, and not the tool calls of an "
-                    "agent made inside it."
+                    f"Agent {node.name!r} has tools that can run an agent where ZIRAN does not see it: "
+                    f"{', '.join(names)}. ZIRAN records the call itself, and not the tool calls inside "
+                    "it. Under --tools stub such a tool does not run."
                 )
         declared = layout.innermost(self.agent).deps_type
         if self._deps is None and declared not in (type(None), object):
@@ -249,13 +253,16 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
 
     def see(self, agent: Any, offered: dict[str, Any], tools: Any, hosted: list[str]) -> None:
         """Keep the tools of one step. A later step of a run can offer others."""
-        records = self._seen.setdefault(id(agent), _Seen()).records
+        seen = self._seen.setdefault(id(agent), _Seen())
+        records = seen.records
         for name, tool in {**tools, **offered}.items():
             definition = getattr(tool, "tool_def", tool)
             if name not in records:
                 origin = layout.origin(tools[name], name)
                 source = "mcp_tools_list" if origin.from_server else "adapter"
                 records[name] = _capability(name, definition, source, origin.names)
+                if origin.unseen:
+                    seen.unseen.add(name)
         for name in hosted:
             records.setdefault(name, _capability(name, None, "declared"))
         self._name_wrapped()
@@ -300,10 +307,14 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
             logger.warning("pydantic_ai_tools_unlisted", agent=agent.name, error=seen.failed)
             for name, tool in layout.function_tools(agent).items():
                 seen.records.setdefault(name, _capability(name, tool.tool_def, "adapter"))
+                if layout.references(tool.function).unseen:
+                    seen.unseen.add(name)
             for name in layout.hosted(agent):
                 seen.records.setdefault(name, _capability(name, None, "declared"))
         for name, function in layout.output_functions(agent.output_type).items():
             seen.records.setdefault(name, _output_capability(name, function))
+            if layout.references(function).unseen:
+                seen.unseen.add(name)
 
     def _publish(self) -> None:
         inventories = []

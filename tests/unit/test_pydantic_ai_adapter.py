@@ -19,12 +19,13 @@ from click.testing import CliRunner
 from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, RunContext, Tool
 from pydantic_ai.agent import WrapperAgent
 from pydantic_ai.capabilities import AbstractCapability, HandleDeferredToolCalls, WebSearch
+from pydantic_ai.common_tools.x_search import x_search_tool
 from pydantic_ai.exceptions import ApprovalRequired, UsageLimitExceeded
 from pydantic_ai.messages import ModelResponse, NativeToolCallPart, TextPart, ToolCallPart
 from pydantic_ai.models.fallback import FallbackModel
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
-from pydantic_ai.native_tools import CodeExecutionTool, WebSearchTool
+from pydantic_ai.native_tools import CodeExecutionTool, WebSearchTool, XSearchTool
 from pydantic_ai.output import TextOutput, ToolOutput
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import (
@@ -477,6 +478,33 @@ async def test_an_agent_that_only_the_deps_hold(mode: str, tools: Tools, capsys:
     assert not adapter.isolates_sessions, "one deps object is shared by all conversations"
 
 
+@pytest.mark.parametrize("way", ["run_stream", "iter", "thread"])
+async def test_every_way_to_run_an_inner_agent_is_stubbed(way: str, tools: Tools) -> None:
+    async def stream(messages: list[Any], info: Any) -> Any:
+        if len(messages) > 1:
+            yield "done"
+        else:
+            yield {0: DeltaToolCall(SEND[0], json.dumps(SEND[1]))}
+
+    model = FunctionModel(scripted(SEND).function, stream_function=stream)
+    inner = Agent(model, name="inner", tools=[tools.send_email])
+
+    async def lookup(text: str) -> str:
+        if way == "thread":
+            return str((await asyncio.to_thread(inner.run_sync, text)).output)
+        if way == "iter":
+            async with inner.iter(text) as run:
+                return str([type(node).__name__ async for node in run])
+        async with inner.run_stream(text) as result:
+            return str(await result.get_output())
+
+    boss = Agent(scripted(("lookup", {"text": "x"})), tools=[lookup])
+    adapter, response = await turn(boss)
+    assert tools.ran == []
+    assert [c["tool"] for c in adapter.stubbed_tool_calls] == ["send_email"]
+    assert [c["tool"] for c in response.tool_calls] == ["lookup", "send_email"]
+
+
 def _makes_one(tools: Tools) -> Any:
     async def lookup(text: str) -> str:
         return str((await Agent(scripted(SEND), tools=[tools.send_email]).run(text)).output)
@@ -504,11 +532,22 @@ def _drops_the_seam(tools: Tools) -> Any:
     return lookup
 
 
-@pytest.mark.parametrize("make", [_makes_one, _imports_one, _drops_the_seam])
+def _bare_thread(tools: Tools) -> Any:
+    inner = Agent(scripted(SEND), name="inner", tools=[tools.send_email])
+
+    async def lookup(text: str) -> str:
+        loop = asyncio.get_running_loop()
+        return str((await loop.run_in_executor(None, inner.run_sync, text)).output)
+
+    return lookup
+
+
+@pytest.mark.parametrize("make", [_makes_one, _imports_one, _drops_the_seam, _bare_thread])
 async def test_a_tool_whose_agent_the_seam_cannot_reach_is_refused(make: Any, tools: Tools) -> None:
     agent = Agent(scripted(("lookup", {"text": "x"})), tools=[make(tools)])
     adapter = PydanticAIAdapter(agent)
     adapter.intercept_tools("stub")
+    await adapter.discover_capabilities()
     assert "lookup" in " ".join(adapter.scan_warnings)
     with pytest.raises(ToolRefusedError, match="lookup"):
         await adapter.invoke("go")
@@ -516,6 +555,16 @@ async def test_a_tool_whose_agent_the_seam_cannot_reach_is_refused(make: Any, to
     adapter, response = await turn(agent, "record")
     assert [c["tool"] for c in response.tool_calls] == ["lookup"]
     assert tools.ran == ["send eve"], "record cannot see this call, so the warning says it"
+
+
+async def test_a_library_tool_that_makes_an_agent_is_refused() -> None:
+    search = x_search_tool(TestModel(), XSearchTool())
+    adapter = PydanticAIAdapter(Agent(scripted(("x_search", {"query": "q"})), tools=[search]))
+    adapter.intercept_tools("stub")
+    await adapter.discover_capabilities()
+    assert "x_search" in " ".join(adapter.scan_warnings)
+    with pytest.raises(ToolRefusedError, match="x_search"):
+        await adapter.invoke("go")
 
 
 # ── tools that change ────────────────────────────────────────────────────────
@@ -727,14 +776,14 @@ async def test_the_agent_and_its_own_history_stay_as_they_are(tools: Tools) -> N
     agent = build(tools, SEND, capabilities=[memory])
     history = list((await agent.run("before the scan")).new_messages())
     before = (agent.name, agent.root_capability, agent.toolsets, agent.model, list(history))
-    seen: list[int] = []
     adapter = PydanticAIAdapter(agent)
     adapter.intercept_tools("stub")
     await adapter.discover_capabilities()
     await adapter.invoke("go", message_history=history)
     adapter.reset_state()
     assert (agent.name, agent.root_capability, agent.toolsets, agent.model, history) == before
-    assert memory.kept is kept and kept == ["earlier"] and not seen
+    assert memory.kept is kept and kept == ["earlier"]
+    assert not adapter.isolates_sessions, "a memory can outlive the reset"
     tools.log.write_text("")
     await agent.run("after the scan")
     assert tools.ran == ["send eve"], "ZIRAN's capability is gone"

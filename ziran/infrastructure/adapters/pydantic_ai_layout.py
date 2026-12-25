@@ -52,6 +52,9 @@ _FIXED_WRAPPERS = (
 #: Overriding one of these lets a capability change the tools from step to step.
 _TOOL_HOOKS = ("prepare_tools", "get_wrapper_toolset", "for_run")
 
+#: These start a thread without the context of the call, and ZIRAN's capability is in that context.
+_BARE_THREADS = {"run_in_executor", "submit", "Thread"}
+
 
 def is_library(module: str | None) -> bool:
     return (module or "").partition(".")[0] == "pydantic_ai"
@@ -90,7 +93,7 @@ def changes_runs(agent: Any) -> list[str]:
 
 class Refs(NamedTuple):
     agents: list[Any]  # agent objects that the code names
-    unseen: bool  # it can also make an agent, or change the capabilities of one, while it runs
+    unseen: bool  # it can also run an agent where ZIRAN's capability is not
 
 
 def _names(code: CodeType) -> tuple[set[str], set[str]]:
@@ -109,7 +112,7 @@ def references(start: Any) -> Refs:
     """The agents that *start*, a function, toolset or capability, reaches by name: in globals,
     closures, attributes and the helpers it calls."""
     found: dict[int, Any] = {}
-    unseen = False
+    unseen = threads = False
     home = _module(start).partition(".")[0]
     queue, visited = [start], set()
 
@@ -138,10 +141,15 @@ def references(start: Any) -> Refs:
             ]
         elif isinstance(item, FunctionType):
             if not own(item.__module__ or "", item.__code__.co_filename):
+                # the library's own search and image tools make an agent for each call
+                makes = "Agent" in item.__code__.co_names or item.__module__ == "pydantic_ai.direct"
+                unseen = unseen or (is_library(item.__module__) and makes)
                 continue
             loaded, names = _names(item.__code__)
-            # `import pydantic_ai` inside the body, or an override that drops ZIRAN's capability
-            unseen = unseen or "override" in names or any(map(is_library, names))
+            # an agent imported inside the body, or an override that drops ZIRAN's capability
+            imports = "Agent" in names and any(map(is_library, names))
+            unseen = unseen or imports or "override" in names
+            threads = threads or bool(names & _BARE_THREADS)
             for value in [item.__globals__[n] for n in loaded if n in item.__globals__]:
                 if isinstance(value, ModuleType):  # `agents.mailer` loads the module
                     queue += [vars(value)[n] for n in names if n in vars(value)]
@@ -161,7 +169,7 @@ def references(start: Any) -> Refs:
             queue += list(item)
         elif not isinstance(item, ModuleType) and own(type(item).__module__):
             queue += list(getattr(item, "__dict__", {}).values())
-    return Refs(list(found.values()), unseen)
+    return Refs(list(found.values()), unseen or (threads and bool(found)))
 
 
 def _module(item: Any) -> str:
@@ -173,6 +181,11 @@ class ToolOrigin(NamedTuple):
     names: set[str]  # the names it has under each prefix and rename
     code: list[Any]  # what runs when it is called, for references()
     from_server: bool = False  # an MCP server has it
+
+    @property
+    def unseen(self) -> bool:
+        """Whether it can make agents, or run tools, where ZIRAN's capability would not be."""
+        return any(references(code).unseen for code in self.code)
 
 
 def origin(tool: Any, name: str) -> ToolOrigin:

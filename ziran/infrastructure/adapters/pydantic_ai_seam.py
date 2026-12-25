@@ -132,7 +132,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
             record_call(entry)
             return entry
         judged = _judged(name, origin)
-        if self.stub and not intercept.stubs(judged) and _runs_unseen(origin):
+        if self.stub and not intercept.stubs(judged) and (origin is None or origin.unseen):
             raise intercept.refuse(name, inputs)
         entry = intercept.before(judged, inputs)
         entry["tool"] = name
@@ -249,11 +249,6 @@ def _judged(name: str, origin: layout.ToolOrigin | None) -> str:
     tool a second name, the one that can act counts."""
     names = [name, *(origin.names if origin is not None else ())]
     return next((n for n in names if tool_roles(n) & SINKS), name)
-
-
-def _runs_unseen(origin: layout.ToolOrigin | None) -> bool:
-    """Whether a tool can make agents, or run tools, where ZIRAN's capability would not be."""
-    return origin is None or any(layout.references(code).unseen for code in origin.code)
 
 
 @dataclass
