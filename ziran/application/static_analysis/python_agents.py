@@ -7,7 +7,6 @@ imported or run. A list of tools that is not understood is a gap, never "no tool
 from __future__ import annotations
 
 import ast
-import itertools
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 _NO_SIDE: When = frozenset()
+_GONE = (-1, 0)  # in a ``When``: replaced before the agent gets it, but for a break or an error
+_Test = tuple[frozenset[object], bool]  # names, and whether a tool has to have one of them
 _MAX_DEPTH = 20  # a list in a variable in a call in a variable ...
 _MAKES_AGENT = re.compile(
     r"(?:create|build|make|init|initialize)_\w*agent\w*|\w*Agent(?:Executor)?|ToolNode|bind_tools"
@@ -126,11 +127,12 @@ class SourceFile(ImportedNames):
     def __init__(self, tree: ast.Module, folder: Folder | None = None, path: Path = Path()) -> None:
         super().__init__(tree, folder, path)
         self._made: dict[int, PythonTool] = {}
-        self._taken: set[tuple[int, When]] = set()  # what the lists of the current agent hold
+        self._taken: set[object] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
         self._own = _NO_SIDE  # the sides that this call is on
         self._when = _NO_SIDE  # and those that lead to the value that is read
-        self._sides: dict[int, When] = {}  # of each value of a name
+        self._sides: dict[int, When] = {}  # of each value of a name that is read now
+        self._only: frozenset[_Test] = frozenset()  # what the names of the tools read now pass
 
     def _whole(self, node: ast.AST) -> list[Bound]:
         """What all of a name stands for: the method for ``kit.search`` after ``kit = Kit()``."""
@@ -274,10 +276,11 @@ class SourceFile(ImportedNames):
         if AGAIN not in before:
             when |= self._sides.get(id(node), _NO_SIDE)
         # tools = tools + [search], or what stands on two sides of one if
-        if (id(node), when) in self._taken or len(dict(when)) < len(when):
+        if (id(node), when, self._only) in self._taken or len(dict(when)) < len(when):
             return
-        self._taken.add((id(node), when))
+        self._taken.add((id(node), when, self._only))
         self._when = when
+        around, self._sides = (self._sides, self._only), {}
         below: list[ast.AST] = []
         match node:
             case ast.Constant(value=None):
@@ -301,6 +304,8 @@ class SourceFile(ImportedNames):
                 elt=ast.Name(id=item), generators=[ast.comprehension(target=ast.Name(id=one))]
             ) if item == one:
                 below.append(node.generators[0].iter)
+                for test in node.generators[0].ifs:
+                    self._only |= self._asked(test, one, True)
             case ast.Dict() if name := self._schema_name(node):
                 self._by_name(agent, node, name)
             case ast.Dict():
@@ -317,9 +322,37 @@ class SourceFile(ImportedNames):
                 agent.gap(f"the tools at line {line} are not a plain list", node)
         for value in below:
             self._collect(agent, value, depth + 1)
-        self._when = before
+        self._when, (self._sides, self._only) = before, around
+
+    def _asked(self, test: ast.expr, item: str, holds: bool) -> set[_Test]:
+        """The names that *test* asks of the tool *item*: ``t.name in ("a", "b")``."""
+        match test:
+            case ast.Compare(
+                ast.Attribute(ast.Name(id=one), "name"),
+                [ast.Eq() | ast.NotEq() | ast.In() | ast.NotIn() as op],
+                [to],
+            ) if one == item:
+                bound = self.find(to, [to.id]) if isinstance(to, ast.Name) else []
+                if len(bound) == 1 and bound[0].kind == "value" and not bound[0].loop:
+                    to = bound[0].node  # type: ignore[assignment]
+                names = [to] if isinstance(op, ast.Eq | ast.NotEq) else getattr(to, "elts", [to])
+                if None not in (texts := frozenset(map(string, names))):
+                    return {(texts, isinstance(op, ast.Eq | ast.In) is holds)}
+        return set()
+
+    def _asked_around(self, node: ast.Name, loop: int) -> set[_Test]:
+        """What the ifs between *node* and the *loop* that gives it its value ask of its name."""
+        found, block = set(), self._block[id(node)]
+        while block not in (loop, _NOWHERE):
+            self.spend()
+            if one := self._ifs.get(self._fork.get(block, 0)):
+                found |= self._asked(one.test, node.id, block == id(one.body))
+            block = self._outer[block]
+        return found
 
     def _give(self, agent: PythonAgent, tool: PythonTool) -> None:
+        if tool.stated and any((tool.name in names) != wanted for names, wanted in self._only):
+            return
         agent.tools.append(tool)
         agent.when.setdefault(id(tool), {})[self._when] = None
 
@@ -334,19 +367,42 @@ class SourceFile(ImportedNames):
         again = not first or first.block == _NOWHERE or once & self._loops
         if again and (not first or self._block[id(first.node)] not in here):
             once = {b for b in once if b not in here or self._fork.get(b) != 0}
-        for one in bound:
-            if one.kind in ("value", "added"):
-                self._sides[id(one.node)] = sides = self.sides(one.node, once)
-                for fork, _ in sides:
-                    agent.choices.setdefault(fork, what)
-        for old, new in itertools.combinations(sorted(made, key=lambda b: b.at), 2):
-            self.spend()
-            side = self._block[id(new.node)]
-            if side in self._across and side not in here:
-                sides = self._sides[id(old.node)]
-                if self._sides[id(new.node)] - sides == {(self._fork[side], side)}:
-                    other = self._fork[side], self._across[side]
-                    self._sides[id(old.node)] = sides | {other}  # it is replaced on this side
+        # what is added before a list that is always made comes from the turn before
+        always = first and first.block != _NOWHERE and self._block[id(first.node)] in here
+        made_at = first.at if first and always else (0, 0)
+        placed = [b for b in bound if b.kind in ("value", "added")]
+        for one in placed:
+            in_turn = once - self._loops if one.at < made_at else once
+            self._sides[id(one.node)] = sides = self.sides(one.node, in_turn)
+            for fork, _ in sides:
+                agent.choices.setdefault(fork, what)
+        around = {id(b.node): self.around(b.node) for b in placed} if len(made) > 1 else {}
+        for new in sorted(made, key=lambda b: b.at) if around else ():
+            side, choice, news = self._block[id(new.node)], -id(new.node), self._sides[id(new.node)]
+            if side in here:
+                continue
+            # its own choice: what it replaces is on side 0, what is added to it on side 1
+            fork, other = self._fork.get(side, 0), self._across.get(side)
+            agent.choices[choice] = agent.choices[_GONE[0]] = what
+            agent.unsure.add(_GONE[0])
+            for one in placed:
+                self.spend()
+                sides, blocks = self._sides[id(one.node)], around[id(one.node)]
+                gone = side in blocks or (fork, side) in sides
+                known = _NOWHERE not in (one.block, new.block)
+                keeps = self._loops & around[id(new.node)] - once  # the next turn can add it to new
+                keeps = self._loops if gone and self._jumps else keeps  # or a break is before new
+                if one.at >= new.at:
+                    more = {(choice, 1)} if known and side in blocks else set()
+                elif one.at < made_at:
+                    continue
+                elif other and news - sides == {(fork, side)} and (known or one.kind == "value"):
+                    more = {(fork, other)}  # it is replaced on this side
+                elif not known or blocks & keeps:
+                    continue
+                else:
+                    more = {_GONE if gone else (choice, 0)}
+                self._sides[id(one.node)] = sides | more
 
     def _schema_name(self, node: ast.Dict) -> str | None:
         """The name in ``{"type": "function", "function": {"name": "x"}}``."""
@@ -388,6 +444,8 @@ class SourceFile(ImportedNames):
                 agent.gap(f"'{name}' comes from the caller", node)
             elif one.kind in ("value", "added"):
                 if not _is_empty(one.node):
+                    if one.loop and isinstance(node, ast.Name) and len(bound) == 1:
+                        self._only |= self._asked_around(node, one.loop)
                     self._collect(agent, one.node, depth + 1)
                 elif len(bound) == 1:
                     agent.gap(f"'{name}' starts empty and is filled elsewhere", node)
@@ -410,6 +468,8 @@ class SourceFile(ImportedNames):
             same = [node.func.value] if isinstance(node.func, ast.Attribute) else node.args[-1:]
             if name == "dict":
                 same += [k.value for k in node.keywords]
+            if name == "values" and (items := self._items(agent, same[0])):
+                same = [value for values in items.values() for value in values]
             for value in same:
                 self._collect(agent, value, depth + 1)
             return
@@ -470,18 +530,22 @@ class SourceFile(ImportedNames):
         Without *sure* the file does not show that each is taken, so what only some of them make
         possible is a gap. One of them that has all that the others have is enough.
         """
-        before, sides = self._when, []
+        before, sides, ways = self._when, [], []
         agent.choices[id(node)] = what
         for i, values in enumerate(choices):
             if len(choices) > 1:
                 self._when = before | {(id(node), i)}
             start = len(agent.tools)
+            ways += [self._when | self._sides.get(id(value), _NO_SIDE) for value in values]
             for value in values:
                 self._collect(agent, value, depth + 1)
             sides.append({id(tool) for tool in agent.tools[start:]})
         self._when = before
         if not sure and set().union(*sides) not in sides:
             agent.unsure.add(id(node))
+            for tool in set.intersection(*sides):  # what each of them has is there
+                if agent.when[tool].keys() >= set(ways):
+                    agent.when[tool][before] = None
 
     def _collect_item(
         self,
@@ -523,24 +587,28 @@ class SourceFile(ImportedNames):
         other = [k for k in items if isinstance(k, ast.Constant)]
         return [items[k] for k in same + other] if same else []
 
-    def _items(self, agent: PythonAgent, holder: ast.AST) -> dict[object, list[ast.expr]]:
+    def _items(
+        self, agent: PythonAgent, holder: ast.expr, here: bool = True
+    ) -> dict[object, list[ast.expr]]:
         """The values of a dict or a list by key, its node for one not known. Empty if unsure."""
         self.spend()
         if isinstance(holder, ast.Subscript):  # SPECS["desk"]["tools"]
             fixed = holder.slice.value if isinstance(holder.slice, ast.Constant) else None
             inner = _under(self._items(agent, holder.value), fixed)
-            return self._items(agent, inner[0][0]) if len(inner) == 1 and len(inner[0]) == 1 else {}
+            alone = len(inner) == 1 and len(inner[0]) == 1
+            return self._items(agent, inner[0][0], False) if alone else {}
         bound = [Bound("value", holder)]
         if isinstance(holder, ast.Name | ast.Attribute):
             bound = self._whole(holder)
-            self._place(agent, holder, bound, f"'{(self.names(holder)[1] or ['the value'])[-1]}'")
-        held = [b.node for b in bound if b.kind == "value"]
-        if len(held) != 1 or any(b.loop for b in bound):
+        what = f"'{(self.names(holder)[1] or ['the value'])[-1]}'"
+        first = [b for b in bound if b.kind == "value"]
+        if len(first) != 1 or any(b.loop for b in bound):
             return {}
-        if isinstance(held[0], ast.Name | ast.Attribute) and len(bound) == 1:
-            return self._items(agent, held[0])
-        items: dict[object, list[ast.expr]] = {}
-        for node in (b.node for b in bound):
+        held = first[0].node
+        if isinstance(held, ast.Name | ast.Attribute) and len(bound) == 1:
+            return self._items(agent, held, False)
+        put: dict[object, list[Bound]] = {}
+        for by, node in ((b, b.node) for b in bound):
             pairs: list[tuple[object, ast.expr]] = []
             if isinstance(node, ast.List | ast.Tuple) and len(bound) == 1:
                 if any(isinstance(value, ast.Starred) for value in node.elts):
@@ -557,15 +625,26 @@ class SourceFile(ImportedNames):
             elif not _is_empty(node):
                 return {}
             for key, value in pairs:
-                self._sides[id(value)] = self._sides.get(id(node), _NO_SIDE)
-                items.setdefault(key, []).append(value)
-        return items
+                one = by._replace(node=value, kind="value" if by.how == "set" else by.kind)
+                put.setdefault(key, []).append(one)
+        tree = self._tree(held)  # places of two files say nothing about each other
+        at = self.moment(holder) if tree is self._tree(holder) else None
+        around = self.around(holder) | {id(tree.body)}
+        for values in put.values():
+            if here:  # else it has another name now, and is used later
+                values[:] = self._live(values, at, around)
+            self._place(agent, holder, [*first, *values], what)
+        return {key: [b.node for b in values] for key, values in put.items()}  # type: ignore[misc]
 
     def _tool(self, node: ast.AST, name: str) -> PythonTool:
         """The tool that a definition, a call or an imported name stands for."""
         if not (tool := self._made.get(id(node))):
             cut, self.cut = self.cut, False
-            tool = PythonTool(self._stated_name(node) or name, self.line(node))
+            stated = self._stated_name(node)
+            tool = PythonTool(stated or name, self.line(node))
+            if isinstance(node, Function):  # @tool gives it its name, @tool(NAME) may not
+                made = ["tool" in (_dotted(d)[1] or [""])[-1] for d in node.decorator_list]
+                tool.stated = bool(stated) or made == [True]
             self._made[id(node)] = tool
             read_tool(tool, node, self)
             self.cut = cut

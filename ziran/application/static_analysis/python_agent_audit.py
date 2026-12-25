@@ -266,7 +266,9 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
         if picked and chain.vulnerability_type == TRIFECTA:
             chain.tools = [n for n in nodes if n in picked]
         tools = tuple(dict.fromkeys(safe_id(nodes[n][0].name) for n in chain.tools))
-        if len(tools) == 1 and not _sends_what_it_reads(chain, nodes):
+        # two lambdas on one line have one name
+        each = {(t.name, *t.effects.items()) for t, _, _ in (nodes[n] for n in chain.tools)}
+        if len(each) == 1 and not _sends_what_it_reads(chain, nodes):
             continue
         last, keyword, _ = nodes[chain.tools[-1]]
         if keyword == "database_query" and last.selects and "private_data" not in chain.evidence:

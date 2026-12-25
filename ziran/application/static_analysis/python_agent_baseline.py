@@ -121,7 +121,10 @@ def _gains(old: PythonBaselineAgent, new: PythonBaselineAgent) -> Iterator[tuple
             yield "BL001", tool, f" gains tool '{tool}' ({what}) not in the baseline"
         else:
             yield "BL005", tool, f": tool '{tool}' gains the effect {what}, not in the baseline"
+    fewer = {*map(_key, old.chains)} - {*map(_key, new.chains)}
     for gap in Counter(new.gaps) - Counter(old.gaps):
+        if fewer and gap.endswith(" has more than one value"):
+            continue  # a combination that a newer ZIRAN knows to stand on two sides
         yield "BL006", "", f" has a part that was not read and is not in the baseline: {gap}"
 
 

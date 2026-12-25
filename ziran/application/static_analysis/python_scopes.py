@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 MAX_NAME = 200  # characters; the providers of models allow 64 for a tool
+BY_ID = ("scope", "block", "outer", "loops", "tried", "across", "fork", "ifs", "leaves", "bound")
 MAX_PATH = 500  # of an imported name in full
 _MAX_STEPS = 300_000  # names and values looked at for one agent
 _MAX_STEPS_OF_FILE = 2_000_000
@@ -56,6 +57,10 @@ _RUNS_FOR_RESULT = {
 }
 
 
+# "copy" adds to a new list, as in tools = tools + [x], and "set" gives a key its one value
+_How = Literal["", "copy", "set"]
+
+
 class Bound(NamedTuple):
     #: "added": put into the list or dict that the name stands for
     kind: Literal["value", "added", "import", "definition", "parameter"]
@@ -65,6 +70,7 @@ class Bound(NamedTuple):
     block: int = _NOWHERE  # the statements it stands in
     loop: int = 0  # that gives it another value in each turn
     passed: int = 0  # the modules between the name that was looked up and this one
+    how: _How = ""
 
 
 class _TooLargeError(Exception):
@@ -83,7 +89,12 @@ class Names:
         self._block: dict[int, int] = {}
         self._outer: dict[int, int] = {}  # the block around a block
         self._loops: set[int] = set()  # blocks that run again
+        self._tried: set[int] = set()  # those that an error can end
         self._across: dict[int, int] = {}  # the other side of an if
+        self._ifs: dict[int, ast.If] = {}  # by its id, for its test
+        self._in_function: set[int] = set()  # blocks that only an if or a loop is around in one
+        self._leaves: set[int] = set()  # those with a return: nothing runs after it
+        self._jumps = False  # a break or a continue can keep a loop from the rest of its block
         self._fork: dict[int, int] = {}  # the if or match of a block; 0: it can run again
         self._bound: defaultdict[tuple[int, str], list[Bound]] = defaultdict(list)
         self._variable: dict[int, str] = {}  # that each value goes to
@@ -92,7 +103,7 @@ class Names:
         self._fields: defaultdict[str, list[ast.AST]] = defaultdict(list)  # agent.tools = [...]
         self._module = tree
         self._now = _NOWHERE  # the block that is read
-        self._added: list[tuple[ast.AST, list[str], ast.AST]] = []
+        self._added: list[tuple[ast.AST, list[str], ast.expr, _How]] = []
         stack: list[tuple[ast.AST, _Scope, int]] = [(tree, tree, _NOWHERE)]
         around: dict[int, tuple[_Scope, int]] = {}
         while stack:
@@ -106,6 +117,7 @@ class Names:
             if isinstance(node, ast.If):
                 self._fork |= {id(node.body): id(node), id(node.orelse): id(node)}
                 self._across |= {id(node.body): id(node.orelse), id(node.orelse): id(node.body)}
+                self._ifs[id(node)] = node
             elif isinstance(node, ast.Match):
                 self._fork |= {id(case.body): id(node) for case in node.cases}
             elif isinstance(node, _Loop | Function):
@@ -117,8 +129,15 @@ class Names:
                     if not isinstance(node, ast.With | ast.AsyncWith):  # these always run
                         inside = id(value)
                         self._outer[inside] = block
+                        if isinstance(node, Function) or (
+                            block in self._in_function
+                            and isinstance(node, ast.If | ast.match_case | _Loop)
+                        ):
+                            self._in_function.add(inside)
                     if isinstance(node, _Loop) and value is node.body:
                         self._loops.add(inside)
+                    if isinstance(node, ast.Try | ast.TryStar) and value is node.body:
+                        self._tried.add(inside)
                 values = value if isinstance(value, list) else [value]
                 below += [(one, inner, inside) for one in values if isinstance(one, ast.AST)]
             stack += below[::-1]  # so that the first statement is the first one read
@@ -181,39 +200,50 @@ class Names:
                 self._put(scope, name, Bound("value", node))
             case ast.MatchMapping(rest=str(name)):
                 self._put(scope, name, Bound("value", node))
+            case ast.Break() | ast.Continue():
+                self._jumps = True
+            case ast.Return() if block in self._in_function:
+                self._leaves.add(block)
             case ast.AugAssign():
                 self._add(node, node.target, node.value)
             case ast.Call():
                 self.calls.append(node)
                 if isinstance(node.func, ast.Attribute):
                     given = node.args[-1:]
+                    how: _How = ""
                     if node.func.attr == "update":
-                        given += [k.value for k in node.keywords]
+                        given += [_under_key(k.arg, k.value) for k in node.keywords]
+                        how = "set" if isinstance(node.func.value, ast.Name) else ""
+                    elif node.func.attr == "setdefault" and len(node.args) == 2:
+                        given = [_under_key(node.args[0], node.args[1])]
                     elif node.func.attr in ("append", "insert", "add", "setdefault"):
                         given = [_list_of(one) for one in given]
                     elif node.func.attr != "extend":
                         given = []
                     for one in given:
-                        self._add(node, node.func.value, one)
+                        self._add(node, node.func.value, one, how)
 
-    def _add(self, node: ast.AST, target: ast.AST, value: ast.expr) -> None:
-        while isinstance(target, ast.Subscript):  # KIT["web"].append(send)
-            key = target.slice if isinstance(target.slice, ast.Constant) else ast.Constant(None)
-            target, value = target.value, ast.Dict([key], [value], lineno=value.lineno)
+    def _add(self, node: ast.AST, target: ast.AST, value: ast.expr, how: _How = "") -> None:
+        while isinstance(target, ast.Subscript | ast.Call):  # KIT["web"].append(send)
+            match target:
+                case ast.Subscript(on, key) | ast.Call(
+                    ast.Attribute(ast.Name() | ast.Attribute() as on, "setdefault"), [key, *_]
+                ):
+                    target, value = on, _under_key(key, value)
+                case _:
+                    return
         base, parts = _dotted(target)
-        if isinstance(base, ast.Call) and parts[-1:] == ["setdefault"]:
-            return
-        if isinstance(base, ast.Call) and _dotted(base.func)[1][-1:] == ["setdefault"]:
-            base, parts = _dotted(base.func.value)  # type: ignore[attr-defined]
         if base is None:
-            self._added.append((node, parts, value))
+            self._added.append((node, parts, value, how))
 
     def _add_all(self) -> None:
         """Give each list and dict what is put into it, once every variable is known."""
         changed = {}
-        for node, parts, value in self._added:
-            here = self._scope[id(node)]
-            self._scope[id(value)], self._block[id(value)] = here, self._block[id(node)]
+        for node, parts, value, how in self._added:
+            here, inner = self._scope[id(node)], [value]
+            while inner and id(inner[0]) not in self._block:  # what ``_add`` put around a value
+                self._scope[id(inner[0])], self._block[id(inner[0])] = here, self._block[id(node)]
+                inner = inner[0].values if isinstance(inner[0], ast.Dict) else []
             if _is_field(parts):
                 self._fields[".".join(parts)].append(value)
             elif owner := self._owner(node, parts):
@@ -221,7 +251,7 @@ class Names:
             else:
                 scope, bounds = self._home(here, parts[0])
                 block = self._block[id(node)] if scope is here else _NOWHERE
-                bounds.append(Bound("added", value, "", _end(node), block))
+                bounds.append(Bound("added", value, "", _end(node), block, how=how))
                 changed[id(bounds)] = bounds
         for bounds in changed.values():
             bounds.sort(key=lambda b: b.at)
@@ -238,7 +268,8 @@ class Names:
         if isinstance(target, ast.Starred):
             target = target.value
         if isinstance(target, ast.Subscript):  # TOOLS["read"] = read_note
-            self._add(target, target, value)
+            below = isinstance(target.value, ast.Subscript)
+            self._add(by or target, target, value, "" if below else "set")
             return
         base, parts = _dotted(target)
         if base is not None:
@@ -256,6 +287,16 @@ class Names:
         elif home := self._global.get((id(scope), name)):
             scope, block = home, _NOWHERE
         at = _end(by) if by else (0, 0)
+        if (
+            block != _NOWHERE
+            and not loop
+            and (id(scope), name[:MAX_NAME]) in self._bound
+            and (more := _added_to(name, value))
+        ):
+            for one in more:
+                self._scope[id(one)], self._block[id(one)] = scope, self._now
+                self._put(scope, name, Bound("added", one, "", at, block, how="copy"))
+            return
         self._put(scope, name, Bound("value", value, "", at, block, loop))
 
     def _class_of(self, scope: _Scope) -> ast.ClassDef | None:
@@ -373,27 +414,59 @@ class Names:
         loop or from another function can be the one or not, so all of these are kept.
         """
         live: list[Bound] = []
+        next_turn: list[Bound] = []  # what a loop adds to the list, also when that is a new one
+        renewed: set[int] = set()  # the other blocks where the name got a new list so far
         loops = self._loops & around
+        left = self._leaves & around
         for b in bounds:
             if b.block == _NOWHERE:
                 continue
-            later = at is not None and b.at > at
-            if later and any(self._is_in(b.block, loop) for loop in loops):
-                live.append(b)  # the next turn of the loop sees it
+            later, new = at is not None and b.at > at, b.kind != "added"
+            if at and not later and self._has_left(b.block, around):
                 continue
-            replaces = b.kind != "added" and b.block in around
-            if later and replaces:
-                break
-            if replaces:
-                live = []
-            if not later or b.kind == "added":
-                live.append(b)
+            if at and later and any(not self._is_in(b.block, {block}) for block in left):
+                continue
+            again = self._is_in(b.block, loops)  # the next turn of the loop sees it
+            if later and not again:
+                if new or b.how == "copy":
+                    if isinstance(b.node, ast.BoolOp | ast.IfExp) or getattr(b.node, "args", None):
+                        continue  # tools = tools or [x] can be the same list
+                    if b.block in around and not self._is_in(b.block, self._tried):
+                        break
+                    renewed.add(b.block)
+                if self._is_in(b.block, renewed):
+                    continue
+            elif new and not later:
+                if b.block in around:
+                    live = [*next_turn]
+                else:
+                    renewed.add(b.block)
+            elif at and again and not (later or b.how or self._is_in(b.block, renewed)):
+                next_turn.append(b)
+            live.append(b)
         return [b for b in bounds if b.block == _NOWHERE] + live
 
-    def _is_in(self, block: int, other: int) -> bool:
-        while block not in (other, _NOWHERE):
-            block = self._outer[block]
-        return block == other
+    def _has_left(self, block: int, around: set[int]) -> bool:
+        """Whether a function ends in *block*, or in one around it that is not in *around*."""
+        while block not in around and block != _NOWHERE:
+            self.spend()
+            if block in self._leaves:
+                return True
+            block = self._outer.get(block, _NOWHERE)  # none around a comprehension
+        return False
+
+    def moment(self, node: ast.expr) -> tuple[int, int] | None:
+        """The place of the name *node*, or None in a function that uses it later."""
+        scope = self.scope(node)
+        home = self._home(scope, getattr(node, "id", ""))[0]
+        while scope is not home and isinstance(scope, Comprehension | ast.ClassDef):
+            scope = self.scope(scope)
+        return _start(node) if scope is home else None
+
+    def _is_in(self, block: int, others: set[int]) -> bool:
+        while block not in others and block != _NOWHERE:
+            block = self._outer.get(block, _NOWHERE)
+        return block in others
 
     def path(self, node: ast.AST) -> str:
         """The full name of an imported thing, else an empty text."""
@@ -625,6 +698,31 @@ def _end(node: ast.AST) -> tuple[int, int]:
 
 def _list_of(value: ast.expr) -> ast.List:
     return ast.List([value], ast.Load(), lineno=value.lineno)
+
+
+def _under_key(key: ast.expr | str | None, value: ast.expr) -> ast.expr:
+    if key is None:  # update(**more)
+        return value
+    fixed = ast.Constant(key) if isinstance(key, str) else key
+    fixed = fixed if isinstance(fixed, ast.Constant) else ast.Constant(None)
+    return ast.Dict([fixed], [value], lineno=value.lineno)
+
+
+def _added_to(name: str, value: ast.expr) -> list[ast.expr]:
+    """What ``tools + [x]`` or ``[*tools, x]`` adds to the list *name*, else nothing."""
+    parts, left = [], value
+    while isinstance(left, ast.BinOp) and isinstance(left.op, ast.Add):
+        parts.append(left.right)
+        left = left.left
+    parts = value.elts if isinstance(value, ast.List) else [*parts, left]
+    rest = [
+        p for p in parts if _dotted(p.value if isinstance(p, ast.Starred) else p) != (None, [name])
+    ]
+    if len(rest) + 1 != len(parts):
+        return []
+    if isinstance(value, ast.List):
+        return [ast.List(rest, ast.Load(), lineno=value.lineno)]
+    return rest
 
 
 def _is_open(value: ast.expr | None) -> bool:

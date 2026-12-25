@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Lists of tools that a Python agent changes
+
+- `ziran audit` no longer reports a combination that a Python agent never holds, in these shapes: a list that an
+  `if` replaces after the agent was made, `setdefault("reader", []).append(...)` and `update(reader=...)` once
+  for each role, a key of a dict that is set a second time, a list picked or sorted by `t.name`, and a
+  `return` inside an `if` before the rest adds tools.
+- A list that a side replaces after tools were added to it, and one that a `case` or an `if` inside an `if`
+  replaces, are now named as not read in full where they gave a false row. So are two `return`s of one list, and
+  `ROLES[key]` with a key that the code does not show, also where one of the lists does hold the combination.
+- An agent with many separate `if`s that each do `tools = tools + [x]` is read in full.
+- Two combinations that were silent are reported: tools that the next turn of a loop adds to the list of an
+  agent, and two lambdas on one line. An audit that passed can exit `1` for these.
+- A baseline keeps passing when a row that it accepted is now such a message.
+- See [what is not read](docs/guides/static-analysis.md#what-is-not-read).
+
 ### A model for the open shell in an audit
 
 - `ziran audit --judge-model MODEL` asks a model about each Claude Code agent and skill with a pair whose only way

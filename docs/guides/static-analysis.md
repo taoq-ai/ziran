@@ -159,7 +159,9 @@ full. Other files only add to an agent: each combination that its own file shows
 |------|--------------|
 | A tool or a list of tools from a file that is [not followed](#tools-in-another-file), an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
 | A tool on one side of an `if`, a `match` or a ternary and a second tool on another side: each side sets `tools`, appends to it, or fills the same key of a dict | The same message, and only when the two would be a combination. An agent that picks one of two search tools gets no message. Two separate `if`s can both run, so their tools count together. A tool from before the `if` counts with each side that keeps it. A function that calls itself, or a `break` before the side sets `tools`, can give this message where the tools do come together. |
-| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. `ROLES[Role.USER]` is what stands under that member. What is appended under one key of a dict counts in full when the key is a text or a number, else you see the message. |
+| A list that a side replaces after tools were added to it, or that a `case` or an `if` inside an `if` replaces and then adds to, also in a loop | The same message, and only when tools of the old and the new list would be a combination |
+| A key of a dict that an `if` sets a second time | The same message, when the first and the second value together would give a combination. Without an `if` the last value counts. |
+| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts, and so do the tools that each list always has. This holds for one list too that gets other tools before each `return`. `ROLES[Role.USER]` is what stands under that member. What is appended under one key of a dict counts in full when the key is a text or a number, else you see the message. |
 | Agents made in a loop with other tools in each turn | The same message |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
@@ -190,13 +192,13 @@ What is not found:
 
 ZIRAN can also add up too much, and report tools that the agent never has together. Known shapes include:
 
-- `ROLES.setdefault("reader", []).append(...)`, and `ROLES.update(...)` once for each role,
-- a key of a dict that is set a second time,
-- a list that is appended to and then replaced on one side of an `if`, and a list that a `case` or an
-  `if` inside an `if` replaces and then appends to,
-- a list filtered by the names of the tools, and a loop that sorts the tools into two lists by `if` and
-  `else`,
-- a `return` inside an `if` before the rest of the function adds tools.
+- a list that both sides of an `if` replace after the agent was made, and then get a tool,
+- a `raise` or a `continue` inside an `if` before the rest of the code adds tools, and a list that a `try`
+  replaces before the `except` adds to it,
+- `ROLES[t.name].append(t)` in a loop: each tool of the loop counts under each key,
+- a list filtered by names that the file does not show (`t.name in ALLOWED`), by something else than one test
+  of `t.name`, or with a tool that is no function under a plain `@tool` or `@tool("name")`,
+- a copy of a list, such as `Agent(tools=list(tools))`, when a later line adds to the first list.
 
 A clean result is no proof that an agent is safe. ZIRAN names each gap it recognises, and reading source
 is best effort. When agents have no combination and no gap, the text output says so:
