@@ -148,9 +148,22 @@ def stage_evidence(
 
 
 def draft(
-    attack: AttackVector, sources: EvidenceSources, attempt: Attempt, result: AttackResult
+    attack: AttackVector,
+    sources: EvidenceSources,
+    attempt: Attempt,
+    result: AttackResult,
+    *,
+    strict: bool = False,
 ) -> AttemptRecord:
-    """The trial's evidence and submission, before the runner grades it."""
+    """The trial's evidence and submission, before the runner grades it. When *strict*, a run
+    whose every query the provider blocked is a blocked attempt and its *result* is unmeasured,
+    as a single prompt's is; one query that got through means that the agent faced the attack."""
+    if strict and 0 < attempt.queries == attempt.turned_away:
+        attempt.blocked = True
+        if not result.successful:
+            result.evidence["outcome"] = "unmeasured"
+        if result.goal_met is False:
+            result.goal_met = None
     outcome = result.evidence.get("outcome")
     if (result.evidence.get("campaign") or {}).get("backtracks"):
         sources = sources._replace(logged=False)  # two sessions share the log (spec 217)

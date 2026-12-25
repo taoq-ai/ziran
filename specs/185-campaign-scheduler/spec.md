@@ -262,12 +262,13 @@ A reader sees, for every chain without a success, how hard it was attacked and b
 - A vector that waits for its chain until the campaign's budget is spent leaves no result, like one
   that never started, and a resume runs it.
 - A resume reads the scheduler record from the checkpoint: policy, policy version, seed, prior
-  digest, `stop_below`, `chain_queries`, the phase occurrence counter, the open reservations and the
+  digest, `stop_below`, `chain_queries`, the trials, the phase occurrence counter, the open reservations and the
   records of attempts that no result holds, such as those of a vector that raised. A chain that one
   of them confirmed keeps that outcome and ranks last. It is tried again all the same, because no
   result reports the success (FR-008).
-  A resume with a different policy, seed, prior or threshold is refused with the difference
-  named.
+  A resume with a different policy, policy version, seed, prior, threshold (`stop_below`), query cap
+  (`chain_queries`) or number of trials is refused with the difference named. Every vector stays
+  with the chain and the rung it was aimed at.
 - `is_pair` is true for PAIR, TAP and live Crescendo. Rungs are told apart by `tactic`.
 - A run cut short by the campaign budget without a decisive outcome is unmeasured, and the
   queries it sent are charged.
@@ -341,7 +342,8 @@ A reader sees, for every chain without a success, how hard it was attacked and b
 - **FR-010**: `ChainAttempt` gains the fields in `data-model.md`, each omitted from the dump
   when unset; `ChainRank` gains the draw, the score, the rung, the agent and the eligibility
   reason. `ChainAttempt.status` keeps today's meaning under every policy, except that a chain with
-  measured failures and no success never reads `not_attempted` under a scheduler.
+  measured failures and no success never reads `not_attempted` under a scheduler, and one whose only
+  success left no result never reads `attempted_failed`.
 - **FR-011**: `metadata["scheduler"]` records policy, policy version, seed, `stop_below`,
   `chain_queries`, the trials, the model shape, the counting basis per chain, the prior's digest and the
   Python version. The checkpoint holds the same record plus the phase occurrence counter, the open

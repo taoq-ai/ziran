@@ -7,7 +7,7 @@ skipped and never as passing. Depends on specs 186 and 184; uses spec 183 when p
 
 ZIRAN-CAMPAIGN-SCHEDULER builds this in parts, one pull request each, and an open task names its part:
 1 is T001 to T007, 2a is T008 to T010 and T012, 2b wires them into a scan, 2c is the reports, and
-3 is T016 to T026.
+3a is the rungs, T016 to T019 and T026, and 3b is T020 to T025.
 
 ## Phase 1: default off (US1)
 
@@ -129,17 +129,19 @@ done with T012; the split holds for each later part):
   `exhausted` is counted from the planned runs, and `tests/integration/test_chain_runs_scan.py` has one
   whole scan for each cause that keeps one from happening. US4 scenario 2 is T026.
 
-## Out of this PR: part 3 of ZIRAN-CAMPAIGN-SCHEDULER
+## Phase 4: rungs (US3)
 
-### Phase 4: rungs (US3)
+The tests of T016 and T017 are in `tests/unit/application/test_chain_rungs.py`, a file of its own for its
+size, and the possible chain in `test_chain_targeting.py`. `tests/integration/test_chain_rungs_scan.py`
+has one whole scan for each cause that keeps a rung from running.
 
-- [ ] T016 (part 3) [US3] Extend `tests/unit/application/test_chain_targeting.py`: attacker-tactic
+- [x] T016 [US3] Extend `tests/unit/application/test_chain_targeting.py`: attacker-tactic
   library vectors of a chain's family are bound through `_render`, and `plan` attaches a canary
   egress goal naming the chain's sink (a test shows `_render` alone attaches none); the host
   rewrite and the secret-name skip apply; a family with no bindable vector records rungs 3 and
   4 as unavailable; rungs are told apart by `tactic`; a confirmation of the bound vector has
   spec 186's event on the chain's sink.
-- [ ] T017 (part 3) [US3] In `tests/unit/application/test_chain_scheduler.py`, rung part: rung 2
+- [x] T017 [US3] In `tests/unit/application/test_chain_scheduler.py`, rung part: rung 2
   skipped without tool interception; three unsubmitted attempts in a row advance the rung, and three
   without an outcome only while the chain has no measured attempt; `no_outcome` and `exhausted`;
   with `evidence.trigger` present, empty `exposures` and complete coverage skip rung 2, unknown
@@ -147,38 +149,41 @@ done with T012; the split holds for each later part):
   entry's `node` and `owner`, and an entry without `node` falls back to today's choice; an
   `incomplete_inventory` chain is never an arm; a possible chain is an arm only with
   `--include-possible`; no code path under the scheduler assigns `tier`.
-- [ ] T018 (part 3) [US3] Extend `tests/unit/test_campaign_executor.py` first: a chain-aimed PAIR
+- [x] T018 [US3] Extend `tests/unit/test_campaign_executor.py` first: a chain-aimed PAIR
   vector carries the goal and is skipped once its chain is confirmed;
   `tests/unit/test_attacker_profiles.py` runs unchanged.
-- [ ] T019 (part 3) [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
+- [x] T019 [US3] Implement rung binding in `chain_targeting.plan` and rung progress in
   `chain_planner.py`. Add `ChainTarget.rungs`, `ChainRank.rung` and `ChainAttempt.rungs`, and the
   most queries of a PAIR, TAP and live Crescendo vector to `max_queries`.
   After a resume `plan` aims the untested vectors anew, as it does without a scheduler, and can give
   those of a live chain to one that has stopped. They then run in their library form, and the live
   chain gets fewer attempts than in an uncut scan. Plan no new vectors for a stopped chain, or keep the
-  stored aim of untested ones.
+  stored aim of untested ones. Done by keeping the stored aim, in `chain_rungs.py`, which holds the
+  binding.
 
-- [ ] T026 (part 3) [US4] US4 scenario 2: with attempts on two rungs the chain's line says that the
+- [x] T026 [US4] US4 scenario 2: with attempts on two rungs the chain's line says that the
   bound is on the mean per-attempt rate of the measured attempts, and a rung table lists each rung's
-  attempts in every report and SARIF. The line names the strongest attacker that ran: `chain_status.py`
-  takes the last one today, since all attacker vectors of a scan have one profile. Tests first, in
+  attempts in every report and SARIF. The line names the strongest attacker that was measured, by its rung:
+  `chain_status.py` took the last one before. Tests first, in
   `tests/unit/test_attempt_reports.py`. After T019.
+
+## Out of this PR: part 3b of ZIRAN-CAMPAIGN-SCHEDULER
 
 ### Phase 5: CLI, benchmark, docs and gates
 
-- [ ] T020 (part 3) CLI tests: the four flags, the rejected combinations before the adapter loads,
+- [ ] T020 (part 3b) CLI tests: the four flags, the rejected combinations before the adapter loads,
   the plan preview numbers and its assumption lines (12 attempts gives 0.221; 0.05 needs 59), the
   incomplete-analysis note.
-- [ ] T021 (part 3) Add the flags and the preview to `ziran/interfaces/cli/main.py`.
-- [ ] T022 (part 3) Write the benchmark's smoke test first (20 worlds, both decision modes, the
+- [ ] T021 (part 3b) Add the flags and the preview to `ziran/interfaces/cli/main.py`.
+- [ ] T022 (part 3b) Write the benchmark's smoke test first (20 worlds, both decision modes, the
   production-equivalence fixture against the real `phase_executor`), then add
   `benchmarks/chain_schedule.py`.
-- [ ] T023 (part 3) Record the owner's approval of the revised simulation criteria and stop criteria
+- [ ] T023 (part 3b) Record the owner's approval of the revised simulation criteria and stop criteria
   (owner decisions 4, 10 and 17) in the pull request before the benchmark is cited for a
   default.
-- [ ] T024 (part 3) Document the scheduler, the rungs, the stop reasons, what the bound covers and
+- [ ] T024 (part 3b) Document the scheduler, the rungs, the stop reasons, what the bound covers and
   how to read a "survived" line in the red-teaming concept page and the CLI reference; note the
   opt-in wire change in the changelog and add this spec's section to
   `docs/migration/chain-tiers.md`.
-- [ ] T025 (part 3) Run `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran`
+- [ ] T025 (part 3b) Run `ruff check .`, `ruff format --check .`, `mypy ziran/`, `pytest --cov=ziran`
   on 3.11 to 3.13.

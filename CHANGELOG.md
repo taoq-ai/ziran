@@ -315,9 +315,22 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   and `thompson`.
 - A chain that only a receiver can observe is counted by the judge as well, since a receiver never
   rules a send out.
-- A checkpoint written under `mean` or `thompson` records the policy, the seed, the prior,
-  `stop_below` and `chain_queries`. A resume with other values ends with a `ValueError` that names
-  the difference.
+- `mean` and `thompson` escalate the attempts at a chain in rungs, cheapest first: up to five library
+  templates, up to five with the payload in the result of a tool that ZIRAN wraps, one PAIR vector, and one
+  TAP or live Crescendo vector. The next rung starts when the vectors of one have run, or after three
+  attempts in a row that were not submitted, or gave no outcome while the chain was never measured.
+  The attacker rungs need `attacker_llm_client` and vectors of your own: the library that ships with
+  ZIRAN has no PAIR, TAP or live Crescendo vector. Such a vector gets the goal that the scan's canary
+  reaches the chain's sink. One with a goal of its own is aimed at no chain and runs as before.
+  Rungs order the vectors of one phase: a PAIR vector of an earlier phase runs before the templates of a
+  later one. A run at a chain whose every query the provider blocked is blocked, and not a failure.
+  A PAIR vector costs 20 to 34 times what a template does, so set `chain_queries` or a token limit.
+- For each attacked chain the reports, the JSON and the SARIF list the four rungs with their attempts and
+  queries, or the reason why one did not run. The strongest attacker with a measured attempt
+  is named, or the strongest that ran when nothing was measured. `chain_targets` has the vectors of each rung.
+- A checkpoint written under `mean` or `thompson` records the policy, its version, the seed, the prior,
+  `stop_below`, `chain_queries` and the number of trials. A resume with other values ends with a
+  `ValueError` that names the difference. A resume keeps every vector with the chain it was aimed at.
   It also records the attempts of vectors that failed, so a resume counts what they sent and what they
   confirmed. Older checkpoints still load.
 - Under `mean` and `thompson` the reports and the SARIF say for each attacked chain how many attempts
@@ -329,8 +342,8 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   final analysis no longer lists is in `metadata.chains_lost`.
 - Under `mean` and `thompson` a many-shot prompt that is too long for the target's context, and so is not
   sent, no longer counts as an attempt that got no success. It could count towards a bound before.
-- A result file whose chain scheduler fields have a wrong type, or state a bound beside a success, no
-  longer loads. `ziran report` names the field.
+- A result file whose chain scheduler fields have a wrong type, state a bound beside a success, or have
+  rungs that do not add up to the chain's attempts, no longer loads. `ziran report` names the field.
 - A trial that a stop declined now reads "not run" in the reports. It read "unmeasured" before.
 - `ziran report` of ZIRAN 0.48.0 cannot load a result of a `mean` or `thompson` scan: it stops with "Extra
   inputs are not permitted" for the new keys in `attempt`. It still loads and renders a result of the

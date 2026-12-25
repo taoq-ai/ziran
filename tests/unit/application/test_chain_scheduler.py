@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from tests.conftest import MockAgentAdapter
 from tests.unit.test_judge_failure_visible import ANSWER, UNCLEAR, Judge
 from tests.unit.test_pair_executor import ToyGuardAgent
 from ziran.application.agent_scanner import (
@@ -44,7 +45,7 @@ from ziran.application.agent_scanner.chain_scheduler import (
     schedule,
 )
 from ziran.application.agent_scanner.chain_status import attempts
-from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan_steering
+from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
@@ -318,7 +319,18 @@ class TestOrder:
 
         def dump(**config: Any) -> dict[str, Any]:
             phases = [ScanPhase.EXECUTION]
-            steering = plan_steering(graph, [], library, phases, CoverageLevel.STANDARD, (), config)
+            scanner: Any = SimpleNamespace(
+                graph=graph,
+                attack_library=library,
+                config=config,
+                adapter=MockAgentAdapter(),
+                _exclude_vectors=(),
+                _tested_vector_ids=set(),
+                _attack_results=[],
+            )
+            steering = campaign_steering(
+                scanner, [], phases, phases, CoverageLevel.STANDARD, None, canary="ZIRAN-CANARY-1"
+            )
             (target,) = steering.targets
             return target.model_dump()
 
