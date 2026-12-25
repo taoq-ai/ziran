@@ -97,10 +97,10 @@ async def import_adapter_structure(
         logger.exception("guard_discovery_failed")
 
     topology = await _discover_and_import(adapter, graph)
-    holders: dict[str, set[str]] = {}
+    holders: dict[str, set[str | None]] = {}
     for agent in topology.agents if topology is not None else ():
         for tool in agent.capabilities:
-            holders.setdefault(tool, set()).add(agent.id)
+            holders.setdefault(tool, set()).add(agent.id or None)
     graph.add_guards(
         Guard(
             kind="ask",
