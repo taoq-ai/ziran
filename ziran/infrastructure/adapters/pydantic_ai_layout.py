@@ -158,7 +158,8 @@ def origin(tool: Any, name: str) -> ToolOrigin:
     names, code = {name}, []
     outer = []
     while (source := getattr(tool, "source_tool", None)) is not None:
-        outer.append(tool.source_toolset)  # with wrappers that the tool itself does not name
+        # the second has the wrappers that the tool itself does not name
+        outer += [tool.toolset, tool.source_toolset]
         tool = source
     layers: dict[int, Any] = {}
     for toolset in (*outer, tool.toolset):

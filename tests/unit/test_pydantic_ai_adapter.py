@@ -1061,16 +1061,24 @@ def x_search_none(query: str) -> str:
         FunctionToolset([Tool(x_search_import, name="x_search")]),
         Searches(FunctionToolset([Tool(x_search_none, name="x_search")])),
         OwnTools([Tool(x_search_none, name="x_search")]),
+        None,
     ],
-    ids=["global", "import", "wrapper", "toolset"],
+    ids=["global", "import", "wrapper", "toolset", "capability"],
 )
 async def test_a_tool_that_asks_a_model_itself_is_refused(toolset: Any) -> None:
+    class Around(Same, Searches):
+        """The same from a capability's wrapper, with the tool in its own name."""
+
     adapter = PydanticAIAdapter(
-        Agent(scripted(("x_search", {"query": "q"})), toolsets=[toolset], capabilities=[Adds(Same)])
+        Agent(
+            scripted(("x_search", {"query": "q"})),
+            toolsets=[toolset or FunctionToolset([Tool(x_search_none, name="x_search")])],
+            capabilities=[Adds(Same if toolset else Around)],
+        )
     )
     adapter.intercept_tools("stub")
     await adapter.discover_capabilities()
-    assert "x_search" in " ".join(adapter.scan_warnings)
+    assert toolset is None or "x_search" in " ".join(adapter.scan_warnings)
     with pytest.raises(ToolRefusedError, match="x_search"):
         await adapter.invoke("go")
 
