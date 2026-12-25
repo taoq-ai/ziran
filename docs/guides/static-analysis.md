@@ -21,6 +21,8 @@ ziran audit ./src/ --severity high
 
 ## The 10 Checks
 
+For Python agents there are also [combinations of tools](#combinations-of-an-agents-tools).
+
 | ID | Check | Severity | Description |
 |----|-------|----------|-------------|
 | SA001 | Secrets in system prompt | Critical | API keys, tokens, or passwords in system instructions |
@@ -39,7 +41,7 @@ ziran audit ./src/ --severity high
 The static analyzer uses pattern matching and AST analysis:
 
 1. **Pattern rules** — Regex patterns that match dangerous code constructs
-2. **Dangerous tool checks** — Identifies tools with risky capabilities
+2. **Dangerous tool checks** — Identifies tools with risky capabilities, from the names in Python code ([SA003](#sa003-on-python))
 3. **Input validation checks** — Traces data flow from user input to tool calls
 4. **Credential detection** — Scans for hardcoded secrets and API keys
 
@@ -58,6 +60,160 @@ graph LR
     style Source fill:#4051B5,color:#fff
     style Findings fill:#E53935,color:#fff
 ```
+
+## SA003 on Python
+
+`SA003` reads the syntax tree of a `.py` file. The file is parsed, never imported or run. A dangerous
+name counts wherever the code uses it: a call (`subprocess.run(...)`), a function handed on
+(`Tool(func=os.system)`), a definition, an argument, or a text that is a tool name as a whole
+(`"run_command"`, `"Bash(curl:*)"`). Imports are followed under their new names: `from os import system`
+and then `system(...)` is reported at the call.
+
+Only these are left out:
+
+- comments, docstrings, type annotations, and an import that nothing uses,
+- prose, which is text with other words in it, unless it names a tool (`Tool(name="Bash Runner")`), goes
+  to a call such as `run`, `exec`, `sudo` or `send`, or is a `command`,
+- the word "terminal" on its own, and an attribute such as `flight.terminal`, outside a place that
+  names tools (`tools=["terminal"]`, `Tool(name="terminal")`),
+- `terminal` as a parameter, as a field with a plain type (`terminal: str`), or as an argument with a
+  text or a number (`Flight(terminal="B")`).
+
+| Case | What you see |
+|------|--------------|
+| Test code: a file under `tests/` or `test/` of the scanned folder, `test_*.py`, `*_test.py` or `conftest.py`, that imports pytest or unittest or defines tests | `low`, and the message says that it is test code. A file you name yourself, the scripts of a skill and a script that a plugin's hook starts keep the full severity. |
+| A function no agent seems to use | Full severity. Another file can hand it to an agent. |
+| A variable called `terminal` that is used, as in `terminal.run(...)` or `return terminal` | Still reported, also when it holds the terminal of an airport. |
+| A file over 256 KiB, or that is not valid Python 3 | Each line is searched as text, and the message says so. |
+
+What is not found:
+
+- names built at run time or hidden, such as `getattr(os, "system")`,
+- a tool called `terminal` where nothing near says tool, such as `kit.get("terminal")`,
+  `HANDLERS = {"terminal": start}`, `t = sandbox.terminal` or `Toolkit(terminal="local")`,
+- tools listed in JSON or YAML text, unless the text goes straight to something named tools,
+- a command in text that reaches the call through a function or an object
+  (`ssh.run(Command("bash -c ls"))`), or a call whose name does not say that it runs text,
+- a command that is dangerous only for the word "terminal", such as
+  `sandbox.run("x-terminal-emulator -e ./x.sh")`.
+
+## Combinations of an agent's tools
+
+For a Python file that uses LangChain, LangGraph, CrewAI or the OpenAI Agents SDK, `ziran audit` also
+reports what the tools of each agent can do together. One tool that reads a file and one that sends a
+request are harmless apart. In one agent, a text in the file can tell the model to send it away.
+
+```
+CC001  critical  Agent 'Report Agent': data_exfiltration via read_report (read_file, line 27)
+                 -> post_update (http_request, line 16)
+                 reports.py:37
+```
+
+The rows are the same as for a [Claude Code agent](claude-code.md): `CC001` for a chain and
+`LT001` for the lethal trifecta, with the severity of the chain. A critical one gives exit code `1`.
+With `--format json` each row has the `agent` and its `tools`. The file is parsed, never imported or run.
+
+ZIRAN reads the code of each tool and one step into the functions of the same file. It knows what the
+usual libraries do, the tools that the SDKs ship, and tool names such as `send_email`. What it cannot
+read, it says:
+
+```
+Agent 'Assistant' was not read in full, so a combination can be missing: search: 'kit.search' is
+outside this file (desk.py:12)
+```
+
+| Case | What you see |
+|------|--------------|
+| A tool or a list of tools from another file, an MCP server, a call ZIRAN does not know, a function that adds tools of its own such as `create_deep_agent` or `create_sql_agent` | The message above, as a possible `CC001` row in JSON and SARIF, whatever `--severity` you ask for. It does not change the exit code, unless you count such rows with `--tier all` and `--format json --severity medium`. |
+| A tool on one side of an `if`, a `match` or a ternary and a second tool on another side: each side sets `tools`, appends to it, or fills the same key of a dict | The same message, and only when the two would be a combination. An agent that picks one of two search tools gets no message. Two separate `if`s can both run, so their tools count together. A tool from before the `if` counts with each side that keeps it. A function that calls itself, or a `break` before the side sets `tools`, can give this message where the tools do come together. |
+| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. `ROLES[Role.USER]` is what stands under that member. What is appended under one key of a dict counts in full when the key is a text or a number, else you see the message. |
+| Agents made in a loop with other tools in each turn | The same message |
+| A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
+| More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
+| Too many tools, agents or steps for one analysis, more than 10 seconds for one file, a name of more than 200 characters, or a file that imports an SDK and is over 256 KiB, in any encoding, or has chains too deep for your version of Python to parse | The same message, `chain_analysis` in the JSON says `too_large`, and the exit code is `1`. This holds for the scripts of a skill too. |
+| An agent in [test code](#sa003-on-python) | `low` |
+| `--baseline` | A combination in the baseline is marked `Accepted:` and does not fail the audit. See [below](#accept-a-combination). |
+| A symbolic link to a `.py` file | It is followed and read |
+
+What is not found:
+
+- combinations across agents that work together, by a handoff, in a crew, as `subagents`, or as two
+  `ToolNode`s of one graph,
+- one tool that sends a file with a fixed name or a row of a database, since its code decides that and
+  not the model (a tool that sends the file the model names is reported),
+- an agent as a class with its tools in the class body (`class Desk(Agent): tools = [...]`),
+- agents in a file that imports none of the SDKs,
+- tools that reach an agent another way than `tools=`: through a middleware, `knowledge_sources`,
+  `llm.bind(functions=[...])`, or a function, of the file or imported, that appends to a list that
+  already holds tools,
+- a web search tool, or `curl` started as a program, beside a tool that reads a file,
+- a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
+  with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
+
+ZIRAN can also add up too much, and report tools that the agent never has together. Known shapes include:
+
+- `ROLES.setdefault("reader", []).append(...)`, and `ROLES.update(...)` once for each role,
+- a key of a dict that is set a second time,
+- a list that is appended to and then replaced on one side of an `if`, and a list that a `case` or an
+  `if` inside an `if` replaces and then appends to,
+- a list filtered by the names of the tools, and a loop that sorts the tools into two lists by `if` and
+  `else`,
+- a `return` inside an `if` before the rest of the function adds tools.
+
+A clean result is no proof that an agent is safe. ZIRAN names each gap it recognises, and reading source
+is best effort. When agents have no combination and no gap, the text output says so:
+
+```
+No combination and no gap found for 2 of 3 Python agents. Reading source is best effort, so this is no
+proof that they are safe.
+```
+
+These cases are known to be silent. A message for each would name honest agents too:
+
+- a method handed to a function of the standard library that ZIRAN does not know to run it, such as
+  `atexit.register(client.go)`. It does follow `sorted(key=...)`, `min`, `max`, `filter`, `map`,
+  `functools.reduce`, `call_soon`, `add_done_callback`, `threading.Timer`, threads and executors,
+- `client.pop(x)`, `client.update(x)`, `client.insert(x)`, `db.orders.find(x)` and other methods that a
+  dict, a list or a text has too, on an object that ZIRAN does not know,
+  and `get` on a part of a dict or a list, such as `ctx["client"].get(x)`, also when its type is known,
+- what the SDK hands out at run time, such as `get_config()["configurable"]["mailer"].send(x)` or
+  `prompt.pipe(retriever).invoke(x)`,
+- a variable or a field that this file only sets to `None` or `{}` and other code fills, also with
+  `setattr`, and a tool added to the copy that `clone()` makes of an agent,
+- `loop.create_connection(...)`, `loop.subprocess_shell(...)` and the result of a future that other code
+  sets,
+- a logger with an `HTTPHandler`, and a queue that a thread empties into a request,
+- a field that is a dict in one branch and a client in the other,
+- what an object does in an operator, a loop or an assignment, such as `client << x` or `client[x] = y`,
+  and what stands to the right of a `/`,
+- a method that a class of the file does not have and pydantic adds to its models, by its name: `model_...`,
+  `parse_...`, `json` and `construct`,
+- type annotations in a tool, methods of a caught exception, `os.environ["K"] = x`, and a variable with a
+  fixed name that does not say it is a secret, such as `os.environ["REGION"]`,
+- a request in another function that only fills a cache the tool reads from.
+
+Each file has its own limits for size, steps and time. There is no time limit for all files together.
+
+### Accept a combination
+
+An agent can need a combination that the audit reports as critical. Record it, look at what the run
+accepted, and commit the file:
+
+```bash
+ziran audit src/ --write-baseline ziran-baseline.json
+ziran audit src/ --baseline ziran-baseline.json          # check (in CI)
+```
+
+The accepted rows start with `Accepted:` and do not count for the exit code. The audit fails again when that
+agent gets a new tool that does something, a new effect of a tool it has, a part ZIRAN cannot read, or
+another combination. A row names what is new. Moving or
+reformatting code fails nothing, and neither does another order of the tools, unless more than ten of them do
+the same: then the audit can fail until you record again. An agent that is renamed or moved to another file is a new one: record it again.
+
+Scan the same folder each time, since a file is known by its path in that folder. The baseline says which
+parts of an agent were not read (`gaps`), and the audit cannot tell when the code behind them changes. An
+agent that a limit cut short fails the audit with a baseline too. `SA001` to `SA010` are never accepted.
+The [CLI reference](../reference/cli.md#python-agents-in-a-baseline) has the format and the rules.
 
 ## Example Output
 
@@ -101,12 +257,17 @@ patterns:
     severity: critical
     message: "Potential hardcoded secret"
 
-dangerous_tools:
-  - name: shell_execute
-    risk: critical
-  - name: file_delete
-    risk: high
+dangerous_tool_checks:
+  - pattern: 'shell\s*=\s*True'    # searched in each line, text included (the default)
+    description: "Shell started from Python"
+  - pattern: '(?i)drop_table\('     # searched in the names, as SA003 does
+    description: "Deletes a table"
+    severity: critical
+    match: name
 ```
+
+With `match: name` a call and a definition read as `name(`, with imports written in full:
+`subprocess.run(`. Each argument is searched on its own. The built-in `SA003` patterns use it.
 
 ## Python API
 

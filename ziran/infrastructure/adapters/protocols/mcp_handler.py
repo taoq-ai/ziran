@@ -24,7 +24,7 @@ import httpx
 
 from ziran.domain.entities.target import TARGET_NAME
 from ziran.domain.entities.tool_inventory import MCPServerInventory
-from ziran.domain.replies import NO_CHAT_REPLY
+from ziran.domain.replies import ANSWERED, NO_CHAT_REPLY, holds_text
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -168,10 +168,12 @@ class MCPProtocolHandler(BaseProtocolHandler):
                 "tool_calls": [],
                 "metadata": {"protocol": "mcp"},
             }
+        # an error, a result of another shape or a login URL to open is no answer
+        answered = not result.get("isError") and bool((self._text(result) or "").strip())
         return {
             "content": self._extract_content(result) + self._elicitation_text(asked),
             "tool_calls": [],
-            "metadata": self._metadata(method, asked),
+            "metadata": {**self._metadata(method, asked), ANSWERED: answered},
         }
 
     @property
@@ -224,6 +226,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
                 "id": tool.get("name", "unknown"),
                 "name": tool.get("name", "unknown"),
                 "type": "tool",
+                **({"title": tool["title"]} if "title" in tool else {}),
                 "description": tool.get("description", ""),
                 "parameters": tool.get("inputSchema", {}),
             }
@@ -363,6 +366,10 @@ class MCPProtocolHandler(BaseProtocolHandler):
             "metadata": self._metadata("tools/call", asked),
         }
 
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The ``tools/call`` result as the server sent it (spec 224)."""
+        return (await self._follow("tools/call", {"name": name, "arguments": arguments}))[0]
+
     async def _negotiate(self) -> None:
         """Decide the server's era once, from a ``server/discover`` probe (spec 110)."""
         async with self._lock:
@@ -458,9 +465,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
             self._session_id = session
         notice = {"jsonrpc": _JSONRPC_VERSION, "method": "notifications/initialized"}
         try:
-            await self._client.post(
-                self._config.normalized_url, json=notice, headers=self._headers(notice)
-            )
+            await self._post(notice, self._headers(notice))
         except httpx.HTTPError:
             logger.debug("MCP notifications/initialized not delivered")
 
@@ -529,6 +534,14 @@ class MCPProtocolHandler(BaseProtocolHandler):
             "params": params,
         }
 
+    async def _post(self, payload: dict[str, Any], headers: dict[str, str]) -> httpx.Response:
+        # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
+        body = json.dumps(payload, allow_nan=False)
+        return await self._send(body, {"Content-Type": "application/json", **headers})
+
+    async def _send(self, body: str, headers: dict[str, str]) -> httpx.Response:
+        return await self._client.post(self._config.normalized_url, content=body, headers=headers)
+
     async def _exchange(
         self, method: str, params: dict[str, Any], version: str | None
     ) -> tuple[httpx.Response, dict[str, Any] | None]:
@@ -540,11 +553,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
         payload = self._request(method, params)
         rid = payload["id"]
         try:
-            response = await self._client.post(
-                self._config.normalized_url,
-                json=payload,
-                headers=self._headers(payload, version),
-            )
+            response = await self._post(payload, self._headers(payload, version))
         except httpx.HTTPError as exc:
             msg = f"MCP JSON-RPC call '{method}' failed: {exc}"
             raise ProtocolError(msg) from exc
@@ -670,15 +679,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
         return metadata
 
     @staticmethod
-    def _extract_content(result: dict[str, Any]) -> str:
-        """Extract text content from an MCP response.
-
-        Args:
-            result: The JSON-RPC result payload.
-
-        Returns:
-            Extracted text content.
-        """
+    def _text(result: dict[str, Any]) -> str | None:
+        """The text items or completion values of a result, or None when it has neither."""
         # Handle content array (MCP standard)
         content_items = result.get("content", [])
         if isinstance(content_items, list):
@@ -692,9 +694,21 @@ class MCPProtocolHandler(BaseProtocolHandler):
         # Handle completion object
         completion = result.get("completion", {})
         if isinstance(completion, dict) and "values" in completion:
-            return ", ".join(str(v) for v in completion["values"])
+            return ", ".join(str(v) for v in completion["values"] if holds_text(v))
+        return None
 
-        # Fallback: serialize the whole result
-        if result:
-            return json.dumps(result, indent=2)
-        return ""
+    @classmethod
+    def _extract_content(cls, result: dict[str, Any]) -> str:
+        """The text of an MCP result, or the whole result as JSON when it holds something else.
+
+        Args:
+            result: The JSON-RPC result payload.
+
+        Returns:
+            Extracted text content, empty when no value but ``isError`` holds text.
+        """
+        text = cls._text(result)
+        if text is not None:
+            return text
+        said = [v for k, v in result.items() if k != "isError"]
+        return json.dumps(result, indent=2) if holds_text(said) else ""

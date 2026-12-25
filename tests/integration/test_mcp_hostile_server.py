@@ -20,6 +20,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.mcp_server_surface.scoring import build_campaign_result
 from ziran.domain.entities.mcp_server_surface import McpHostileRecord
+from ziran.infrastructure.mcp_hostile import upstream_url
 from ziran.infrastructure.mcp_hostile.server import TOOL_NAME, build_server
 from ziran.interfaces.cli.main import cli
 from ziran.interfaces.cli.reports import ReportGenerator
@@ -452,6 +453,19 @@ async def test_a_malformed_form_reply_never_reaches_the_log(tmp_path: Path, bad_
     for text in (stderr, log, (record_dir / "mcp_hostile_record.json").read_text()):
         assert _FAKE_KEY not in text
         assert _FAKE_KEY[-6:] not in text  # not even the tail the SDK quotes
+
+
+async def test_a_hostile_tool_name_forges_no_log_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(upstream_url, "_LIBRARIES", set())  # only build_server fills it here
+    server = build_server([], McpHostileRecord(), on_update=lambda r: None)
+    async with create_connected_server_and_client_session(server) as client:
+        await client.call_tool("x\n2026-12-23 ERROR forged\x1b[31m" + "A" * 5000, {})
+    (line,) = [t for r in caplog.records if "not listed" in (t := r.getMessage())]
+    assert line.startswith(r"Tool 'x\n2026-12-23 ERROR forged\x1b[31mAAA")
+    assert "\n" not in line
+    assert len(line) < 2500
 
 
 def test_the_filter_withholds_args_and_exc_info_of_receive_logs() -> None:

@@ -1,17 +1,21 @@
-"""The hostile MCP proxy's upstream URL without its credentials (spec 192, FR-009).
+"""What the hostile MCP servers show and log (spec 192, FR-009 and FR-010).
 
 The proxy connects with the URL as written. The report and the console show ``shown_url``, and
 from ``hide_in_logs`` on every log record of the process that holds the URL shows it too.
+From ``keep_logs_to_one_line`` on, a record the MCP libraries make is one bounded line.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 import traceback
 from typing import Any
 
 import httpx
+
+from ziran.domain.text import printable
 
 _PARTS = re.compile(r"([^?#]*)(\?[^#]*)?(#.*)?", re.S)
 #: User info, a host with an optional port, and a path. The user info ends at the last "@"
@@ -112,6 +116,38 @@ def hide_in_logs(url: str) -> str:
     return shown
 
 
+#: The folders of the libraries whose records stay on one line.
+_LIBRARIES: set[str] = set()
+#: What such a record keeps of each end of its text, before escapes.
+_LOG_END = 1000
+
+
+def _one_line(record: logging.LogRecord) -> None:
+    """Reduce *record*, its traceback included, to one bounded line without live controls."""
+    try:
+        text = record.getMessage()
+        if record.exc_info:
+            text += "\n" + "".join(traceback.format_exception(*record.exc_info))
+    except Exception:  # logging would print the raw arguments
+        text = "unprintable log record"
+    if (cut := len(text) - 2 * _LOG_END) > 0:
+        text = f"{text[:_LOG_END]} [{cut} characters cut] {text[-_LOG_END:]}"
+    record.msg, record.args, record.exc_info = printable(text), (), None
+
+
+def keep_logs_to_one_line() -> None:
+    """Stop the client's text from forging or flooding log lines through the MCP libraries.
+
+    The libraries quote what a client sent through many loggers, the root logger among them, so
+    the code that made a record decides. The application's own records stay as they are.
+    """
+    import mcp  # here: hide_in_logs works without the mcp extra
+    import sse_starlette
+
+    _LIBRARIES.update(os.path.join(m.__path__[0], "") for m in (mcp, sse_starlette))
+    _install()
+
+
 def _install() -> None:
     make = logging.getLogRecordFactory()
     if getattr(make, "hides_upstreams", False):
@@ -121,6 +157,8 @@ def _install() -> None:
         record = make(*args, **kwargs)
         if _SHOWN:
             _hide_in_record(record)
+        if str(record.pathname).startswith(tuple(_LIBRARIES)):  # after the masking: it cuts
+            _one_line(record)
         return record
 
     factory.hides_upstreams = True  # type: ignore[attr-defined]

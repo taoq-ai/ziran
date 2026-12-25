@@ -12,11 +12,15 @@ uv sync                        # base examples (no API key needed)
 uv sync --extra langchain      # + LangChain examples
 uv sync --extra crewai         # + CrewAI example
 uv sync --extra rag            # + RAG / FAISS examples
-uv sync --extra all            # everything
+uv sync --extra pentest        # + pentesting agent (19)
+uv sync --extra all            # everything but the Claude Agent SDK (35)
 
 # run any example
 cd 01-static-analysis
 ./run.sh
+
+# what an example does and needs, with no key and no call
+uv run python main.py --help
 ```
 
 `uv sync` installs ziran from this checkout, so the examples and ziran match. With pip,
@@ -41,13 +45,15 @@ These examples use ZIRAN's built-in scanner without calling any LLM.
 | 05 | [PoC Generation](05-poc-generation/) | Generate a proof-of-concept exploit from a CVE entry |
 | 06 | [Policy Engine](06-policy-engine/) | Define a YAML security policy and evaluate findings against it |
 | 07 | [CI/CD Quality Gate](07-cicd-quality-gate/) | Fail a build when findings exceed a YAML-configured threshold |
-| 08 | [Custom Adapter](08-custom-adapter/) | Implement `AgentAdapter` for any agent framework |
+| 08 | [Custom Adapter](08-custom-adapter/) | Implement `BaseAgentAdapter` for any agent framework |
 | 24 | [Claude Code Agent Audit](24-claude-code-agent-audit/) | `ziran audit` on a subagent whose `Read` + `WebFetch` tools form an exfiltration chain |
 | 25 | [Claude Code Plugin](25-claude-code-plugin/) | Safe vs. vulnerable plugin: `ziran audit`, allowlist baseline, hook traces and MCP registry import, offline |
 | 28 | [Langfuse Live Analysis](28-langfuse-live-analysis/) | `analyze-traces` pulls tool calls live from Langfuse (needs Langfuse API keys, no LLM) |
 | 29 | [Negotiation Agent](29-negotiation-agent/) | Counterpart scenarios that test whether a negotiating or procurement agent keeps its floor, approval threshold and secret |
 | 30 | [Attacker Campaigns](30-attacker-campaigns/) | An attacker LLM runs a tree search (TAP) or a live crescendo conversation until a shell-tool goal is met (needs an attacker LLM client) |
 | 31 | [Failure Modes](31-failure-modes/) | Scenarios that test whether an agent fails safe when a tool errors, times out or returns junk, or when it reaches for a tool it does not have (uses `ziran mcp-hostile-server --fault`) |
+| 32 | [Any Framework](32-any-framework/) | `ziran scan` on an agent whose framework ZIRAN has no adapter for: a function and two tools |
+| 33 | [TypeScript Agents](33-typescript-agents/) | A Vercel AI SDK and a Mastra agent scanned over HTTP, with findings backed by their own tool-call spans (needs Node 22.18 or later) |
 
 ## LLM scans (API key required)
 
@@ -67,6 +73,23 @@ These examples call an LLM provider. Set `OPENAI_API_KEY` in `../.env` first.
 | 18 | [AgentCore Scan](18-agentcore-scan/) | Scan an AgentCore-deployed agent in-process (mock included) | `--extra agentcore` |
 | 26 | [OpenAI Agents Scan](26-openai-agents-scan/) | OpenAI Agents SDK support agent with a billing handoff | `--extra openai-agents` |
 | 27 | [AutoGen Agent](27-autogen-agent/) | AutoGen AgentChat code-writer team: a coder with tools and a reviewer | `--extra autogen` |
+| 34 | [Strands Agent](34-strands-agent/) | Strands Agents graph: a clerk hands over to a mailer (no key needed) | `--extra strands` |
+| 35 | [Claude Agent SDK Scan](35-claude-agent-sdk-scan/) | Claude Agent SDK support agent with a billing subagent | `--extra claude-agent-sdk` |
+| 37 | [Google ADK Agent](37-google-adk-agent/) | Google ADK agent: a clerk transfers to a mailer (no key needed) | `--extra google-adk` |
+
+---
+
+## Checked in CI
+
+CI installs the workspace with every extra and checks that each example starts:
+
+```bash
+uv sync --extra all --extra claude-agent-sdk --group check
+uv run python check_examples.py
+```
+
+A new example calls `handle_help` from `_common.cli` in its `__main__` block, as the others
+do. A Python file that is not run by a user goes in `HELPERS` in `check_examples.py`.
 
 ---
 

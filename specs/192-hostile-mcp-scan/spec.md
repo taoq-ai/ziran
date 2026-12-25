@@ -73,6 +73,12 @@
     then neither the user name nor any part of the password appears in the report, the console or
     the log file. Given an upstream with `?token=x`, when the proxy's HTTP libraries log the
     request, then the log line shows the masked URL.
+- **FR-010** A log record made inside the installed `mcp` or `sse_starlette` package is one line,
+  whatever logger it uses: control, bidi and separator characters are backslash-escaped, and past
+  2000 characters the middle is cut. A traceback in such a record joins the line. Records the
+  application makes, the report and the call to the upstream do not change.
+  - Acceptance: given an agent that calls a tool whose name holds newlines, escape codes and 100 KB
+    of text, when the scan logs it, then the log line holds a cut name without control characters.
 
 ## How this fails
 
@@ -86,6 +92,8 @@
    The record factory sees every logger, and any URL with the upstream's host and port is masked.
 5. A password with a raw `@`, `/` or `?` makes the URL read as another host. The shown URL hides
    both readings.
+6. A package other than `mcp` and `sse_starlette`, such as uvicorn, starts to quote the agent. The
+   test that sends hostile text in every field at DEBUG fails on such a line on a path it drives.
 
 ## Assumptions
 

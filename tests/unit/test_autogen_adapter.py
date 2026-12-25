@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import builtins
 import json
 import sys
 import types
@@ -432,13 +431,6 @@ class TestWiring:
         assert "tool_execute_code" in result.output
 
     def test_missing_package_names_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        real_import = builtins.__import__
-
-        def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-            if name.endswith("autogen_adapter"):
-                raise ImportError("No module named 'autogen_agentchat'")
-            return real_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setitem(sys.modules, "ziran.infrastructure.adapters.autogen_adapter", None)
         with pytest.raises(ImportError, match="uv sync --extra autogen"):
             load_agent_adapter("autogen", str(EXAMPLE))

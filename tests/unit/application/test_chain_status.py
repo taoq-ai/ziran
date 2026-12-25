@@ -6,15 +6,18 @@ from __future__ import annotations
 import io
 import json
 from contextlib import nullcontext
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 from rich.console import Console
 
 from tests.conftest import MockAgentAdapter
-from ziran.application.agent_scanner.chain_planner import attempts, replan
+from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, campaign_steering, plan
 from ziran.application.agent_scanner.checkpoint import CheckpointManager
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
@@ -41,8 +44,6 @@ from ziran.interfaces.cli.html_report import build_html_report
 from ziran.interfaces.cli.reports import ReportGenerator
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from ziran.application.strategies.protocol import CampaignContext
 
 pytestmark = pytest.mark.unit
@@ -302,6 +303,12 @@ class TestBuilderPriors:
         assert _attempts(result)[FAILED]["estimate"] == pytest.approx(0.5 / (0.5 + 1.5 + 2))
         (row,) = result.possible_tool_chains
         assert ExploitPrior.model_validate(row["exploit_prior"]) == other
+
+    def test_the_previous_release_loads_a_default_attempt(self) -> None:
+        fixture = Path(__file__).parents[2] / "fixtures" / "pre185_chain_schema.json"
+        old = jsonschema.Draft202012Validator(json.loads(fixture.read_text())["ChainAttempt"])
+        for attempt in _attempts(_build()).values():
+            old.validate(attempt)
 
 
 class TestLoad:

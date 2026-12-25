@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 
 from ziran.application.agent_scanner import marker_replay
-from ziran.application.agent_scanner.chain_targeting import ENDPOINT, MAILBOX
+from ziran.application.agent_scanner.chain_rendering import ENDPOINT
+from ziran.application.agent_scanner.chain_targeting import MAILBOX
 from ziran.application.agent_scanner.marker_replay import evaluate_chains, synthesize
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -174,6 +175,19 @@ class TestBinding:
         chain["evidence"]["flow"][0]["owner"] = "a"
         assert _one(chain).status == "unrestricted"
         chain["evidence"]["flow"][1]["owner"] = "a"
+        assert _one(chain).status == "blocked"
+
+    def test_a_row_of_several_agents_is_read_at_the_end_they_share(self) -> None:
+        guards = [_guard("deny", agent="a", scope=GuardScope(hosts=("*",)))]
+        for scope, status in (("*|a", "blocked"), ("a|*", "not_replayable")):
+            chain = _chain("read_file", "http_request", guards=guards, owner=None, scope=scope)
+            chain["evidence"]["sink_ports"] = HTTP_PORTS
+            assert _one(chain).status == status
+        guards = [_guard("deny", agent="*", scope=GuardScope(hosts=("*",)))]
+        chain = _chain("read_file", "http_request", guards=guards, owner=None, scope="a|*")
+        chain["evidence"]["sink_ports"] = HTTP_PORTS
+        assert _one(chain).status != "blocked"  # the star is no agent
+        chain["evidence"]["scope"] = "a|%2A"
         assert _one(chain).status == "blocked"
 
     def test_hop_keys_are_copied_not_parsed(self) -> None:

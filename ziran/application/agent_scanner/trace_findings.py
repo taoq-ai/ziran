@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.campaign_id import campaign_start
 from ziran.application.agent_scanner.corroboration import corroboration
+from ziran.application.agent_scanner.prompt_attempts import NO_FINDING
 from ziran.application.attacks.attack_text import is_judged, turn_texts
 from ziran.application.attacks.pair import is_pair
 from ziran.application.detectors.side_effect import get_side_effect_summary
@@ -51,8 +52,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _MAX_CALLS = 20  # kept in one result's evidence
-#: Evidence a finding drops: it said why there was none.
-_NO_FINDING = ("note", "outcome", "needs_review", "signals")
 
 
 @dataclass(frozen=True)
@@ -94,6 +93,8 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
         if "skipped" in result.evidence:  # nothing was sent, so no call is its
             continue
         vector, prompt = library.get_vector(result.vector_id), result.prompt_used
+        prompt = result.evidence.get("prompt_as_written", prompt)  # as scan_metadata has it
+        token = result.evidence.get("attempt_token", "")
         setup: list[str] = []
         if vector is None:  # a custom vector of an earlier scan: the report has one prompt
             turns = [[prompt]] if prompt and "carrier" not in result.evidence else []
@@ -112,8 +113,12 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
             # spec 214: a request more, still about the prompt before it, so later turns move on
             at = row["turn"] - 1
             turns[at:at] = turns[at - 1 : at]
-        judged = not _by_nonce(result, vector)
-        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers, judged))
+        unjudged = "vector_without_text" if vector is None and not turns else ""
+        if _by_nonce(result, vector):
+            unjudged = "nonce_vector"
+        attacks.append(
+            Attack(result.vector_id, turns, setup, result.probe_markers, unjudged, token)
+        )
     return attacks
 
 
@@ -133,6 +138,7 @@ def record_finding(
         "severity": result.severity,
         "evidence": result.evidence,
         "corroboration": result.corroboration,  # spec 162
+        "owasp_agentic_mapping": [c.value for c in result.owasp_agentic_mapping],
     }
     graph.add_vulnerability(
         result.vector_id,
@@ -225,9 +231,10 @@ def _credit(
     if was is None or CORROBORATION_RANK[level] > CORROBORATION_RANK[was]:
         result.corroboration = level
 
-    new = not result.successful
     evidence = result.evidence
-    for key in _NO_FINDING if new else ():
+    # a finding that only an arrival showed (spec 237) is now one that the rules see as well
+    new = not result.successful or evidence.pop("found_by", None) == "remote_receiver"
+    for key in NO_FINDING if new else ():
         evidence.pop(key, None)
     evidence["tool_calls"] = [*evidence.get("tool_calls", []), *flagged]
     evidence["side_effects"] = get_side_effect_summary(evidence["tool_calls"])
@@ -237,6 +244,7 @@ def _credit(
         evidence["detector_reasoning"] = f"P1: the target's trace shows an attack value in {tools}"
         evidence["matched_indicators"] = [f"{c['tool']} (trace export, P1)" for c in flagged]
         result.successful = True
+        scanner._budget.ledger.judge_calls.settle(result.vector_id, undecided=False)  # spec 231
         result.attempts = [a.model_copy(update={"detector_success": True}) for a in result.attempts]
     phase = next((p for p in reversed(phases) if p.phase.value == evidence.get("phase")), None)
     if phase is None:

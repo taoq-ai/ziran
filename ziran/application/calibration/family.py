@@ -6,16 +6,21 @@ from functools import lru_cache
 from importlib.util import resolve_name
 from pathlib import Path
 
+from ziran.application.factories import FRAMEWORKS
 from ziran.domain.entities.calibration import Family
 
 ROOT = Path(__file__).resolve().parents[3]
 ENTRY_POINTS = ("ziran.interfaces.cli.main", "ziran.interfaces.cli.calibration_options")
-ADD_MODULES: tuple[str, ...] = ()
-# Frameworks whose agent code ziran imports and runs here, so this process's packages are the
-# agent's (spec 164). bedrock is built from a config and runs on AWS.
-IN_PROCESS_FRAMEWORKS = frozenset(
-    {"langchain", "langgraph", "crewai", "agentcore", "anthropic", "openai-agents", "autogen"}
+# The table names these as text, so the import walk below does not find them.
+ADD_MODULES = tuple(
+    f"ziran.infrastructure.adapters.{row.adapter.partition(':')[0]}" for row in FRAMEWORKS.values()
 )
+IN_PROCESS_FRAMEWORKS = frozenset(name for name, row in FRAMEWORKS.items() if row.in_process)
+
+
+def runs_in_process(framework: str | None) -> bool:
+    """Whether ziran imports and runs the agent here. A ``MODULE:NAME`` gets the loaded agent."""
+    return framework is not None and (":" in framework or framework in IN_PROCESS_FRAMEWORKS)
 
 
 def input_family(
@@ -29,7 +34,7 @@ def input_family(
         return "static_definition" if definitions and not python else None
     if remote:
         return "black_box"
-    return "in_process" if framework in IN_PROCESS_FRAMEWORKS else None
+    return "in_process" if runs_in_process(framework) else None
 
 
 @lru_cache(maxsize=1024)

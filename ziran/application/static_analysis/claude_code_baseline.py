@@ -1,5 +1,7 @@
 """Allowlist baseline for ``ziran audit`` over Claude Code agents (spec 039).
 
+The same file holds the Python agents, which ``python_agent_baseline`` compares (spec 255).
+
 A baseline records, per agent, the declared ``tools`` (``None`` when the agent has
 no ``tools`` key) and every dangerous chain :func:`agent_chains` finds. Applying it
 drops accepted grants and chains from a report and appends a ``critical`` finding
@@ -67,8 +69,25 @@ class BaselineAgent(BaseModel):
     chains: list[BaselineChain] = Field(default_factory=list)
 
 
-class AuditBaseline(BaseModel):
+class PythonBaselineAgent(BaseModel):
+    """A Python agent (spec 255): names and effects, never text of its source."""
+
     model_config = ConfigDict(extra="forbid")
+    name: str
+    tools: dict[str, list[str]]  # what each tool does, once for each tool of that name
+    gaps: list[str]  # what was not read
+    chains: list[BaselineChain]
+
+
+class _PythonAgents(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # by the file, relative to the scanned folder; absent in a file from before spec 255
+    python: dict[str, list[PythonBaselineAgent]] | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
+
+
+class AuditBaseline(_PythonAgents):
     version: Literal[1]
     agents: dict[str, BaselineAgent]
 
@@ -91,8 +110,7 @@ class BaselineAgentV2(BaseModel):
     chain_analysis: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
-class AuditBaselineV2(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class AuditBaselineV2(_PythonAgents):
     version: Literal[2]
     agents: dict[str, BaselineAgentV2]
 
@@ -103,7 +121,7 @@ Baseline = AuditBaseline | AuditBaselineV2
 def read_baseline(raw: bytes) -> Baseline:
     try:
         data = json.loads(raw)
-    except (ValueError, UnicodeError):
+    except (ValueError, RecursionError):
         return AuditBaseline.model_validate_json(raw)
     if isinstance(data, dict) and data.get("version") == 2:
         return AuditBaselineV2.model_validate_json(raw)
@@ -145,6 +163,8 @@ class BaselineNarrowing(BaseModel):
         "chain_removed",
         "chain_demoted",
         "member_removed",
+        "effect_removed",
+        "gap_removed",
     ]
     tools: list[str] = Field(default_factory=list)
 
@@ -252,11 +272,13 @@ def apply_baseline(
     """
     # Skills are not in the baseline schema (spec 125): their rows are never accepted. A chain
     # that crosses from a skill's file to the session is a session row, which is not gated (#663).
+    # The rows of Python agents are left to apply_python_baseline (spec 255).
     skill_files = {s.file for s in scan.skills} | {b.path for s in scan.skills for b in s.bundled}
     kept = [
         dataclasses.replace(f, severity="critical") if f.check_id == "CC000" else f
         for f in findings
         if (f.file_path in skill_files and "agents" not in f.evidence)
+        or f.file_path.lower().endswith(".py")
         or (f.check_id not in (CHAIN_RULE_ID, LT001) and not _accepted(f, baseline))
     ]
     violations: list[StaticFinding] = []

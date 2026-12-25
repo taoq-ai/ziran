@@ -7,12 +7,18 @@ and typosquat attacks.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import signal
 import sys
+import threading
+import time
+import zlib
+from itertools import count
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import click
 import yaml
@@ -21,21 +27,41 @@ from rich.console import Console
 from rich.table import Table
 
 from ziran import __version__
-from ziran.application.registry_watch.watcher_service import emit_findings, watch
+from ziran.application.registry_watch.outbox import Outbox
+from ziran.application.registry_watch.watcher_service import (
+    ServerNotReadError,
+    most_severe_per_server,
+    watch,
+)
 from ziran.domain.entities.alerting import AlertConfig
 from ziran.domain.entities.registry import DriftFinding, RegistryConfig, ServerEntry
+from ziran.domain.text import md_code, md_text
 from ziran.infrastructure.alert_sinks.factory import build_sinks
 from ziran.infrastructure.config.claude_mcp_config import ClaudeConfigError, load_claude_mcp_config
 from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
 from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
 from ziran.interfaces.cli._text import term
 
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Iterator, Sequence
+
+    import httpx
+
 logger = logging.getLogger(__name__)
 console = Console()
 
-# A single tools/list line routinely exceeds asyncio's 64 KiB default.
-_STDIO_LINE_LIMIT = 16 * 1024 * 1024
+# What one server may answer: all pages of its lists together, and any one stdio line. asyncio's
+# default of 64 KiB for a line is too small for a tools/list.
+_ANSWER_LIMIT = 16 * 1024 * 1024
+_ANSWER_TOO_LARGE = f"too large: an answer over {_ANSWER_LIMIT // 1024**2} MiB"
+_MAX_PAGES = 1000  # of all lists of one server together
+_MAX_CURSOR_LENGTH = 8192
+_METHOD_NOT_FOUND = -32601
 _PROTOCOL_VERSION = "2025-06-18"
+# Seconds a server may take to end: after SIGTERM, after SIGKILL, and for the last wait.
+_TERM_SECONDS = 2.0
+_KILL_SECONDS = 1.0
+_WAIT_SECONDS = 1.0
 # All a watched (untrusted) server inherits; the rest of our environment may hold secrets.
 # Same names as the `mcp` package's stdio client, which is an optional extra here.
 _INHERITED_ENV_VARS = (
@@ -62,36 +88,97 @@ _INHERITED_ENV_VARS = (
 # ──────────────────────────────────────────────────────────────────────
 
 
-async def _rpc(
-    proc: asyncio.subprocess.Process, req_id: int, method: str, params: dict[str, Any]
-) -> dict[str, Any]:
-    """Send one JSON-RPC request over stdio and return its ``result``.
+class _ListNotReadError(ServerNotReadError):
+    """One list cannot be read to its end; the server's other lists still can."""
+
+
+class _NotOfferedError(_ListNotReadError):
+    """The server does not have the method."""
+
+
+def _result(method: str, answer: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``result`` of a JSON-RPC answer.
 
     Errors never echo the server's payload (it may reflect env or args).
     """
+    error, result = answer.get("error"), answer.get("result")
+    if isinstance(error, dict) and error.get("code") == _METHOD_NOT_FOUND:
+        raise _NotOfferedError(f"it does not offer {method}")
+    if error is not None or not isinstance(result, dict):
+        raise _ListNotReadError(f"{method} failed")
+    return result
+
+
+async def _read_list(
+    kind: str,
+    ask: Callable[[int, str, dict[str, Any]], Awaitable[dict[str, Any]]],
+    request_ids: Iterator[int],
+) -> list[dict[str, Any]] | None:
+    """Read every page of ``<kind>/list``, or raise: part of a list is never returned.
+
+    *ask* sends one request and limits the bytes; the ids are shared by all lists of a server and
+    so count its pages. A server without the method has an empty list. For tools it is ``None``,
+    because ``watch()`` takes that for an error if there are stored tools.
+    """
+    method = f"{kind}/list"
+    items: list[dict[str, Any]] = []
+    params: dict[str, Any] = {}
+    seen: set[str] = set()
+    for request_id in request_ids:
+        if request_id > _MAX_PAGES:
+            break
+        try:
+            result = _result(method, await ask(request_id, method, params))
+        except _NotOfferedError:
+            if params:
+                raise
+            return None if kind == "tools" else []
+        page = result.get(kind)
+        if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
+            raise _ListNotReadError(f"{method} returned no list of objects")
+        items += page
+        cursor = result.get("nextCursor")
+        if cursor is None:
+            return items
+        # The cursor is the server's text: sent back as it came, never shown.
+        if not isinstance(cursor, str) or len(cursor) > _MAX_CURSOR_LENGTH:
+            raise _ListNotReadError("its list has an invalid page cursor")
+        if cursor in seen:
+            raise _ListNotReadError("its list repeats a page cursor")
+        seen.add(cursor)
+        params = {"cursor": cursor}
+    raise _ListNotReadError(f"too large: more than {_MAX_PAGES} pages")
+
+
+async def _rpc(
+    proc: asyncio.subprocess.Process, req_id: int, method: str, params: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    """Send one JSON-RPC request over stdio and return the answer and its size in bytes."""
     assert proc.stdin is not None and proc.stdout is not None
     request = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
     proc.stdin.write((json.dumps(request) + "\n").encode())
     await proc.stdin.drain()
-    while line := await proc.stdout.readline():
+    while True:
+        try:
+            line = await proc.stdout.readline()
+        except ValueError as exc:  # the line is over the stream's limit
+            raise ServerNotReadError(_ANSWER_TOO_LARGE) from exc
+        if not line:
+            raise ConnectionError(f"{method}: server closed stdout")
         try:
             msg = json.loads(line)
         except ValueError:
             continue  # server log noise on stdout
         if not isinstance(msg, dict) or msg.get("id") != req_id:
             continue  # notification or unrelated message
-        if "error" in msg:
-            raise RuntimeError(f"{method} returned a JSON-RPC error")
-        result = msg.get("result")
-        return result if isinstance(result, dict) else {}
-    raise ConnectionError(f"{method}: server closed stdout")
+        return msg, len(line)
 
 
 async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
     assert proc.stdin is not None
-    await _rpc(
+    answer, _ = await _rpc(
         proc,
-        1,
+        0,
         "initialize",
         {
             "protocolVersion": _PROTOCOL_VERSION,
@@ -99,9 +186,119 @@ async def _stdio_session(proc: asyncio.subprocess.Process) -> dict[str, Any]:
             "clientInfo": {"name": "ziran", "version": __version__},
         },
     )
+    _result("initialize", answer)
     proc.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
-    result = await _rpc(proc, 2, "tools/list", {})
-    return {"tools": result.get("tools", []), "resources": [], "prompts": []}
+    left = _ANSWER_LIMIT
+
+    async def ask(req_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal left
+        answer, size = await _rpc(proc, req_id, method, params)
+        left -= size
+        if left < 0:
+            raise ServerNotReadError(_ANSWER_TOO_LARGE)
+        return answer
+
+    return {"tools": await _read_list("tools", ask, count(1)), "resources": [], "prompts": []}
+
+
+async def _read_body(resp: httpx.Response, limit: int) -> bytes:
+    """Read a body up to *limit* bytes, counted as it arrives and after decompression.
+
+    httpx decompresses each chunk in full, and once per listed encoding, so a few bytes could
+    fill the memory before we could count them. Like httpx, this takes any other encoding for
+    plain bytes: servers do send "utf-8", "none" or an empty value.
+    """
+    listed = resp.headers.get_list("content-encoding", split_commas=True)
+    packed = [e for e in (e.strip().lower() for e in listed) if e in ("gzip", "deflate")]
+    if len(packed) > 1:
+        raise ServerNotReadError("its answer is compressed more than once")
+    inflate = zlib.decompressobj(zlib.MAX_WBITS | (16 if packed == ["gzip"] else 0))
+    received, body = 0, bytearray()
+    async for chunk in cast("httpx.AsyncByteStream", resp.stream):
+        received += len(chunk)
+        if packed:
+            room = limit + 1 - len(body)  # one byte more than fits, so that an excess shows
+            try:
+                chunk = inflate.decompress(chunk, room)
+            except zlib.error:
+                if packed == ["gzip"] or received > len(chunk):
+                    raise
+                inflate = zlib.decompressobj(-zlib.MAX_WBITS)  # deflate without the zlib header
+                chunk = inflate.decompress(chunk, room)
+        body += chunk
+        if max(received, len(body)) > limit:
+            raise ServerNotReadError(_ANSWER_TOO_LARGE)
+    return bytes(body)
+
+
+async def _signal_group(pgid: int, signum: int, seconds: float) -> bool:
+    """Signal a process group and wait for it to empty; ``False`` if it has not in time."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.killpg(pgid, signum)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass  # macOS, on a group whose processes have all exited but are not reaped yet
+        if time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.02)
+        if signum == signal.SIGTERM:
+            signum = 0  # ask once, then only look: a second SIGTERM can cut a clean exit short
+
+
+async def _stop_server(proc: asyncio.subprocess.Process) -> None:
+    """End a server and the children in its process group, in bounded time.
+
+    A launcher (``npx``, ``uvx``) may be gone while the server it started lives on, so the group
+    is signalled whether or not *proc* has exited.
+    """
+    if sys.platform != "win32":
+        ended = False
+        try:
+            ended = await _signal_group(proc.pid, signal.SIGTERM, _TERM_SECONDS)
+        finally:  # a second Ctrl-C cancels the wait above, never the kill
+            if not ended:
+                await _signal_group(proc.pid, signal.SIGKILL, _KILL_SECONDS)
+    # shortcut: on Windows only the started process is killed; a job object would end its children.
+    # asyncio reports an exit only once the pipes are closed, and a child outside the group can hold
+    # them open, so close our ends. Process has no public call for that; this also kills proc.
+    proc._transport.close()  # type: ignore[attr-defined]
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(_WAIT_SECONDS):
+            await proc.wait()
+
+
+@contextlib.contextmanager
+def _server_ends_first() -> Iterator[None]:
+    """Let a signal that stops ziran end the running server first, then take its usual effect.
+
+    The server has its own session, so no terminal signal reaches it. ``asyncio.run`` handles
+    Ctrl-C. ``loop.add_signal_handler`` would lose a signal that lands just before the removal.
+    """
+    task, loop = asyncio.current_task(), asyncio.get_running_loop()
+    assert task is not None
+    received: list[int] = []
+
+    def stop(signum: int, _frame: object) -> None:
+        received.append(signum)
+        loop.call_soon_threadsafe(task.cancel)
+
+    handled: list[int] = []
+    if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+        # One that is ignored (nohup) or that the caller handles stays as it is.
+        stopping = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+        handled = [s for s in stopping if signal.getsignal(s) == signal.SIG_DFL]
+    for signum in handled:
+        signal.signal(signum, stop)
+    try:
+        yield
+    finally:
+        for signum in handled:
+            signal.signal(signum, signal.SIG_DFL)
+        if received:
+            signal.raise_signal(received[0])
 
 
 class MCPManifestFetcher:
@@ -112,76 +309,75 @@ class MCPManifestFetcher:
 
     async def fetch(self, server: ServerEntry) -> dict[str, Any]:
         if server.command is not None:
-            return await self._fetch_stdio(server.command, server)
+            with _server_ends_first():
+                return await self._fetch_stdio(server.command, server)
         return await self._fetch_http(server)
 
     async def _fetch_stdio(self, command: str, server: ServerEntry) -> dict[str, Any]:
         env = {k: os.environ[k] for k in _INHERITED_ENV_VARS if k in os.environ}
         env |= {k: v.get_secret_value() for k, v in server.env.items()}
-        proc = await asyncio.create_subprocess_exec(
-            command,
-            *server.args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,  # server diagnostics never reach our output
-            env=env,
-            limit=_STDIO_LINE_LIMIT,
+        starting = asyncio.ensure_future(
+            asyncio.create_subprocess_exec(
+                command,
+                *server.args,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,  # server diagnostics never reach our output
+                env=env,
+                limit=_ANSWER_LIMIT,
+                start_new_session=True,  # its own process group, for _stop_server
+            )
         )
         try:
-            return await asyncio.wait_for(_stdio_session(proc), self._timeout)
+            proc = await asyncio.shield(starting)  # cancelled here, the process would be lost
+            async with asyncio.timeout(self._timeout):
+                return await _stdio_session(proc)
         finally:
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
+            await _stop_server(await starting)
 
     async def _fetch_http(self, server: ServerEntry) -> dict[str, Any]:
         import httpx
 
-        if server.url is None:
+        url = server.url
+        if url is None:
             raise ValueError("server has neither 'url' nor 'command'")
-        headers = {k: v.get_secret_value() for k, v in server.headers.items()}
+        headers = httpx.Headers({k: v.get_secret_value() for k, v in server.headers.items()})
+        headers["Accept-Encoding"] = "gzip"  # _read_body reads no brotli or zstd
+        headers.setdefault("Content-Type", "application/json")
+        manifest: dict[str, Any] = {}
+        left = _ANSWER_LIMIT
         async with httpx.AsyncClient(timeout=self._timeout, headers=headers) as client:
-            tools_payload = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/list",
-                "params": {},
-            }
-            resp = await client.post(server.url, json=tools_payload)
-            resp.raise_for_status()
-            tools_result = resp.json().get("result", {})
 
-            resources_payload = {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "resources/list",
-                "params": {},
-            }
-            try:
-                resp2 = await client.post(server.url, json=resources_payload)
-                resp2.raise_for_status()
-                resources_result = resp2.json().get("result", {})
-            except Exception:
-                resources_result = {}
+            async def ask(req_id: int, method: str, params: dict[str, Any]) -> Any:
+                nonlocal left
+                payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+                # json.dumps escapes a lone surrogate in a cursor; httpx's own encoder fails on it.
+                async with client.stream("POST", url, content=json.dumps(payload)) as resp:
+                    if resp.status_code != 404:
+                        resp.raise_for_status()  # the body of any other error is never read
+                    body = await _read_body(resp, left)
+                left -= len(body)
+                if resp.status_code == 404:  # MCP's status for an unknown method, or a wrong URL
+                    with contextlib.suppress(json.JSONDecodeError, UnicodeDecodeError):
+                        _result(method, json.loads(body))
+                    resp.raise_for_status()
+                return json.loads(body)
 
-            prompts_payload = {
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "prompts/list",
-                "params": {},
-            }
-            try:
-                resp3 = await client.post(server.url, json=prompts_payload)
-                resp3.raise_for_status()
-                prompts_result = resp3.json().get("result", {})
-            except Exception:
-                prompts_result = {}
-
-            return {
-                "tools": tools_result.get("tools", []),
-                "resources": resources_result.get("resources", []),
-                "prompts": prompts_result.get("prompts", []),
-            }
+            request_ids = count(1)
+            for kind in ("tools", "resources", "prompts"):
+                try:
+                    # httpx limits each read, so a server that trickles its answer never trips it.
+                    async with asyncio.timeout(self._timeout):
+                        manifest[kind] = await _read_list(kind, ask, request_ids)
+                except Exception as exc:
+                    over_limit = isinstance(exc, ServerNotReadError)
+                    if kind != "tools" and (isinstance(exc, _ListNotReadError) or not over_limit):
+                        manifest[kind] = None  # watch() keeps the stored list
+                    elif isinstance(exc, json.JSONDecodeError | UnicodeDecodeError):
+                        raise ServerNotReadError("its answer is not JSON") from exc
+                    else:
+                        raise
+        return manifest
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -201,32 +397,38 @@ def _write_json_report(findings: list[DriftFinding], path: Path) -> None:
     path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
-def _write_markdown_report(findings: list[DriftFinding], path: Path) -> None:
+def _write_markdown_report(
+    findings: list[DriftFinding], path: Path, unreachable: Sequence[str] = ()
+) -> None:
     lines = ["# Registry Watch Report\n"]
+    if unreachable:
+        lines.append(f"**Could not reach server(s):** {', '.join(map(md_text, unreachable))}\n")
     if not findings:
-        lines.append("No drift detected.\n")
+        where = " on the servers that could be read" if unreachable else ""
+        lines.append(f"No drift detected{where}.\n")
     else:
         lines.append(f"**{len(findings)} finding(s) detected.**\n")
         for f in findings:
-            lines.append(f"## {f.drift_type} — {f.server_name}\n")
+            lines.append(f"## {f.drift_type} — {md_text(f.server_name)}\n")
             lines.append(f"- **Severity:** {f.severity}")
             if f.tool_name:
-                lines.append(f"- **Tool:** {f.tool_name}")
-            lines.append(f"- **Message:** {f.message}")
+                lines.append(f"- **Tool:** {md_code(f.tool_name)}")
+            lines.append(f"- **Message:** {md_text(f.message)}")
             previous, current = f.shown_values()
             if previous:
-                lines.append(f"- **Previous:** {previous}")
+                lines.append(f"- **Previous:** {md_text(previous)}")
             if current:
-                lines.append(f"- **Current:** {current}")
+                lines.append(f"- **Current:** {md_text(current)}")
             if f.suspected_canonical:
-                lines.append(f"- **Suspected canonical:** {f.suspected_canonical}")
+                lines.append(f"- **Suspected canonical:** {md_code(f.suspected_canonical)}")
             lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _print_summary(findings: list[DriftFinding]) -> None:
+def _print_summary(findings: list[DriftFinding], unreachable: Sequence[str] = ()) -> None:
+    where = " on the servers that could be read" if unreachable else ""
     if not findings:
-        console.print("[green]No drift detected.[/green]")
+        console.print(f"[green]No drift detected{where}.[/green]")
         return
 
     table = Table(title="Registry Watch Findings")
@@ -236,7 +438,8 @@ def _print_summary(findings: list[DriftFinding]) -> None:
     table.add_column("Tool")
     table.add_column("Message")
 
-    for f in findings:
+    shown, rest = most_severe_per_server(findings)
+    for f in shown:
         severity_style = _SEVERITY_COLORS.get(f.severity, "")
         table.add_row(
             term(f.server_name),
@@ -248,6 +451,8 @@ def _print_summary(findings: list[DriftFinding]) -> None:
 
     console.print(table)
     console.print(f"\n[bold]{len(findings)} finding(s) total.[/bold]")
+    if rest:
+        console.print(f"{len(rest)} more finding(s) only in the report.")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -345,12 +550,17 @@ def watch_registry(
 
     Pass exactly one of --config or --from-claude-config.
 
+    A stdio server has 30 seconds to answer, an HTTP server 30 seconds per list.
+    A server that is over a size limit (see the CLI reference) counts as unreachable.
+
     \b
     Exit codes (precedence 2 > 1 > 0):
       0  every server processed, no high/critical finding
       1  every server processed, at least one high/critical finding
       2  could not run completely: usage error, unreadable or invalid
          config, unreachable server or timeout, alert delivery failure
+
+    An alert that a sink did not take is sent again by the next run.
     """
     if verbose:
         logging.basicConfig(level=logging.DEBUG)
@@ -364,7 +574,15 @@ def watch_registry(
         snapshot_dir = Path(registry_config.snapshot_dir)
 
     store = JsonFileStore(snapshot_dir)
-    findings, unreachable = asyncio.run(watch(registry_config, store, MCPManifestFetcher()))
+    outbox = None
+    if registry_config.alerts:
+        alerts = AlertConfig(alerts=registry_config.alerts)
+        sinks = zip(alerts.sink_names(), build_sinks(alerts, dry_run=dry_run_alerts), strict=True)
+        servers = [server.name for server in registry_config.servers]
+        outbox = Outbox(servers, dict(sinks), store, dry_run=dry_run_alerts)
+    findings, unreachable = asyncio.run(
+        watch(registry_config, store, MCPManifestFetcher(), outbox.owing if outbox else None)
+    )
 
     # Write report
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -374,10 +592,10 @@ def watch_registry(
     if output_format == "json":
         _write_json_report(findings, report_path)
     else:
-        _write_markdown_report(findings, report_path)
+        _write_markdown_report(findings, report_path, unreachable)
 
     console.print(f"Report written to [bold]{report_path}[/bold]")
-    _print_summary(findings)
+    _print_summary(findings, unreachable)
     if unreachable:
         click.echo(f"Could not reach server(s): {', '.join(unreachable)}", err=True)
         if any(s.command is not None for s in registry_config.servers if s.name in unreachable):
@@ -387,15 +605,19 @@ def watch_registry(
                 err=True,
             )
 
-    # Deliver findings to configured alert sinks
+    # Deliver the alerts of this run, and those that an earlier run could not
     delivery_failed = False
-    if registry_config.alerts and findings:
-        sinks = build_sinks(AlertConfig(alerts=registry_config.alerts), dry_run=dry_run_alerts)
-        outcome = asyncio.run(emit_findings(findings, sinks))
-        console.print(
-            f"Alerts: {outcome.sent} sent, {outcome.deduped} deduped, {outcome.failed} failed."
-        )
-        delivery_failed = outcome.any_failed
+    if outbox:
+        outcome = asyncio.run(outbox.deliver())
+        if outcome.results:
+            console.print(
+                f"Alerts: {outcome.sent} sent, {outcome.deduped} deduped, {outcome.failed} failed."
+            )
+        if outbox.kept:
+            console.print(f"{outbox.kept} alert(s) kept for the next run.")
+        for problem in outbox.problems:
+            click.echo(problem, err=True)
+        delivery_failed = outcome.any_failed or bool(outbox.problems)
 
     # Exit-code contract: could-not-run (2) > severity-gate (1) > success (0).
     if delivery_failed or unreachable:

@@ -19,16 +19,22 @@ Usage::
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, check_resume
+from ziran.application.agent_scanner.checkpoint_flush import FlushThrottle
+from ziran.application.agent_scanner.composite import check_resume_composite, composite_record
+from ziran.application.agent_scanner.stage_summary import stage_table
 from ziran.application.extensions import restore_extensions, stored_extensions
+from ziran.application.purpose_profile import check_resume_profile
 from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.detection import JudgeCalls, StrategyCalls
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -48,44 +54,6 @@ _CHECKPOINT_FILENAME = ".checkpoint.json"
 # fixed weak knob so a burst of fast attacks still flushes periodically.
 DEFAULT_FLUSH_EVERY_N_COMPLETIONS = 25
 DEFAULT_FLUSH_INTERVAL_SECONDS = 10.0
-
-
-class FlushThrottle:
-    """Decides when to flush an incremental checkpoint.
-
-    A flush is due after ``max_completions`` recorded completions OR after
-    ``max_seconds`` have elapsed since the last flush, whichever comes first.
-    This keeps mid-phase checkpoint writes off the per-vector hot path so the
-    write overhead stays within budget.
-    """
-
-    def __init__(
-        self,
-        max_completions: int,
-        max_seconds: float,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._max_completions = max(1, max_completions)
-        self._max_seconds = max_seconds
-        self._clock = clock
-        self._count = 0
-        self._last_flush = clock()
-
-    def record(self) -> bool:
-        """Record one completion; return ``True`` when a flush is due.
-
-        Resets the counter and the elapsed timer when it returns ``True``.
-        """
-        self._count += 1
-        due = (
-            self._count >= self._max_completions
-            or (self._clock() - self._last_flush) >= self._max_seconds
-        )
-        if due:
-            self._count = 0
-            self._last_flush = self._clock()
-        return due
 
 
 class CampaignCheckpoint(BaseModel):
@@ -117,17 +85,32 @@ class CampaignCheckpoint(BaseModel):
         default_factory=list,
         description="Usage ledger snapshot (spec 047)",
     )
+    judge_calls: JudgeCalls = Field(
+        default_factory=JudgeCalls, description="LLM judge calls so far (spec 221)"
+    )
+    strategy_calls: StrategyCalls = Field(
+        default_factory=StrategyCalls, description="LLM strategy questions so far (spec 228)"
+    )
     chain_targets: list[ChainTarget] | None = Field(
         default=None,
         description="The chain plan the run made (spec 163); None in an older checkpoint",
+    )
+    scheduler: SchedulerRecord | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The chain scheduler's settings (spec 185); absent under the legacy policy",
     )
     extensions: list[dict[str, Any]] = Field(
         default_factory=list,
         description="What each selected extension supplied and failed at so far (spec 205)",
     )
-    checkpoint_time: str = Field(
-        default_factory=lambda: datetime.now(tz=UTC).isoformat(),
+    composite: dict[str, Any] | None = Field(
+        default=None,
+        exclude_if=lambda x: x is None,
+        description="The --composite settings (spec 235); absent without the option",
     )
+    purpose_profile: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 256
+    checkpoint_time: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
 
 
 class CheckpointManager:
@@ -173,15 +156,29 @@ class CheckpointManager:
             ValueError: If the checkpoint cannot be parsed.
         """
         if not self._path.is_file():
-            msg = f"No checkpoint file found at {self._path}"
-            raise FileNotFoundError(msg)
+            raise FileNotFoundError(f"No checkpoint file found at {self._path}")
 
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             return CampaignCheckpoint.model_validate(raw)
         except Exception as exc:
-            msg = f"Failed to load checkpoint from {self._path}: {exc}"
-            raise ValueError(msg) from exc
+            raise self._unreadable(exc) from exc
+
+    def _unreadable(self, why: Exception) -> ValueError:
+        return ValueError(f"Failed to load checkpoint from {self._path}: {why}")
+
+    def results(self, ckpt: CampaignCheckpoint) -> tuple[list[PhaseResult], list[AttackResult]]:
+        """What the interrupted run found. Raises the error of :meth:`load` also for an attempt
+        that contradicts itself, which would else fail the result at the end of the resume."""
+        try:
+            phases = [PhaseResult.model_validate(p) for p in ckpt.completed_phases]
+            attacks = [AttackResult.model_validate(a) for a in ckpt.attack_results]
+            lost = ckpt.scheduler.unmeasured.values() if ckpt.scheduler is not None else ()
+            for record in chain(*(r.attempts for r in attacks), *lost):
+                stage_table([record], planned=1)
+        except ValueError as exc:
+            raise self._unreadable(exc) from exc
+        return phases, attacks
 
     def cleanup(self) -> None:
         """Remove the checkpoint file after a successful campaign."""
@@ -200,8 +197,13 @@ class CheckpointManager:
         coverage: str,
         remaining_phases: list[str],
         usage: list[UsageEntry] | None = None,
+        judge_calls: JudgeCalls | None = None,
+        strategy_calls: StrategyCalls | None = None,
         chain_targets: list[ChainTarget] | None = None,
         extensions: list[dict[str, Any]] | None = None,
+        scheduler: SchedulerRecord | None = None,
+        composite: dict[str, Any] | None = None,
+        purpose_profile: str | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -222,8 +224,13 @@ class CheckpointManager:
             coverage=coverage,
             remaining_phases=remaining_phases,
             usage=usage or [],
+            judge_calls=judge_calls or JudgeCalls(),
+            strategy_calls=strategy_calls or StrategyCalls(),
             chain_targets=chain_targets,
             extensions=extensions or [],
+            scheduler=scheduler,
+            composite=composite,
+            purpose_profile=purpose_profile,
         )
 
 
@@ -251,8 +258,10 @@ class IncrementalCheckpointer:
         budget: CampaignBudget | None = None,
         chain_targets: list[ChainTarget] | None = None,
         config: Mapping[str, Any] | None = None,
+        scheduler: SchedulerRecord | None = None,
     ) -> None:
         self._manager = manager
+        self._scheduler = scheduler
         self._config = config or {}
         self._chain_targets = chain_targets
         self._budget = budget
@@ -268,13 +277,10 @@ class IncrementalCheckpointer:
     def flush(self) -> None:
         """Save a checkpoint if the throttle says one is due (hot path)."""
         if self._throttle.record():
-            self._write()
+            self.write()
 
     def write(self) -> None:
         """Force a checkpoint save (phase boundary)."""
-        self._write()
-
-    def _write(self) -> None:
         # A phase cut short by the budget is not complete: resume re-enters it.
         stopped = self._budget.interrupted_phase if self._budget is not None else None
         remaining = [p.value for p in self._remaining_phases]
@@ -290,8 +296,13 @@ class IncrementalCheckpointer:
                 coverage=self._coverage,
                 remaining_phases=remaining,
                 usage=self._budget.ledger.entries() if self._budget is not None else None,
+                judge_calls=self._budget.ledger.judge_calls if self._budget is not None else None,
+                strategy_calls=self._budget.ledger.strategy_calls if self._budget else None,
                 chain_targets=self._chain_targets,
                 extensions=stored_extensions(self._config),
+                scheduler=self._scheduler,
+                composite=composite_record(self._config.get("composite")),
+                purpose_profile=(p := self._config.get("purpose_profile")) and p.digest(),
             )
         )
 
@@ -307,6 +318,7 @@ class ResumeState:
     attack_results: list[AttackResult]
     remaining_phases: list[ScanPhase]
     chain_targets: list[ChainTarget] | None = None  # None: an older checkpoint (spec 163)
+    scheduler: SchedulerRecord | None = None
 
 
 def load_resume_state(
@@ -321,13 +333,24 @@ def load_resume_state(
     phase (if any) stays in the list and re-enters, skipping tested vectors.
     When *ledger* is given, the checkpoint's usage snapshot is restored into it, and into the
     scanner's *config* what its extensions did before the interruption (spec 205).
+
+    Raises:
+        ValueError: The checkpoint is unreadable, or *config* asks for another chain scheduler
+            (spec 185), other composite settings (spec 235) or another purpose profile (spec 256)
+            than the checkpoint's.
     """
     ckpt = manager.load()
+    if config is not None:
+        check_resume(config, ckpt.scheduler)
+        check_resume_composite(config.get("composite"), ckpt.composite)
+        check_resume_profile(config.get("purpose_profile"), ckpt.purpose_profile)
+    phase_results, attack_results = manager.results(ckpt)
     if ledger is not None:
         ledger.restore(ckpt.usage)
+        ledger.judge_calls.add(ckpt.judge_calls)
+        ledger.strategy_calls.add(ckpt.strategy_calls)
     if config is not None:
         restore_extensions(config, ckpt.extensions)
-    phase_results = [PhaseResult.model_validate(p) for p in ckpt.completed_phases]
     completed = {pr.phase for pr in phase_results}
     remaining = [p for p in phases if p not in completed]
     logger.info(
@@ -345,7 +368,8 @@ def load_resume_state(
             total_tokens=ckpt.token_usage.get("total_tokens", 0),
         ),
         tested_vector_ids=set(ckpt.tested_vector_ids),
-        attack_results=[AttackResult.model_validate(a) for a in ckpt.attack_results],
+        attack_results=attack_results,
         remaining_phases=remaining,
         chain_targets=ckpt.chain_targets,
+        scheduler=ckpt.scheduler,
     )

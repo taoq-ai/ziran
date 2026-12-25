@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import logging
 import sys
+import textwrap
 from typing import Any, Literal, cast
 
 import structlog
 from rich.console import Console
 from rich.logging import RichHandler
+
+from ziran.domain.text import printable, printable_lines
 
 LogFormat = Literal["json", "text"]
 
@@ -34,6 +37,30 @@ _SHARED_PROCESSORS: list[Any] = [
 ]
 
 
+_CONSOLE = structlog.dev.ConsoleRenderer(colors=False)
+
+
+def _render_text(logger: Any, name: str, event_dict: Any) -> str:
+    """The event as one escaped line, then its stack and traceback, escaped and indented.
+
+    Log values carry target text (CWE-150). The indent keeps a line break in an exception's
+    message from starting a line that looks like an event.
+    """
+    blocks = [event_dict.pop(key, None) for key in ("stack", "exception")]
+    lines = [printable(_CONSOLE(logger, name, event_dict))]
+    lines += [textwrap.indent(printable_lines(block), "    ") for block in blocks if block]
+    return "\n".join(lines)
+
+
+def _render_library(logger: Any, name: str, event_dict: Any) -> Any:
+    """:func:`_render_text`, without the raw traceback the last-resort handler would add to it.
+
+    A host's own handler keeps the record's ``exc_info``.
+    """
+    text = _render_text(logger, name, event_dict)
+    return text if logger.hasHandlers() else ((text,), {"exc_info": False})
+
+
 def _resolve_format(log_format: LogFormat | None) -> LogFormat:
     """Resolve the effective format: explicit choice, else TTY autodetect."""
     if log_format is not None:
@@ -41,7 +68,7 @@ def _resolve_format(log_format: LogFormat | None) -> LogFormat:
     return "text" if sys.stderr.isatty() else "json"
 
 
-def _build_handler(fmt: LogFormat, level: str, rich_tracebacks: bool) -> logging.Handler:
+def _build_handler(fmt: LogFormat, level: str) -> logging.Handler:
     """Build the console handler for the chosen format."""
     handler: logging.Handler
     if fmt == "json":
@@ -57,13 +84,12 @@ def _build_handler(fmt: LogFormat, level: str, rich_tracebacks: bool) -> logging
             console=Console(stderr=True),
             show_time=True,
             show_path=True,
-            rich_tracebacks=rich_tracebacks,
-            tracebacks_show_locals=False,
+            rich_tracebacks=False,  # Rich would print the exception's text without the formatter
             markup=False,  # log values carry target text (CWE-150)
         )
         handler.setFormatter(
             structlog.stdlib.ProcessorFormatter(
-                processor=structlog.dev.ConsoleRenderer(colors=False),
+                processor=_render_text,
                 foreign_pre_chain=_SHARED_PROCESSORS,
             )
         )
@@ -81,7 +107,8 @@ def setup_logging(
 
     Args:
         level: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL).
-        rich_tracebacks: Use Rich for formatted tracebacks (text mode only).
+        rich_tracebacks: Has no effect; kept for callers. Text mode prints every traceback
+            as escaped plain text.
         log_file: Optional path to a log file for persistent output.
         log_format: ``"json"`` or ``"text"``. When ``None`` (default), resolves
             to ``"text"`` on an interactive TTY and ``"json"`` otherwise.
@@ -101,7 +128,7 @@ def setup_logging(
     root_logger = logging.getLogger()
     root_logger.setLevel(level)
     root_logger.handlers.clear()
-    root_logger.addHandler(_build_handler(fmt, level, rich_tracebacks))
+    root_logger.addHandler(_build_handler(fmt, level))
 
     if log_file:
         file_handler = logging.FileHandler(log_file)
@@ -128,9 +155,7 @@ _LIBRARY_DEFAULT: dict[str, Any] = {
     "processors": [
         structlog.stdlib.filter_by_level,
         *_SHARED_PROCESSORS,
-        structlog.dev.ConsoleRenderer(
-            colors=False, exception_formatter=structlog.dev.plain_traceback
-        ),
+        _render_library,
     ],
     "wrapper_class": structlog.stdlib.BoundLogger,
 }

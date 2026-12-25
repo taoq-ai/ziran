@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.chain_planner import replan
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord
 from ziran.application.agent_scanner.chain_targeting import ChainSteering, plan
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
@@ -354,15 +358,17 @@ class TestImpact:
 
 
 class TestChokepointTie:
-    def test_higher_betweenness_wins_a_tie(self) -> None:
+    @pytest.mark.parametrize("policy", ["legacy", "mean"])
+    def test_higher_betweenness_wins_a_tie(self, policy: Any) -> None:
         a, hub, b, z = "tool_alpha", "tool_hub", "tool_beta", "tool_zeta"
         p, q = "tool_pi", "tool_kappa"
         plain = _chain("data_exfiltration", (p, q))
         through_hub = _chain("privilege_escalation", (hub, z))
         graph = _graph(plain, through_hub, edges=((a, hub), (hub, b)))
         steering = _steering([plain, through_hub], _vec("de1", EXFIL), _vec("pe1", ESCALATE))
+        steering = dataclasses.replace(steering, scheduler=SchedulerRecord(policy="mean", seed=1))
 
-        ranks = replan(steering, graph, [])
+        ranks = replan(steering, graph, [], policy=policy)
 
         assert ranks[0].payoff == ranks[1].payoff
         assert ranks[0].tools == [hub, z]
@@ -496,9 +502,65 @@ class TestScanTimeReplan:
         context = campaign_context(scanner, [], [], [], steering)  # type: ignore[arg-type]
         assert list(context.chain_vectors) == ["pe1", "de1"]
 
+    def test_campaign_context_ranks_with_the_scheduler(self) -> None:
+        from types import SimpleNamespace
+
+        from ziran.application.agent_scanner.chain_targeting import campaign_context
+
+        steering, graph = self._steering()
+        steering.targets[0].vector_ids.append("later")  # without it the chain is exhausted
+        scanner = SimpleNamespace(
+            graph=graph,
+            _attack_results=[_result("de1", False)],  # legacy counts it; it left no attempt record
+            _has_critical_finding=lambda phase: False,
+        )
+        for record, first in ((None, "pe1"), (SchedulerRecord(policy="mean", seed=1), "de1")):
+            planned = dataclasses.replace(steering, priors=ScanPriors(), scheduler=record)
+            context = campaign_context(scanner, [], [], [], planned)  # type: ignore[arg-type]
+            assert next(iter(context.chain_vectors)) == first
+
     async def test_the_phase_ranking_uses_the_priors(self) -> None:
         steering, graph = self._steering()
         vectors = [_vec("de1", EXFIL), _vec("pe1", ESCALATE)]
         asked, result = await _run_phase(graph, steering, vectors)
         assert asked == ["pe1", "de1"]
         assert {r.estimate_kind for r in result.chain_ranking} == {"ranking_score"}
+
+
+class TestSchedulerOff:
+    """Spec 185: without a scheduler the planner is the previous release's."""
+
+    async def test_a_default_phase_holds_the_previous_keys_and_loads_there(self) -> None:
+        fixture = Path(__file__).parents[2] / "fixtures" / "pre185_chain_schema.json"
+        old = json.loads(fixture.read_text())["PhaseResult"]
+        chains = [_chain("data_exfiltration", (READ, HTTP)), _chain("rce", (CFG, PERM), "low")]
+        vectors = [_vec("de1", EXFIL), _vec("de2", EXFIL)]
+        earlier = [_result("de1", False)]
+        _, phase = await _run_phase(_graph(*chains), _steering(chains, *vectors), vectors, earlier)
+        dumped = phase.model_dump(mode="json")
+        jsonschema.Draft202012Validator(old).validate(dumped)
+        assert dumped["chain_ranking"]
+        for rank in dumped["chain_ranking"]:
+            assert rank.keys() == old["$defs"]["ChainRank"]["properties"].keys()
+
+    def test_legacy_is_the_default_and_ignores_the_scheduler_arguments(self) -> None:
+        chains = [
+            _chain("privilege_escalation", (CFG, PERM)),
+            _chain("data_exfiltration", (READ, HTTP)),
+        ]
+        vectors, results = [_vec("pe1", ESCALATE), _vec("de1", EXFIL)], [_result("pe1", False)]
+
+        def ranks(**kw: Any) -> list[ChainRank]:
+            steering = _steering(chains, *vectors)
+            steering = dataclasses.replace(
+                steering, scheduler=SchedulerRecord(policy="mean", seed=1)
+            )
+            return replan(steering, _graph(*chains), results, **kw)
+
+        assert ranks(policy="legacy", seed=1, phase_occurrence=3) == ranks()
+        assert [(r.tools[0], r.payoff == r.impact * r.estimate) for r in ranks()] == [
+            (READ, True),
+            (CFG, True),
+        ]
+        assert all(r.score is None for r in ranks())
+        assert all(r.score is not None for r in ranks(policy="mean"))

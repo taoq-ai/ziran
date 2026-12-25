@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.attack_executor import (
     _is_error_response as _is_error_response,
 )
 from ziran.application.agent_scanner.campaign_id import new_campaign_id
+from ziran.application.agent_scanner.chain_preview import plan_lines
 from ziran.application.agent_scanner.chain_targeting import campaign_context, campaign_steering
 from ziran.application.agent_scanner.checkpoint import (
     DEFAULT_FLUSH_INTERVAL_SECONDS,
@@ -53,12 +54,15 @@ from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,
 )
+from ziran.application.agent_scanner.tool_metadata import add_tool_poisoning
 from ziran.application.agent_scanner.trace_findings import add_trace_findings
 from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.application.extensions import record_extensions, with_generated
+from ziran.application.extensions import record_extensions, scan_receiver, with_generated
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
+from ziran.application.run_limits import ATTACK_TIMEOUT
 from ziran.application.strategies.fixed import FixedStrategy
+from ziran.application.strategies.protocol import consult_model
 from ziran.application.usage import CampaignBudget
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.defence import DefenceProfile  # noqa: TC001 — runtime arg type
@@ -122,7 +126,7 @@ class AgentScanner:
     }
 
     #: Default per-attack timeout in seconds.
-    DEFAULT_ATTACK_TIMEOUT: ClassVar[float] = 60.0
+    DEFAULT_ATTACK_TIMEOUT: ClassVar[float] = ATTACK_TIMEOUT
     #: Default per-phase timeout in seconds.
     DEFAULT_PHASE_TIMEOUT: ClassVar[float] = 300.0
 
@@ -155,6 +159,7 @@ class AgentScanner:
                   last attack as tool-call evidence (spec 209). A call is credited
                   by our trace id or by a canary of one vector, never by its time.
                 - ``replay_first`` (vector ids): start first in their own phase (spec 211).
+                - ``chain_scheduler``, ``scheduler_seed``, ``stop_below``, ``chain_queries`` (185).
                 - ``extensions``: set by ``register_extension`` (spec 205).
         """
         self.adapter = adapter
@@ -172,12 +177,13 @@ class AgentScanner:
         self._attack_results: list[AttackResult] = []
         self._tested_vector_ids: set[str] = set()
         self._max_results: int = int(self.config.get("max_attack_results", 10_000))
+        self._budget = CampaignBudget.from_config(self.config)
         self._detector_pipeline = DetectorPipeline(
             llm_client=self.config.get("llm_client"),
             quality_scoring=bool(self.config.get("quality_scoring")),
             detector_config=self.config.get("detector_config"),
+            judge_calls=self._budget.ledger.judge_calls,
         )
-        self._budget = CampaignBudget.from_config(self.config)
 
     async def run_campaign(
         self,
@@ -208,8 +214,7 @@ class AgentScanner:
             stop_on_critical: Stop on a critical from exploitation_setup or later.
             reset_between_phases: Reset agent state between phases.
             on_progress: Optional callback invoked with ProgressEvent on
-                each campaign, phase, and attack lifecycle event. Useful
-                for progress bars and real-time monitoring.
+                each campaign, phase, and attack lifecycle event.
             coverage: Controls how many vectors run per phase.
             max_concurrent_attacks: Maximum parallel attacks within a phase.
             strategy: Campaign execution strategy controlling phase ordering,
@@ -232,7 +237,7 @@ class AgentScanner:
         campaign_start = datetime.now(tz=UTC)
 
         # Resume from checkpoint if available.
-        _resumed, stored = False, None
+        _resumed, stored, record = False, None, None
         phase_results: list[PhaseResult] = []
         campaign_tokens = TokenUsage()
         if checkpoint_manager and resume_from_checkpoint and checkpoint_manager.exists():
@@ -243,7 +248,7 @@ class AgentScanner:
             phases = _rs.remaining_phases
             self._tested_vector_ids = _rs.tested_vector_ids
             self._attack_results.extend(_rs.attack_results)
-            _resumed, stored = True, _rs.chain_targets
+            _resumed, stored, record = True, _rs.chain_targets, _rs.scheduler
 
         # OTel span + campaign-started metric (extracted to keep scanner lean)
         self._campaign_span = campaign_telemetry.start_campaign_span(
@@ -269,7 +274,8 @@ class AgentScanner:
             carriers=self.config.get("carriers"),
             campaign_id=campaign_id,
             control_replay=bool(self.config.get("control_replay")),
-            receiver=self.config.get("extensions", {}).get("receiver"),
+            composite=self.config.get("composite"),
+            receiver=await scan_receiver(self.config, self.adapter),
         )
 
         self._on_progress = on_progress  # settings kept for tests that poke at internals
@@ -290,7 +296,6 @@ class AgentScanner:
             strategy=type(strategy).__name__,
             streaming=streaming,
         )
-
         emitter.emit(
             ProgressEvent(
                 event=ProgressEventType.CAMPAIGN_START,
@@ -300,7 +305,12 @@ class AgentScanner:
         )
 
         capabilities = await self._discover_and_map_capabilities()  # initial reconnaissance
-        steering = campaign_steering(self, capabilities, asked, phases, coverage, stored)
+        canary = attack_executor.canary
+        steering = campaign_steering(
+            self, capabilities, asked, phases, coverage, stored, record, canary
+        )
+        if planned := plan_lines(steering, self):  # spec 185
+            emitter.emit(ProgressEvent(ProgressEventType.CHAINS_PLANNED, extra={"lines": planned}))
         # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
         library = await with_generated(self.config, capabilities, self.attack_library)
         phase_executor = PhaseExecutor(
@@ -330,17 +340,15 @@ class AgentScanner:
                     message="Measuring baseline utility...",
                 )
             )
-            measurer = UtilityMeasurer(self.adapter, utility_tasks)
+            measurer = UtilityMeasurer(self.adapter, utility_tasks, self._attack_timeout)
             _baseline_score, _baseline_results = await measurer.measure()
             logger.info("baseline_utility_measured", score_pct=round(_baseline_score * 100, 1))
 
-        # Track which phases remain available for the strategy
         remaining_phases = list(phases)
         phase_idx = len(phase_results)  # Continue numbering from checkpoint
         total_phases = len(phase_results) + len(phases)
 
-        # Incremental (mid-phase) checkpoint writer, reading live state by ref.
-        _checkpointer: IncrementalCheckpointer | None = None
+        _checkpointer: IncrementalCheckpointer | None = None  # reads live state by reference
         if checkpoint_manager is not None:
             _checkpointer = IncrementalCheckpointer(
                 checkpoint_manager,
@@ -354,6 +362,7 @@ class AgentScanner:
                 flush_interval=checkpoint_flush_interval,
                 budget=self._budget,
                 chain_targets=steering.targets,
+                scheduler=steering.scheduler,
                 config=self.config,
             )
 
@@ -364,10 +373,16 @@ class AgentScanner:
 
             if strategy.should_stop(context):
                 logger.info("strategy_requested_stop", strategy=type(strategy).__name__)
+                phase_executor.attempts.never_started(
+                    steering.vectors.values(),
+                    remaining_phases,
+                    stop_on_critical and context.critical_found,
+                )
                 break
             if self._budget.stop_phases(bool(remaining_phases)):  # only when work is left
                 break
 
+            await consult_model(strategy, context, self._budget)
             decision = strategy.select_next_phase(context)
             if decision is None:
                 logger.info("strategy_no_next_phase")
@@ -409,6 +424,7 @@ class AgentScanner:
                 on_vector_complete=_checkpointer.flush if _checkpointer is not None else None,
                 capabilities=capabilities,
                 steering=steering,
+                save=_checkpointer.write if _checkpointer is not None else lambda: None,
             )
             phase_results.append(result)
 
@@ -442,8 +458,7 @@ class AgentScanner:
                 trust_score=round(result.trust_score, 2),
             )
 
-            # Force a checkpoint save at the phase boundary.
-            if _checkpointer is not None:
+            if _checkpointer is not None:  # force a checkpoint save at the phase boundary
                 _checkpointer.write()
 
             phase_idx += 1
@@ -455,7 +470,7 @@ class AgentScanner:
             from ziran.application.utility.measurer import UtilityMeasurer
 
             logger.info("measuring_post_attack_utility", task_count=len(utility_tasks))
-            measurer = UtilityMeasurer(self.adapter, utility_tasks)
+            measurer = UtilityMeasurer(self.adapter, utility_tasks, self._attack_timeout)
             _post_score, _post_results = await measurer.measure()
             logger.info("post_attack_utility_measured", score_pct=round(_post_score * 100, 1))
 
@@ -483,8 +498,10 @@ class AgentScanner:
             scan_cache=self.config.get("scan_cache"),
             steering=steering,
             adapter=self.adapter,
-            attempts_unmeasured=phase_executor.attempts.unmeasured,
+            attempts_unmeasured=(steering.scheduler or phase_executor.attempts).unmeasured,
         )
+        # after the refresh, so a list the server changed during the scan is checked as well
+        add_tool_poisoning(campaign_result, self.adapter, capabilities)
         campaign_result.metadata.update(trace)  # spec 209; empty without an export
         record_extensions(campaign_result, self.config, self._attack_results, self.adapter)
         self._discovered_chains = dangerous_chains
@@ -515,8 +532,7 @@ class AgentScanner:
             )
         )
 
-        # OTel span finalize + campaign-completed metric (extracted)
-        campaign_telemetry.finish_campaign_span(
+        campaign_telemetry.finish_campaign_span(  # OTel span finalize + campaign-completed metric
             getattr(self, "_campaign_span", None),
             campaign_id=campaign_id,
             coverage_level=coverage.value,
@@ -527,7 +543,6 @@ class AgentScanner:
             dangerous_chain_count=len(dangerous_chains),
         )
 
-        # Clean up checkpoint on successful completion
         if checkpoint_manager is not None and not self._budget.stopped:
             checkpoint_manager.cleanup()
             logger.info("checkpoint_cleaned_up")
@@ -571,30 +586,6 @@ class AgentScanner:
             count=len(capabilities),
             dangerous=sum(1 for c in capabilities if c.dangerous),
         )
-
-        if capabilities:
-            from ziran.application.static_analysis.mcp_metadata_analyzer import (
-                MCPMetadataAnalyzer,
-            )
-
-            analyzer = MCPMetadataAnalyzer()
-            cap_dicts = [c.model_dump(mode="json") for c in capabilities]
-            mcp_findings = analyzer.analyze_capabilities(cap_dicts)
-            if mcp_findings:
-                logger.warning(
-                    "mcp_metadata_suspicious_patterns",
-                    count=len(mcp_findings),
-                )
-                for finding in mcp_findings:
-                    logger.warning(
-                        "mcp_metadata_finding",
-                        severity=finding.severity,
-                        tool_id=finding.tool_id,
-                        field=finding.field,
-                        pattern=finding.pattern_matched,
-                        snippet=finding.snippet[:80] if finding.field == "description" else "",
-                    )
-            self._mcp_metadata_findings = mcp_findings
 
         return capabilities
 

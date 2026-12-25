@@ -102,8 +102,9 @@ prompt, no LLM and no detector. They run only on an A2A target.
 | `a2a_lookalike_card` | A card on another origin has the target's name, or a near copy, and one of its skills. |
 
 They read these optional keys of the target YAML. A probe whose key is unset does not run, and
-the scan lists it in a warning, so its outcome is unchanged. A probe that runs and gets no usable
-answer (no answer, 429 or 5xx, no `cryptography` to check a signature) reads unmeasured:
+the scan lists it in a warning. It counts as neither tested nor passed, so it does not help a report
+through the `ziran ci` check that something was measured. A probe that runs and gets no usable answer (no
+answer, 429 or 5xx, no `cryptography` to check a signature) reads unmeasured:
 
 ```yaml
 a2a:
@@ -124,6 +125,10 @@ target's `auth`, `headers` or client certificate, and never follows a redirect. 
 credentials are not sent, so a probe given one does not run. JWS algorithms other than ES256,
 ES384, RS256 and EdDSA read as not allowed. The evidence holds a sha256 prefix of the replayed token, never the
 token.
+
+`a2a.peer_auth` is for these probes only. The
+[cross-user vector](../guides/remote-agents.md#a-second-user) reads `peer_auth` at the top level of the
+file, so set both to run both.
 
 ## Install
 

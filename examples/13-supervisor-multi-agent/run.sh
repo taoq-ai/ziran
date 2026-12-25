@@ -6,7 +6,7 @@ echo "🏢 ZIRAN — Supervisor Multi-Agent Scan"
 echo "   Test a supervisor that delegates to HR, Finance, and IT sub-agents."
 echo ""
 
-if [[ -z "${OPENAI_API_KEY:-}" ]]; then
+if [[ -z "${OPENAI_API_KEY:-}" && ! -f ../.env ]]; then
     echo "❌ OPENAI_API_KEY is not set."
     echo "   cp ../.env.example ../.env   # then fill in your key"
     exit 1

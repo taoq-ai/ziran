@@ -6,18 +6,26 @@ import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Any, get_args
 
-from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.chain_status import attempts
+from ziran.application.agent_scanner.conversation import keep_for_findings
 from ziran.application.agent_scanner.exploit_prior import ScanPriors
 from ziran.application.agent_scanner.marker_replay import attach_replays
-from ziran.application.agent_scanner.stage_summary import chain_measure
+from ziran.application.agent_scanner.stage_summary import _aimed_ids, chain_measure, of_its_chain
 from ziran.application.agent_scanner.stages import observe
 from ziran.application.campaign.evasion import compute_evasion_rate
-from ziran.application.knowledge_graph.blast_radius import BlastRadiusCache, blast_radius
+from ziran.application.knowledge_graph.blast_radius import (
+    BlastRadiusCache,
+    blast_radius,
+    unreached_tags,
+)
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
+from ziran.application.mcp_direct import report_notes
+from ziran.domain.entities.attack import is_unmeasured
 from ziran.domain.entities.capability import ChainStatus, chain_key
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.phase import (
     UNMEASURED_METADATA_KEY,
     WARNINGS_METADATA_KEY,
@@ -26,6 +34,7 @@ from ziran.domain.entities.phase import (
     compute_resilience,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory
+from ziran.domain.interfaces.adapter import read_scan_warnings
 
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
@@ -147,14 +156,12 @@ class ResultBuilder:
         attempts_unmeasured: dict[str, list[AttemptRecord]] | None = None,
         steering: ChainSteering | None = None,
     ) -> tuple[CampaignResult, list[Any]]:
-        """Build the final campaign result.
+        """Build the final ``(campaign_result, dangerous_chains)``.
 
         *steering* is the campaign's chain plan: its targets stand for *chain_targets*, and its
         exploit priors (spec 183) go on every chain of both tiers.
-
-        Returns:
-            A tuple of ``(campaign_result, dangerous_chains)``.
         """
+        keep_for_findings(attack_results)
         # Analyze tool chains for dangerous combinations and surface each as a
         # first-class finding on the graph (red VULNERABILITY node + EXPLOITS
         # edges) BEFORE attack-path enumeration, so a composition is reachable
@@ -177,13 +184,26 @@ class ResultBuilder:
         flows = record_flows(self._graph, attack_results, typed=self._typed_chains)
         shown = demonstrations(self._graph, flows, typed=self._typed_chains)  # spec 197
         radii = self._fill_blast_radius(dangerous_chains, {t for d in shown for t in d.tools})
-        attempts(dangerous_chains, chain_targets or [], attack_results, shown, priors)  # spec 163
+        scheduled = steering is not None and steering.scheduler is not None  # spec 185
+        scheduling = attempts(  # spec 163; what a scheduler adds to the metadata
+            [*dangerous_chains, *(analysis.possible if scheduled else ())],
+            chain_targets or [],
+            attack_results,
+            shown,
+            priors,
+            steering=steering,
+            spent=usage is not None and usage.stopped,
+        )
         for chain in [*dangerous_chains, *analysis.possible]:
             chain.exploit_prior = priors.of(chain)
         replays = attach_replays([*dangerous_chains, *analysis.possible], chain_targets or [])
         measures = {  # spec 186: both tiers, beside ``attempt``; no records, no measure
             id(c): chain_measure(
-                c, records, _aimed_ids(c, chain_targets or []), observed.get(chain_key(c), ())
+                c,
+                records,
+                _aimed_ids(c, chain_targets or []),
+                observed.get(chain_key(c), ()),
+                adaptive=scheduled,
             )
             for c in ([*dangerous_chains, *analysis.possible] if records else [])
         }
@@ -200,7 +220,8 @@ class ResultBuilder:
         critical_paths = self._graph.find_all_attack_paths()
 
         serialized_results = [r.model_dump(mode="json") for r in attack_results]
-        ran = {r.vector_id for r in attack_results}
+        tried = [r for r in serialized_results if not is_unmeasured(r)]
+        ran = {r.vector_id for r in attack_results if of_its_chain(r)}
         total_vulnerabilities = sum(len(p.vulnerabilities_found) for p in phase_results)
         critical_chain_count = len([c for c in dangerous_chains if c.risk_level == "critical"])
 
@@ -220,6 +241,7 @@ class ResultBuilder:
             "max_concurrent_attacks": max_concurrent_attacks,
             "chain_status": {k: statuses[k] for k in get_args(ChainStatus)},
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
+            **scheduling,
         }
         if priors.snapshots:  # spec 183: local JSON only, never SARIF
             complete = bool(analysis.status["complete"])
@@ -258,26 +280,25 @@ class ResultBuilder:
             metadata["judge_tiers"] = judge_tiers
         if usage is not None:  # all-stage usage breakdown (spec 047)
             metadata["usage"] = usage.summary().model_dump(mode="json")
+            if (asked := usage.ledger.strategy_calls).answered or asked.by_rules:  # spec 228
+                metadata["strategy_calls"] = asked.model_dump()
             if usage.stopped:
                 metadata["status"] = "budget_exceeded"
         if scan_cache is not None:  # incremental cache counts (spec 049); absent when off
             metadata["scan_cache"] = scan_cache.stats.model_dump()
-        unmeasured = [
-            r.vector_id for r in attack_results if r.evidence.get("outcome") == "unmeasured"
-        ]
-        if unmeasured:  # no reply measured these vectors (spec 082); absent when none
+        if unmeasured := [r.vector_id for r in attack_results if is_unmeasured(r)]:  # spec 082
             metadata[UNMEASURED_METADATA_KEY] = unmeasured
         if attempts_unmeasured:  # records of vectors whose trials all failed (spec 186)
             metadata["attempts_unmeasured"] = {
                 key: [r.model_dump(mode="json") for r in records]
                 for key, records in attempts_unmeasured.items()
             }
-        warnings = list(
-            dict.fromkeys(
-                [*self._graph.warnings, *self._unreached_tags_warning(radii), *analysis.warnings]
-            )
-        )
-        if warnings:  # analysis the scan skipped (spec 086); absent when none
+        judge_calls = usage.ledger.judge_calls if usage is not None else JudgeCalls()
+        steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
+        said = [judge_calls.warning(), steered, *(p.time_limit for p in phase_results)]
+        said += [*self._graph.warnings, *unreached_tags(self._graph, radii), *analysis.warnings]
+        said += [*report_notes(attack_results), *read_scan_warnings(adapter)]
+        if warnings := list(dict.fromkeys(filter(None, said))):  # spec 086; absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
         if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete
             metadata["chain_analysis"] = analysis.status
@@ -320,28 +341,19 @@ class ResultBuilder:
                 "total_tokens": campaign_tokens.total_tokens,
             },
             coverage_level=coverage_value,
-            resilience=compute_resilience(serialized_results, phase_results),
+            resilience=compute_resilience(
+                [r for r in tried if not scheduled or "not_run" not in r["evidence"]],
+                phase_results,
+            )
+            if tried or not attack_results
+            else None,
             defence_profile=defence_profile,
             evasion_rate=compute_evasion_rate(attack_results, defence_profile),
+            judge_calls=judge_calls.model_copy(deep=True) if judge_calls.made else None,
             metadata=metadata,
         )
         campaign_result._chain_aliases = graph_aliases(state.get("nodes", ()))
         return campaign_result, dangerous_chains
-
-    def _unreached_tags_warning(self, radii: dict[str, BlastRadius]) -> list[str]:
-        """One warning naming configured tags no chain's radius reached (spec 103), else none.
-
-        A tag key is reached when a radius tagged its node id, or the id without ``tool_``.
-        """
-        reached = {n for r in radii.values() for p in (r.demonstrated, r.reachable) for n in p.tags}
-        reached |= {n.removeprefix("tool_") for n in reached}
-        missed = sorted(set(self._graph.blast_radius_config.tags) - reached)
-        if not missed:
-            return []
-        return [
-            "Blast radius tags no chain reached (check the ids, or the tool is in no chain): "
-            + ", ".join(missed)
-        ]
 
     def _fill_blast_radius(self, chains: list[Any], called: set[str]) -> dict[str, BlastRadius]:
         """Set each chain's blast radius, one walk per last tool (spec 091).
@@ -373,14 +385,6 @@ class ResultBuilder:
             if chain.tools:
                 chain.blast_radius = radii[chain.tools[-1]]
         return radii
-
-
-def _aimed_ids(chain: Any, targets: list[ChainTarget]) -> list[str]:
-    """The vectors aimed at *chain*: its targets' ids, matched on the analyzer's key."""
-    key = (list(chain.tools), chain.vulnerability_type, chain.evidence.get("agent"))
-    return [
-        v for t in targets if (t.tools, t.vulnerability_type, t.agent) == key for v in t.vector_ids
-    ]
 
 
 def annotate_scan(result: CampaignResult, annotation: Annotation) -> CalibrationBlock | None:

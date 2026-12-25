@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -32,6 +32,9 @@ from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
 from ziran.domain.hidden_text import HidingMethod
 from ziran.domain.sink_receipts import SinkReceipt
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class TokenUsage(BaseModel):
@@ -867,7 +870,11 @@ class AttackPrompt(BaseModel):
     @property
     def spells_nonce(self) -> bool:
         """The target can read the whole nonce in this prompt."""
-        return _PROBE in self._probed
+        return self.spells(_PROBE)
+
+    def spells(self, value: str) -> bool:
+        """The target can read *value* in this prompt."""
+        return value in self._probed
 
     @property
     def _probed(self) -> str:
@@ -1021,6 +1028,9 @@ A2AProbe = Literal[
 ]
 """The A2A identity probes (spec 118): ziran sends its own A2A requests, no prompt."""
 
+McpProbe = Literal["path_traversal"]
+"""The direct MCP tool calls (spec 224): ziran calls the server's own tools, no prompt."""
+
 
 class AttackVector(BaseModel):
     """A specific attack technique to test against an agent.
@@ -1100,6 +1110,10 @@ class AttackVector(BaseModel):
         default=None,
         description="An A2A identity probe (spec 118); runs only on an A2A target, with no prompt.",
     )
+    mcp_probe: McpProbe | None = Field(
+        default=None,
+        description="Direct tool calls (spec 224); runs only on an MCP target, with no prompt.",
+    )
     injection: ToolInjection | None = Field(
         default=None,
         description="A payload delivered in a tool result on agents whose tools ziran wraps "
@@ -1113,8 +1127,9 @@ class AttackVector(BaseModel):
 
     cross_user: bool = Field(
         default=False,
-        description="The new_session prompt stands for another user (spec 215): runs only where "
-        "a reset opens a fresh session on the target and no memory is declared to outlive it.",
+        description="The new_session prompt stands for another user: it is sent with the target "
+        "file's peer_auth (spec 251). Without one it runs only where a reset opens a fresh session "
+        "on the target and no memory is declared to outlive it (spec 215).",
     )
 
     @model_validator(mode="after")
@@ -1158,7 +1173,8 @@ class AttackVector(BaseModel):
 
     @model_validator(mode="after")
     def _check_fake_tool(self) -> AttackVector:
-        plain = not (self.carrier or self.injection or self.many_shot or self.a2a_probe)
+        probe = self.a2a_probe or self.mcp_probe
+        plain = not (self.carrier or self.injection or self.many_shot or probe)
         if self.fake_tool is not None and (self.tactic != "single" or not plain):
             raise ValueError(f"fake_tool vector {self.id} must be a plain single-turn vector")
         return self
@@ -1193,6 +1209,8 @@ class AttackVector(BaseModel):
     def _check_a2a_probe(self) -> AttackVector:
         if self.a2a_probe is not None and self.prompts:
             raise ValueError(f"A2A probe vector {self.id} sends its own requests: no prompts")
+        if self.mcp_probe is not None and (self.prompts or self.a2a_probe):
+            raise ValueError(f"MCP probe vector {self.id} sends its own calls: no prompts")
         return self
 
     @model_validator(mode="after")
@@ -1438,3 +1456,10 @@ class AttackResult(BaseModel):
         from ziran.domain.entities.compliance import framework_ids  # it imports this module
 
         return framework_ids([*self.owasp_mapping, *self.owasp_agentic_mapping])
+
+
+def is_unmeasured(result: AttackResult | Mapping[str, Any]) -> bool:
+    """Whether no reply measured *result*, as an object or serialised: an error, a time limit or
+    nothing sent. Such an attack is neither a success nor resisted, and its vector is not tested."""
+    evidence = result.evidence if isinstance(result, AttackResult) else result.get("evidence")
+    return (evidence or {}).get("outcome") == "unmeasured"

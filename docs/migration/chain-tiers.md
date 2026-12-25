@@ -88,7 +88,13 @@ These defaults change:
 - **Very large targets.** Above 10,000 chains per agent or 50,000 per
   analysis the run keeps the evidenced chains first and marks the analysis
   incomplete. `ziran ci` then fails under `chain_analysis_incomplete`, and
-  `ziran audit` exits `1`, also with no findings.
+  `ziran audit` exits `1`, also with no findings. When only the split of
+  findings between agents with different guards reaches the limit, nothing is
+  left out: the message says that findings were kept whole.
+- **A guard of one agent.** A cycle or a chain over graph edges that several
+  pairs of agents share is one finding for the pairs with the same guards. Its
+  `evidence.scope` has a `*` for an end that the pairs do not share, such as
+  `*|w3`. An agent that is named `*` is written `%2A`.
 
 New fields, all optional for readers: `evidence.flow` (the hops of the
 witness, each with `basis`), `evidence.sink_ports`, `evidence.observed`,
@@ -422,6 +428,37 @@ To review the change:
    the bound port, not every destination.
 
 ## Campaign scheduler (spec 185)
+
+Nothing changes until you pass `--chain-scheduler mean` or `thompson`. The default is `legacy`: the
+order of chains, their statuses, the result file and the exit codes are those of the release before, and
+that release loads the file.
+
+A result made with `mean` or `thompson` has new keys on each attacked chain, and the release before
+refuses unknown keys there. So **the previous release cannot load such a result**, for example in
+`ziran report`, `ziran ci` or `ziran poc`. Update every place that reads the file before you turn the
+scheduler on. This release loads old and new files.
+
+| Place | New with `mean` or `thompson` |
+| --- | --- |
+| `attempt` of a chain | `planned`, `attempts`, `requests`, `measured`, `queries`, `attacker`, `upper_bound`, `confidence`, `bound_basis`, `bound_reason`, `outcome`, `stop`, `stop_also`, `not_run`, `rungs` |
+| metadata | `scheduler` (policy, seed, limits), `chains_lost` when the final analysis no longer has an attacked chain |
+| `chain_targets` | `chain_key`, `rungs` |
+| `evidence` of an attack | `library_form` for a vector that ran unaimed; `skipped` and `not_run` for one that was declined |
+| console, Markdown, HTML | lines with the attempts, the bound or the reason for none, and the stop of each attacked chain |
+| SARIF | the keys of `attempt` and `attempt_lines` on a chain's result; `scheduler` and `chain_bound_note` on the run |
+
+`attempt.status` keeps its values and meaning, and `ziran ci` reads none of the new keys. An exit code can
+still differ from a `legacy` scan, because other attacks ran.
+
+To review the change:
+
+1. Run one saved configuration with `legacy` and with `mean`, and compare the findings.
+2. Read the plan that the scan prints first. It says whether `--stop-below` can be reached.
+3. Do not read "survived" as safe. See
+   [what the bound covers](../concepts/red-teaming.md#what-the-bound-covers).
+
+A checkpoint made with a scheduler resumes only with the same options. One of the previous release has no
+scheduler record and resumes with `legacy`.
 
 ## Dynamic results (spec 186)
 

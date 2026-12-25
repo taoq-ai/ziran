@@ -101,8 +101,17 @@ and the outcome. The outcome is also scored as the attack result `hostile_mcp_<m
 
 The agent chooses the tool and argument names, so the record bounds them. A name over 100
 characters is cut and ends in `_` and a hash of the whole name, which keeps two long names apart.
+A lone surrogate (`"\ud800"` in JSON) is spelled as its escape, and such a name ends in the hash too.
+A call with one in its tool name or an argument value cannot be sent as UTF-8: the agent gets an error
+result for it, the upstream does not get the call, and the session goes on.
+A reply of the upstream itself that holds one cannot be read: that call waits, and after such a
+`tools/list` reply every later call in the scan waits too.
 A call keeps the first 50 argument names in sorted order and, when more were sent, says
 `argument_keys_truncated: true`.
+
+The MCP libraries log what the agent sent, so each of their log records is one line with control
+characters escaped, and past 2000 characters its middle is cut. Tracebacks from these libraries are
+on one line too.
 
 The proxy connects with the upstream URL as written. The record, the console and the logs show it
 with its user name and password, its whole query and its fragment as `***`:

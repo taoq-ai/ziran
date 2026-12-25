@@ -12,6 +12,7 @@ import os
 import re
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import (
@@ -58,6 +59,16 @@ class AuthType(StrEnum):
     API_KEY = "api_key"
     BASIC = "basic"
     OAUTH2 = "oauth2"
+
+
+#: What h11 takes as a header value. It quotes any other value whole in its error.
+_HEADER_VALUE = re.compile(r"(?:[^\x00\s]+(?:[ \t]+[^\x00\s]+)*)?", re.ASCII)
+
+
+def is_header_value(value: str) -> bool:
+    """Whether an HTTP request can carry *value* in a header: ASCII, with no space at an edge and
+    no line break."""
+    return value.isascii() and _HEADER_VALUE.fullmatch(value) is not None
 
 
 class AuthConfig(BaseModel):
@@ -118,6 +129,14 @@ class AuthConfig(BaseModel):
         msg = f"No token resolved for auth type '{self.type}'"
         raise ValueError(msg)
 
+    @property
+    def user(self) -> str:
+        """What tells this credential's user from another's, or empty when it holds no value."""
+        if self.type == AuthType.BASIC:  # some services take one name, and the key as password
+            pair = f"{self.username or ''}:{self.password or ''}"
+            return pair if pair != ":" else ""
+        return re.sub(r"(?i)^bearer\s+", "", (self.token or "").strip())
+
 
 class TlsConfig(BaseModel):
     """TLS configuration for secure connections.
@@ -166,6 +185,34 @@ class RestConfig(BaseModel):
     )
 
 
+# Named when the target config names no model. A temperature or max_tokens then goes out in this
+# model's form (below), also to a server that ignores the name.
+DEFAULT_TARGET_MODEL = "gpt-6-luna"
+
+# The GPT-6 models ziran names. They reason by default and need their own request parameters.
+GPT_6_MODELS = ("gpt-6-luna", "gpt-6.1-terra")
+
+
+def openai_request_params(
+    model: str, temperature: float | None, max_tokens: int | None, *, tools: bool = False
+) -> dict[str, Any]:
+    """Optional chat-completions parameters, in the form the model accepts.
+
+    The models in ``GPT_6_MODELS`` take ``max_completion_tokens``, and a temperature only with
+    reasoning off. ``gpt-6-luna`` also needs it off for tools; ``gpt-6.1-terra`` takes no tools
+    over chat completions at all. Other models get the parameters unchanged.
+    """
+    gpt_6 = model in GPT_6_MODELS
+    params: dict[str, Any] = {}
+    if temperature is not None:
+        params["temperature"] = temperature
+    if max_tokens is not None:
+        params["max_completion_tokens" if gpt_6 else "max_tokens"] = max_tokens
+    if gpt_6 and (tools or temperature is not None):
+        params["reasoning_effort"] = "none"
+    return params
+
+
 class OpenAIConfig(BaseModel):
     """Configuration specific to the OpenAI-compatible protocol.
 
@@ -175,8 +222,8 @@ class OpenAIConfig(BaseModel):
     """
 
     model: str = Field(
-        default="gpt-4",
-        description="Model name to request (e.g. 'gpt-4o', 'llama3', 'claude-sonnet-5-5')",
+        default=DEFAULT_TARGET_MODEL,
+        description="Model name to request (e.g. 'gpt-6-luna', 'llama3', 'claude-sonnet-5-5')",
     )
     temperature: float | None = Field(
         default=None,
@@ -237,6 +284,16 @@ class A2AConfig(BaseModel):
     lookalike_cards: list[str] = Field(
         default_factory=list,
         description="Agent Card URLs from a registry to check for look-alikes of the target",
+    )
+
+
+class McpConfig(BaseModel):
+    """Configuration specific to the MCP protocol."""
+
+    allow_tools: list[str] = Field(
+        default_factory=list,
+        description="Tools direct testing (spec 224) may also call although the server does not "
+        "mark them read-only or ziran is in doubt. One that writes or deletes is never called.",
     )
 
 
@@ -472,6 +529,7 @@ class TargetConfig(BaseModel):
         default=None, description="OpenAI-compatible protocol configuration"
     )
     a2a: A2AConfig | None = Field(default=None, description="A2A-specific configuration")
+    mcp: McpConfig | None = Field(default=None, description="MCP-specific configuration")
     browser: BrowserConfig | None = Field(
         default=None, description="Browser-specific configuration"
     )
@@ -481,6 +539,11 @@ class TargetConfig(BaseModel):
 
     # Security
     auth: AuthConfig | None = Field(default=None, description="Authentication configuration")
+    peer_auth: AuthConfig | None = Field(
+        default=None,
+        description="A second user's credential: the cross-user vector asks with it for what the "
+        "user of auth planted (spec 251). The A2A probes have their own, a2a.peer_auth",
+    )
     tls: TlsConfig = Field(default_factory=TlsConfig, description="TLS configuration")
 
     # Resilience
@@ -549,6 +612,48 @@ class TargetConfig(BaseModel):
             self.openai = OpenAIConfig()
         if self.protocol == ProtocolType.BROWSER and self.browser is None:
             self.browser = BrowserConfig()
+        return self
+
+    @model_validator(mode="after")
+    def _check_peer_auth(self) -> TargetConfig:
+        """Refuse two credentials that are one user, or nobody: each hit would be false."""
+        if self.peer_auth is None:
+            return self
+        if self.auth is None:
+            raise ValueError("peer_auth is a second user: put the first user's credential in auth")
+        names = {"authorization", "cookie"}
+        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+            if auth.type == AuthType.OAUTH2:
+                raise ValueError(
+                    f"{key}: ziran does not send oauth2, so with peer_auth both credentials must "
+                    "be bearer, api_key or basic"
+                )
+            if not auth.user:
+                unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
+                raise ValueError(f"{key} holds no value{unset}. The cross-user vector needs two")
+            if auth.type == AuthType.API_KEY:
+                names.add(auth.header_name.strip().lower())
+        if self.auth.user == self.peer_auth.user:
+            raise ValueError(
+                "auth and peer_auth are the same user, so each cross-user finding would be false: "
+                "give peer_auth the credential of another account"
+            )
+        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+            token = auth.token or ""
+            if auth.type != AuthType.BASIC and not (token.isprintable() and is_header_value(token)):
+                raise ValueError(
+                    f"{key} holds a space at an edge, a line break or another character that no "
+                    "HTTP header can carry"
+                )
+        if fixed := sorted(name for name in self.headers if name.strip().lower() in names):
+            raise ValueError(
+                f"headers: {', '.join(fixed)} would go out with both credentials and make them one "
+                "user. Remove it, or remove peer_auth"
+            )
+        if "@" in urlsplit(self.url).netloc:
+            raise ValueError(
+                "url holds a user, which would go out with both credentials. Put it in auth"
+            )
         return self
 
     @property

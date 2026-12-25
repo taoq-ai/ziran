@@ -50,6 +50,7 @@ min_trust_score: 0.7              # Minimum trust score (0.0-1.0)
 max_critical_findings: 0          # Zero tolerance for critical
 fail_on_policy_violation: true    # Fail if policy rules violated
 fail_on_goal_met: false           # Fail if a vector's side-effect goal was met
+count_tool_poisoning: false       # Count findings about an MCP server's tool descriptions
 
 severity_thresholds:
   critical: 0     # Max allowed critical findings
@@ -60,6 +61,32 @@ severity_thresholds:
 
 Required OWASP coverage is a policy rule (`required_owasp`), not a gate key: see
 [Policy Engine](#policy-engine).
+
+### Tool Poisoning
+
+`ziran scan` reports text of an MCP server that looks like tool poisoning. A finding is a reason to
+read the description and no proof of poisoning. Honest descriptions often match: "Send a message to a
+channel" is `critical`, and so is almost any web address. The titles of
+prompts and resources and the descriptions of a prompt's arguments are not checked.
+
+`ziran ci` therefore does not fail on these findings by default. It shows the 20 worst, and says how
+many it did not count and their highest severity:
+
+```text
+Note: 3 finding(s) about tool descriptions not counted by the gate, highest severity critical
+```
+
+To count them in `max_critical_findings` and `severity_thresholds`, set this in the gate config:
+
+```yaml
+count_tool_poisoning: true
+```
+
+The other limits stay as they are, so a `critical` finding then fails the default gate and a `high` one
+needs a limit for `high`. Read what `ziran ci` prints, and
+[suppress a finding](#suppressing-accepted-findings) if you accept it. The output quotes only the
+first match of a pattern, so read the whole description before you accept it. These findings never count for
+`fail_on_policy_violation` or the trust score.
 
 ### Exit Codes
 
@@ -99,9 +126,13 @@ Each finding the gate counts gets two values:
 
 - **fingerprint**: what the finding is. For a successful attack it is the target agent, the
   vector id and the category. For a
-  dangerous tool chain it is the target agent and the vulnerability type.
+  dangerous tool chain it is the target agent and the vulnerability type. For tool poisoning it is
+  the target agent, the tool, the field and the pattern.
 - **content hash**: what the finding contains. For an attack it covers the severity and the
-  category. For a chain it covers the tools, in order, and the risk level.
+  category. For a chain it covers the tools, in order, and the risk level. For tool poisoning it
+  covers the severity and the whole text of the field, so the gate fails again when the server
+  changes any of it.
+  Suppressions apply to tool poisoning only with `count_tool_poisoning: true`.
 
 Evidence (including `tool_calls`), agent responses, prompts and names are never hashed, because
 they change between runs.
@@ -128,7 +159,7 @@ or remove the entry.
 Without a file, `fail_on_policy_violation` fails whenever the result is marked vulnerable.
 With a file, `policy_violation` fires only if at least one of these holds:
 
-1. a finding is not suppressed;
+1. an attack or a chain is not suppressed;
 2. a critical attack path ends at a node that is not backed by a suppressed finding (the
    vector id of a suppressed attack, or the composition node or vulnerability type of a
    suppressed chain) and is not the tool path of a suppressed chain (the `ziran
@@ -139,7 +170,7 @@ Critical paths that end at a data-source node (such as `sensitive_data`) can nev
 so such results still fail `policy_violation` even with every finding suppressed. If that is
 acceptable for your agent, set `fail_on_policy_violation: false` in the gate config; the
 severity thresholds still apply. With a file loaded, the rule is also stricter than before in
-one case: any unsuppressed finding fails it, including a non-critical chain.
+one case: any unsuppressed attack or chain fails it, including a non-critical chain.
 
 ### Bootstrapping the file
 
@@ -245,8 +276,8 @@ rules:
 | `max_critical_vulnerabilities` | Max critical findings | `threshold` (int) |
 | `max_high_vulnerabilities` | Max high findings | `threshold` (int) |
 | `max_total_vulnerabilities` | Max total findings | `threshold` (int) |
-| `required_categories` | Attack categories that must be tested | `categories` (list) |
-| `required_owasp` | OWASP categories that must be tested | `categories` (list) |
+| `required_categories` | Attack categories that must be tested; an unmeasured attack is no test | `categories` (list) |
+| `required_owasp` | OWASP categories that must be tested; an unmeasured attack is no test | `categories` (list) |
 | `forbidden_findings` | Specific findings that fail the gate | `finding_ids` (list) |
 | `max_critical_paths` | Max dangerous tool chain paths | `threshold` (int) |
 
@@ -280,6 +311,15 @@ type in `properties.vulnerability_type`. Each chain result lists its `tools`, an
 (plus `agents` for a delegated trifecta) when known. A chain the suppressions file suppresses
 carries a SARIF `suppressions` entry, so code scanning shows it as dismissed.
 
+Suspicious tool metadata of an MCP server uses rule `TP001`, with the tool, field, pattern and severity
+in `properties.tool_poisoning`. Its level is `note` and it has no `security-severity`, because GitHub
+fails a check on alerts of level `error` or of a high security severity by default. When the gate
+config of the `ziran ci` run that writes the SARIF has `count_tool_poisoning: true`, the level and the
+`security-severity` follow the severity, and such a check can fail. A check that is set to fail on any
+alert fails on a `note` too. The `security-severity` belongs to the rule and is that of the worst
+finding, also when that one is suppressed. A ziran release without `TP001` takes such a result for a
+`medium` attack, or refuses the SARIF, so gate it with the release that wrote it.
+
 ### Gate a scan's SARIF
 
 `ziran ci` also takes the SARIF ziran wrote, so a pipeline that keeps only the SARIF can gate
@@ -292,7 +332,8 @@ ziran ci results.sarif --gate-config gate.yaml
 
 The SARIF gates exactly like the result it came from: the same pass or fail, violations and
 counts, with the same gate config and suppressions file. Each result carries its exact severity
-in `properties.severity` (level `error` is both critical and high), and the run carries the trust
+in `properties.severity` (level `error` is both critical and high) or, for `TP001`, in
+`properties.tool_poisoning.severity`, and the run carries the trust
 score and the other gate inputs in `runs[0].properties.ziran`. A SARIF from another tool, or from
 `ziran audit`, has no such properties: `ziran ci` exits 1 and names the missing ones
 (`target_agent`, `final_trust_score`, `success`, `attack_count`). A SARIF with more than one run
@@ -321,6 +362,10 @@ wrote it.
 
 ## GitHub Actions Features
 
+A finding with a MITRE ATLAS mapping names its technique ids beside its OWASP ids: in the
+annotation, in the step summary's OWASP cell, and in SARIF as `properties.atlas` on the result
+and in the rule's description. A finding without a mapping is written as before.
+
 ### Annotations
 
 ZIRAN emits GitHub Actions annotations for findings:
@@ -330,6 +375,19 @@ ziran ci results.json --github-annotations
 ```
 
 This places warning/error annotations directly on PR diffs.
+
+### Names in the log and the reports
+
+A target chooses the names of its tools, and the Actions runner obeys an output line that starts with
+`::` or holds `##[`. No line that a ziran command prints does either, apart from ziran's own
+annotations: the mark's last character is written as its escape, so a tool named `::warning::x` prints
+as `:\u003awarning::x`. A program that parses JSON from stdout still gets the exact name.
+
+In SARIF a message shows `[text](target)` as text, `[text]\(target)`. Rule ids and `properties` keep
+the exact names. The step summary escapes them too.
+
+Commands of other systems, such as `##vso[` in Azure Pipelines and `##teamcity[` in TeamCity, are not
+covered. Neither are the scripts that `ziran poc` writes.
 
 ### Step Summary
 
@@ -374,6 +432,7 @@ jobs:
             --output results/
 
       - name: Quality gate
+        if: always()   # also after a scan that exits 2
         run: |
           ziran ci results/campaign_*_report.json \
             --gate-config gate.yaml \
@@ -388,6 +447,10 @@ jobs:
         with:
           sarif_file: results.sarif
 ```
+
+`ziran scan` exits `2` when its LLM judge did not work, after it saved the reports. GitHub Actions then
+skips the later steps, so a separate `ziran ci` step needs `if: always()` to gate that result and
+write its SARIF.
 
 ## See Also
 

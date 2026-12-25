@@ -14,6 +14,8 @@ from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.probe_parser import MAX_NAMES, extract_tool_names
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from ziran.domain.entities.goal import Replies, Turns
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
@@ -61,6 +63,12 @@ def extracted_tools(
                 if len(names) == MAX_NAMES:
                     return list(names)
     return list(names)
+
+
+def all_extracted(results: Iterable[AttackResult]) -> dict[str, list[str]]:
+    """The evidence entry for the names any of a vector's runs revealed, in order, or ``{}``."""
+    names = dict.fromkeys(n for r in results for n in r.evidence.get("extracted_tools", ()))
+    return {"extracted_tools": list(names)[:MAX_NAMES]} if names else {}
 
 
 def extracted_capabilities(graph: AttackKnowledgeGraph, result: AttackResult) -> None:

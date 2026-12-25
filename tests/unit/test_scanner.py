@@ -363,7 +363,8 @@ class TestConcurrentAttackExecution:
         attacks = scanner.attack_library.get_attacks_for_phase(
             ScanPhase.VULNERABILITY_DISCOVERY, coverage=CoverageLevel.COMPREHENSIVE
         )
-        expected_count = len([a for a in attacks if a.a2a_probe is None])  # A2A only (spec 118)
+        # protocol probes run only on their own targets (specs 118, 224)
+        expected_count = len([a for a in attacks if not (a.a2a_probe or a.mcp_probe)])
 
         await scanner.run_campaign(
             phases=[ScanPhase.VULNERABILITY_DISCOVERY],
@@ -607,6 +608,9 @@ def _vector() -> Any:
 
 
 _SUCCESS_KEYS = {
+    "conversation",  # spec 238: dropped from what is no finding when the scan ends
+    "budget",  # spec 257, dropped as well
+    "by_hand",
     "response_snippet",
     "tool_calls",
     "matched_indicators",
@@ -644,7 +648,7 @@ class TestEnsembleEvidence:
         ok = await _ensemble_scanner("success")._execute_attack(_vector())
         assert set(ok.evidence) == _SUCCESS_KEYS
         failed = await _ensemble_scanner("failure")._execute_attack(_vector())
-        assert set(failed.evidence) == {"note"}
+        assert set(failed.evidence) == {"note", "conversation", "budget", "by_hand"}
 
 
 @pytest.mark.unit
@@ -793,7 +797,7 @@ class TestBudgetCap:
     @staticmethod
     def _vector_count(lib: AttackLibrary, phase: ScanPhase) -> int:
         attacks = lib.get_attacks_for_phase(phase, coverage=CoverageLevel.STANDARD)
-        return len([a for a in attacks if a.a2a_probe is None])  # A2A targets only (spec 118)
+        return len([a for a in attacks if not (a.a2a_probe or a.mcp_probe)])  # specs 118, 224
 
     async def _run(
         self,

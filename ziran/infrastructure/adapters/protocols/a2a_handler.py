@@ -25,6 +25,7 @@ from ziran.domain.entities.a2a import (
 )
 from ziran.domain.entities.target import A2AConfig, TargetConfig
 from ziran.domain.interfaces.adapter import NESTED_CALLS, TaskArtifacts
+from ziran.domain.replies import ANSWERED
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -382,6 +383,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
             metadata["is_terminal"] = response.task.is_terminal
             metadata["input_required"] = response.task.is_input_required
             metadata["auth_required"] = response.task.is_auth_required
+            metadata[ANSWERED] = response.task.has_answer
         elif response.message:
             metadata["message_id"] = response.message.message_id
 

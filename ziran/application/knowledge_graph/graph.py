@@ -711,7 +711,13 @@ class AttackKnowledgeGraph:
             except ValidationError:
                 self.warnings.append("A tool inventory of an unknown version was dropped")
         self.tool_inventories = tuple(inventories)
-        self.guards = tuple(Guard.model_validate(row) for row in state.get("guards", []))
+        guards = []
+        for row in state.get("guards", []):
+            try:
+                guards.append(Guard.model_validate(row))
+            except ValidationError:
+                self.warnings.append("A stored guard that is not valid was dropped")
+        self.guards = tuple(guards)
         self._context_sets = tuple(tuple(s) for s in state.get("context_sets", []))
         observations = []
         for row in state.get("flow_observations", []):

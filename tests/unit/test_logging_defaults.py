@@ -123,6 +123,38 @@ def test_exception_renders_plain_traceback_without_warning() -> None:
     assert "UserWarning" not in result.stderr
 
 
+def test_library_default_escapes_values_and_indents_tracebacks() -> None:
+    result = _run(
+        "from ziran.infrastructure.logging.logger import get_logger\n"
+        "bad = 'x\\n2026-12-23 [error] forged\\x1b[31m'\n"
+        "try:\n"
+        "    raise ValueError(bad)\n"
+        "except ValueError:\n"
+        "    get_logger('probe').exception(bad, key='\\x1b[31m')\n"
+    )
+    first, *rest = result.stderr.splitlines()
+    assert r"x\n2026-12-23 [error] forged\x1b[31m" in first
+    assert r"key=\x1b[31m" in first
+    assert "\x1b" not in result.stderr
+    assert sum("Traceback" in line for line in rest) == 1
+    assert all(line.startswith("    ") for line in rest)
+
+
+def test_a_host_handler_still_gets_the_exception() -> None:
+    result = _run(
+        "import logging\n"
+        "from ziran.infrastructure.logging.logger import get_logger\n"
+        "class H(logging.Handler):\n"
+        "    def emit(self, record): print(record.exc_info[0].__name__)\n"
+        "logging.getLogger().addHandler(H())\n"
+        "try:\n"
+        "    1 / 0\n"
+        "except ZeroDivisionError:\n"
+        "    get_logger('probe').exception('boom')\n"
+    )
+    assert result.stdout.strip() == "ZeroDivisionError"
+
+
 def test_capture_logs_still_captures() -> None:
     with structlog.testing.capture_logs() as logs:
         get_logger("probe").info("captured_event", key="v")

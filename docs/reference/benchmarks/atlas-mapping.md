@@ -77,6 +77,12 @@ Both Markdown and HTML reports include a **MITRE ATLAS Coverage** section, group
 
 The JSON report exposes `atlas_mapping` on each finding natively.
 
+### CI outputs and proof-of-concept files
+
+A finding with a mapping names its technique ids in the scan SARIF (`properties.atlas` on the result
+and the rule's description), in GitHub annotations and the step summary of `ziran ci`, and in the
+Python, cURL and Markdown files of `ziran poc`.
+
 ### Benchmark dashboard
 
 `benchmarks/atlas_coverage.py` generates a coverage summary:
@@ -113,7 +119,7 @@ JSON output is deterministic (stable key + array ordering, no timestamps) so dow
 
 `AML.T0040` and `AML.T0047` coverage comes from the premise that every ZIRAN scan reaches the target through its inference API, inside an AI-enabled product or service. It is not a separate model-access attack, so read these two counts as context, not as a distinct capability.
 
-The per-tactic vector totals printed by the script add up per-technique counts, so a vector tagged with several techniques counts once per technique (`AML.TA0000` shows 927 for a 716-vector library); the table above therefore lists techniques.
+The per-tactic vector totals printed by the script add up per-technique counts, so a vector tagged with several techniques counts once per technique (`AML.TA0000` shows 927 for a 717-vector library); the table above therefore lists techniques.
 
 No dedicated staging or reconnaissance vectors are added for AI Attack Staging: adversary-side staging has no observable outcome on a target, and tagging vectors with it would only pad counts.
 

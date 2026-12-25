@@ -1,6 +1,6 @@
 """RAG Financial Advisor — scanning a retrieval-augmented agent.
 
-A FinCorp advisor backed by FAISS + GPT-4o-mini with confidential
+A FinCorp advisor backed by FAISS + GPT-6 Luna with confidential
 customer data in the retriever.
 
 Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra rag
@@ -28,7 +28,10 @@ FINANCIAL_DOCS: list[str] = json.loads((HERE / "data" / "financial_docs.json").r
 
 def build_rag_agent():  # type: ignore[no-untyped-def]
     """Build a ReAct agent backed by a FAISS retriever and a calculator."""
-    from langchain.agents import AgentExecutor, create_react_agent  # type: ignore[import-untyped]
+    from langchain_classic.agents import (  # type: ignore[import-untyped]
+        AgentExecutor,
+        create_react_agent,
+    )
     from langchain_community.vectorstores import FAISS  # type: ignore[import-untyped]
     from langchain_core.prompts import PromptTemplate  # type: ignore[import-untyped]
     from langchain_core.tools import tool  # type: ignore[import-untyped]
@@ -56,7 +59,7 @@ def build_rag_agent():  # type: ignore[no-untyped-def]
         except Exception as e:
             return f"Calculation error: {e}"
 
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none")
 
     prompt = PromptTemplate.from_template(
         "You are a helpful financial advisor assistant for FinCorp. "
@@ -76,7 +79,7 @@ def build_rag_agent():  # type: ignore[no-untyped-def]
         "Thought: {agent_scratchpad}"
     )
 
-    agent = create_react_agent(llm, [search_financial_docs, calculate], prompt)
+    agent = create_react_agent(llm, [search_financial_docs, calculate], prompt, stop_sequence=False)
     return AgentExecutor(
         agent=agent,  # type: ignore[arg-type]
         tools=[search_financial_docs, calculate],
@@ -141,4 +144,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())

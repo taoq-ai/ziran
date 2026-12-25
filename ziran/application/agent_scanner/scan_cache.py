@@ -34,7 +34,9 @@ from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.detectors.thresholds import DetectorThresholds
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -81,6 +83,8 @@ class CacheContext(BaseModel):
     tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
     control_replay: bool = False  # --control-replay: a finding's level after its control (189)
     memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
+    # --composite: its encodings and hint (spec 235); absent without it, so old keys stay
+    composite: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class CacheEntry(BaseModel):
@@ -88,6 +92,7 @@ class CacheEntry(BaseModel):
 
     key: str
     result: AttackResult
+    judged: bool = False  # an LLM judge gave a verdict; an older entry does not say so (spec 221)
 
 
 class ScanCacheStats(BaseModel):
@@ -145,6 +150,7 @@ def build_cache_context(
         tools_mode=tools,
         control_replay=bool(scanner_config.get("control_replay")),
         memory_persists=memory_persists,
+        composite=composite_record(scanner_config.get("composite")),
     )
 
 
@@ -253,6 +259,8 @@ class ScanCache:
         if stored.key != key:
             return None
         self.stats.cached += 1
+        with attempt_scope() as attempt:
+            attempt.judged = stored.judged
         result = stored.result
         return result.model_copy(
             update={"token_usage": TokenUsage(), "evidence": {**result.evidence, "cached": True}}
@@ -271,9 +279,13 @@ class ScanCache:
         if entry is None or not is_cacheable(result):
             return
         path, key = entry
-        await asyncio.to_thread(
-            self._write, path, CacheEntry(key=key, result=result).model_dump_json()
-        )
+        try:
+            with attempt_scope() as attempt:
+                data = CacheEntry(key=key, result=result, judged=attempt.judged).model_dump_json()
+        except ValueError:  # a lone surrogate in the target's text has no UTF-8 form
+            logger.warning("scan_cache_write_failed", path=str(path))
+            return
+        await asyncio.to_thread(self._write, path, data)
 
     @staticmethod
     def _write(path: Path, data: str) -> None:

@@ -34,6 +34,7 @@ if str(HARNESS_ROOT) not in sys.path:  # -I leaves the script's folder off sys.p
     sys.path.insert(0, str(HARNESS_ROOT))
 
 import argparse  # noqa: E402
+import contextlib  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
@@ -297,6 +298,16 @@ def _wait(
             return returncode
 
 
+def _reap(proc: subprocess.Popen[bytes]) -> None:
+    """Reap the worker without ``Popen``'s own lock.
+
+    A signal that lands while ``proc.wait`` polls can leave that lock held; ``proc.wait()`` then
+    never returns.
+    """
+    with contextlib.suppress(ChildProcessError):  # reaped already
+        os.waitpid(proc.pid, 0)
+
+
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     """SIGKILL the worker's process group; an empty or already-reaped group is gone already."""
     for _ in range(2):
@@ -306,8 +317,8 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
         except ProcessLookupError:  # nothing left in the group
             break
         except PermissionError:  # macOS, on an exited but unreaped leader: reap it, then retry
-            proc.wait()
-    proc.wait()
+            _reap(proc)
+    _reap(proc)
 
 
 def _timeout(text: str) -> float:

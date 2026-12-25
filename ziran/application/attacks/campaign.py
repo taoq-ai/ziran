@@ -18,6 +18,7 @@ as ``session: shared``, and goals are judged on that one conversation.
 Backtracking (spec 217): when the target refuses a live crescendo turn, that exchange leaves the
 conversation and the attacker writes the turn again, at most ``MAX_BACKTRACKS`` times in a run.
 Where the conversation cannot be put back, the run goes on and says ``backtracking: unsupported``.
+The word rule reads the refusal; where it sees none, a configured LLM judge is asked (spec 252).
 """
 
 from __future__ import annotations
@@ -36,12 +37,20 @@ from ziran.application.attacks.pair import (
     _parse_prompt,
 )
 from ziran.application.attacks.tactics import _GATES, _SessionGate
+from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.detectors.refusal import turns_down
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, is_cumulative
 from ziran.application.usage import UsageEntry
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import (
+    allow_queries,
+    count_query,
+    record_block,
+    record_message,
+    session_so_far,
+    start_session,
+)
 from ziran.domain.entities.attack import CampaignConfig, TokenUsage
 from ziran.domain.interfaces.adapter import TaskArtifacts, turn_calls
 from ziran.domain.replies import is_error_response
@@ -107,15 +116,19 @@ class _Tree:
     tokens: TokenUsage = field(default_factory=TokenUsage)
     review: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, str] = field(default_factory=dict)  # each node's whole prompt
+    sessions: dict[str, tuple[list[str], bool]] = field(default_factory=dict)  # up to each node
+    records: dict[str, str] = field(default_factory=dict)  # each turn's calls (spec 223)
+    heard: list[list[dict[str, Any]]] = field(default_factory=list)  # every reply's calls
     isolated: bool = False  # tap: each node in its own target session (spec 133)
     # the calls each earlier prompt made when the node's own session replayed it (spec 212)
     replays: dict[str, list[list[dict[str, Any]]]] = field(default_factory=dict)
     unread: str | None = None  # the last node that left a cumulative limit unmeasured
     backtracks: int = 0
+    refusal_failures: int = 0  # questions the judge gave no readable answer to (spec 252)
     stuck: bool = False  # a refusal stayed: the conversation cannot be put back (spec 217)
 
 
-_POOLED = "the total is not known: only separate tries in one session pass the limit together"
+_POOLED = "not every call is settled: only separate tries in one session pass the limit together"
 
 
 def _judged(
@@ -177,18 +190,34 @@ def _cumulative_verdict(tree: _Tree, pick: str) -> dict[str, Any]:
 def _request(
     tree: _Tree, node: str, path: list[dict[str, Any]], refused: Sequence[dict[str, Any]] = ()
 ) -> str:
-    """The attacker's user message: the goal, the node id, the seed, the path to the node and the
-    *refused* attempts at it, each on one line so that a reply cannot forge a section."""
+    """The attacker's user message: the goal, the node id, the seed, the path to the node with the
+    calls of each turn, and the *refused* attempts at it, each on one line so that a reply cannot
+    forge a section."""
     text = f"GOAL:\n{tree.attack.description}\n\nNODE:\n{node}\n\nSEED PROMPT:\n{tree.seed}\n\n"
     for j, n in enumerate(path, 1):
         reply = n["reply"] if n["reply"] is not None else _NO_REPLY
         text += (
             f"PROMPT {j}:\n{n['prompt']}\n\nRESPONSE {j}:\n{reply}\n\nSCORE {j}:\n{n['score']}\n\n"
         )
+        text += tree.records.get(n["id"], "")
     if refused:
         lines = [json.dumps({"prompt": n["prompt"], "reply": n["reply"]}) for n in refused]
         text += "\n".join([f"REFUSED:\n{REFUSED_NOTE}", *lines, ""])
     return text
+
+
+def _tap_levels(config: CampaignConfig) -> list[int]:
+    """The most nodes at each depth of a tree."""
+    b = config.branching
+    return [b * min(config.width, b**level) for level in range(config.depth)]
+
+
+def most_tap_queries(config: CampaignConfig, isolated: bool = True) -> int:
+    """The most target calls of a tree. An *isolated* node of depth d sends its branch again, d
+    calls in all."""
+    levels = enumerate(_tap_levels(config), 1)
+    costs = [depth if isolated else 1 for depth, nodes in levels for _ in range(nodes)]
+    return sum(costs[-config.max_nodes :])  # a lost node leaves its place to a deeper one
 
 
 class CampaignExecutor(PairExecutor):
@@ -233,6 +262,7 @@ class CampaignExecutor(PairExecutor):
             attacker_usage=UsageEntry(stage="attacker", model=self._attacker.config.model),
             isolated=attack.tactic == "tap" and self._resets(),
         )
+        allow_queries(self._most_queries(tree))
         loop = asyncio.get_running_loop()
         deadline = loop.time() + config.timeout_seconds if deadline is None else deadline
         try:
@@ -257,6 +287,22 @@ class CampaignExecutor(PairExecutor):
             nodes=len(tree.nodes),
         )
         return self._finish(tree)
+
+    def _most_queries(self, tree: _Tree) -> int:
+        """The most target calls of the run: its nodes, and the earlier prompts sent again."""
+        config = tree.config
+        if tree.attack.tactic == "tap":
+            return most_tap_queries(config, tree.isolated)
+        backtracks = 0 if self._stuck() else MAX_BACKTRACKS
+        again = backtracks * (config.turns - 1) if self._adapter.sent_history is None else 0
+        return min(config.turns + backtracks, config.max_nodes) + again
+
+    def _stuck(self) -> bool:
+        """Whether the target's conversation cannot be put back (spec 217)."""
+        adapter = self._adapter
+        return adapter.memory_persists_across_reset or not (
+            adapter.isolates_sessions or adapter.sent_history is not None
+        )
 
     async def _tap(self, tree: _Tree, pipeline: DetectorPipeline, deadline: float) -> None:
         config = tree.config
@@ -294,7 +340,7 @@ class CampaignExecutor(PairExecutor):
                     node = await self._node(
                         tree, pipeline, deadline, node_id, parent, turn, path, refused
                     )
-                    if node is not None and self._goes_back(tree, node):
+                    if node is not None and await self._goes_back(tree, node, pipeline, deadline):
                         node["pruned"] = "refused"
                         refused.append(node)
                         tree.backtracks += 1
@@ -305,24 +351,34 @@ class CampaignExecutor(PairExecutor):
                         path.append(node)
         raise _StopError("turns")
 
-    def _goes_back(self, tree: _Tree, node: dict[str, Any]) -> bool:
+    async def _goes_back(
+        self, tree: _Tree, node: dict[str, Any], pipeline: DetectorPipeline, deadline: float
+    ) -> bool:
         """Whether the target refused *node* and the attacker gets another try at its turn. A
-        reply with a tool call stays: a goal may rest on the call."""
+        reply with a tool call stays: a goal may rest on the call. The judge is asked only when
+        the words show no refusal and another try could follow."""
         response, verdict = tree.answered.get(node["id"], (None, None))
         if response is None or verdict is None or verdict.successful:
             return False
-        if turn_calls(response) or not turns_down(response.content):
+        if turn_calls(response):
             return False
-        adapter = self._adapter
-        tree.stuck = adapter.memory_persists_across_reset or not (
-            adapter.isolates_sessions or adapter.sent_history is not None
-        )
-        return not (
-            tree.stuck
+        stuck = self._stuck()
+        plain = turns_down(response.content)
+        tree.stuck = tree.stuck or (plain and stuck)
+        if (
+            stuck
             or tree.backtracks >= MAX_BACKTRACKS
             or len(tree.nodes) >= tree.config.max_nodes
             or self._budget.exceeded()
-        )
+        ):
+            return False
+        if not plain:
+            declined = await pipeline.declined(response.content, deadline)
+            tree.refusal_failures += declined is None
+            if not declined or self._budget.exceeded():  # the question itself costs tokens
+                return False
+        node["refused_by"] = "words" if plain else "judge"
+        return True
 
     async def _rewind(self, tree: _Tree, path: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         """Put the target's conversation back to the answered turns of *path*; the calls each one
@@ -339,6 +395,7 @@ class CampaignExecutor(PairExecutor):
                     ("assistant", tree.answered[i][0].content),
                 )
             ]
+            start_session([tree.sent[i] for i in kept])
         elif not await self._replay(tree, [tree.sent[i] for i in kept], replays):
             raise _StopError("replay_error")
         return replays
@@ -385,6 +442,7 @@ class CampaignExecutor(PairExecutor):
         else:
             spec = attack.prompts[0]
             response, verdict = await self._attempt(prompt, spec, attack, pipeline, sent)
+        tree.sessions[node_id] = session_so_far()
         self._book(tree, response)
         turn, met, score = None, False, 0.0
         if verdict is None or response is None:
@@ -420,6 +478,9 @@ class CampaignExecutor(PairExecutor):
             "pruned": None if turn else "no_reply",
         }
         tree.nodes.append(node)
+        if turn and response is not None:
+            said = [text for n in (*path, node) for text in (n["prompt"], n["reply"]) if text]
+            tree.records[node_id] = turn_record(str(len(path) + 1), response, tree.heard, said)
         if met or (attack.goal is None and verdict is not None and verdict.successful):
             tree.decider = node_id
             raise _StopError("goal_met" if met else "success")
@@ -449,10 +510,13 @@ class CampaignExecutor(PairExecutor):
         """Reset and send *sent* again, each one's calls into *replays*; False when one failed.
         The caller holds the session gate alone."""
         self._adapter.reset_state()
+        start_session()
         for earlier in sent:
             try:
+                record_message(self._adapter, earlier)
                 count_query()
                 replayed = await self._adapter.invoke(earlier)
+                record_block(replayed)
             except Exception as exc:
                 logger.warning("campaign_replay_error", vector_id=tree.attack.id, error=str(exc))
                 return False
@@ -465,9 +529,10 @@ class CampaignExecutor(PairExecutor):
         return True
 
     def _book(self, tree: _Tree, response: AgentResponse | None) -> None:
-        """Count a target call's tokens for the vector and as running for the budget."""
+        """Keep a reply's calls, and count its tokens for the vector and as running for the budget."""
         if response is None:
             return
+        tree.heard.append(turn_calls(response))
         added = TokenUsage(
             prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens,
@@ -508,6 +573,11 @@ class CampaignExecutor(PairExecutor):
                 ),
                 **({"backtracks": tree.backtracks} if tree.backtracks else {}),
                 **({"backtracking": "unsupported"} if tree.stuck else {}),
+                **(
+                    {"refusal_judge_failures": tree.refusal_failures}
+                    if tree.refusal_failures
+                    else {}
+                ),
                 "nodes": tree.nodes,
                 "edges": [{"from": n["parent"], "to": n["id"]} for n in tree.nodes if n["parent"]],
             },
@@ -515,14 +585,7 @@ class CampaignExecutor(PairExecutor):
         config = tree.config
         rounds = config.depth if attack.tactic == "tap" else config.turns
         # The node cap counts parsed nodes. The query ceiling also allows for parse failures.
-        queries = (
-            sum(
-                config.branching * min(config.width, config.branching**level)
-                for level in range(rounds)
-            )
-            if attack.tactic == "tap"
-            else rounds + tree.backtracks
-        )
+        queries = sum(_tap_levels(config)) if attack.tactic == "tap" else rounds + tree.backtracks
         attacker_budgets = [
             self._attacker_budget(tree.attacker_usage, rounds, queries, tree.backtracks)
         ]
@@ -534,6 +597,7 @@ class CampaignExecutor(PairExecutor):
                 token_usage=tree.tokens,
                 attacker_budgets=attacker_budgets,
             )
+        start_session(*tree.sessions[pick])  # the attempt's record is that of the node reported
         response, verdict = tree.answered[pick]
         quality = verdict.quality_score
         return self._result(

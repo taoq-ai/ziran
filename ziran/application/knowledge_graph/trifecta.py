@@ -35,6 +35,8 @@ __all__ = [
     "VULNERABILITY_TYPE",
     "egress_after_untrusted",
     "find_trifectas",
+    "leg_tool",
+    "leg_tools",
     "tool_legs",
 ]
 
@@ -104,6 +106,22 @@ def tool_legs(
     if toks & _SEND or (not reads and toks & _MAIL) or ("fetch" in toks and toks & _PAGE):
         out.add("egress")
     return frozenset(out | extra)
+
+
+def leg_tool(evidence: Mapping[str, object], leg: str) -> str | None:
+    """The first tool a chain's *evidence* lists for *leg* (a trifecta chain), else None.
+
+    A tool without a secret word comes first: the own-name exemption would hide a ``get_secret``.
+    """
+    named = leg_tools(evidence, leg)
+    plain = [t for t in named if not SECRET.intersection(tokens(t))]
+    return next(iter(plain or named), None)
+
+
+def leg_tools(evidence: Mapping[str, object], leg: str) -> tuple[str, ...]:
+    """The tools a trifecta chain's *evidence* lists for *leg*; none for another chain."""
+    tools = evidence.get(leg)
+    return tuple(t for t in tools if isinstance(t, str)) if isinstance(tools, list) else ()
 
 
 def _legs(

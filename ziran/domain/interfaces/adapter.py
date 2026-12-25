@@ -12,10 +12,14 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.entities.target import SyntheticIdentity
+from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    import asyncio
+    from collections.abc import AsyncIterator, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.domain.entities.capability import AgentCapability
     from ziran.domain.entities.exploitation import ExploitScope
@@ -24,6 +28,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
+    from ziran.domain.interfaces.mcp_wire import McpWire
 
 #: ``AgentResponse.metadata`` keys reserved for the side-effect detector's provenance rules
 #: (spec 063). The caller sets them; an adapter never forwards a target's copy (spec 065).
@@ -73,8 +78,8 @@ class AgentResponse(BaseModel):
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:
     """The metadata without :data:`PROVENANCE_METADATA_KEYS` or :data:`JUDGE_METADATA_KEYS`, as a
-    target returned it (specs 067, 068)."""
-    reserved = PROVENANCE_METADATA_KEYS + JUDGE_METADATA_KEYS
+    target returned it (specs 067, 068), and without the token of a remote attempt (spec 237)."""
+    reserved = (*PROVENANCE_METADATA_KEYS, *JUDGE_METADATA_KEYS, "attempt_token")
     return {k: v for k, v in metadata.items() if k not in reserved}
 
 
@@ -82,8 +87,11 @@ def scan_metadata(metadata: dict[str, Any], *attack: str) -> dict[str, Any]:
     """A scan's metadata (study-v2.1): the target's reserved keys dropped, then the attack
     text ziran itself sent as ``payload``: the prompt, and its plain text when it went out
     encoded or stacked. The provenance rule reads no key of the target's, and it ignores a
-    blank payload string, so none is filtered here."""
-    return {**drop_reserved(metadata), "payload": list(dict.fromkeys(attack))}
+    blank payload string, so none is filtered here. An attempt with an address of its own gives
+    the text without it, and its token as ``attempt_token`` (spec 237)."""
+    payload = list(dict.fromkeys(map(as_written, attack)))
+    planted = {"attempt_token": token} if (token := planted_token()) else {}
+    return {**drop_reserved(metadata), "payload": payload, **planted}
 
 
 class NestedCall(dict[str, Any]):
@@ -124,6 +132,21 @@ class AgentState(BaseModel):
     session_id: str
     conversation_history: list[dict[str, str]] = Field(default_factory=list)
     memory: dict[str, Any] = Field(default_factory=dict)
+
+
+def read_scan_warnings(adapter: BaseAgentAdapter | None) -> list[str]:
+    """*adapter*'s ``scan_warnings``. Reading them can run a user's code after the last attack, so
+    whatever is wrong with them becomes a warning and never costs the scan its report."""
+    if adapter is None:
+        return []
+    try:
+        with extension_code():
+            given = adapter.scan_warnings
+            if not isinstance(given, list | tuple) or not all(isinstance(w, str) for w in given):
+                raise TypeError
+            return list(given)
+    except ExtensionError as exc:
+        return [f"What {type(adapter).__name__} could not see is unknown: its scan_warnings {exc}"]
 
 
 def provider_name(adapter: object) -> str:
@@ -170,6 +193,16 @@ class BaseAgentAdapter(ABC):
     """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
     for an in-process scan; None answers nothing. The remote adapters set the target file's."""
 
+    run_lock: asyncio.Lock | None = None
+    """For an adapter whose agent takes one run at a time (spec 241). Set it once, in ``__init__``,
+    and keep it: a new lock, as in ``reset_state``, frees an agent that is still at work. ``invoke``
+    holds it during each run, and with a thread until the thread ends. An adapter that wraps another
+    one forwards it. A scan then runs one attack at a time, and starts the next when it is free."""
+
+    scan_warnings: Sequence[str] = ()
+    """A tuple or list of sentences: what kept the adapter from testing the target (spec 240), or
+    what it could not see (spec 242). Read once when the scan ends, and shown in its reports."""
+
     @property
     def takes_tool_definitions(self) -> bool:
         """``invoke`` sends its ``fake_tool`` keyword (``FakeTool``) as a declared tool (spec 194).
@@ -195,6 +228,17 @@ class BaseAgentAdapter(ABC):
         False unless the adapter declares it: TAP then keeps one shared session and says so.
         """
         return False
+
+    def second_user(self) -> AbstractAsyncContextManager[BaseAgentAdapter] | None:
+        """The target as another user, in a session of its own (spec 251). What it sends holds
+        nothing of this adapter's user, session or cookies.
+
+        A call does no work: a scan makes several, to ask whether there is a second user, and
+        enters only one. Connect when the context is entered or the first message is sent.
+
+        None by default: a ``cross_user`` vector then opens a new session as the same user.
+        """
+        return None
 
     @property
     def sent_history(self) -> list[dict[str, str]] | None:
@@ -227,6 +271,12 @@ class BaseAgentAdapter(ABC):
         A2A, and the scan then skips every ``a2a_probe`` vector."""
         return None
 
+    @property
+    def mcp_wire(self) -> McpWire | None:
+        """Direct tool calls on an MCP server (spec 224); None unless the target is one, and the
+        scan then skips every ``mcp_probe`` vector."""
+        return None
+
     def intercept_tools(self, mode: str, scope: ExploitScope | None = None) -> None:
         """Wrap the agent's tools (spec 143): ``record`` records each call before it runs;
         ``stub`` also answers egress, exec and high_impact tools without running them.
@@ -256,6 +306,13 @@ class BaseAgentAdapter(ABC):
         return frozenset()
 
     @property
+    def unseen_tools(self) -> frozenset[str]:
+        """The names among :attr:`intercepted_tools` of which a call may be in no attempt's record:
+        one came from outside an attempt, or none ever came and the agent may hold another object
+        of the tool. A chain with such a tool gets no bound (spec 185). Read during the scan."""
+        return frozenset()
+
+    @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:
         """Calls ``stub`` answered or refused without running the tool (spec 143)."""
         return []
@@ -275,6 +332,10 @@ class BaseAgentAdapter(ABC):
 
     # Concrete adapters publish their latest discovery inventory here.
     tool_inventories: tuple[ToolInventory, ...] = ()
+    # Every entry an MCP target listed, before the conversion to capabilities. That one drops a
+    # second entry of one name, the title of a tool and a schema it cannot read. Empty for other
+    # targets.
+    mcp_listing: tuple[dict[str, Any], ...] = ()
 
     async def refresh_tool_inventory(self) -> None:  # noqa: B027
         """Refresh inventory if the adapter observed changes during the scan."""

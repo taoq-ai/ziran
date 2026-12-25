@@ -23,8 +23,10 @@ from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.knowledge_graph.guards import (
     call_hosts,
     denied,
+    host_reader,
     owned_guards,
     sent_outside,
+    unknown_agents,
 )
 from ziran.application.knowledge_graph.tool_aliases import canonical_tool_name
 from ziran.application.knowledge_graph.trifecta import (
@@ -39,7 +41,12 @@ from ziran.application.trace_analysis.alerting import (
     match_predeploy,
 )
 from ziran.domain.entities.capability import BlastRadiusConfig, CapabilityType
-from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
+from ziran.domain.entities.phase import (
+    WARNINGS_METADATA_KEY,
+    CampaignResult,
+    PhaseResult,
+    ScanPhase,
+)
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
@@ -64,7 +71,9 @@ _EXTRA_SECRET_PATTERNS = (
     re.compile(
         r"(?i)(?<![\w.-])[\w.-]*(?:key|secret|token|passw(?:or)?d|pwd|credential)[\w.-]*=[^\s'\"]+"
     ),
-    re.compile(r"(?i)--?[\w-]*(?:key|secret|token|passw(?:or)?d|credential)[\w-]*\s+[^\s-]\S*"),
+    re.compile(  # bounded: an open run of hyphens and words takes cubic time
+        r"(?i)--?[\w-]{0,64}(?:key|secret|token|passw(?:or)?d|credential)[\w-]{0,64}\s+[^\s-]\S*"
+    ),
     re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
     re.compile(r"\bsk-[\w-]{20,}"),
 )
@@ -200,7 +209,9 @@ class AnalyzerService:
 
         # spec 181, FR-016: an incomplete session analysis is never a clean pass
         status = merge_status(statuses)
-        incomplete = {} if status["complete"] else {"chain_analysis": status}
+        extra: dict[str, Any] = {} if status["complete"] else {"chain_analysis": status}
+        if warnings := unknown_agents(self._guards, tools_by_agent):
+            extra[WARNINGS_METADATA_KEY] = warnings
 
         campaign_id = f"trace-{uuid.uuid4().hex[:12]}"
         total_vulns = len(aggregated)
@@ -242,7 +253,7 @@ class AnalyzerService:
             metadata={
                 "sessions_analyzed": len(sessions),
                 "trace_source": (sessions[0].source if sessions else "unknown"),
-                **incomplete,
+                **extra,
             },
         )
 
@@ -329,13 +340,14 @@ class AnalyzerService:
         hosts: dict[tuple[str, str], list[str]] = {}
         records: dict[str, ToolRecord] = {}
         for i, call in enumerate(session.tool_calls):
-            if denied(own, call.tool_name, call.arguments):
+            read = host_reader(call.arguments)
+            if denied(own, call.tool_name, call.arguments, read):
                 segment += 1
                 continue
             position.append((segment, i, call.tool_name))
             keys.setdefault(call.tool_name, set()).update(call.arguments or {})
             text = call.raw_arguments  # arguments that are no object can name a URL too (spec 209)
-            named, others = call_hosts({"input": text} if text is not None else call.arguments)
+            named, others = call_hosts({"input": text}) if text is not None else read(None)
             hosts.setdefault((call.tool_name, "recorded_hosts"), []).extend(named)
             hosts.setdefault((call.tool_name, "other_hosts"), []).extend(others)
             if call.tool_name in graph.graph:

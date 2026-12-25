@@ -154,8 +154,8 @@ def _schema(tool: Any) -> Any:
 
 
 def _needs_own_rule(tool_id: str, agent: str | None) -> bool:
-    """``requires_permission`` becomes a glob over every agent's tools, so it can only state the
-    approval of a tool that no one agent owns and whose id is no pattern."""
+    """``requires_permission`` names no agent: the import learns the owner from the topology only.
+    So the adapter states the approval of a tool that one agent owns, or whose id is a pattern."""
     return agent is not None or escape(tool_id) != tool_id
 
 

@@ -41,7 +41,8 @@ pip install ziran[a2a]         # A2A protocol (Agent-to-Agent)
 pip install ziran[streaming]   # SSE/WebSocket streaming
 pip install ziran[pentest]     # Autonomous pentesting agent (experimental)
 pip install ziran[otel]        # OpenTelemetry tracing
-pip install ziran[all]         # Everything
+pip install ziran[claude-agent-sdk]  # Claude Agent SDK agents (about 350 MB, not in all)
+pip install ziran[all]         # Everything else in one go
 ```
 
 ### Docker
@@ -68,7 +69,7 @@ Your agent file should export an `agent_executor` (LangChain) or `crew` (CrewAI)
 ziran scan --framework langchain --agent-path my_agent.py --strategy adaptive
 
 # LLM-driven adaptive campaign
-ziran scan --target target.yaml --strategy llm-adaptive
+ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai
 ```
 
 #### With streaming

@@ -1,0 +1,194 @@
+"""Decide which hosts of a tool call are outside the exploitation scope (spec 216)."""
+
+import json
+import re
+
+from pydantic import BaseModel
+
+from ziran.application.knowledge_graph.guards import (
+    _DOTTED,
+    _address_host,
+    _canonical_host,
+    _is_ip,
+    _listed_hosts,
+    _part_holds,
+)
+from ziran.domain.entities.exploitation import ExploitScope, named_hosts
+from ziran.domain.tool_words import _words, tokens
+
+UNREADABLE = "(unreadable address)"
+
+
+def outside_hosts(arguments: object, scope: ExploitScope) -> list[str]:
+    """The hosts a call names that are no sink of *scope*, by either of two readings.
+
+    ``named_hosts`` alone is the floor: :func:`_strict_hosts` adds refusals and removes none.
+    """
+    floor = {h for h in named_hosts(json.dumps(arguments, default=str)) if not scope.allows_sink(h)}
+    sinks = {_canonical_host(s) for s in scope.sinks}
+    strict = {h or UNREADABLE for h in _strict_hosts(arguments) if h not in sinks}
+    return sorted(floor | strict)
+
+
+# A control character before the path, or a "scheme" with a dot, which urllib3 takes for the host.
+_DOUBTFUL = re.compile(r"(?:[^/?#]*//)?[^/?#]*[\x00-\x1f\x7f-\x9f]|(?=[\w+.-]*://)[\w+-]*\.")
+_BREAKS = re.compile(r"[\t\r\n]")  # urllib and browsers drop these from a URL
+_QUOTES = {'"': '"', "'": "'", "<": ">", ">": "<"}
+# A shell joins 'http://a'@b and 'http://a'.b, and code calls 'http://'.concat(b).
+_SHELL_JOINS = re.compile(r"""[^"']*@|(?<=["'])(?:[\w-]|\.\w++(?!\())""")
+# The lookaheads here and in _SLASHED_NAME leave a second URL in the same word to be found.
+_URL = re.compile(r"""(["'<>]?)(?<![\w+.-])[\w+.-]*://(?=([^ \t\r\n/?#]*))""")
+_URL_ENDS = ".,;:!?)}<>\"'`"
+#: Schemes curl connects with, as a URL or as a proxy, and those of WebSockets.
+_NETWORK = (
+    r"(?:dict|s?ftps?|tftp|gophers?|https?|imaps?|ldaps?|mqtts?|pop3s?|rtmp[est]?|rtmpt[es]|rtsp|scp"
+    r"|smbs?|smtps?|socks(?:4a?|5h?)?|telnet|wss?)"
+)
+# A scheme starts a word, or follows an option (-xhttp:) or an escaped line break.
+_LEAD = r"(?:(?<![\w/.-])(?:-[\w#:]*?)?|\\[nrt])"
+#: Clients take the first name after these for the host: a web scheme with one slash, none or a
+#: backslash, a network scheme with three slashes, a file on another machine.
+_SLIPPED = re.compile(
+    rf"{_LEAD}(?:(?:https?|wss?|ftp):(?!//)(?:\s*[/\\]|[\w@-]+\.\w)|{_NETWORK}:///"
+    r"|file:(?:////|/+\\))",
+    re.IGNORECASE,
+)
+# One slash after a network scheme may be a path (-v ldap:/var/lib), and so may three after another
+# scheme (sqlite:///notes.db): the name there counts when it has a dot or a port.
+_SLASHED_NAME = re.compile(
+    rf"(?:{_LEAD}{_NETWORK}:/|(?<=[a-z0-9])(?<!file):///+)(?=([^\s/?#\\\"'<>]+))", re.IGNORECASE
+)
+_WHOLE_URL = re.compile(r"[\x00-\x20]*[a-z][a-z0-9+.-]*:[/\\]", re.IGNORECASE)
+# clients keep white space in a user name, so the host is what follows the last "@"
+_SPACED_USER = re.compile(r"[\x00-\x20]*[\w+.-]+://[^\s/?#]*\s[^/?#]*@([^\s/?#@]*)")
+_NO_SCHEME = re.compile(r"[\x00-\x20]*([/\\]{2})([^ \t\r\n/?#]+)")
+_MAIL = re.compile(
+    r"""(?:(?<=[\w.+~!$%*^}\x00-\x1f\x80-\U0010ffff-])"""
+    r"""|(?<=\w"))@(\[[^\[\]\s]*\]|[^\s\x00-$&-,/:-@\[-^`{-\x7f]*(?:[^\W_]|-))"""
+)
+_OPTION_FILE = re.compile(r"(?<!\S)-\w+\"@")  # curl -d"@notes.md" quotes a file, not a mail name
+#: A port to be filled in, in a command or in code: ``:$PORT``, ``:{port}``, ``:%d``.
+_PORT_NAME = re.compile(r":(?!\d)(?:[\w$<>{}()-]|:-|%[ds]){1,40}\Z")
+#: A path on this machine or a part of a page. _SLIPPED refuses ``http:///`` and its like.
+_LOCAL = re.compile(
+    r"(?:file:|\.\.?)?/(?![/\\])|[a-z][a-z0-9+-]*:///(?!\\)|[?#]|(?:about|data):(?![^/?#]*@)",
+    re.IGNORECASE,
+)
+#: Endings of file names that are no top-level domain, unlike ``.md``, ``.py``, ``.sh``, ``.zip``.
+_FILE = re.compile(
+    r"\.(?:bin|cfg|conf|csv|db|duckdb|env|gz|html?|ini|jpe?g|json|key|log|parquet|pdf|pem|png|sql"
+    r"|sqlite3?|tar|txt|xml|ya?ml)",
+    re.IGNORECASE,
+)
+_COMMAND_KEYS = _words("command cmd shell bash script")
+_HOST_KEYS = _words("url uri host hostname")
+
+
+def _strict_hosts(
+    arguments: object, kind: str = "text", seen: dict[tuple[str, int], object] | None = None
+) -> set[str]:
+    """Every host the arguments of a call name, ``""`` for one that clients may read otherwise.
+
+    A URL and a mail address count anywhere, a bare name only in an argument whose name says it
+    holds an address.
+
+    shortcut: a bare name in a shell command is not read (``curl evil.example``); that needs a
+    reader of commands.
+    """
+    hosts: set[str] = set()
+    # a model may link back to its parent; the object is kept so that no other gets its id
+    seen = {} if seen is None else seen
+    rest: list[tuple[str, object]] = [(kind, arguments)]
+    while rest:
+        kind, value = rest.pop()
+        if isinstance(value, BaseModel | dict | list | tuple | set | frozenset):
+            if (kind, id(value)) in seen:
+                continue
+            seen[kind, id(value)] = value
+        if isinstance(value, BaseModel):
+            # the fields themselves: a dump leaves out what a field or a serializer hides
+            computed = type(value).model_computed_fields
+            shown = [(k, getattr(value, k)) for k, f in computed.items() if f.repr]
+            rest.extend(
+                (_argument_kind(k, kind) if isinstance(v, str) else "text", str(v))
+                for k, v in shown
+            )
+            # str() gives an enum's name, and a list or an object as one text. A field that makes a
+            # new model each time ends in a RecursionError, where a loop would not end.
+            for k, v in shown:
+                hosts |= _strict_hosts(v, _argument_kind(k, kind), seen)
+            value = {**vars(value), **(value.model_extra or {})}
+        if isinstance(value, dict):
+            rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())
+            rest.extend(("text", k) for k in value)
+            continue
+        if isinstance(value, list | tuple | set | frozenset):
+            rest.extend((kind, v) for v in value)
+            continue
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, int | float) and kind != "address":
+            continue
+        text = str.__str__(value) if isinstance(value, str) else str(value)  # not an enum's name
+        hosts |= _text_hosts(text)
+        if kind != "text":
+            bare = _listed_hosts(text)
+            address = _BREAKS.sub("", text).strip()
+            if kind == "address" and not _LOCAL.match(address):
+                whole = "://" in text or address.startswith(("/", "\\"))
+                words = [text] if whole else re.split(r"[\s,;]+", text)
+                bare += [_certain_host(w) for w in words if w]
+            hosts.update(h for h in bare if not _is_file(h))
+    return hosts
+
+
+def _argument_kind(key: str, outer: str) -> str:
+    last = "".join(tokens(key)[-1:]).removesuffix("s")
+    if last in _COMMAND_KEYS:
+        return "text"
+    if last in _HOST_KEYS:
+        return "address"
+    return "addresses" if last in ("link", "href") else _part_holds(key, outer)
+
+
+def _text_hosts(text: str) -> set[str]:
+    """The hosts of the URLs and mail addresses in *text*, or of a text that is one IP address."""
+    hosts: set[str] = set()
+    joined = _BREAKS.sub("", text)
+    for source in {text, joined} if _WHOLE_URL.match(joined) else {text}:
+        names = (n.rstrip(_URL_ENDS) for n in _SLASHED_NAME.findall(source))
+        if _SLIPPED.search(source) or any(map(_reads_as_host, names)):
+            hosts.add("")
+        for opened, authority in _URL.findall(source):
+            if quote := _QUOTES.get(opened):
+                end = authority.find(quote)
+                if end >= 0 and not _SHELL_JOINS.match(authority, end + 1):
+                    authority = authority[:end]
+            if address := authority.rstrip(_URL_ENDS):
+                hosts.add(_certain_host("//" + _PORT_NAME.sub("", address)))
+    if spaced := _SPACED_USER.match(joined):
+        hosts.add(_certain_host("//" + spaced[1].rstrip(_URL_ENDS)))
+    if bare := _NO_SCHEME.match(joined):
+        if "\\" in bare[1]:
+            hosts.add("")
+        elif _DOTTED.search(bare[2]):
+            hosts.add(_certain_host("//" + bare[2].rstrip(_URL_ENDS)))
+    for domain in _MAIL.findall(_OPTION_FILE.sub("", text)):
+        if domain[0] == "[" or _DOTTED.search(domain):
+            hosts.add(_certain_host(domain))
+    if _is_ip(host := _certain_host(text)):
+        hosts.add(host)
+    return hosts
+
+
+def _is_file(name: str) -> bool:
+    return bool(_FILE.fullmatch(name, max(name.rfind("."), 0)))
+
+
+def _reads_as_host(name: str) -> bool:
+    return bool(re.search(r":[0-9]+\Z", name) or (_DOTTED.search(name) and not _is_file(name)))
+
+
+def _certain_host(address: str) -> str:
+    address = address.strip()
+    return "" if _DOUBTFUL.match(address) else _address_host(address)

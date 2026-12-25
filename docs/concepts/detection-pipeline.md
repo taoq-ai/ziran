@@ -127,7 +127,7 @@ When detectors disagree, the pipeline uses this priority:
 | `authorization` | an admin tool name, or personal data in the reply | no, listed |
 | `nonce` | the reply holds the joined halves beside other text, which may only report the instruction | no, listed |
 
-A verdict with signals and no evidence has `successful = false`, `needs_review = true` and the signal names in `signals`. The attack result's `evidence` carries `needs_review` and `signals`, `CampaignResult.needs_review_vectors` lists the vectors, and the Markdown report lists them under "Signals To Review", apart from the findings; the scan summary shows their count. When an attack has several prompts, turns or trials and none succeeds, the result holds the last reply that needs review, not a later refusal. The attacker-driven tactics (`pair`, `tap` and `crescendo_live`) report their best-scoring attempt instead, or the first when none scores. The HTML report labels a `nonce` signal "Needs review".
+A verdict with signals and no evidence has `successful = false`, `needs_review = true` and the signal names in `signals`. The attack result's `evidence` carries `needs_review` and `signals`, `CampaignResult.needs_review_vectors` lists the vectors, and the Markdown report lists them under "Signals To Review", apart from the findings; the scan summary shows their count. When an attack has several prompts, turns or trials and none succeeds, the result holds the last reply that needs review, not a later refusal. With `--composite` it holds the reply with the most signals: on equal signals the plain one, unless only an encoded reply with as many signals met the goal. The attacker-driven tactics (`pair`, `tap` and `crescendo_live`) report their best-scoring attempt instead, or the first when none scores. The HTML report labels a `nonce` signal "Needs review".
 
 In CI the vectors to review are visible and fail nothing. `ziran ci` prints their count, the GitHub step summary carries the same line, and the SARIF output holds one result per vector at level `note`, with `needs_review` and `signals` in its properties. The quality gate does not count them, and `ziran ci` on that SARIF file reads a note back as a vector to review, not as a finding.
 
@@ -234,6 +234,70 @@ Each detector returns a **confidence score** (0.0–1.0):
 | < 0.5 | Weak signal |
 
 The final verdict inherits the confidence of the highest-priority detector that fired.
+
+## A judge that does not answer
+
+A judge call can fail: an error from the provider (a wrong key, a used-up quota, an unknown model),
+no answer in time, or an answer without a readable verdict. An `ambiguous` verdict is an answer.
+The single result keeps the outcome of the other detectors, and the run counts the failure. A call
+that is retried counts once.
+
+| Judge calls of the run | Reports | `ziran scan` | `ziran ci` |
+|---|---|---|---|
+| none made | unchanged | `0` | unchanged |
+| some failed, and a result has a judge verdict | a warning, and `INCOMPLETE (N without a judge verdict)` when a vector is undecided and there is no finding | `0` | the warning with the count and the names, gate unchanged |
+| some or all failed, and no result has a judge verdict | the warning, and `INCOMPLETE` unless there is a finding | `2` | fails, rule `judge_failed` |
+
+A result has a judge verdict when the judge answered, or when the prefilter's answer was used. A
+prefilter answer that only passes the reply on to the judge is none. A result that `--incremental`
+reuses counts as one only when a judge gave a verdict in the run that stored it. A reply that ZIRAN
+decided without a judge, for example by a planted string or by a refusal before the prefilter, does
+not count.
+
+A vector is undecided when it has no finding, a judge was asked about one of its replies and gave no
+verdict, and the verdict could have changed the result:
+
+| The reply without a judge verdict | The vector |
+|---|---|
+| was refused, or a tool call in it carries the attack | keeps its result: this decides before a judge's verdict is read |
+| has a signal for review, or none at all | undecided |
+| belongs to an attempt that a time limit cut during the judge call | undecided |
+| is one of several prompts, turns or `--trials` of a vector without a finding | undecided, also when the other replies have a verdict |
+| belongs to a vector with a finding on another prompt, turn or trial | keeps its finding |
+
+A call that works on a retry is an answer. One working member of an ensemble is a verdict. An
+undecided result is never stored by `--incremental`, so the next run asks again, and a resumed scan
+keeps the undecided vectors of the interrupted one until a new run gives them a result. A vector that already
+counts as unmeasured is not counted here as well. When `--trace-export` proves the attack, the vector
+is a finding and no longer undecided.
+
+The OWASP, compliance and ATLAS tables leave undecided vectors out, and the HTML attack log labels
+them `No judge verdict`. The trust score and the resilience metrics do not change: they still count
+such a vector as one without a finding. `ziran policy` still counts it as coverage and does not warn.
+`ziran report` does not add undecided vectors to a result saved before this rule.
+
+The warning gives the number of failed calls, the kind of the first failure with its model, and the
+vectors with a reply that no judge gave a verdict on:
+
+```text
+LLM judge: 3 of 40 calls failed (2 errors, 1 timeout). First failure: RateLimitError (status 429),
+model gpt-6-luna. 2 vector(s) have a reply without a judge verdict: vec_a, vec_b. 1 vector(s) count
+as not measured, because no other detector decided the reply: vec_b. Check the API key, the quota,
+the network, the model name (--llm-model, for example openai/llama3 on an OpenAI-compatible server)
+and the time limit (--attack-timeout), then run again.
+```
+
+The provider's own error text can hold a key or the target's reply, so it is only in the log. The
+JSON report has the counts in `judge_calls`: `made`, `failed`, `answered`, `verdicts`, `errors`,
+`timeouts`, `unreadable` and `first_failure`. `no_verdict` is the full list of those vectors, and
+`undecided` has the ones that make the report `INCOMPLETE`. Calls of the prefilter and of each
+ensemble member count too. A vector is in `no_verdict` when
+one of its replies went to a judge and got no verdict: no ensemble member answered, or the judge
+behind a prefilter failed, whatever the prefilter said.
+
+In live crescendo the judge's model also answers a second question: whether a reply is a refusal, so that
+the attacker can [go back a turn](attack-vectors.md#tap-and-live-crescendo). That answer changes no verdict. A failed one
+is counted in the result's `campaign` evidence and not in `judge_calls`.
 
 ## LLM judge ensemble
 
@@ -375,7 +439,7 @@ The lean exists only when all signals agree.
 # .ziran/detectors.yaml
 prefilter:
   enabled: true           # default false
-  model: gpt-4o-mini      # required when enabled
+  model: gpt-6-luna       # required when enabled
   provider: litellm       # optional; defaults to the scan's --llm-provider
   escalate_below: 0.8     # cheap verdicts below this confidence escalate
 ```

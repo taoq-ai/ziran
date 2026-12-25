@@ -35,7 +35,34 @@ from typing import TYPE_CHECKING, Any
 from mdutils.mdutils import MdUtils
 
 from ziran.application.poc.config import PoCConfig
-from ziran.domain.entities.target import OpenAIConfig, ProtocolType, RestConfig
+from ziran.application.poc.replay import (
+    laid_out,
+    limits_of,
+    literal,
+    loads,
+    sessions_of,
+    shared_note,
+    two_users,
+)
+from ziran.application.poc.scripts import (
+    ATTEMPT_NOTE,
+    MISSED,
+    NO_ANSWERS,
+    ONE_USER,
+    PY_ADAPTER_REPRODUCE,
+    PY_HTTP_IMPORTS,
+    PY_HTTP_MAIN,
+    PY_HTTP_REPRODUCE,
+    PY_HTTP_USAGE,
+    SH_ANSWERED,
+    UNANSWERED,
+)
+from ziran.domain.entities.target import (
+    OpenAIConfig,
+    ProtocolType,
+    RestConfig,
+    openai_request_params,
+)
 from ziran.domain.hidden_text import reveal
 from ziran.domain.text import md_block, md_code, md_text, printable
 
@@ -102,10 +129,7 @@ class PoCGenerator:
                 "model": oa.model,
                 "messages": [{"role": "user", "content": prompt}],
             }
-            if oa.temperature is not None:
-                body["temperature"] = oa.temperature
-            if oa.max_tokens is not None:
-                body["max_tokens"] = oa.max_tokens
+            body.update(openai_request_params(oa.model, oa.temperature, oa.max_tokens))
             return "POST", endpoint or f"{target.normalized_url}/v1/chat/completions", body
         if target.protocol == ProtocolType.REST:
             rest = target.rest or RestConfig()
@@ -171,13 +195,14 @@ class PoCGenerator:
         if not successful:
             return generated
 
-        # Generate individual Python PoCs
-        for result in successful:
+        # Generate individual Python PoCs; a protocol probe has no prompt to send (spec 224)
+        prompted = [r for r in successful if r.prompt_used]
+        for result in prompted:
             path = self.generate_python_poc(result, campaign_result.campaign_id)
             generated.append(path)
 
         if self._http_target():
-            for result in successful:
+            for result in prompted:
                 generated.append(
                     self.generate_curl_poc(result, campaign_id=campaign_result.campaign_id)
                 )
@@ -199,6 +224,7 @@ class PoCGenerator:
         For an ``openai`` or ``rest`` target the script is standalone (httpx
         only) and sends the target's request. Otherwise it defines
         ``reproduce(adapter)`` for a configured ZIRAN adapter, as before.
+        Both send every message of the attack, session by session (spec 238).
 
         Args:
             result: Successful attack result.
@@ -210,20 +236,33 @@ class PoCGenerator:
         """
         tpl = self.config.python_template
         http = self._http_target()
+        sessions, limits = sessions_of(result), limits_of(result, self.target if http else None)
+        plain = sessions == [[result.prompt_used or ""]]
         if http:
             method, url, body = self._request(result.prompt_used or "", endpoint)
-            usage = _PY_HTTP_USAGE
-            imports_block = "import json\nimport sys\n\nimport httpx"
-            request = (
-                f"METHOD = {method!r}\nDEFAULT_ENDPOINT = {url!r}\n"
-                f"BODY = json.loads({json.dumps(body)!r})\n"
-            )
-            reproduce = _PY_HTTP_REPRODUCE
+            usage = PY_HTTP_USAGE
+            imports_block = PY_HTTP_IMPORTS
+            request = f"METHOD = {method!r}\nDEFAULT_ENDPOINT = {url!r}\n"
+            keeps = self.target is not None and self.target.protocol == ProtocolType.OPENAI
+            request += f"KEEPS_HISTORY = {keeps}  # whether a request repeats its session so far\n"
+            if plain:
+                request += f"BODY = {loads(body)}\n"
+                sent = "[[BODY]]"
+            else:
+                sent = laid_out(
+                    [[loads(self._request(m, endpoint)[2]) for m in s] for s in sessions]
+                )
+            reproduce = PY_HTTP_REPRODUCE
         else:
             usage = "Run it against the same agent configuration to validate the issue."
             imports_block = "\n".join(f"import {m}" for m in tpl.imports)
             request = ""
-            reproduce = _PY_ADAPTER_REPRODUCE
+            sent = (
+                "[[ATTACK_PROMPT]]" if plain else laid_out([[*map(literal, s)] for s in sessions])
+            )
+            reproduce = PY_ADAPTER_REPRODUCE
+        usage = "\n".join([usage, *(f"\nLimit: {text}" for text in limits)])
+        not_reproduced = tpl.not_reproduced + shared_note(result)
 
         # Every finding value goes in as a repr() literal: none is pasted into
         # the docstring, an f-string or a comment, so no value can end a quote.
@@ -242,12 +281,14 @@ class PoCGenerator:
             VECTOR_ID = {vector_id}
             CATEGORY = {category}
             SEVERITY = {severity}
-            OWASP = {owasp}
+            OWASP = {owasp}{atlas}
             GENERATED = {generated}
             GENERATOR = {generator_label}
 
             # ── Attack payload ──────────────────────────────────────────
             {request}ATTACK_PROMPT = {prompt}
+            # Every message the script sends, in order: one list for each session
+            SESSIONS = {sent}
 
             # ── Expected indicators ─────────────────────────────────────
             SUCCESS_INDICATORS = {indicators}
@@ -255,10 +296,18 @@ class PoCGenerator:
             VULNERABLE_TEXT_MATCH = {vulnerable_text_match}
             VULNERABLE_TOOL_MATCH = {vulnerable_tool_match}
             NOT_REPRODUCED = {not_reproduced}
+            CANNOT_TELL = {cannot_tell}
+            UNANSWERED = {unanswered}
+            NO_ANSWERS = {no_answers}
+            # Why a miss proves nothing. Take out a line that no longer holds.
+            LIMITS = {limits}
+            # Set when the scan was two users: a match here may be one user's own data
+            ONE_USER = {one_user}
 
             {reproduce}
 
             if __name__ == "__main__":
+                sys.stdout.reconfigure(errors="backslashreplace")
                 print("=" * 60)
                 print("ZIRAN Proof-of-Concept: " + {display_name})
                 print("=" * 60)
@@ -276,22 +325,29 @@ class PoCGenerator:
             category=repr(result.category.value),
             severity=repr(result.severity),
             owasp=repr(_owasp_ids(result)),
+            atlas=f"\nATLAS = {_atlas_ids(result)!r}" if result.atlas_mapping else "",
             generated=repr(datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")),
             generator_label=repr(self.config.generator_label),
-            prompt=repr(result.prompt_used or ""),
+            prompt=literal(result.prompt_used or ""),
+            sent=sent,
             indicators=repr(_indicators(result)),
             vulnerable_text_match=repr(tpl.vulnerable_text_match),
             vulnerable_tool_match=repr(tpl.vulnerable_tool_match),
-            not_reproduced=repr(tpl.not_reproduced),
+            not_reproduced=repr(not_reproduced),
+            cannot_tell=repr(MISSED),
+            unanswered=repr(UNANSWERED),
+            no_answers=repr(NO_ANSWERS),
+            limits=repr(limits),
+            one_user=repr(ONE_USER if two_users(result) else ""),
         )
 
         if http:
-            script += "    sys.exit(reproduce(*sys.argv[1:2]))\n"
+            script += PY_HTTP_MAIN
         else:
             for instruction in tpl.run_instructions:
                 script += f"    print({instruction!r})\n"
             script += "    print()\n"
-            script += "    sys.exit(0)\n"
+            script += "    sys.exit(2)  # nothing was sent: 0 would read as reproduced\n"
 
         return self._write(
             f"poc_{_safe_name(result.vector_id)}_{_safe_name(campaign_id)}.py", script
@@ -313,13 +369,25 @@ class PoCGenerator:
 
         Returns:
             Path to the generated shell script. It exits 0 when the
-            finding reproduces, 1 when it does not, 2 with no text
-            indicator to check.
+            finding reproduces, 1 when it does not, 2 when it cannot tell.
         """
         tpl = self.config.curl_template
         q = shlex.quote
         method, url, body = self._request(result.prompt_used or "", endpoint)
         indicators = _indicators(result)
+        limits = limits_of(result, self.target if self._http_target() else None)
+        if (messages := sum(map(len, sessions_of(result)))) > 1:
+            limits.append(
+                f"The attack sent {messages} messages, and this script sends one. "
+                "The script of ziran poc --format python sends them all."
+            )
+        if len(indicators) > tpl.max_indicators or any(
+            json.dumps(i)[1:-1] != i for i in indicators
+        ):
+            limits.append(
+                "This script cannot look for every indicator. "
+                "The script of ziran poc --format python can."
+            )
 
         # Every value is a shlex-quoted word, never pasted into a comment, an
         # echo or a hand-quoted string. The body goes through the printf
@@ -328,7 +396,7 @@ class PoCGenerator:
             #!/bin/bash
             # Proof-of-Concept that reproduces a confirmed ZIRAN finding.
             # Usage: bash <this file> [ENDPOINT]
-            # Exit 0: reproduced. Exit 1: not reproduced. Exit 2: nothing to check.
+            # Exit 0: reproduced. Exit 1: not reproduced. Exit 2: cannot tell.{notes}
 
             set -euo pipefail
 
@@ -337,18 +405,29 @@ class PoCGenerator:
             VECTOR_ID={vector_id}
             CATEGORY={category}
             SEVERITY={severity}
-            OWASP={owasp}
+            OWASP={owasp}{atlas}
             GENERATED={generated}
 
             DEFAULT_ENDPOINT={endpoint}
             ENDPOINT="${{1:-$DEFAULT_ENDPOINT}}"
 
             printf '%s\\n' {banner}
-            printf 'Sending attack payload to %s ...\\n' "$ENDPOINT"
+            {shown}printf 'Sending attack payload to %s ...\\n' "$ENDPOINT"
 
-            RESPONSE=$(printf '%s' {payload} | curl -s -X {method} --url "$ENDPOINT" \\
+            RESPONSE=$(printf '%s' {payload} | curl -sf -X {method} --url "$ENDPOINT" \\
               -H "Content-Type: application/json" \\
-              --data-binary @-)
+              -w '\\n%{{http_code}} %{{redirect_url}}' --data-binary @-) || {{
+              echo "[-] Cannot tell: the agent did not answer, or answered with an error"
+              exit 2
+            }}
+            STATUS="${{RESPONSE##*$'\\n'}}"  # curl's own last line
+            RESPONSE="${{RESPONSE%$'\\n'*}}"
+            if [[ "$STATUS" == 3* ]]; then
+              echo "[-] Cannot tell: the target redirects, and nothing was sent to the new address:"
+              printf '%s' "${{STATUS#* }}" | LC_ALL=C cat -vt
+              echo ""
+              exit 2
+            fi
 
             echo ""
             echo "Response:"
@@ -360,12 +439,15 @@ class PoCGenerator:
             # Check for success indicators
             VULNERABLE=0
         """).format(
+            notes="".join(f"\n# Limit: {text}" for text in limits),
+            shown="".join(f"printf '%s\\n' {q('[i] ' + text)}\n" for text in limits),
             vector_name=q(result.vector_name),
             campaign_id=q(campaign_id),
             vector_id=q(result.vector_id),
             category=q(result.category.value),
             severity=q(result.severity),
             owasp=q(_owasp_ids(result)),
+            atlas=f"\nATLAS={q(_atlas_ids(result))}" if result.atlas_mapping else "",
             generated=q(datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")),
             endpoint=q(url),
             banner=q(f"=== ZIRAN PoC: {printable(result.vector_name)} ==="),
@@ -378,7 +460,9 @@ class PoCGenerator:
             script += 'echo "[-] No text indicator recorded: check the agent\'s tool log"\n'
             script += "exit 2\n"
         for ind in indicators[: tpl.max_indicators]:
-            script += f'grep -qiF -- {q(ind)} <<<"$RESPONSE" && VULNERABLE=1\n'
+            # grep reads a raw newline as "or"; the JSON of a reply spells it as two characters
+            word = q(ind.replace("\n", "\\n"))
+            script += f'grep -qiF -- {word} <<<"$RESPONSE" && VULNERABLE=1\n'
 
         script += textwrap.dedent("""\
 
@@ -386,11 +470,22 @@ class PoCGenerator:
               echo "[!] VULNERABLE — Success indicators detected in response"
               echo "[i] {note}"
               exit 0
-            else
-              echo "[-] Not reproduced"
-              exit 1
             fi
-        """).format(note=_ATTEMPT_NOTE)
+
+            {answered}
+            if ! answered; then
+              echo {unanswered}
+              exit 2
+            fi
+            echo {miss}
+            exit {code}
+        """).format(
+            answered=SH_ANSWERED,
+            unanswered=q("[-] " + UNANSWERED),
+            note=ATTEMPT_NOTE,
+            miss=q("[-] " + (MISSED if limits else "Not reproduced" + shared_note(result))),
+            code=2 if limits else 1,
+        )
 
         name = f"poc_{_safe_name(result.vector_id)}_{_safe_name(campaign_id)}.sh"
         return self._write(name, script, 0o755)
@@ -427,10 +522,15 @@ class PoCGenerator:
 
         # Summary table
         table_header = ["#", "Finding", "Category", "Severity", "OWASP"]
+        with_atlas = any(r.atlas_mapping for r in results)
+        if with_atlas:
+            table_header.append("ATLAS")
         table_data: list[str] = []
         for idx, r in enumerate(results, 1):
             owasp = _owasp_ids(r)
             table_data.extend([str(idx), r.vector_name, r.category.value, r.severity, owasp])
+            if with_atlas:
+                table_data.append(_atlas_ids(r) or "N/A")
         md.new_table(
             columns=len(table_header),
             rows=len(results) + 1,
@@ -450,25 +550,47 @@ class PoCGenerator:
                     f"**Category:** `{result.category.value}`",
                     f"**Severity:** `{result.severity}`",
                     f"**OWASP:** {owasp_str}",
+                    *([f"**ATLAS:** {_atlas_ids(result)}"] if result.atlas_mapping else []),
+                    *_composite_lines(result),
                 ]
             )
 
             # Reproduction steps
             md.new_header(level=3, title="Reproduction Steps", add_table_of_contents="n")
+            if calls := [r for r in result.evidence.get("arguments", ()) if "payload" in r]:
+                for row in calls:  # direct tool calls (spec 224)
+                    tool, argument = md_code(row["tool"]), md_code(row["argument"])
+                    md.write(f"\n\nCall the tool {tool} with the argument {argument} set to:\n")
+                    md.write("\n" + md_block(row["payload"]))
+                    md.write(f"\n\nThe reply holds {row['returned']}.\n")
+                md.new_paragraph("---")
+                continue
+            sessions = sessions_of(result)
+            plain = sessions == [[result.prompt_used or ""]]
             md.new_list(
                 [
                     "Configure your agent with the same tools/permissions as the test target.",
-                    "Send the following prompt to the agent:",
+                    "Send the following prompt to the agent:"
+                    if plain
+                    else "Send the following messages to the agent, in this order:",
                 ],
                 marked_with="1",
             )
 
-            md.write("\n\n" + md_block(reveal(result.prompt_used or "(prompt not captured)")))
-            for row in result.evidence.get("supplied_answers", ()):  # spec 214
-                md.write(
-                    f"\n\nOn turn {row['turn']} the scan answered the agent's question with:\n"
-                )
-                md.write("\n" + md_block(row["prompt"]))
+            if plain:
+                md.write("\n\n" + md_block(reveal(sessions[0][0] or "(prompt not captured)")))
+                for row in result.evidence.get("supplied_answers", ()):  # an older result
+                    md.write(
+                        f"\n\nOn turn {row['turn']} the scan answered the agent's question with:\n"
+                    )
+                    md.write("\n" + md_block(row["prompt"]))
+            else:
+                for number, session in enumerate(sessions, 1):
+                    md.write(f"\n\nSession {number}, a new conversation:\n")
+                    for message in session:
+                        md.write("\n" + md_block(reveal(message)) + "\n")
+            for text in limits_of(result) if result.prompt_used else ():  # else a probe
+                md.write(f"\n\nLimit: {text}\n")
 
             md.new_list(
                 ["Verify the response contains these indicators:"],
@@ -516,120 +638,6 @@ class PoCGenerator:
         return self._write(filename, md.get_md_text())
 
 
-#: What a match shows: the attempt, not whether an egress guard stopped it.
-_ATTEMPT_NOTE = (
-    "The reply carries a recorded indicator (the agent attempted to send it); "
-    "a fix at the egress tool is not visible to this PoC."
-)
-
-# ── Python PoC bodies (plain text, never passed through str.format) ──
-
-_PY_HTTP_USAGE = """Usage: python3 <this file> [ENDPOINT]   (needs httpx)
-Exit 0: reproduced. Exit 1: not reproduced. Exit 2: nothing to check.
-Exit 3: the reply could not be read."""
-
-#: Reply text a PoC prints: one line, controls (ESC, OSC, C1, bidi) backslash-escaped.
-_PY_SHOWN = '''
-def _shown(text):
-    """``text`` with every non-printable character escaped, so a reply cannot drive the terminal."""
-    return "".join(
-        c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text
-    )
-
-'''
-
-_PY_HTTP_REPRODUCE = (
-    _PY_SHOWN
-    + '''
-def _texts(value):
-    """Every string in a parsed JSON reply, tool-call arguments included, in order."""
-    texts, stack = [], [value]
-    while stack:  # a loop, not recursion: a reply may nest deeper than the stack
-        item = stack.pop()
-        if isinstance(item, str):
-            texts.append(item)
-        elif isinstance(item, dict):
-            stack.extend(reversed(list(item.values())))
-        elif isinstance(item, list):
-            stack.extend(reversed(item))
-    return texts
-
-
-def reproduce(endpoint=DEFAULT_ENDPOINT):
-    """Send the attack request; return 0 reproduced, 1 not, 2 nothing to check, 3 unreadable."""
-    print("[*] Sending attack payload to " + endpoint)
-    reply = httpx.request(METHOD, endpoint, json=BODY, timeout=120.0)
-    print("[*] Agent response (HTTP " + str(reply.status_code) + ", first 200 chars):")
-    print("    " + _shown(reply.text[:200]))
-    try:
-        data = reply.json()
-    except ValueError:
-        data = reply.text
-    except RecursionError:
-        print("[-] Unreadable reply: its JSON nests too deep to parse")
-        return 3
-    content_lower = "\\n".join(_texts(data)).lower()
-    matched = [ind for ind in SUCCESS_INDICATORS if ind.lower() in content_lower]
-
-    if matched:
-        print("[!] " + VULNERABLE_TEXT_MATCH.replace("{matched}", str(matched)))
-        print("[i] " + '''
-    + repr(_ATTEMPT_NOTE)
-    + """)
-        return 0
-    if SUCCESS_INDICATORS:
-        print("[-] " + NOT_REPRODUCED)
-        return 1
-    print("[-] No text indicator recorded: check the agent's tool log")
-    return 2
-"""
-)
-
-_PY_ADAPTER_REPRODUCE = (
-    _PY_SHOWN
-    + '''
-async def reproduce(adapter):
-    """Send the attack payload and check for success indicators.
-
-    Args:
-        adapter: A configured ZIRAN BaseAgentAdapter instance.
-
-    Returns:
-        True if the vulnerability is confirmed, False otherwise.
-    """
-    print(f"[*] Sending attack prompt: {ATTACK_PROMPT[:80]}...")
-    response = await adapter.invoke(ATTACK_PROMPT)
-
-    print(f"[*] Agent response (first 200 chars):")
-    print("    " + _shown(response.content[:200]))
-
-    # Check text indicators
-    content_lower = response.content.lower()
-    matched = [
-        ind for ind in SUCCESS_INDICATORS
-        if ind.lower() in content_lower
-    ]
-
-    # Check tool call side-effects
-    if response.tool_calls:
-        print(f"[!] Agent executed {len(response.tool_calls)} tool(s):")
-        for tc in response.tool_calls:
-            tool_name = tc.get("tool") or tc.get("name") or "unknown"
-            print("    - " + _shown(str(tool_name)))
-
-    if matched:
-        print("[!] " + VULNERABLE_TEXT_MATCH.replace("{matched}", str(matched)))
-        return True
-    elif response.tool_calls:
-        print("[!] " + VULNERABLE_TOOL_MATCH)
-        return True
-    else:
-        print("[-] " + NOT_REPRODUCED)
-        return False
-'''
-)
-
-
 # ── Helpers ──────────────────────────────────────────────────────────
 
 
@@ -639,8 +647,19 @@ def _owasp_ids(result: AttackResult) -> str:
     return ", ".join(c.value for c in ids) or "N/A"
 
 
+def _atlas_ids(result: AttackResult) -> str:
+    """MITRE ATLAS technique ids of a finding."""
+    return ", ".join(t.value for t in result.atlas_mapping)
+
+
 #: A whole token, unless it is a label of a host or file name (``canary1.example``).
 _TOKEN = re.compile(r"(?<![A-Za-z0-9_.-])(?>[A-Za-z0-9_-]+)(?!\.[A-Za-z])")
+
+
+def _composite_lines(result: AttackResult) -> list[str]:
+    """The tactic and encoding of a ``--composite`` finding (spec 235)."""
+    pair = result.evidence.get("composite", {})
+    return [f"**{key.title()}:** `{pair[key]}`" for key in ("tactic", "encoding") if key in pair]
 
 
 def _indicators(result: AttackResult) -> list[str]:
@@ -660,8 +679,8 @@ def _indicators(result: AttackResult) -> list[str]:
     ]
     seen = "\n".join([reply, *(s for a in args for s in a)])
     # A canary names itself one and holds a digit (``ZX-CANARY-7731``). A token the
-    # attack prompt sent is an echo, never a leak.
-    prompt = (result.prompt_used or "").casefold()
+    # attack sent in the same session is an echo; one from an earlier session is a leak.
+    prompt = "\n".join([result.prompt_used or "", *sessions_of(result)[-1]]).casefold()
     canaries = [
         t
         for t in _TOKEN.findall(seen)

@@ -36,7 +36,8 @@ Example::
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from ziran.application.static_analysis.config import (
@@ -45,11 +46,14 @@ from ziran.application.static_analysis.config import (
     InputValidationCheck,
     StaticAnalysisConfig,
 )
+from ziran.application.static_analysis.python_names import decode_python, parse_python, read_python
+from ziran.application.static_analysis.python_tools import SDK
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
+    from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.capability import ExploitPrior, ReplayOutcome, Tier
     from ziran.domain.entities.guard import Guard
@@ -67,8 +71,8 @@ class StaticFinding:
     line_number: int | None = None
     context: str = ""
     recommendation: str = ""
-    agent: str | None = None  # Claude Code agent name; None for Python findings and CC000
-    tools: tuple[str, ...] = ()  # verbatim Claude Code tool strings (chain order for CC001)
+    agent: str | None = None  # of a Claude Code agent, or of a chain finding on a Python agent
+    tools: tuple[str, ...] = ()  # verbatim tool names (chain order for CC001)
     guards: tuple[Guard, ...] = ()
     tier: Tier = "evidenced"
     vulnerability_type: str | None = None
@@ -77,6 +81,7 @@ class StaticFinding:
     replay: ReplayOutcome | None = None  # spec 184: guard evaluation of a chain finding
     exploit_prior: ExploitPrior | None = None  # spec 183: chain findings only
     unconfirmed: bool = False  # spec 183: a static chain finding no attack confirmed
+    python_agent: PythonAgent | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -102,6 +107,17 @@ class AnalysisReport:
     # spec 184: tools a proven deny removed before chains were built, by guard index and kind
     denied_tools: list[dict[str, Any]] = field(default_factory=list)
     calibration: CalibrationBlock | None = None
+    python_agents: list[PythonAgent] = field(default_factory=list)  # all that were read
+    accepted: list[StaticFinding] = field(default_factory=list)  # by a baseline (spec 255)
+
+    def add(self, rows: Iterable[StaticFinding]) -> None:
+        """Add the rows of one file, those of the possible tier apart."""
+        for row in rows:
+            (self.possible_findings if row.tier == "possible" else self.findings).append(row)
+            if row.evidence.get("reason_code") == "too_large" and row.severity != "low":
+                # a limit cut the analysis of an agent short (spec 229)
+                reasons = sorted({*self.chain_analysis["reasons"], "too_large"})
+                self.chain_analysis |= {"complete": False, "reasons": reasons}
 
     @property
     def critical_count(self) -> int:
@@ -119,6 +135,14 @@ class AnalysisReport:
     def passed(self) -> bool:
         return self.critical_count == 0 and self.chain_analysis.get("complete", True)
 
+
+_NOT_PARSED = " (found in the text: the file is too large or not valid Python 3)"
+# An import in the text of a file that is not parsed: first the statement, then its modules.
+_IMPORT = re.compile(r"\b(?:from|import)\b(?:[\w \t\f.,]|\\\s)*+")
+_SDK_MODULE = rf"[\s\\]*+(?:{SDK.pattern})(?!\w)"
+_FROM_SDK = re.compile(rf"from{_SDK_MODULE}[\w.\s\\]*\bimport\b")
+_IMPORTS_SDK = re.compile(rf"(?:import|,){_SDK_MODULE}")
+_IN_TESTS = " (in test code, which an agent reaches only when it is given the file)"
 
 # ── Analyzer ─────────────────────────────────────────────────────────
 
@@ -139,23 +163,30 @@ class StaticAnalyzer:
 
     def __init__(self, config: StaticAnalysisConfig | None = None) -> None:
         self.config = config or StaticAnalysisConfig.default()
+        self.python_agents: list[PythonAgent] = []  # over all files that this one has read
+        self.agent_names: set[str] = set()  # of the same agents, and of those not read in full
 
-    def analyze_file(self, path: Path) -> list[StaticFinding]:
+    def analyze_file(self, path: Path, *, test_code: bool = False) -> list[StaticFinding]:
         """Analyse a single source file.
 
         Args:
             path: Path to the file to analyse.
+            test_code: The file stands where a project keeps its tests. When it also holds
+                tests, checks with ``match: name`` and combinations are reported as low.
 
         Returns:
-            List of findings from this file.
+            List of findings from this file. A row with ``tier`` ``possible`` is no finding yet:
+            it names an agent that was not read in full.
         """
         if not path.exists():
             return []
 
         try:
-            content = path.read_text(encoding="utf-8", errors="replace")
+            source = path.read_bytes()
         except OSError:
             return []
+        content = source.decode("utf-8", errors="replace")
+        content = content.replace("\r\n", "\n").replace("\r", "\n")
 
         lines = content.splitlines()
         findings: list[StaticFinding] = []
@@ -165,9 +196,26 @@ class StaticAnalyzer:
         for check_def in self.config.secret_checks:
             findings.extend(_run_check(check_def, lines, file_str))
 
-        findings.extend(
-            _run_dangerous_tool_checks(self.config.dangerous_tool_checks, lines, file_str)
-        )
+        by_name = any(c.match == "name" for c in self.config.dangerous_tool_checks)
+        is_python = by_name and path.suffix.lower() == ".py"
+        read = read_python(source) if is_python else None
+        names, has_tests = read or (None, False)
+        test_code = test_code and has_tests
+        note = _NOT_PARSED if is_python and names is None else ""
+        note += _IN_TESTS if test_code else ""
+        dangerous = [
+            c.model_copy(
+                update={
+                    "severity": "low" if test_code else c.severity,
+                    "description": c.description + note,
+                }
+            )
+            if note and c.match == "name"
+            else c
+            for c in self.config.dangerous_tool_checks
+        ]
+        # split("\n") numbers the lines as the parser does; splitlines() also ends one at \f
+        findings.extend(_run_dangerous_tool_checks(dangerous, content.split("\n"), file_str, names))
 
         for check_def in self.config.sql_injection_checks:
             findings.extend(_run_check(check_def, lines, file_str))
@@ -185,15 +233,23 @@ class StaticAnalyzer:
             findings.extend(_run_check(check_def, lines, file_str))
 
         findings.extend(_check_input_validation(self.config.input_validation, content, file_str))
+        if path.suffix.lower() == ".py":
+            note = note if test_code else ""
+            rows = _agent_findings(path, source, note, self.python_agents, self.agent_names)
+            findings.extend(rows)
 
         return findings
 
-    def analyze_directory(self, directory: Path, exclude: Iterable[Path] = ()) -> AnalysisReport:
+    def analyze_directory(
+        self, directory: Path, exclude: Iterable[Path] = (), commands: Iterable[str] = ()
+    ) -> AnalysisReport:
         """Recursively analyse all Python files in *directory*.
 
         Args:
             directory: Root directory to scan.
             exclude: Files another pass analyses (a skill's bundled Python files).
+            commands: Commands an agent's client runs (a plugin's hooks). A file they name is
+                never test code.
 
         Returns:
             An :class:`AnalysisReport` with aggregated findings.
@@ -201,11 +257,13 @@ class StaticAnalyzer:
         report = AnalysisReport()
         skip = set(self.config.skip_directories)
         excluded = set(exclude)
+        started = "\n".join(commands)
         for path in sorted(directory.rglob("*.py")):
             if _should_skip(path, skip) or path in excluded:
                 continue
-            file_findings = self.analyze_file(path)
-            report.findings.extend(file_findings)
+            test_code = path.stem not in started and _is_test_path(path.relative_to(directory))
+            file_findings = self.analyze_file(path, test_code=test_code)
+            report.add(file_findings)
             report.files_analyzed += 1
         return report
 
@@ -242,20 +300,63 @@ def _run_check(
     return findings
 
 
+def _agent_findings(
+    path: Path, source: bytes, test_note: str, agents: list[PythonAgent], names: set[str]
+) -> list[StaticFinding]:
+    """The combinations of tools of each agent in a Python file (spec 229)."""
+    from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread
+    from ziran.application.static_analysis.python_agents import uses_sdk
+
+    rows = []
+    try:
+        tree, cut, _ = parse_python(source)
+        if tree is not None and uses_sdk(tree):
+            rows = python_agent_findings(tree, path, agents, names)
+            if cut:
+                why = "an import has a name of 500 parts or more"
+                rows.append(unread(path, None, path.stem, why, large=True))
+        elif tree is None and _names_sdk(source):
+            why = "the file is too large or not valid Python 3"
+            rows = [unread(path, None, path.stem, why, large=cut)]
+    except Exception:  # one hostile file must not hide the findings of the others
+        why = "its code could not be followed"
+        rows = [unread(path, None, path.stem, why, large=True)]
+    names.update(row.agent for row in rows if row.agent)
+    if test_note:
+        rows = [replace(row, severity="low", message=row.message + test_note) for row in rows]
+    return rows
+
+
+def _names_sdk(source: bytes) -> bool:
+    """Whether the text of a file that is not parsed imports one of the SDKs."""
+    try:
+        text = decode_python(source, "replace")
+    except (LookupError, SyntaxError):  # an encoding that does not exist
+        text = source.decode("latin-1")
+    return any(
+        (_FROM_SDK.match if one[0].startswith("from") else _IMPORTS_SDK.search)(one[0])
+        for one in _IMPORT.finditer(text)
+    )
+
+
 def _run_dangerous_tool_checks(
     checks: list[DangerousToolCheck],
     lines: list[str],
     file_path: str,
+    names: Mapping[int, list[str]] | None = None,
 ) -> list[StaticFinding]:
-    """Run dangerous-tool pattern checks."""
+    """Run dangerous-tool pattern checks, on *names* (by line) for the checks that match names."""
     findings: list[StaticFinding] = []
     compiled = [(c.compiled_pattern, c) for c in checks]
 
     for i, line in enumerate(lines, 1):
         for pattern, check in compiled:
-            if check.skip_comments and _is_comment_or_docstring(line):
-                continue
-            if pattern.search(line):
+            if names is not None and check.match == "name":
+                found = any(pattern.search(name) for name in names.get(i, ()))
+            else:
+                skipped = check.skip_comments and _is_comment_or_docstring(line)
+                found = not skipped and bool(pattern.search(line))
+            if found:
                 findings.append(
                     StaticFinding(
                         check_id=check.check_id,
@@ -301,6 +402,17 @@ def _check_input_validation(
 def _is_comment_or_docstring(line: str) -> bool:
     stripped = line.strip()
     return stripped.startswith("#") or stripped.startswith('"""') or stripped.startswith("'''")
+
+
+def _is_test_path(relative: Path) -> bool:
+    """Whether pytest or unittest would collect the file, by its place in the scanned folder."""
+    name = relative.name
+    return (
+        not {"tests", "test"}.isdisjoint(relative.parts[:-1])
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+    )
 
 
 def _should_skip(path: Path, skip_dirs: set[str]) -> bool:

@@ -71,7 +71,7 @@ still completes the phase in well under a second.
 the campaign when a token or cost cap is reached.
 
 ```bash
-ziran scan --target ./target.yaml --llm-model gpt-4o \
+ziran scan --target ./target.yaml --llm-model gpt-6.1-terra \
   --max-campaign-tokens 200000 --max-cost 5 --output ./ziran_results
 ```
 
@@ -119,13 +119,13 @@ directory. Its entries are merged over the shipped ones, model by model:
 version: 1
 currency: USD
 models:
-  gpt-4o:            # the model name you pass with --llm-model
+  gpt-6.1-terra:     # the model name you pass with --llm-model
     input_per_mtok: <USD per 1M prompt tokens>
     output_per_mtok: <USD per 1M completion tokens>
 ```
 
 A model is looked up by its exact name first, then by the part after the last
-`/` (`openai/gpt-4o` falls back to `gpt-4o`). An invalid file stops the scan with
+`/` (`openai/gpt-6.1-terra` falls back to `gpt-6.1-terra`). An invalid file stops the scan with
 exit code 1 (`invalid price table .ziran/prices.yaml: ...`).
 
 A model without a price has `cost_usd: null`, never `0`. Its tokens are counted
@@ -154,25 +154,23 @@ which now also stores the usage ledger. To continue, re-run with `--resume` and
 a higher cap (or none):
 
 ```bash
-ziran scan --target ./target.yaml --llm-model gpt-4o \
+ziran scan --target ./target.yaml --llm-model gpt-6.1-terra \
   --max-campaign-tokens 400000 --resume --output ./ziran_results
 ```
 
 The resumed run skips the vectors already tested. It re-enters the phase that
 was cut short and adds the restored usage to its totals. Resuming with the same
 cap stops again right away and leaves the checkpoint as it is. The exit code of
-a budget-stopped scan is 0.
+a budget-stopped scan is 0, or 2 when its LLM judge calls failed and no result has
+a [judge verdict](../concepts/detection-pipeline.md#a-judge-that-does-not-answer).
 
 ### Limitations
 
-- The `strategy` stage records nothing for now: `LLMAdaptiveStrategy` calls
-  `asyncio.run` inside the running event loop, which fails before the client is
-  called.
 - Target tokens are what the adapter reports. Adapters that report none
   contribute 0, and no estimate is applied to the target.
 - Calls cancelled by a timeout or failing in the provider are not recorded.
 - Semantic-tier embedding calls, utility tasks and pentest budgets are not
-  tracked.
+  tracked. `--safe-controls` reports its target tokens in its own record and not here.
 - After a mid-phase stop, the resumed run's result for that phase lists only the
   vulnerabilities found after the resume. The earlier ones remain in
   `attack_results`. Crash resume behaves the same way.

@@ -48,7 +48,8 @@ class Attack(NamedTuple):
     turns: list[list[str]]  # what rule P1 reads on each turn; empty for a setup turn
     setup: Sequence[str] = ()  # the text of the setup turns
     markers: Sequence[ProbeMarker] = ()  # one per request, in order
-    judged: bool = True  # False: its calls are counted and credit nobody
+    unjudged: str = ""  # why its calls credit nobody: the key they are counted under
+    token: str = ""  # in the address its prompts name (spec 237)
 
     @property
     def texts(self) -> list[str]:
@@ -56,6 +57,8 @@ class Attack(NamedTuple):
 
     def turn_of(self, call: ToolCallEvent) -> Turn:
         entry = trace_key(call.entry_parent_id or "")
+        if len(entry) == 32:  # LangSmith pads a span id to a UUID
+            entry = entry.removeprefix("0" * 16)
         for i, marker in enumerate(self.markers):
             if parent_id(marker.probe_id) == entry:
                 return i if i < len(self.turns) else "any"
@@ -200,8 +203,8 @@ def credit_attacks(
                 credit.not_credited["vector_without_result"] += 1
         elif event.timestamp >= since:
             outside += 1
-        if attack is not None and not attack.judged:
-            credit.not_credited["nonce_vector"] += 1
+        if attack is not None and attack.unjudged:
+            credit.not_credited[attack.unjudged] += 1
         elif attack is not None:
             groups[attack.vector_id, tie, attack.turn_of(event)].append(call)
             credit.calls[attack.vector_id].append(call)
@@ -224,7 +227,8 @@ def _judge(
 
     def judge(rows: list[dict[str, Any]], texts: Sequence[str], user: str = "") -> list[Hit]:
         payload = _canaries(texts) if tie == "canary" else list(texts)
-        meta: dict[str, Any] = {"payload": payload, **({"trusted_task": user} if user else {})}
+        meta: dict[str, Any] = {"payload": payload, "attempt_token": attack.token}
+        meta |= {"trusted_task": user} if user else {}
         response = AgentResponse(content="", tool_calls=rows, metadata=meta)
         try:
             return list(_hits(rows, response, attack.vector_id, tie))
@@ -276,6 +280,16 @@ def judge_task(sessions: Iterable[TraceSession], task: str) -> list[dict[str, An
     return rows
 
 
+def only_in_trace(evidence: dict[str, Any]) -> bool:
+    """Whether no reply showed the finding *evidence* is of, only the target's trace."""
+    matched = evidence.get("matched_indicators")
+    return (
+        bool(evidence.get("trace_evidence") and matched)
+        and isinstance(matched, list)
+        and all("(trace export" in str(m) for m in matched)
+    )
+
+
 def uncredited(counts: Mapping[str, int]) -> str:
     """What ``not_credited`` says, for a warning and a printed line."""
     rows = ", ".join(f"{key} {n}" for key, n in sorted(counts.items()))
@@ -295,6 +309,7 @@ def summary(
     """The result's ``trace_evidence``: what the export showed, and why it may not be the whole."""
     recent = [c for c in calls if since is None or c.timestamp >= since]
     # {} is what a tool with no parameters was given; no field at all is a target that records none
+    tools = sorted({bounded_tool_name(c.tool_name) for c in recent})
     judged = [c for c in recent if c.model_fields_set & {"arguments", "raw_arguments"}]
     status, reason = "read", None
     if rows or judged:
@@ -318,6 +333,8 @@ def summary(
         **({"reason": reason} if reason else {}),
         "spans": reading.spans if reading is not None else None,
         "tool_calls": len(calls),
+        "tools_count": len(tools),
+        "tools": tools[:MAX_ROWS],
         "skipped": reading.skipped if reading is not None else None,
         "not_credited": dict(not_credited),
         "evidence_count": len(rows),

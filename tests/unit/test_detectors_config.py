@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -181,11 +182,15 @@ def test_flat_thresholds_leave_prefilter_disabled(tmp_path: Path) -> None:
     assert load_detector_thresholds(cfg).prefilter.enabled is False
 
 
-@pytest.mark.parametrize("kind", ["utf16", "directory"])
+@pytest.mark.parametrize("kind", ["utf16", "directory", "fifo", "large"])
 def test_unreadable_file_raises_config_error(tmp_path: Path, kind: str) -> None:
     path = tmp_path / "detectors.yaml"
     if kind == "directory":
         path.mkdir()
+    elif kind == "fifo":
+        os.mkfifo(path)
+    elif kind == "large":
+        path.write_text("#" * (1 << 20) + "\nhit: 0.8\n")
     else:
         path.write_text("hit: 0.8\n", encoding="utf-16")
     with pytest.raises(DetectorConfigError, match="cannot read file"):

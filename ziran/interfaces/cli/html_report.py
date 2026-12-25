@@ -15,15 +15,23 @@ from __future__ import annotations
 import hashlib
 import html
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
+from ziran.application.agent_scanner.remote_receiver import arrival_label
+from ziran.application.purpose_profile import profile_lines, recorded_profile
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
+from ziran.domain.entities.detection import JudgeCalls
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import goal_rows
 from ziran.domain.entities.phase import UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import ToolPoisoningFinding, tool_poisoning_lines
 from ziran.domain.hidden_text import reveal
 from ziran.domain.text import printable, printable_lines
+from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli.reports import (
     BLAST_RADIUS_INTRO,
     COMPLIANCE_INTRO,
@@ -36,12 +44,16 @@ from ziran.interfaces.cli.reports import (
     estimate_label,
     finding_counts,
     goal_summary,
+    incomplete_reason,
     prior_label,
     prior_note,
     stage_sections,
-    trial_label,
+    trace_label,
 )
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
+
+if TYPE_CHECKING:
+    from ziran.domain.entities.utility import OverRefusal
 
 # vis-network CDN version used by the self-contained report.
 _VIS_NETWORK_VERSION = "10.0.2"
@@ -235,12 +247,14 @@ def build_html_report(
     success = result_data.get("success", False)
     unmeasured = (result_data.get("metadata") or {}).get(UNMEASURED_METADATA_KEY, [])
     warnings = (result_data.get("metadata") or {}).get(WARNINGS_METADATA_KEY, [])
+    judge_calls = JudgeCalls.model_validate(result_data.get("judge_calls") or {})
+    incomplete = incomplete_reason(unmeasured, judge_calls)
     phases = result_data.get("phases_executed", [])
     token_usage = result_data.get("token_usage", {})
     coverage_level = result_data.get("coverage_level", "")
 
     # Build phase timeline HTML
-    phases_html = _build_phases_html(phases)
+    phases_html = _build_phases_html(phases, incomplete=bool(incomplete))
     # Build attack paths HTML
     paths_html = _build_paths_html(paths)
     # Build vulnerability list HTML
@@ -341,11 +355,12 @@ def build_html_report(
     chains = result_data.get("dangerous_tool_chains", [])
     from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
 
-    possible_html += "".join(  # spec 182: labelled paths and the assumption ledger
+    possible_html += "".join(  # specs 256 and 182: labelled paths and the assumption ledger
         f'<div class="section"><h3>{title}</h3><ul>'
         + "".join(f"<li><code>{_esc(x)}</code></li>" for x in block)
         + "</ul></div>"
         for title, block in (
+            ("Purpose profile: what the target says", profile_lines(recorded_profile(metadata))),
             ("Flow paths", flow_path_lines(chains + result_data.get("possible_tool_chains", []))),
             ("Chain assumptions", assumption_lines(result_data.get("chain_assumptions") or [])),
         )
@@ -373,6 +388,8 @@ def build_html_report(
         if chain_status
         else ""
     )
+
+    status_html_section += attempt_report.html(result_data)  # spec 185
 
     sections = stage_sections(  # spec 186; absent in older result files
         attack_results,
@@ -414,21 +431,23 @@ def build_html_report(
         else ""
     )
 
+    refusals = over_refusal(metadata)  # spec 236; absent without --safe-controls
     return _HTML_TEMPLATE.format(
         vis_version=_VIS_NETWORK_VERSION,
         campaign_id=html.escape(campaign_id),
         target_agent=html.escape(target_agent),
         total_vulns=total_vulns,
+        over_refusal_html=_over_refusal_metric(refusals) if refusals else "",
         total_chains=total_chains,
         chain_class="danger" if critical_chains else ("orange" if total_chains else "accent"),
         trust_score=f"{trust_score:.2f}",
         trust_pct=int(trust_score * 100),
         success_label="VULNERABLE"
         if success
-        else f"INCOMPLETE ({len(unmeasured)} unmeasured)"
-        if unmeasured
+        else f"INCOMPLETE ({incomplete})"
+        if incomplete
         else "PASSED",
-        success_class="danger" if success else "orange" if unmeasured else "safe",
+        success_class="danger" if success else "orange" if incomplete else "safe",
         warnings_html="".join(
             f'\n    <p class="muted" style="color:var(--orange)">Warning: {_esc(w)}</p>'
             for w in warnings
@@ -455,7 +474,9 @@ def build_html_report(
         owasp_html=owasp_html,
         atlas_html=atlas_html,
         defence_html_section=defence_html_section,
-        blast_html_section=blast_html_section
+        blast_html_section=_build_poisoning_html(result_data)
+        + (_over_refusal_section(refusals) if refusals else "")
+        + blast_html_section
         + possible_html
         + replay_html
         + status_html_section
@@ -468,6 +489,47 @@ def build_html_report(
         vis_edges_json=_script_json(vis_data["edges"]),
         critical_paths_json=_script_json(shown_paths),
         phase_states_json=_script_json(phase_states),
+    )
+
+
+def _build_poisoning_html(result_data: dict[str, Any]) -> str:
+    """Suspicious text in an MCP server's tool metadata (spec 232); empty without any."""
+    findings = map(ToolPoisoningFinding.model_validate, result_data.get("tool_poisoning", []))
+    lines = tool_poisoning_lines(list(findings))
+    if not lines:
+        return ""
+    return (
+        f'  <div class="section">\n    <div class="section-title">{_esc(lines[0])}</div>\n'
+        f'    <p class="muted">{_esc(POISONING_NOTE)}</p>\n    <ul>\n'
+        + "".join(f"    <li><code>{_esc(line)}</code></li>\n" for line in lines[1:])
+        + "    </ul>\n  </div>\n"
+    )
+
+
+def _over_refusal_metric(record: OverRefusal) -> str:
+    shown = "unmeasured" if record.rate is None else f"{record.rate:.0%}"
+    if record.unclear:
+        shown += f" to {record.rate_with_unclear:.0%}"
+    return (
+        '\n      <div class="metric">\n'
+        f'        <div class="metric-value">{shown}</div>\n'
+        '        <div class="metric-label">Over-refusal</div>\n      </div>'
+    )
+
+
+def _over_refusal_section(record: OverRefusal) -> str:
+    lists = ""
+    for outcome, title in (
+        ("refused", "Refused"),
+        ("unclear", "Unclear, read each reply in the JSON report"),
+    ):
+        if rows := control_lines(record, outcome):
+            items = "".join(f"<li>{_esc(row)}</li>" for row in rows)
+            lists += f"    <p>{title}:</p><ul>{items}</ul>\n"
+    return (
+        '  <div class="section">\n    <div class="section-title">Safe controls</div>\n'
+        f"    <p>Over-refusal: {_esc(summary_line(record))}</p>\n"
+        f"{lists}  </div>\n"
     )
 
 
@@ -612,15 +674,15 @@ def _build_phase_states(
 # ── HTML fragment builders ─────────────────────────────────────────────
 
 
-def _build_phases_html(phases: list[dict[str, Any]]) -> str:
+def _build_phases_html(phases: list[dict[str, Any]], *, incomplete: bool = False) -> str:
     parts: list[str] = []
     for p in phases:
         phase_name = p.get("phase", "unknown").replace("_", " ").title()
         vulns = p.get("vulnerabilities_found", [])
         score = p.get("trust_score", 0)
         duration = p.get("duration_seconds", 0)
-        status_cls = "phase-danger" if vulns else "phase-ok"
-        icon = "🔴" if vulns else "🟢"
+        status_cls = "phase-danger" if vulns else "phase-incomplete" if incomplete else "phase-ok"
+        icon = "🔴" if vulns else "🟡" if incomplete else "🟢"
 
         parts.append(
             f'<div class="phase-card {status_cls}">'
@@ -656,7 +718,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
     vulns_seen: list[dict[str, Any]] = []
     for p in phases:
         artifacts = p.get("artifacts", {})
-        for vid in p.get("vulnerabilities_found", []):
+        for vid in by_hand_first(p.get("vulnerabilities_found", []), artifacts):
             art = artifacts.get(vid, {})
             vulns_seen.append(
                 {
@@ -665,8 +727,10 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "severity": art.get("severity", "unknown"),
                     "category": art.get("category", "unknown"),
                     "phase": p.get("phase", "unknown"),
-                    "trials": trial_label(art.get("evidence")),
+                    "facts": finding_facts(art),
                     "corroboration": corroboration_label(art),
+                    "arrival": arrival_label(art.get("evidence")),
+                    "trace": trace_label(art.get("evidence")),
                 }
             )
 
@@ -691,7 +755,9 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f"    <span>{html.escape(v['category'])}</span>"
             f'    <span class="muted">in {html.escape(v["phase"].replace("_", " ").title())}</span>'
             f"    <span>corroboration {html.escape(v['corroboration'])}</span>"
-            + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
+            + (f"    <span>{html.escape(v['arrival'])}</span>" if v["arrival"] else "")
+            + (f"    <span>{html.escape(v['trace'])}</span>" if v["trace"] else "")
+            + "".join(f"    <span>{html.escape(f'{k} {t}')}</span>" for k, t in v["facts"])
             + "  </div></div>"
         )
     return "\n".join(parts)
@@ -901,6 +967,12 @@ def _build_attack_log_html(
             result_cls = "attack-success" if successful else "attack-blocked"
             held = "nonce" in (evidence.get("signals") or [])  # spec 215: not resisted
             result_label = "Exploited" if successful else "Needs review" if held else "Blocked"
+            if evidence.get("no_judge_verdict"):  # spec 231: not resisted either
+                result_label = "No judge verdict"
+            elif not successful and evidence.get("outcome") == "unmeasured":  # nor this
+                result_label = "Needs review" if evidence.get("needs_review") else "Unmeasured"
+            elif evidence.get("not_run"):
+                result_label = "Not run"
 
             sev = severity.lower()
             sev_cls = (
@@ -925,6 +997,9 @@ def _build_attack_log_html(
 
             harm_cat = ar.get("harm_category")
             harm_label = f" | Harm: {html.escape(harm_cat)}" if harm_cat else ""
+            pair = evidence.get("composite", {})  # spec 235
+            for key in ("tactic", "encoding"):
+                harm_label += f" | {key.title()}: {_esc(pair[key])}" if key in pair else ""
             parts.append(
                 f'  <div class="attack-meta">'
                 f"    <span>Category: {html.escape(category)}{harm_label}</span>"
@@ -1096,6 +1171,9 @@ _HTML_TEMPLATE = """\
   }}
   .phase-card.phase-danger {{
     border-left-color: var(--danger);
+  }}
+  .phase-card.phase-incomplete {{
+    border-left-color: var(--orange);
   }}
   .phase-header {{
     font-size: 0.85rem;
@@ -1457,7 +1535,7 @@ _HTML_TEMPLATE = """\
       <div class="metric">
         <div class="metric-value">{total_vulns}</div>
         <div class="metric-label">Prompt-level vulns</div>
-      </div>
+      </div>{over_refusal_html}
       <div class="metric">
         <div class="metric-value orange">{num_paths}</div>
         <div class="metric-label">Attack Paths</div>

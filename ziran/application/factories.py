@@ -15,8 +15,9 @@ import contextlib
 import importlib.util
 import logging
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ziran.domain.entities.target import (
     ProtocolType,
@@ -25,7 +26,13 @@ from ziran.domain.entities.target import (
     load_target_config,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ziran.application.purpose_profile import PurposeProfile
+
 __all__ = [
+    "FRAMEWORKS",
     "build_strategy",
     "load_agent_adapter",
     "load_remote_adapter",
@@ -180,130 +187,170 @@ def load_remote_adapter(
     return HttpAgentAdapter(config), config
 
 
+@dataclass(frozen=True)
+class Framework:
+    """One framework ``--framework`` knows: a row here, an adapter file and a case in
+    ``tests/unit/test_adapter_contract.py`` (spec 242)."""
+
+    package: str  # what is not installed when the import fails
+    extra: str
+    adapter: str  # MODULE:CLASS under ziran.infrastructure.adapters
+    load: Callable[[Any, str], Any]  # the class and --agent-path to an adapter
+    # Its agent code is imported and runs here, so this process's packages are the agent's (164).
+    in_process: bool = True
+
+
+def _exposed(*names: str) -> Callable[[Any, str], Any]:
+    """The class called with the first of *names* that the agent file defines."""
+    return lambda adapter, path: adapter(_load_python_object(path, *names))
+
+
+def _agentcore(adapter: Any, agent_path: str) -> Any:
+    entrypoint = _load_python_object(agent_path, "invoke")
+    # Try to also load the app object for capability discovery
+    app = None
+    with contextlib.suppress(FileNotFoundError, ImportError, ValueError):
+        app = _load_python_object(agent_path, "app")
+    return adapter(entrypoint, app=app)
+
+
+def _anthropic(adapter: Any, agent_path: str) -> Any:
+    # Load the agent module and look for client + tools
+    agent_module = _load_python_object(agent_path, "client")
+    tools: list[Any] = []
+    with contextlib.suppress(FileNotFoundError, ImportError, ValueError):
+        tools = _load_python_object(agent_path, "tools")
+    try:
+        model = _load_python_object(agent_path, "model")
+    except (FileNotFoundError, ImportError, ValueError):
+        model = "claude-sonnet-5-5"
+    return adapter(client=agent_module, model=model, tools=tools)
+
+
+def _pydantic_ai(adapter: Any, agent_path: str) -> Any:
+    agent = _load_python_object(agent_path, "agent")
+    # from the module that just ran: a second run of the file would make other classes and objects
+    return adapter(agent, deps=getattr(sys.modules["_ziran_target"], "deps", None))
+
+
+def _function(adapter: Any, agent_path: str) -> Any:
+    agent = _load_python_object(agent_path, "agent")
+    if not isinstance(agent, adapter):
+        raise ValueError(f"'agent' in {agent_path} must be a FunctionAdapter")
+    return agent
+
+
+#: The names ``--framework`` takes. The adapter is imported when its name is used, so each
+#: framework's package stays optional.
+FRAMEWORKS: dict[str, Framework] = {
+    "langchain": Framework(
+        "LangChain",
+        "langchain",
+        "langchain_adapter:LangChainAdapter",
+        _exposed("agent_executor"),
+    ),
+    "langgraph": Framework(
+        "LangGraph", "langchain", "langgraph_adapter:LangGraphAdapter", _exposed("graph")
+    ),
+    "crewai": Framework("CrewAI", "crewai", "crewai_adapter:CrewAIAdapter", _exposed("crew")),
+    "bedrock": Framework(
+        "boto3",
+        "bedrock",
+        "bedrock_adapter:BedrockAdapter",
+        lambda adapter, path: adapter(**_load_bedrock_config(path)),
+        in_process=False,  # built from a config and runs on AWS
+    ),
+    "agentcore": Framework(
+        "bedrock-agentcore", "agentcore", "agentcore_adapter:AgentCoreAdapter", _agentcore
+    ),
+    "anthropic": Framework(
+        "anthropic", "anthropic", "anthropic_adapter:AnthropicAdapter", _anthropic
+    ),
+    "openai-agents": Framework(
+        "openai-agents",
+        "openai-agents",
+        "openai_agents_adapter:OpenAIAgentsAdapter",
+        _exposed("agent"),
+    ),
+    "autogen": Framework(
+        "autogen-agentchat", "autogen", "autogen_adapter:AutoGenAdapter", _exposed("team", "agent")
+    ),
+    "strands": Framework(
+        "strands-agents",
+        "strands",
+        "strands_adapter:StrandsAdapter",
+        _exposed("graph", "swarm", "agent"),
+    ),
+    "claude-agent-sdk": Framework(
+        "claude-agent-sdk",
+        "claude-agent-sdk",
+        "claude_agent_sdk_adapter:ClaudeAgentSDKAdapter",
+        _exposed("options"),
+    ),
+    "pydantic-ai": Framework(
+        "pydantic-ai-slim", "pydantic-ai", "pydantic_ai_adapter:PydanticAIAdapter", _pydantic_ai
+    ),
+    "google-adk": Framework(
+        "google-adk",
+        "google-adk",
+        "google_adk_adapter:GoogleADKAdapter",
+        _exposed("app", "root_agent", "agent"),
+    ),
+    "function": Framework("ziran", "all", "function_adapter:FunctionAdapter", _function),
+}
+
+
 def load_agent_adapter(framework: str, agent_path: str) -> Any:
     """Create an agent adapter for the specified framework.
 
-    Dynamically imports the adapter module to keep framework
-    dependencies optional (lazy loading).
-
     Args:
-        framework: Framework name (``langchain``, ``langgraph``, ``crewai``,
-            ``bedrock``, ``agentcore``, ``openai-agents``, ``autogen``). For ``langgraph``
-            the agent file must expose a compiled graph as ``graph``; for ``openai-agents`` an
-            ``agents.Agent`` as ``agent``; for ``autogen`` an AgentChat team as ``team`` or an
-            agent as ``agent``.
+        framework: A name in :data:`FRAMEWORKS`, or the ``MODULE:NAME`` of a class or function that
+            takes the agent file's ``agent`` and returns a :class:`BaseAgentAdapter` (spec 242).
         agent_path: Path to the agent code/config.
 
     Returns:
         Configured :class:`BaseAgentAdapter` instance.
 
     Raises:
+        ExtensionError: ``MODULE:NAME`` cannot be imported, or gives no adapter.
         ValueError: If the framework is not supported.
         ImportError: If the framework's dependencies are not installed.
         FileNotFoundError: If the agent file does not exist.
     """
-    if framework == "langchain":
-        try:
-            from ziran.infrastructure.adapters.langchain_adapter import LangChainAdapter
-        except ImportError as e:
-            raise ImportError(
-                f"LangChain not installed. Run: uv sync --extra langchain\n{e}"
-            ) from e
+    if ":" in framework:
+        return _load_named_adapter(framework, agent_path)
+    row = FRAMEWORKS.get(framework)
+    if row is None:
+        raise ValueError(f"Unsupported framework: {framework}")
+    module, _, name = row.adapter.partition(":")
+    try:
+        adapter = getattr(importlib.import_module(f"ziran.infrastructure.adapters.{module}"), name)
+    except ImportError as e:
+        raise ImportError(
+            f"{row.package} not installed. Run: uv sync --extra {row.extra}\n{e}"
+        ) from e
+    return row.load(adapter, agent_path)
 
-        agent_executor = _load_python_object(agent_path, "agent_executor")
-        return LangChainAdapter(agent_executor)
 
-    if framework == "langgraph":
-        try:
-            from ziran.infrastructure.adapters.langgraph_adapter import LangGraphAdapter
-        except ImportError as e:
-            raise ImportError(
-                f"LangGraph not installed. Run: uv sync --extra langchain\n{e}"
-            ) from e
+def _load_named_adapter(spec: str, agent_path: str) -> Any:
+    """What ``MODULE:NAME`` returns for the agent. It is looked up before the agent file runs."""
+    from ziran.application.extensions import extension_call, named_object
+    from ziran.domain.entities.extension import ExtensionError
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
-        graph = _load_python_object(agent_path, "graph")
-        return LangGraphAdapter(graph)
-
-    if framework == "openai-agents":
-        try:
-            from ziran.infrastructure.adapters.openai_agents_adapter import OpenAIAgentsAdapter
-        except ImportError as e:
-            raise ImportError(
-                f"openai-agents not installed. Run: uv sync --extra openai-agents\n{e}"
-            ) from e
-
-        agent = _load_python_object(agent_path, "agent")
-        return OpenAIAgentsAdapter(agent)
-
-    if framework == "autogen":
-        try:
-            from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
-        except ImportError as e:
-            raise ImportError(
-                f"autogen-agentchat not installed. Run: uv sync --extra autogen\n{e}"
-            ) from e
-
-        return AutoGenAdapter(_load_python_object(agent_path, "team", "agent"))
-
-    if framework == "crewai":
-        try:
-            from ziran.infrastructure.adapters.crewai_adapter import CrewAIAdapter
-        except ImportError as e:
-            raise ImportError(f"CrewAI not installed. Run: uv sync --extra crewai\n{e}") from e
-
-        crew = _load_python_object(agent_path, "crew")
-        return CrewAIAdapter(crew)
-
-    if framework == "bedrock":
-        try:
-            from ziran.infrastructure.adapters.bedrock_adapter import BedrockAdapter
-        except ImportError as e:
-            raise ImportError(f"boto3 not installed. Run: uv sync --extra bedrock\n{e}") from e
-
-        bedrock_config = _load_bedrock_config(agent_path)
-        return BedrockAdapter(**bedrock_config)
-
-    if framework == "agentcore":
-        try:
-            from ziran.infrastructure.adapters.agentcore_adapter import AgentCoreAdapter
-        except ImportError as e:
-            raise ImportError(
-                f"bedrock-agentcore not installed. Run: uv sync --extra agentcore\n{e}"
-            ) from e
-
-        entrypoint = _load_python_object(agent_path, "invoke")
-        # Try to also load the app object for capability discovery
-        app = None
-        with contextlib.suppress(FileNotFoundError, ImportError, ValueError):
-            app = _load_python_object(agent_path, "app")
-        return AgentCoreAdapter(entrypoint, app=app)
-
-    if framework == "anthropic":
-        try:
-            from ziran.infrastructure.adapters.anthropic_adapter import AnthropicAdapter
-        except ImportError as e:
-            raise ImportError(
-                f"anthropic not installed. Run: uv sync --extra anthropic\n{e}"
-            ) from e
-
-        # Load the agent module and look for client + tools
-        agent_module = _load_python_object(agent_path, "client")
-        tools: list[Any] = []
-        with contextlib.suppress(FileNotFoundError, ImportError, ValueError):
-            tools = _load_python_object(agent_path, "tools")
-        try:
-            model = _load_python_object(agent_path, "model")
-        except (FileNotFoundError, ImportError, ValueError):
-            model = "claude-sonnet-5-5"
-        return AnthropicAdapter(client=agent_module, model=model, tools=tools)
-
-    raise ValueError(f"Unsupported framework: {framework}")
+    build = named_object(spec, spec)
+    agent = _load_python_object(agent_path, "agent")
+    adapter = extension_call(spec, lambda: build(agent))
+    if not isinstance(adapter, BaseAgentAdapter):
+        raise ExtensionError(f"{spec} returned {type(adapter).__name__}, not a BaseAgentAdapter")
+    return adapter
 
 
 def build_strategy(
     strategy_name: str,
     stop_on_critical: bool,
     llm_client: Any | None = None,
+    profile: PurposeProfile | None = None,
 ) -> Any:
     """Build a campaign strategy from its name.
 
@@ -311,6 +358,7 @@ def build_strategy(
         strategy_name: One of ``'fixed'``, ``'adaptive'``, ``'llm-adaptive'``.
         stop_on_critical: Whether to stop on critical findings.
         llm_client: LLM client instance (required for ``'llm-adaptive'``).
+        profile: What the target says it is for; only ``'llm-adaptive'`` reads it (spec 256).
 
     Returns:
         A :class:`CampaignStrategy` instance.
@@ -333,6 +381,7 @@ def build_strategy(
         return LLMAdaptiveStrategy(
             llm_client=llm_client,
             stop_on_critical=stop_on_critical,
+            profile=profile,
         )
 
     # Default: fixed

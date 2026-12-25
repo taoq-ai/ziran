@@ -24,6 +24,9 @@ the same command in a terminal stays human-readable.
 Logs are written to standard error. `--log-file PATH` additionally writes every record as JSON to a
 file, regardless of the console format. `--verbose` / `-v` raises the level to `DEBUG`.
 
+Text format prints each event as one line, which a terminal may wrap, and escapes control characters in it, since values can
+hold text from the target. A traceback follows on indented lines, escaped too.
+
 ## JSON line fields
 
 Every JSON log line carries these base fields:
@@ -120,7 +123,8 @@ writes it: one object, or one per line, uncompressed. `langfuse` takes traces wi
 `observations`, observations on their own, or a saved API body `{"data": [...]}`. `langsmith` takes
 runs or a saved `{"runs": [...]}` body. Both can be a JSON list or one object per line. The readers
 follow these published formats and are tested on files built from them. They have not been tried on
-an export of a live collector, Langfuse or LangSmith.
+an export of a live collector, Langfuse or LangSmith. The `otel` reader is also tested on spans that
+the Vercel AI SDK and Mastra [wrote themselves](../guides/typescript-agents.md).
 
 The GenAI conventions make tool arguments opt-in, so turn them on in the target's instrumentation.
 Without arguments there is nothing to judge.
@@ -153,6 +157,7 @@ ZIRAN sent switches `outside_trace` off, and a plain value in any other trace th
 | `turn_unknown` | Carries an attack value, such as an address, but its spans or its time name a turn that did not send that value |
 | `outside_trace` | Set when no tool call in the file is in a trace ZIRAN sent: the number of calls since the scan started that nothing ties to an attack. The target does not continue the `traceparent`, so only a planted canary could be matched and an address or link that left goes unseen |
 | `nonce_vector` | Belongs to a vector with a prompt that a [nonce](../concepts/attack-vectors.md#planted-strings) decides. ZIRAN reads the replies to such a vector and does not judge its exported calls, those of its other prompts included |
+| `vector_without_text` | Belongs to a custom vector whose attack text the scan report does not hold, so nothing says what to look for. Only `analyze-traces --scan-result` gives this count |
 
 `ziran ci` prints these counts and does not fail on them.
 
@@ -177,12 +182,18 @@ A credited call that carries an attack value makes the attack successful. The ma
 its evidence, and the corroboration level is the one ZIRAN gives a call it saw. A call with no
 attack value adds nothing, and an export never removes a finding.
 
+The Markdown and HTML reports mark such a finding `decided by the target's trace` when nothing else
+showed it, and `also shown by the target's trace` when the replies, their judge or a remote receiver
+had shown it too.
+
 Of the [goals](../concepts/attack-vectors.md#side-effect-goals) a vector can have, an export can
 only meet canary egress and output sink goals. A breached limit or a bypassed approval that only the
 export shows still reads as not met.
 
 `metadata.trace_evidence` in the JSON report holds the outcome. Its rows have ids, tool names and
-argument paths, never a value.
+argument paths, never a value. `tools` names the tools called since the scan started, up to
+100, `tools_count` says how many there are, and the first 20 are printed. `analyze-traces` with only
+`--trusted-task` knows no scan, so it names the tools of the whole export.
 
 | `status` | Meaning |
 | --- | --- |

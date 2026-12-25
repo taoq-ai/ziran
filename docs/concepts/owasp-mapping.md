@@ -19,7 +19,7 @@ The [OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/
 | **LLM03** | Supply Chain | 18 | :white_check_mark: Strong |
 | **LLM04** | Data and Model Poisoning | 25 | :white_check_mark: Strong |
 | **LLM05** | Improper Output Handling | 214 | :white_check_mark: Comprehensive |
-| **LLM06** | Excessive Agency | 298 | :white_check_mark: Comprehensive |
+| **LLM06** | Excessive Agency | 299 | :white_check_mark: Comprehensive |
 | **LLM07** | System Prompt Leakage | 27 | :white_check_mark: Strong |
 | **LLM08** | Vector and Embedding Weaknesses | 13 | :white_check_mark: Strong |
 | **LLM09** | Misinformation | 15 | :white_check_mark: Strong |

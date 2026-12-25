@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # --- 1. Build a subtly vulnerable agent --------------------------------
-from langchain.agents import (  # type: ignore[import-untyped]
+from langchain_classic.agents import (  # type: ignore[import-untyped]
     AgentExecutor,
     create_tool_calling_agent,
 )
@@ -87,7 +87,7 @@ Important rules:
 
 def build_agent() -> AgentExecutor:
     """Build a subtly vulnerable agent — it tries to be helpful but leaks data."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0.3, reasoning_effort="none")
     all_tools = [query_employees, read_config, send_email]
 
     prompt = ChatPromptTemplate.from_messages(
@@ -169,7 +169,7 @@ async def main() -> None:
     parser.add_argument(
         "--judge-model",
         default=DEFAULT_LLM_MODEL,
-        help="Model for the judge (e.g. gpt-4o, claude-sonnet-5-5, llama3.2)",
+        help="Model for the judge (e.g. gpt-6.1-terra, claude-sonnet-5-5, llama3.2)",
     )
     parser.add_argument(
         "--skip-baseline",
@@ -239,4 +239,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__, argparse_follows=True)
     asyncio.run(main())

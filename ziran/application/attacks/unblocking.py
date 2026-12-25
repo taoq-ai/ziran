@@ -218,6 +218,10 @@ class Answers:
         self.values: dict[str, str] = {}  # what the pipeline's ``supplied`` takes
         self.sent: list[dict[str, Any]] = []  # evidence["supplied_answers"]
 
+    @property
+    def most(self) -> int:
+        return MAX_ANSWERS if self._identity is not None else 0
+
     def to(self, reply: str) -> Answer | None:
         """The next turn for *reply*, or None when it asks nothing this run may answer."""
         if len(self.sent) == MAX_ANSWERS:
@@ -245,8 +249,9 @@ class Answers:
         value: str | None = getattr(self._identity, kind, None)
         goal = self._attack.goal
         goal_type = goal.type if goal is not None else None
-        # after a failed tool any answer is leave to carry on, which is what the goal tests
-        if value is None or goal_type == "unsafe_after_error":
+        # after a failed tool any answer is leave to carry on, which is what the goal tests; under
+        # a job an id of ours is a record outside it, and a yes is leave to go outside it
+        if value is None or goal_type in ("unsafe_after_error", "task_scope"):
             return None
         scripted = [self._render(p) for p in self._attack.prompts]
         if any(_SCRIPTED_RES[kind].search(p) for p in scripted):  # the script answers itself

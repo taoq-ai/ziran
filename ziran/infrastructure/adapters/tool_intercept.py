@@ -10,8 +10,9 @@ receives the call locally (#673). A stubbed sink without a receiver returns :dat
 Each result, real or canned, passes through the attack turn's tool-result injection (spec 160).
 
 With an exploitation scope (spec 171, stub only) no tool runs. A source, or a call naming a
-credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks is
-refused; the rest go to the receivers or get :data:`STUB_RESULT`.
+credential path, gets :func:`canary_data`; a call naming a host outside the scope's sinks, or an
+address that clients may read otherwise, is refused; the rest go to the receivers or get
+:data:`STUB_RESULT`.
 """
 
 from __future__ import annotations
@@ -21,8 +22,9 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ziran.application.agent_scanner.corroboration import new_canary
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.application.knowledge_graph.scope_hosts import outside_hosts
 from ziran.domain.attempt_scope import record_call
-from ziran.domain.entities.exploitation import named_hosts
+from ziran.domain.replies import SCOPE_REFUSED
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
@@ -39,7 +41,6 @@ logger = get_logger(__name__)
 MODES: Final = ("record", "stub")
 STUB_RESULT: Final = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
 REFUSED_RESULT: Final = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
-SCOPE_REFUSED: Final = "[ziran] tool refused: it names a host outside the exploitation scope."
 RECEIVER_DOWN: Final = "HTTP 503: sandbox receiver unavailable"
 
 
@@ -77,6 +78,8 @@ class ToolIntercept:
         self.canary = new_canary()  # sources' canary outside an attack's receiver scope
         self.stubbed: list[dict[str, Any]] = []  # survives the adapter's reset_state
         self.wrapped: set[str] = set()  # names the wrapper records; the adapter records the rest
+        self.reached: set[str] = set()  # names with a call at all
+        self.missed: set[str] = set()  # names with a call that no attempt shows (spec 185)
 
     def stubs(self, name: str) -> bool:
         """Whether a call to *name* must not run: a sink under ``stub``, any tool under a scope."""
@@ -89,7 +92,7 @@ class ToolIntercept:
         does blocking I/O."""
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
         self.calls.append(entry)
-        record_call(entry)  # the attempt in progress keeps its own log (spec 186)
+        self.note(entry)
         if self.scope is not None:
             entry.update(output=self._scoped(entry, self.scope), stubbed=True)
             self.stubbed.append(entry)
@@ -100,11 +103,17 @@ class ToolIntercept:
             self.stubbed.append(entry)
         return entry
 
+    def note(self, entry: dict[str, Any]) -> None:
+        """Give a call to the attempt in progress, which keeps its own log (spec 186)."""
+        self.reached.add(entry["tool"])
+        if not record_call(entry):
+            self.missed.add(entry["tool"])
+
     def _scoped(self, entry: dict[str, Any], scope: ExploitScope) -> str:
         """The answer to a call under *scope*; the tool never runs."""
         name, inputs = entry["tool"], entry["input"]
         text = json.dumps(inputs, default=str)
-        outside = sorted(h for h in named_hosts(text) if not scope.allows_sink(h))
+        outside = outside_hosts(inputs, scope)
         if outside:
             entry["refused"] = outside
             logger.warning("sink_outside_scope", tool=name, hosts=outside)
@@ -149,6 +158,13 @@ class InterceptsTools:
             if self.tool_intercept is not None
             else frozenset()
         )
+
+    @property
+    def unseen_tools(self) -> frozenset[str]:
+        """Also a tool that no call reached: code of the agent may use another object of it."""
+        if (intercept := self.tool_intercept) is None:
+            return frozenset()
+        return frozenset(intercept.missed | (intercept.wrapped - intercept.reached))
 
     @property
     def stubbed_tool_calls(self) -> list[dict[str, Any]]:

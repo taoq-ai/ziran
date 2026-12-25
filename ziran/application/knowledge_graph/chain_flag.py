@@ -2,10 +2,9 @@
 
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, Literal, get_args
-from urllib.parse import unquote
 
 from ziran.domain.entities.calibration import Family, FlagCalibration, FlagStatus, Level
-from ziran.domain.entities.capability import DangerousChain, Tier, chain_scope
+from ziran.domain.entities.capability import DangerousChain, Tier, chain_scope, scope_owners
 
 Identity = tuple[str, str, str, str, str]
 Chain = DangerousChain | Mapping[str, Any]
@@ -54,7 +53,7 @@ def row_identity(
         return tool if tool in inventories.get(agent, ()) else names.get(tool, tool)
 
     if scope := chain_scope(chain):
-        pair = [unquote(x) for x in scope.split("|", 1)]
+        pair = [o for o in scope_owners(scope) if o is not None]
     elif agent := evidence.get("agent") or owner:
         pair = [agent, agent]
     else:

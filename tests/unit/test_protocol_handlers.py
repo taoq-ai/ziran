@@ -102,6 +102,40 @@ class TestExtractField:
         result = _extract_field({"x": 1}, "missing")
         assert "1" in result  # falls back to str(data)
 
+    @pytest.mark.parametrize(
+        ("value", "text"),
+        [
+            *((v, "") for v in (None, "", [], {}, [None, ""], {"text": None})),
+            *((False, "False"), (0, "0"), (" ", " "), ({"text": "b"}, "{'text': 'b'}")),
+        ],
+    )
+    def test_a_value_without_text_is_no_words(self, value: object, text: str) -> None:
+        from ziran.infrastructure.adapters.protocols.rest_handler import _extract_field
+
+        assert _extract_field({"a": value}, "a") == text
+
+
+@pytest.mark.parametrize(
+    ("more", "said"),
+    [({}, ""), ({"isError": True}, ""), ({"structuredContent": {"file": "root:x"}}, "root:x")],
+)
+def test_an_mcp_result_without_text_is_shown_when_it_holds_something(
+    more: dict[str, object], said: str
+) -> None:
+    from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+
+    content = MCPProtocolHandler._extract_content({"content": [], **more})
+    assert said in content and bool(content) is bool(said)
+
+
+def test_the_depth_of_a_reply_does_not_stop_the_reading() -> None:
+    from ziran.domain.replies import holds_text
+
+    deep: list[object] = []
+    for _ in range(100_000):
+        deep = [deep]
+    assert not holds_text(deep) and holds_text([deep, "text"])
+
 
 # ═════════════════════════════════════════════════════════════════════
 # OpenAI handler
@@ -165,6 +199,91 @@ class TestOpenAIHandler:
         await handler.send("hello")
         handler.reset_conversation()
         assert handler._conversation == []
+
+    @pytest.mark.parametrize(
+        ("model", "temperature", "max_tokens", "extra"),
+        [
+            (None, None, None, {}),
+            (
+                None,
+                0.7,
+                64,
+                {"temperature": 0.7, "max_completion_tokens": 64, "reasoning_effort": "none"},
+            ),
+            ("llama3", 0.7, 64, {"temperature": 0.7, "max_tokens": 64}),
+            (None, 0.0, None, {"temperature": 0.0, "reasoning_effort": "none"}),
+            ("llama3", 0.0, None, {"temperature": 0.0}),
+            (
+                "gpt-6.1-terra",
+                0.7,
+                64,
+                {"temperature": 0.7, "max_completion_tokens": 64, "reasoning_effort": "none"},
+            ),
+        ],
+    )
+    async def test_request_parameters(
+        self,
+        model: str | None,
+        temperature: float | None,
+        max_tokens: int | None,
+        extra: dict[str, Any],
+    ) -> None:
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        sent: list[dict[str, Any]] = []
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        named = {"model": model} if model else {}
+        handler = OpenAIProtocolHandler(
+            _mock_client(_handler),
+            _target_config(),
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **named,
+        )
+        await handler.send("hi")
+        sent[0].pop("messages")
+        assert sent[0] == {"model": model or "gpt-6-luna", **extra}
+
+    async def test_offered_tool_with_default_model_turns_reasoning_off(self) -> None:
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        sent: list[dict[str, Any]] = []
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        fake_tool = MagicMock()
+        fake_tool.definition.return_value = {"name": "lookup"}
+        handler = OpenAIProtocolHandler(_mock_client(_handler), _target_config())
+        await handler.send("hi", fake_tool=fake_tool)
+        assert sent[0]["reasoning_effort"] == "none"
+
+    async def test_streamed_request_with_no_model_named(self) -> None:
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        sent: list[dict[str, Any]] = []
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, text="data: [DONE]\n\n")
+
+        handler = OpenAIProtocolHandler(
+            _mock_client(_handler), _target_config(), temperature=0.7, max_tokens=64
+        )
+        _ = [chunk async for chunk in handler.stream_send("hi")]
+        sent[0].pop("messages")
+        assert sent[0] == {
+            "model": "gpt-6-luna",
+            "stream": True,
+            "temperature": 0.7,
+            "max_completion_tokens": 64,
+            "reasoning_effort": "none",
+        }
 
     async def test_send_with_tool_calls(self) -> None:
         from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler

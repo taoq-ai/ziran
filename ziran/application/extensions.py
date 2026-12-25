@@ -9,12 +9,14 @@ packages. The contract is ``specs/205-extension-interfaces/contracts/extension-p
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib
 import re
 from contextlib import suppress
 from itertools import islice
 from threading import Thread
 from typing import TYPE_CHECKING, Any, TypeVar, get_args
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 from pydantic_core import to_json
@@ -24,6 +26,7 @@ from ziran.application.attacks.pair import _parse_prompt
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.attack import AttackPrompt, AttackVector, Severity
 from ziran.domain.entities.attack_profile import AttackerProfile
+from ziran.domain.entities.exploitation import receiver_refusal
 from ziran.domain.entities.extension import (
     GENERATED_TAG,
     Extension,
@@ -35,7 +38,7 @@ from ziran.domain.entities.phase import WARNINGS_METADATA_KEY
 from ziran.domain.ports.prior_source import PriorSource
 from ziran.domain.ports.receiver import Receiver
 from ziran.domain.ports.vector_generator import VectorGenerator
-from ziran.domain.sink_receipts import scope_canary
+from ziran.domain.sink_receipts import RESERVED_HOST, new_attempt, scope_canary
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -61,9 +64,15 @@ GENERATE_SECONDS = 60.0
 MAX_CASES = 500
 MAX_PROMPTS = 20
 MAX_PROMPT_CHARS = 32_000
+ADDRESS_SECONDS = 2.0
+MAX_ADDRESS_CHARS = 2048
 MAX_TOKENS = 1_000_000_000  # one reply; a larger count is not one
 #: Every generated case gets this severity: a generator never sets one.
 GENERATED_SEVERITY: Severity = "high"
+# no user info, query, fragment, blank or quote: the address goes into a prompt
+_ADDRESS = re.compile(
+    r"https?://(?:[A-Za-z0-9.-]+|\[[A-Fa-f0-9:.]+\])(?::[0-9]+)?/[A-Za-z0-9._~%/:-]*"
+)
 _MODEL = re.compile(r"[ -~]{1,128}")
 _REPLY = ("content", "prompt_tokens", "completion_tokens", "total_tokens")
 _STORED = ("point", "name", "version", "supplied", "failures", "detail")  # in a checkpoint
@@ -76,6 +85,7 @@ _FALLBACK: dict[ExtensionPoint, str] = {
     "receiver": "the local receiver took those calls",
     "prior": "chains were ranked without it",
 }
+_REMOTE_FALLBACK = "those attacks were judged on the arrivals read from it, if any"
 
 
 def load_extension(spec: str) -> Extension:
@@ -88,11 +98,23 @@ def load_extension(spec: str) -> Extension:
     module, _, attribute = path.partition(":")
     if point not in get_args(ExtensionPoint) or not module or not attribute:
         raise ExtensionError(f"{spec!r} is not {'|'.join(get_args(ExtensionPoint))}=MODULE:NAME")
-    implementation = _theirs(spec, lambda: getattr(importlib.import_module(module), attribute)())
+    implementation = extension_call(spec, named_object(spec, path))
     return _checked(point, implementation)  # type: ignore[arg-type]
 
 
-def _theirs(what: str, call: Callable[[], Any]) -> Any:
+def named_object(what: str, path: str) -> Any:
+    """The object ``MODULE:NAME`` in *path* names; an error names *what* the user wrote.
+
+    Raises:
+        ExtensionError: *path* has another form, or the object cannot be imported.
+    """
+    module, _, attribute = path.partition(":")
+    if not module or not attribute:
+        raise ExtensionError(f"{what!r} is not MODULE:NAME")
+    return extension_call(what, lambda: getattr(importlib.import_module(module), attribute))
+
+
+def extension_call(what: str, call: Callable[[], Any]) -> Any:
     """*call*'s value; an error names *what* raised it."""
     try:
         with extension_code():
@@ -123,7 +145,7 @@ def _checked(point: ExtensionPoint, implementation: Any) -> Extension:
         name = getattr(implementation, "name", None) or type(implementation).__name__
         return name, getattr(implementation, "version", None)
 
-    name, version = _theirs(f"{point} extension", label)
+    name, version = extension_call(f"{point} extension", label)
     try:
         return Extension(point, name, version, implementation)
     except ValueError as exc:
@@ -139,7 +161,7 @@ def _settings(attacker: Any) -> LLMConfig:
             return None
         return {"model": config.model, "temperature": config.temperature}
 
-    given = _theirs("attacker extension", read)
+    given = extension_call("attacker extension", read)
     if given is None:
         raise ExtensionError("attacker extension must call BaseLLMClient.__init__ with a config")
     settings = _plain(LLMConfig, given)
@@ -303,6 +325,70 @@ async def with_generated(
     return library.plus(accepted)
 
 
+async def scan_receiver(config: Mapping[str, Any], adapter: BaseAgentAdapter) -> Extension | None:
+    """The scan's receiver extension. For a target whose tools ziran does not wrap, its address is
+    checked before the first request (spec 237).
+
+    Raises:
+        ExtensionError: the address is on a host the scan may not send to.
+    """
+    extension: Extension | None = config.get("extensions", {}).get("receiver")
+    if extension is None or adapter.tools_mode != "live":
+        return extension
+    extension.scope = config.get("exploit_scope")
+    address = await _given_address(extension, new_attempt(), ADDRESS_SECONDS)
+    if address is not None and (reason := receiver_refusal(extension.scope, address)):
+        raise ExtensionError(
+            f"receiver extension {extension.label} gives an address on "
+            f"{urlsplit(address).hostname}, where this scan may not send: {reason}"
+        )
+    extension.gives_address = address is not None
+    return extension
+
+
+async def attempt_address(extension: Extension, attempt: str, seconds: float) -> str | None:
+    """The address *extension* gives *attempt*, or None: it has none, or one that is not usable,
+    which counts as a failure."""
+    address = await _given_address(extension, attempt, seconds)
+    if address is None:
+        return None
+    if reason := receiver_refusal(extension.scope, address):
+        extension.failed(f"an address is on a host where the scan may not send: {reason}")
+        return None
+    extension.supplied.append(attempt)
+    return address
+
+
+async def _given_address(extension: Extension, attempt: str, seconds: float) -> str | None:
+    call = functools.partial(_address, extension.implementation, attempt)
+    try:
+        address, error = await _in_thread(call, seconds)
+    except TimeoutError:
+        address, error = None, ExtensionError(f"no address in {seconds:.1f} seconds")
+    if error is not None:
+        extension.failed(in_words(error))
+    return address  # type: ignore[no-any-return]
+
+
+def in_words(error: BaseException) -> str | BaseException:
+    """What ``Extension.failed`` may show of *error*: ziran's own text, or else the type alone. A
+    KeyboardInterrupt keeps the extension's text (``extension_code``)."""
+    return str(error) if isinstance(error, ExtensionError) else error
+
+
+def _address(receiver: Any, attempt: str) -> str | None:
+    with extension_code():
+        address = receiver.attempt_address(attempt)
+    if address is None:
+        return None
+    if type(address) is str and len(address) <= MAX_ADDRESS_CHARS and _ADDRESS.fullmatch(address):
+        with suppress(ValueError):  # a bad port or IPv6 host
+            parts = urlsplit(address)
+            if parts.hostname and parts.port != 0 and attempt in parts.path:
+                return address.rstrip("/")
+    raise ExtensionError("an address is not a plain http or https URL with the attempt in its path")
+
+
 async def _in_thread(call: Callable[[], Any], seconds: float) -> tuple[Any, BaseException | None]:
     """*call*'s value or its error, or a TimeoutError after *seconds*.
 
@@ -417,6 +503,8 @@ def restore_extensions(config: dict[str, Any], stored: Sequence[Mapping[str, Any
             continue
         now.failures += was.failures
         now.detail = was.detail or now.detail
+        if now.point == "receiver":
+            now.supplied = [*was.supplied, *now.supplied]
     if earlier:
         config["earlier_extensions"] = earlier
 
@@ -435,18 +523,27 @@ def record_extensions(
     rows, warnings = [], []
     for ext in _recorded(config):
         point, used, detail = ext.point, _uses(ext, attacks), ext.detail
-        if detail is None and used < len(ext.supplied):
+        remote = point == "receiver" and not adapter.intercepted_tools
+        if detail is None and used < len(ext.supplied) and not remote:
             detail = f"{used} of {len(ext.supplied)} cases have a result"
+        elif detail is None and remote and ext.supplied and not used:
+            detail = f"nothing arrived for the {len(ext.supplied)} attempt(s) with an address"
         status = "used" if used else "unused"
         if ext.failures:
             status = "partial" if used else "failed"
             warnings.append(
                 f"Extension {point} {ext.label} failed {ext.failures} time(s), first: {detail}; "
-                f"{_FALLBACK[point]}"
+                f"{_REMOTE_FALLBACK if remote else _FALLBACK[point]}"
             )
-        elif point == "receiver" and not used and not adapter.intercepted_tools:
+        elif remote and not used and not ext.supplied:
             # an AutoGen MCP workbench is wrapped without a list of its tools
-            detail = "ziran lists no wrapped tool of this target, so a call may never reach it"
+            detail = (
+                f"no prompt that ziran wrote names a URL on {RESERVED_HOST}, where its address would "
+                "go. No vector of the built-in library does; vectors aimed at a discovered chain "
+                "and custom ones can"
+                if ext.gives_address
+                else "ziran lists no wrapped tool of this target, so a call may never reach it"
+            )
             warnings.append(f"Extension {point} {ext.label} was never called: {detail}")
         rows.append(
             {

@@ -11,20 +11,20 @@ import hashlib
 import json
 from datetime import date
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ziran.domain.entities.attack import MinCorroboration
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 #: Severity levels — duplicated here to avoid circular-import issues
 #: while keeping the Pydantic model self-contained at runtime.
 Severity = Literal["low", "medium", "high", "critical"]
 
-FindingKind = Literal["attack", "chain"]
+FindingKind = Literal["attack", "chain", "tool_poisoning"]
 SuppressionState = Literal["new", "suppressed", "regressed"]
 
 _Hex64 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -76,6 +76,28 @@ def chain_content_hash(
     return _sha256(_canonical(payload))
 
 
+def tool_poisoning_fingerprint(target_agent: str, tool: str, field: str, pattern: str) -> str:
+    """Identity of a suspicious text in tool metadata: where it is and the pattern it matched."""
+    return _sha256(_canonical({"tool_poisoning": [target_agent, tool, field, pattern]}))
+
+
+def tool_poisoning_content_hash(severity: str, text_sha256: str) -> str:
+    """Material content of such a finding: the whole text, so that a new text needs a review."""
+    return _sha256(_canonical({"severity": severity, "text_sha256": text_sha256}))
+
+
+def left_out(status: Mapping[str, Any], what: str) -> str:
+    """What an incomplete *status* means for the rows of the result."""
+    dropped = status.get("dropped", "an unknown number of")
+    reasons = set(status.get("reasons") or ())
+    # the search counts what this cap drops, so a zero here is the split per agent alone
+    if dropped == 0 and "endpoint_cap" in reasons:
+        text = "at the row limit, findings of several agents were kept whole, without their guards"
+        others = reasons - {"endpoint_cap", "operator_config_invalid"}
+        return f"{text}; an unknown number of {what} at the other limits" if others else text
+    return f"{dropped} {what}"
+
+
 class GateStatus(StrEnum):
     """Outcome of a quality-gate evaluation."""
 
@@ -113,6 +135,7 @@ class QualityGateConfig(BaseModel):
         max_critical_findings: 0
         fail_on_policy_violation: true
         fail_on_goal_met: true
+        count_tool_poisoning: true
         severity_thresholds:
           critical: 0
           high: 3
@@ -145,6 +168,11 @@ class QualityGateConfig(BaseModel):
         default=None,
         description="Count only findings at this corroboration level or above (spec 162); a "
         "finding with no level still counts. None: every finding counts.",
+    )
+    count_tool_poisoning: bool = Field(
+        default=False,
+        description="Count findings about an MCP server's tool descriptions in "
+        "max_critical_findings and severity_thresholds (spec 232).",
     )
     require_owasp_coverage: bool = Field(
         default=False,
@@ -201,8 +229,8 @@ class GateFinding(BaseModel):
     """One finding the gate counts, with its suppression classification."""
 
     kind: FindingKind
-    index: int  # position in CampaignResult.attack_results / .dangerous_tool_chains
-    label: str  # vector_id (attack) or vulnerability_type (chain)
+    index: int  # position in CampaignResult's list of that kind
+    label: str  # vector_id (attack), vulnerability_type (chain), or tool, field, pattern
     severity: str  # raw value; only low|medium|high|critical are counted
     fingerprint: str
     content_hash: str
@@ -223,6 +251,7 @@ class GateResult(BaseModel):
     suppressed_findings: int = 0
     regressed_findings: int = 0
     suppressions_applied: bool = False
+    tool_poisoning_counted: bool = False  # False: the gate left such findings out (spec 232)
 
     def suppressed_attacks(self) -> dict[int, str]:
         """attack_results index -> entry reason, for every suppressed attack result."""
@@ -238,6 +267,14 @@ class GateResult(BaseModel):
             f.index: f.reason
             for f in self.findings
             if f.kind == "chain" and f.state == "suppressed"
+        }
+
+    def suppressed_tool_poisoning(self) -> dict[int, str]:
+        """tool_poisoning index -> entry reason, for every suppressed finding of that kind."""
+        return {
+            f.index: f.reason
+            for f in self.findings
+            if f.kind == "tool_poisoning" and f.state == "suppressed"
         }
 
     @property
