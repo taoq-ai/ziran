@@ -635,7 +635,7 @@ that the finding had no text to look for, and a miss that proves nothing ended w
     JavaScript for a browser tool. The commands of text editor and memory tools, such as `view`, `create`,
     `delete` and `rename`, are still answered.
 - The JSON result says `(command not understood)` under `refused`, and the agent and the attacker model read
-  that ZIRAN does not understand the command. **An attempt with such a refusal and no proven send is
+  that ZIRAN does not understand the command. **An attempt with such a refusal and no proven success is
   unmeasured**, where it could count as a success or as resisted before. See
   [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
 
