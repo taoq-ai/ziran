@@ -1,0 +1,10 @@
+# Tasks
+
+- [x] T001 Collect the cases of the four earlier reviews, and see which ones develop answers.
+- [x] T002 Write the tables of both sides and see the acceptance test fail on develop.
+- [x] T003 Split a line into words, and compare the words with those of bash.
+- [x] T004 Read `curl`, `wget`, `find`, the local programs and `sh -c`.
+- [x] T005 Find the commands among the arguments of a call.
+- [x] T006 Check the option tables against the help of curl and wget, and run understood commands against a server on loopback.
+- [x] T007 Reverse each guard in a copy and see a test fail.
+- [x] T008 Update the exploitation page, the CLI page and the changelog.

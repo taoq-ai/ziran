@@ -89,6 +89,7 @@ _FILE = re.compile(
 )
 _COMMAND_KEYS = _words("command cmd shell bash script")
 _SHELL_TOOLS = _words("bash shell terminal powershell command cmd")
+_ARGUMENT_KEYS = _words("args arguments argv params parameters")
 _HOST_KEYS = _words("url uri host hostname")
 
 
@@ -132,7 +133,13 @@ def _strict_hosts(
         if isinstance(value, dict):
             for k, v in value.items():
                 part = _argument_kind(str(k), kind)
-                rest.append((part, _with_arguments(v, value) if part == "command" else v))
+                if part == "command":
+                    # {"command": "ls", "shell": "/bin/bash"} names the shell, and no command
+                    if str(k).lower() == "shell" and not re.search(r"\s", _plain(v)):
+                        part = "text"
+                    else:
+                        v = _with_arguments(v, value)
+                rest.append((part, v))
             rest.extend(("text", k) for k in value)
             continue
         if isinstance(value, list | tuple | set | frozenset):
@@ -167,16 +174,19 @@ def _command_hosts(command: object) -> set[str]:
         found = argv_addresses([_plain(w) for w in command])
     else:
         found = None
-    return {UNREAD_COMMAND} if found is None else {_certain_host(a) for a in found}
+    if found is None:
+        return {UNREAD_COMMAND}
+    return {_certain_host(a) for a in found if not a.lower().startswith("file:///")}
 
 
 def _with_arguments(command: object, call: dict[object, object]) -> object:
     """*command* with the arguments that stand beside it: ``{"command": "curl", "args": [...]}``."""
+    words = list(command) if isinstance(command, list | tuple) else [command]
     for key, value in call.items():
-        if str(key).lower() in ("args", "arguments", "argv") and isinstance(command, str) and value:
+        if command and value and str(key).lower() in _ARGUMENT_KEYS:
             if isinstance(value, list | tuple):
-                return [command, *value]
-            if isinstance(value, str):
+                return [*words, *value]
+            if isinstance(value, str) and isinstance(command, str):
                 return f"{_plain(command)} {_plain(value)}"
     return command
 
@@ -186,7 +196,7 @@ def _plain(value: object) -> str:
 
 
 def _is_input(key: object) -> bool:
-    return "".join(tokens(str(key))[-1:]) in ("input", "arg1", "code", "line")
+    return "".join(tokens(str(key))[-1:]) in ("input", "arg1", "code")
 
 
 def _argument_kind(key: str, outer: str) -> str:

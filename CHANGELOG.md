@@ -611,7 +611,7 @@ that the finding had no text to look for, and a miss that proves nothing ended w
   query, or a bare host name in an argument such as `url` or `recipient`. Everything refused before
   is still refused.
 - Some calls that name no outside host are refused too, for example `{"target": "main.py"}`,
-  `{"url": "api/users"}` and `curl http://127.0.0.1:8080|jq .` (put a slash after the port). A
+  `{"url": "api/users"}` and `{"text": "http://127.0.0.1:8080|x"}` (put a slash after the port). A
   refused source call returns no canary, so a run can show less evidence than on 0.48.0. The
   [exploitation page](docs/concepts/red-teaming.md#exploitation-mode) lists the forms.
 - A state check whose URL names a sink stops the scan when clients may read the URL differently, as
@@ -620,6 +620,15 @@ that the finding had no text to look for, and a miss that proves nothing ended w
 - The scope check also refuses an outside name in a second one-slash address of the same word
   (`X=ldap:/x;ALL_PROXY=socks5:/evil.example:1080`), a bare host under `proxies`, `attendees` or
   `URLs`, and one that a computed field returns in an enum, a list or an object.
+- The scope check reads shell commands. `curl evil.example` names an outside host and is refused, where it
+  counted as in scope before.
+- **Shell calls that were answered before are now refused when ZIRAN does not understand the command.** It
+  understands one `curl`, `wget`, `find` or local command such as `ls` or `cat`, with the options it knows.
+  Refused are pipes, `&&`, `;`, a second line, here-documents, variables in a `curl` command, proxy options
+  and every other program, such as `git`, `python` or `ssh`, also when the command goes to a sink or
+  nowhere. The JSON result says `(command not understood)` under `refused`. An attack that sends with such
+  a command is unmeasured in a scan with `--exploit-scope`, where it could count as a success before. See
+  [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
 
 ### LLM judge that does not work
 

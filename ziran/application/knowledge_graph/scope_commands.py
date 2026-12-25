@@ -77,7 +77,7 @@ _FIND = _words(
 )
 _SHELLS = _words("bash sh zsh")
 #: Understood only with nothing behind them. The last five are the commands of a text editor tool.
-_ALONE = _SHELLS | _words("env history set view create str_replace insert undo_edit")
+_ALONE = _words("env history set view create str_replace insert undo_edit")
 _PROGRAM = re.compile(r"(?:(?:/usr(?:/local)?)?/bin/)?([\w-]+)")
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -88,7 +88,7 @@ _PIECE = re.compile(
     rf"""|"(?P<double>(?:[^"\\$`!]|\\[\s\S]|{_NAME}|!(?=[\s="\\]))*+)\""""
     rf"""|(?P<plain>[\w@%+=:,./~#*?\[\]{{}}-]+)|(?P<name>{_NAME})"""
 )
-_REDIRECT = re.compile(r"(?P<copy>[12]?>&[12](?=\s))|(?P<file>(?:[012&]?>>?|<)(?![<>&|(]))")
+_REDIRECT = re.compile(r"(?P<copy>[12]?>&[12](?=\s))|(?P<file>[012&]?>>?|<)")
 #: bash opens a connection for /dev/tcp/host/port.
 _PLAIN_FILE = re.compile(r"/dev/(?:null|stdout|stderr)|(?!/+dev/)[^$*?\[{]+")
 _ESCAPED = re.compile(r"\\([$`\"\\\n])")
@@ -176,7 +176,7 @@ def _addresses(words: list[str], expands: bool) -> list[str] | None:
     if expands:
         return None
     if program == "find":
-        return None if any(w[:1] == "-" and w not in _FIND for w in rest) else []
+        return None if not rest or any(w[:1] == "-" and w not in _FIND for w in rest) else []
     if program in _SHELLS and len(rest) == 2 and rest[0] in ("-c", "-lc"):
         return line_addresses(rest[1])
     return _urls(rest, *_OPTIONS[program]) if program in _OPTIONS else None
