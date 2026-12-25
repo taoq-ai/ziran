@@ -43,7 +43,7 @@ from ziran.application.knowledge_graph.chain_analyzer import (
 )
 from ziran.application.knowledge_graph.chain_evidence import promote_by, reduce_facts
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.application.knowledge_graph.guards import owned_guards
+from ziran.application.knowledge_graph.guards import owned_guards, unknown_agents
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
 from ziran.application.static_analysis.analyzer import (
@@ -714,6 +714,7 @@ def audit_claude_code(
     parent_tools: Iterable[str] | None = None,
     tier: str = "evidenced",
     routes: Iterable[ClaudeCodeRoute] = (),
+    python_agents: Iterable[str] = (),
 ) -> AnalysisReport:
     """Static findings for every agent in *scan*; files_analyzed = scan.files_analyzed.
 
@@ -724,6 +725,7 @@ def audit_claude_code(
     session's tool set from the settings (#663); None when they list none, and the session's
     chains are then possible, so they are searched only with ``tier="all"``. ``routes`` are the
     skills and agent hooks that exchange data with the session or a subagent (spec 204).
+    ``python_agents`` are the agents the caller found in Python files: a guard can name them.
     """
     config = config or StaticAnalysisConfig.default()
     # one-shot iterables are read once, so every consumer sees the same sets
@@ -822,6 +824,9 @@ def audit_claude_code(
                     )
                 )
         findings += [dataclasses.replace(f, agent=skill.name, atlas=_SKILL_ATLAS) for f in rows]
+    known = [SESSION, *(a.name for a in (*scan.agents, *scan.skills))]
+    known += [r.guard_owner for r in links if r is not None and r.guard_owner is not None]
+    warnings += unknown_agents(guards, [*known, *python_agents, *python.agent_names])
     report = AnalysisReport(
         files_analyzed=scan.files_analyzed + analyzed,
         tool_inventories=inventories,

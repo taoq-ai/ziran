@@ -55,18 +55,20 @@ def python_agent_findings(
     tree: ast.Module,
     path: Path,
     agents: list[PythonAgent] | None = None,
+    names: set[str] | None = None,
     folder: Folder | None = None,
 ) -> list[StaticFinding]:
     """The rows for the agents in *tree*; those of the possible tier are the unread agents.
 
-    *agents* gets the agents that were read. Their tools can stand in other files of *folder*,
-    which only ever add to what the file shows alone.
+    *agents* gets the agents that were read, and *names* the name of each. Their tools can
+    stand in other files of *folder*, which only ever add to what the file shows alone.
     """
     read: list[PythonAgent] = []
-    rows = _read(tree, path, read, folder)
+    names = set() if names is None else names
+    rows = _read(tree, path, read, names, folder)
     if any(agent.followed for agent in read):
         own: list[PythonAgent] = []
-        rows = _with_own(rows, read, _read(tree, path, own, None), own)
+        rows = _with_own(rows, read, _read(tree, path, own, names, None), own)
     if agents is not None:
         agents += read
     return rows
@@ -119,12 +121,17 @@ def _with_own(
 
 
 def _read(
-    tree: ast.Module, path: Path, agents: list[PythonAgent], folder: Folder | None
+    tree: ast.Module,
+    path: Path,
+    agents: list[PythonAgent],
+    names: set[str],
+    folder: Folder | None,
 ) -> list[StaticFinding]:
     rows: list[StaticFinding] = []
     cost = 0
     for agent in find_agents(tree, path.stem, folder, path):
         before = len(rows)
+        names.add(agent.name)
         nodes = _nodes(agent) if cost < _MAX_COST else {}
         cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
         if cost > _MAX_COST:

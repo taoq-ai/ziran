@@ -9,8 +9,10 @@ from ipaddress import ip_address
 from pathlib import PurePosixPath
 from typing import Literal, NamedTuple
 
+from ziran.application.hybrid.mask import mask
 from ziran.domain.entities.chain_fact import GuardEffect
 from ziran.domain.entities.guard import Guard, GuardKind, GuardScope
+from ziran.domain.text import bounded_tool_name
 from ziran.domain.tool_roles import _SEND_COMMANDS
 from ziran.domain.tool_summary import _CONTENT, _PATHS, CODE_FIELDS, DESTINATION_FIELDS
 from ziran.domain.tool_words import _words, tokens
@@ -48,6 +50,21 @@ def owned_guards(guards: Iterable[Guard], owner: str) -> tuple[Guard, ...]:
     The rules of *owner* bind there without a name. The rest stay, so indices do not move.
     """
     return tuple(g.model_copy(update={"agent": None}) if g.agent == owner else g for g in guards)
+
+
+UNKNOWN_AGENT = "Guard for agent "
+
+
+def unknown_agents(guards: Iterable[Guard], known: Iterable[str | None]) -> list[str]:
+    """One warning per agent that a guard names and that is not one of the *known* agents."""
+    found = {*known}
+    missing = dict.fromkeys(g.agent for g in guards if g.agent not in found)
+    return [
+        f"{UNKNOWN_AGENT}{mask(bounded_tool_name(a))!r} applies to nothing: "
+        "no agent with that name was found"
+        for a in missing
+        if a is not None
+    ]
 
 
 def allowlist_excludes(guard: Guard, host: str) -> bool:

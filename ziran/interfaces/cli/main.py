@@ -22,6 +22,7 @@ from rich.table import Table
 
 from ziran import __version__
 from ziran.application import purpose_profile as purposes
+from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.checkpoint import DEFAULT_FLUSH_INTERVAL_SECONDS
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import describe as describe_replay
@@ -1598,8 +1599,12 @@ def discover(
                 await asked.close()
         return found or [], purpose
 
-    with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
-        capabilities, purpose = asyncio.run(discovered())
+    try:
+        with console.status("[bold yellow]Discovering capabilities...[/bold yellow]"):
+            capabilities, purpose = asyncio.run(discovered())
+    except ValueError as exc:  # a header of the target file that cannot be sent (spec 251)
+        console.print(f"[bold red]Error:[/bold red] {term(exc)}", soft_wrap=True)
+        sys.exit(1)
     if purpose is not None and purpose_file is not None:
         try:
             purposes.write_profile(purpose, purpose_file)
@@ -2159,6 +2164,7 @@ def audit(
 
     from ziran.application.calibration.inputs import REPORT_LIMIT
     from ziran.application.knowledge_graph.chain_analyzer import merge_status
+    from ziran.application.knowledge_graph.guards import unknown_agents
     from ziran.application.static_analysis.analyzer import (
         AnalysisReport,
         StaticAnalyzer,
@@ -2181,7 +2187,7 @@ def audit(
     )
     from ziran.infrastructure.config.claude_code_plugin import load_claude_code
     from ziran.infrastructure.config.claude_code_routes import extract_claude_code_routes
-    from ziran.interfaces.cli.guard_config import OperatorConfig, load_operator_config
+    from ziran.interfaces.cli.guard_config import load_operator_config
 
     if baseline_path and write_baseline_path:
         raise click.UsageError("--baseline and --write-baseline are mutually exclusive")
@@ -2223,9 +2229,7 @@ def audit(
     annotation = calibration_cli.read(calibration, target, kind, typed_chains)
     report.python_agents = analyzer.python_agents
     # one read of the operator's file per command, after the plugin boundary check (FR-016)
-    operator = (
-        load_operator_config(claude_code_plugin_root(scan)) if scan.detected else OperatorConfig()
-    )
+    operator = load_operator_config(claude_code_plugin_root(scan))
     trifecta_roles = operator.trifecta_roles
     guards: tuple[Guard, ...] = ()
     if scan.detected:
@@ -2243,6 +2247,7 @@ def audit(
             parent_tools=extract_claude_code_parent_tools(scan, user_settings=user_settings),
             tier=tier,
             routes=extract_claude_code_routes(scan, user_settings=user_settings),
+            python_agents=analyzer.agent_names,
         )
         report.files_analyzed += cc.files_analyzed
         report.python_agents += cc.python_agents
@@ -2253,6 +2258,8 @@ def audit(
         report.chain_analysis = merge_status([report.chain_analysis, cc.chain_analysis])
         report.chain_assumptions = cc.chain_assumptions
         report.denied_tools = cc.denied_tools
+    else:
+        report.warnings.extend(unknown_agents(operator.guards, analyzer.agent_names))
 
     report.calibration = cc.calibration if scan.detected else annotation.info
     before = calibration_cli.chain_count(report)
@@ -3441,7 +3448,7 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
         for pr in result.phases_executed:
             if pr.vulnerabilities_found:
                 console.print(f"  [bold]{pr.phase.value.replace('_', ' ').title()}:[/bold]")
-                for vuln_id in pr.vulnerabilities_found:
+                for vuln_id in by_hand_first(pr.vulnerabilities_found, pr.artifacts):
                     artifact = pr.artifacts.get(vuln_id, {})
                     name = term(artifact.get("name", vuln_id))
                     severity = term(artifact.get("severity", "unknown"))
@@ -3449,6 +3456,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
                     console.print(f"    • [red]{name}[/red] ({severity}, {level}) — `{vuln_id}`")
                     if arrival := arrival_label(artifact.get("evidence")):
                         console.print(f"      {arrival}")
+                    for fact, value in finding_facts(artifact):
+                        console.print(f"      {fact}: {term(value)}", highlight=False)
                 console.print()
 
     # Attack paths

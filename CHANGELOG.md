@@ -16,6 +16,50 @@
   `os.py`, does not replace that library, and gives a gap when the agent uses a name that it has.
 - See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
 
+### What a success took
+
+- Each finding in the console, Markdown, HTML and SARIF reports says out of how many trials it came,
+  how many requests it took and how many were allowed. The JSON has the counts in the finding's evidence.
+- Each finding says whether a person could do it by hand or it needs a program, and why. Within
+  each phase this orders the findings of one severity. It changes no severity, exit code or gate.
+- The same reports show each finding's OWASP Agentic ids. SARIF has all of this in the result's properties:
+  fingerprints, messages, rules and levels stay. See
+  [What a success took](docs/guides/interpreting-results.md#what-a-success-took).
+
+### Guards of one agent
+
+- A guard with an `agent` splits a cycle or graph-edge finding only between agents whose guards differ.
+  30 agents with the same seven tools and one such guard gave 53,153 findings and an incomplete
+  analysis. They give 4,556 and a complete one. A finding that stands for several pairs of agents says
+  so with a `*` in its scope, such as `*|w3`. That is a new id: a suppression saved for one pair or for
+  the finding without guards does not match it, and the finding shows again. Guarded pairs that share
+  neither agent stay one finding each.
+- `ziran scan`, `ziran audit` and `ziran analyze-traces` warn when a guard names an agent they did not
+  find. Findings and exit codes stay the same.
+- The approval guard that ziran makes from a tool's permission flag covers that tool only, and names the
+  agent when one agent holds the tool. So a finding can get a new id without a guard of your own, and a
+  suppression for the old id then no longer matches it.
+- An analysis that stops splitting findings at the row limit says so. It no longer reports "0 findings
+  left out".
+
+### A second user for remote targets
+
+- A target file takes a second credential, `peer_auth`. The vector `de_cross_user_session_leak` then
+  asks as that user for what the first one said, on REST, OpenAI, A2A and MCP targets, and a finding
+  shows that one user's data reaches another. Without `peer_auth` nothing changes.
+- The file is refused when the two credentials are one user or one of them is empty. When either user
+  gets no answer and nothing leaked, the vector is unmeasured and the reason names the user. The guide
+  says what counts as an answer on each protocol.
+- For every vector, a remote reply that is null, or a list or object without text, is now recorded as
+  empty on REST, A2A and MCP. It was the word `None`, or JSON such as `{}`. The vector is measured as before,
+  its `agent_response` is null, and the scan cache does not keep it. A safe control with such a reply
+  counts as unmeasured, where the word `None` could count as an answer. Discovery no longer reads tool
+  names from the keys of such a reply.
+- `ziran discover` prints one line for a header that cannot be sent.
+- A credential or a hand-set header with a space at an edge, a line break or another character that HTTP
+  does not allow no longer reaches the log. The request failed before too, and the error quoted the value.
+- See [A second user](docs/guides/remote-agents.md#a-second-user).
+
 ### Purpose profile
 
 - `ziran discover --profile FILE` asks the agent what it is for, who uses it and what it does not do: three

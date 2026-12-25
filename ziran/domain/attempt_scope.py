@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 @dataclass
 class Attempt:
     queries: int = 0  # target invocations actually sent
+    allowed: int | None = None  # the most one run may send; None when its executor did not say
     calls: list[dict[str, Any]] = field(default_factory=list)  # wrapper entries, in order
     delivered: list[str] = field(default_factory=list)  # tools whose result carried the injection
     replayed: bool = False  # a cache hit: no query was sent
@@ -62,6 +63,12 @@ def count_query() -> None:
     """Count one target invocation; call it just before the invocation is sent."""
     if (attempt := _scope.get()) is not None:
         attempt.queries += 1
+
+
+def allow_queries(most: int) -> None:
+    """Say how many target invocations the run about to start sends at most (spec 257)."""
+    if (attempt := _scope.get()) is not None:
+        attempt.allowed = most
 
 
 def record_message(adapter: BaseAgentAdapter, message: str) -> None:

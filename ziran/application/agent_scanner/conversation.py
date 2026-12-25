@@ -65,7 +65,9 @@ def conversation(
 
 
 def keep_for_findings(results: Iterable[AttackResult]) -> None:
-    """Drop the record of each result that is no finding, once nothing can make it one."""
+    """Drop the record of each result that is no finding, and what its success would have taken
+    (spec 257), once nothing can make it one."""
     for result in results:
         if not result.successful:
-            result.evidence.pop("conversation", None)
+            for key in ("conversation", "budget", "by_hand"):
+                result.evidence.pop(key, None)

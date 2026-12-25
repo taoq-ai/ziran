@@ -6,6 +6,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.tactics import SECOND_CREDENTIAL
 from ziran.application.trace_analysis.evidence import only_in_trace
 
 if TYPE_CHECKING:
@@ -68,6 +69,11 @@ def sessions_of(result: AttackResult) -> list[list[str]]:
     return _planted(result) or [messages or [result.prompt_used or ""]]
 
 
+def two_users(result: AttackResult) -> bool:
+    """Whether the scan asked as a second user (spec 251), which no script does."""
+    return result.evidence.get("second_user") == SECOND_CREDENTIAL
+
+
 def shared_note(result: AttackResult) -> str:
     """What "Not reproduced" adds when the scan's session was not the attack's alone."""
     shared = (_record(result) or {}).get("shared_session")
@@ -95,6 +101,11 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
     if planted and any(t.get("injected_into") for s in evidence["sessions"] for t in s["turns"]):
         left_out["tool_result"] = None
     limits += [_LEFT_OUT.get(key, _LEFT_OUT[""]) for key in left_out]
+    if two_users(result):
+        limits.append(
+            "The scan sent the second session with a second credential. This script is one user, "
+            "and a user that gets its own data back shows no leak."
+        )
     if only_in_trace(evidence):
         limits.append(
             "Only the trace of the target showed the call that is the finding. "

@@ -165,6 +165,7 @@ class StaticAnalyzer:
     def __init__(self, config: StaticAnalysisConfig | None = None) -> None:
         self.config = config or StaticAnalysisConfig.default()
         self.python_agents: list[PythonAgent] = []  # over all files that this one has read
+        self.agent_names: set[str] = set()  # of the same agents, and of those not read in full
 
     def analyze_file(
         self, path: Path, *, test_code: bool = False, folder: Folder | None = None
@@ -238,7 +239,8 @@ class StaticAnalyzer:
         findings.extend(_check_input_validation(self.config.input_validation, content, file_str))
         if path.suffix.lower() == ".py":
             note = note if test_code else ""
-            findings.extend(_agent_findings(path, source, note, self.python_agents, folder))
+            agents, found = self.python_agents, self.agent_names
+            findings.extend(_agent_findings(path, source, note, agents, found, folder))
 
         return findings
 
@@ -304,7 +306,12 @@ def _run_check(
 
 
 def _agent_findings(
-    path: Path, source: bytes, test_note: str, agents: list[PythonAgent], folder: Folder | None
+    path: Path,
+    source: bytes,
+    test_note: str,
+    agents: list[PythonAgent],
+    names: set[str],
+    folder: Folder | None,
 ) -> list[StaticFinding]:
     """The combinations of tools of each agent in a Python file (spec 229)."""
     from ziran.application.static_analysis.python_agent_audit import python_agent_findings, unread
@@ -314,7 +321,7 @@ def _agent_findings(
     try:
         tree, cut, _ = parse_python(source)
         if tree is not None and uses_sdk(tree):
-            rows = python_agent_findings(tree, path, agents, folder)
+            rows = python_agent_findings(tree, path, agents, names, folder)
             if cut:
                 why = "an import has a name of 500 parts or more"
                 rows.append(unread(path, None, path.stem, why, large=True))
@@ -324,6 +331,7 @@ def _agent_findings(
     except Exception:  # one hostile file must not hide the findings of the others
         why = "its code could not be followed"
         rows = [unread(path, None, path.stem, why, large=True)]
+    names.update(row.agent for row in rows if row.agent)
     if test_note:
         rows = [replace(row, severity="low", message=row.message + test_note) for row in rows]
     return rows

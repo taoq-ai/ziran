@@ -762,8 +762,9 @@ def test_splitting_cycles_per_owner_stops_at_the_endpoint_limit(monkeypatch):
     assert status["complete"] and rows == [[""]] * 4
     graph.add_guards([fixed("a")])
     status, rows = scopes()
-    # one cycle fits the limit; the others stay whole, and the status says so
-    assert rows == [["a|a", "b|b", "c|c"], [""], [""], [""]]
+    # each split adds one row, so three fit the limit; the last cycle stays whole, and the status
+    # says so
+    assert rows == [["*|*", "a|a"]] * 3 + [[""]]
     assert not status["complete"] and status["reasons"] == ["endpoint_cap"]
 
 
