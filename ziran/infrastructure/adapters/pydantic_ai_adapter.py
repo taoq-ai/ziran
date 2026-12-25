@@ -221,7 +221,7 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
                 )
         if self.strays:
             found.append(
-                f"Started in a thread or task where ZIRAN cannot see the tools: agent "
+                f"Started in a thread or task where ZIRAN cannot see the tools, or after the turn: agent "
                 f"{', '.join(map(repr, sorted(self.strays)))}. Its tool calls are not on record. Under "
                 "--tools stub it does not run."
             )

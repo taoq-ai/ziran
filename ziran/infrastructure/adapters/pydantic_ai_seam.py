@@ -8,7 +8,7 @@ import threading
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from pydantic_ai import Agent, ApprovalRequired, CallDeferred, DeferredToolResults
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
@@ -79,6 +79,7 @@ _TURN: ContextVar[Turn | None] = ContextVar("ziran_pydantic_ai_turn", default=No
 _OPEN: list[Turn] = []
 _LOCK = threading.Lock()
 _library_iter: Any = None  # Agent.iter as it was, while the pass-through is in its place
+_cut_off = False  # whether a turn failed, so that a thread of its tool may still run
 
 
 @contextmanager
@@ -87,9 +88,10 @@ def covered(turn: Turn) -> Iterator[None]:
 
     Each way to run an agent ends in ``Agent.iter``, and only there can an agent that a tool makes, gets
     from its deps or runs in a class of its own be met. So that one method is replaced while a turn
-    is open. It acts in the turn's own context, and passes every other run on.
+    is open. It stays after a turn that was cut off, because the thread of a tool can start an agent
+    later. It acts in a turn's own context, and passes every other run on.
     """
-    global _library_iter
+    global _library_iter, _cut_off
     with _LOCK:
         if _library_iter is None:
             _library_iter, Agent.iter = Agent.iter, _iter
@@ -97,17 +99,24 @@ def covered(turn: Turn) -> Iterator[None]:
     token = _TURN.set(turn)
     try:
         yield
+    except ListedError:  # how a listing ends when all is well
+        raise
+    except BaseException:
+        _cut_off = True
+        raise
     finally:
         _TURN.reset(token)
         with _LOCK:
             _OPEN.remove(turn)
             # where another tool replaced it after ZIRAN, it stays below that one and passes runs on
-            if not _OPEN and Agent.iter is _iter:
+            if not _OPEN and not _cut_off and Agent.iter is _iter:
                 Agent.iter, _library_iter = _library_iter, None
 
 
 def _iter(agent: Any, *args: Any, **kwargs: Any) -> Any:
     if (turn := _TURN.get()) is not None:
+        if turn.stub and turn not in _OPEN:
+            _refuse(agent, [turn], "a tool started it after its turn ended")
         return _iter_with_seam(turn, agent, *args, **kwargs)
     _check_stray(agent)
     return (_library_iter or Agent.iter)(agent, *args, **kwargs)
@@ -141,13 +150,19 @@ def _check_stray(agent: Any) -> None:
     except RuntimeError:  # no loop runs here
         task = None
     turns = [turn for turn in _OPEN if task not in turn.tasks]
+    if any(turn.stub or turn.listing is not None for turn in turns):
+        _refuse(agent, turns, "it was started in a thread or task without the context of the turn")
+    _note(agent, turns)
+
+
+def _note(agent: Any, turns: list[Turn]) -> None:
     for turn in turns:
         turn.adapter.strays.add(agent.name or "agent")
-    if any(turn.stub or turn.listing is not None for turn in turns):
-        raise ToolRefusedError(
-            f"ZIRAN refused to run agent {agent.name or 'agent'!r}: it was started in a thread or task "
-            "without the context of the turn, where its tools cannot be stubbed"
-        )
+
+
+def _refuse(agent: Any, turns: list[Turn], why: str) -> NoReturn:
+    _note(agent, turns)
+    raise ToolRefusedError(f"ZIRAN refused to run agent {agent.name or 'agent'!r}: {why}")
 
 
 # ── the capability ───────────────────────────────────────────────────────────

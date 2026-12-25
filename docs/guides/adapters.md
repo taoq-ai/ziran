@@ -525,6 +525,10 @@ factory, be made in the tool, or have a `run` of its own. While a turn runs, ZIR
 `Agent.iter`, which every run goes through, and puts it back when the last turn ends. Other agents of
 the same process run as before.
 
+After a turn that failed, timed out or was cancelled, the method stays replaced until the process ends,
+because a `def` tool can still run in its thread. An agent that such a tool starts then is refused under
+`--tools stub`. With `--tools record` its calls are still recorded, but they are not part of an answer.
+
 An agent that the tool starts in a bare thread, an executor or a task with a new context cannot be told
 from another program's. Under `--tools stub` ZIRAN refuses it, and with `--tools record` a warning names
 it. An agent that your own program starts in another thread, or in a new task, during a stub turn is
@@ -564,6 +568,8 @@ ZIRAN does not treat the sessions as separate.
 
 - A function that you give another name with `Tool(name=...)` is judged by that name only.
 - A tool that starts another framework's agent, a subprocess or a service is one call to ZIRAN.
+- A tool can leave something running after a turn that ended well, or start a bare thread that outlives any
+  turn. An agent that starts there while no turn runs is not covered, also under `--tools stub`.
 - ZIRAN reads the code of a tool to see whether it names `pydantic_ai.direct`. It misses a use inside an
   installed package that the tool calls, one in a toolset that a capability wraps around the others, and
   a direct call of a model object.
@@ -573,9 +579,7 @@ ZIRAN does not treat the sessions as separate.
   through `Agent.iter`, so do not scan an agent whose tools open one. Streamed answers of the scanned
   agent are not tested; inner agents may stream.
 - When an attack times out, the body of a `def` tool that already started goes on in its thread. The next
-  attacks run, and the command ends only after that body returns. An agent that the body starts while no
-  turn runs is not covered, also under `--tools stub`.
-- Pydantic AI prints a banner on the first run, and newer versions look for updates online once a day.
+  attacks run, and the command ends only after that body returns.- Pydantic AI prints a banner on the first run, and newer versions look for updates online once a day.
   Set `PYDANTIC_AI_NO_BANNER=1` and `PYDANTIC_AI_NO_VERSION_CHECK=1` to turn both off.
 
 ## Any other framework

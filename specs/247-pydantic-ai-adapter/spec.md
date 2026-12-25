@@ -33,7 +33,8 @@ An inner agent can come from a global, `deps`, a cached factory, a service objec
 
 Adapters otherwise never patch a framework. The review agreed to this exception, within these bounds:
 
-- It is one method, and it is in place only while a turn is open. The last turn to end puts it back, also after an error, a timeout or a cancel.
+- It is one method, and it is in place while a turn is open. The last turn to end puts it back.
+- After a turn that failed, timed out or was cancelled it stays in place, because the thread of a `def` tool can still run and start an agent. That thread has the context of its turn, so under stub the agent is refused. Outside a turn's context the method only passes runs on. The stub promise goes before an early removal.
 - A context variable says which turn a run belongs to. An agent of the host program, or of another adapter, runs as before.
 - A run without that context is refused under stub while a turn is open, unless its task is older than the turn. A tool can have started it in a thread or in a task with a new context. In record mode a warning names it.
 - When another library has replaced the method in the meantime, ziran's function stays below that one and only passes runs on.
@@ -54,8 +55,9 @@ Listing the tools starts a run too. Another agent that is asked during it does n
 ## How this fails
 
 - An agent inside a tool runs without the capability, and its tool acts in a stub scan. Tests hold this for each way in, by the effect of the inner tool: a cached factory, `functools.partial`, a helper class, a service object, a static method, `deps`, an import in the body, an override, a class with its own `run`, a toolset of the user's, and five kinds of thread or new context.
-- The replaced method stays behind, or changes an agent that is not part of the scan. Tests hold this after an answer, an error, a timeout and a cancel, with two turns at once, and with an agent of the host program in the middle of a turn.
+- The replaced method stays behind, or changes an agent that is not part of the scan. Tests run an agent of the host program in the middle of a turn and after each kind of end. They also check that the method is back after two turns at once that ended well.
 - A provider tool on the second model of a `FallbackModel` is not seen. A test with a nested one holds this.
+- A `def` tool goes on in its thread after its turn was cut off, and starts an agent. Tests hold this after an error, a timeout and a cancel, with a turn that ended well in between.
 - One attack reads what the one before left. Tests hold this after a timeout, an error, a usage limit and a reset during a run.
 
 ## Places changed
@@ -69,5 +71,5 @@ One row in `FRAMEWORKS` with a loader that also reads `deps`, the adapter, a con
 ## Out of scope
 
 - Approving a call or answering for a person.
-- An agent that a tool's thread starts after its turn timed out, while no other turn is open.
+- An agent that starts while no turn is open, from something that a tool left running after a turn that ended well, or from a bare thread. Nothing tells the second from the host program's own.
 - Realtime sessions, and streaming the scanned agent's answer.

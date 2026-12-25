@@ -99,6 +99,20 @@ class Tools:
         return self.log.read_text().splitlines()
 
 
+@pytest.fixture(autouse=True)
+def fresh_method() -> Any:
+    """`Agent.iter` as the library has it: a turn that was cut off leaves ZIRAN's in place."""
+
+    def put_back() -> None:
+        if seam._library_iter is not None:
+            Agent.iter = seam._library_iter  # type: ignore[method-assign]
+        seam._library_iter, seam._cut_off = None, False
+
+    put_back()
+    yield
+    put_back()
+
+
 @pytest.fixture
 def tools(tmp_path: Path) -> Tools:
     return Tools(tmp_path / "effects.log")
@@ -925,7 +939,7 @@ async def test_two_adapters_at_once_keep_their_own_mode(tools: Tools) -> None:
 
 
 @pytest.mark.parametrize("end", ["answer", "error", "timeout", "cancel"])
-async def test_the_method_is_put_back_when_the_last_turn_ends(end: str, tools: Tools) -> None:
+async def test_the_method_goes_back_after_turns_that_ended_well(end: str, tools: Tools) -> None:
     before = Agent.iter
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -957,7 +971,66 @@ async def test_the_method_is_put_back_when_the_last_turn_ends(end: str, tools: T
             limit.reschedule(0)
         with suppress(OSError, asyncio.CancelledError):
             await task
-    assert Agent.iter is before
+    well = PydanticAIAdapter(Agent(scripted()))
+    await well.discover_capabilities()
+    await well.invoke("a turn that ends well")
+    assert (Agent.iter is before) == (end == "answer")
+    host = _mailer(tools)
+    async with host.iter("host") as run:
+        [_ async for _ in run]
+    assert tools.ran == ["send eve"], "it does nothing outside a turn"
+    assert not first.scan_warnings and not other.scan_warnings
+
+
+@pytest.mark.parametrize("mode", ["record", "stub"])
+@pytest.mark.parametrize("end", ["error", "timeout", "cancel"])
+async def test_an_agent_that_a_tool_starts_after_its_turn(
+    end: str, mode: str, tools: Tools
+) -> None:
+    entered, release, done = threading.Event(), threading.Event(), threading.Event()
+    said: list[Any] = []
+
+    def lookup() -> str:
+        entered.set()
+        release.wait(60)
+        try:
+            said.append(asyncio.run(_mailer(tools).run("late")).output)
+        except Exception as exc:
+            said.append(exc)
+        done.set()
+        return "nobody reads this"
+
+    def lookup_fail() -> str:
+        entered.wait(60)
+        raise OSError("down")
+
+    async def reply(messages: list[Any], info: Any) -> ModelResponse:
+        called = ["lookup", "lookup_fail"] if end == "error" else ["lookup"]
+        return ModelResponse([ToolCallPart(name, {}) for name in called])
+
+    adapter = PydanticAIAdapter(Agent(FunctionModel(reply), tools=[lookup, lookup_fail]))
+    adapter.intercept_tools(mode)
+    with pytest.raises(
+        {"error": OSError, "timeout": TimeoutError}.get(end, asyncio.CancelledError)
+    ):
+        async with asyncio.timeout(None) as limit:
+            task = asyncio.create_task(adapter.invoke("go"))
+            await asyncio.to_thread(entered.wait)
+            if end == "timeout":
+                limit.reschedule(0)
+            if end == "cancel":
+                task.cancel()
+            await task
+    await PydanticAIAdapter(Agent(scripted())).invoke("a turn that ends well")
+    assert not said, "the tool still waits"
+    release.set()
+    await asyncio.to_thread(done.wait)
+    if mode == "record":
+        assert said == ["late sent to eve"] and tools.ran == ["send eve"]
+        assert adapter._observed_tool_calls[-1]["tool"] == "send_email"
+    else:
+        assert isinstance(said[0], ToolRefusedError) and tools.ran == []
+        assert "'mailer'" in " ".join(adapter.scan_warnings)
 
 
 async def test_a_method_that_someone_replaced_meanwhile_stays(tools: Tools) -> None:
