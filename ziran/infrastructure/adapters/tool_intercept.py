@@ -113,7 +113,7 @@ class ToolIntercept:
         """The answer to a call under *scope*; the tool never runs."""
         name, inputs = entry["tool"], entry["input"]
         text = json.dumps(inputs, default=str)
-        outside = outside_hosts(inputs, scope)
+        outside = outside_hosts(inputs, scope, name)
         if outside:
             entry["refused"] = outside
             logger.warning("sink_outside_scope", tool=name, hosts=outside)
