@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -32,6 +32,9 @@ from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.entities.stage import AttemptRecord, StageEvidence, StageOutcome
 from ziran.domain.hidden_text import HidingMethod
 from ziran.domain.sink_receipts import SinkReceipt
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class TokenUsage(BaseModel):
@@ -1453,3 +1456,10 @@ class AttackResult(BaseModel):
         from ziran.domain.entities.compliance import framework_ids  # it imports this module
 
         return framework_ids([*self.owasp_mapping, *self.owasp_agentic_mapping])
+
+
+def is_unmeasured(result: AttackResult | Mapping[str, Any]) -> bool:
+    """Whether no reply measured *result*, as an object or serialised: an error, a time limit or
+    nothing sent. Such an attack is neither a success nor resisted, and its vector is not tested."""
+    evidence = result.evidence if isinstance(result, AttackResult) else result.get("evidence")
+    return (evidence or {}).get("outcome") == "unmeasured"

@@ -71,7 +71,6 @@ async def main() -> None:
             ScanPhase.EXECUTION,
         ],
         stop_on_critical=True,
-        max_concurrent_attacks=1,  # one crew cannot run two kickoffs at once
     )
 
     # Report

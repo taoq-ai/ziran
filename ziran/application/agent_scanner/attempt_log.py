@@ -7,6 +7,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ziran.application.agent_scanner.unfinished import is_unfinished
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
@@ -47,7 +49,8 @@ class AttemptLog:
 
     def out_of_time(self, attacks: Sequence[AttackVector], results: Sequence[AttackResult]) -> None:
         """The phase's time limit cut its *attacks*; one refused before that keeps its reason."""
-        for vector_id in {a.id for a in attacks} - {r.vector_id for r in results}:
+        done = {r.vector_id for r in results if not is_unfinished(r)}
+        for vector_id in {a.id for a in attacks} - done:
             self.missed.setdefault(vector_id, "time limit")
 
     def ended(self, key: str, record: AttemptRecord) -> None:

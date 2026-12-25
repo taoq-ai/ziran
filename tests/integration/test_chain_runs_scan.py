@@ -146,7 +146,7 @@ async def test_every_planned_run_happened(policy: str) -> None:
 
 @policies
 async def test_a_hanging_target_does_not_hide_the_query_cap(policy: str) -> None:
-    """The first trial of a vector times out, so the vector leaves no result that says what the cap
+    """The first trial of a vector times out, so the vector's result does not say what the cap
     refused."""
     result = await _scan(
         _Target(calls=8), policy, scheduler_seed=1, trials=3, attack_timeout=0.2, chain_queries=10
@@ -250,7 +250,7 @@ async def test_the_budget_goes_before_the_time_limit(
 @policies
 @pytest.mark.parametrize("trials", [1, 3])
 async def test_the_time_limit_of_a_phase_is_named(policy: str, trials: int) -> None:
-    """It cuts the run it hits and drops the vector's result; the later vectors never start."""
+    """It cuts the run it hits, whose vector is unmeasured; the later vectors never start."""
     result = await _scan(
         _Target(calls=2),
         policy,

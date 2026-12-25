@@ -17,6 +17,7 @@ from ziran.domain.entities.target import SyntheticIdentity
 from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
+    import asyncio
     from collections.abc import AsyncIterator, Sequence
     from contextlib import AbstractAsyncContextManager
 
@@ -191,6 +192,12 @@ class BaseAgentAdapter(ABC):
     test_identity: SyntheticIdentity | None = SyntheticIdentity()
     """The values that answer the target's clarifying questions (spec 214). Set it on the adapter
     for an in-process scan; None answers nothing. The remote adapters set the target file's."""
+
+    run_lock: asyncio.Lock | None = None
+    """For an adapter whose agent takes one run at a time (spec 241). Set it once, in ``__init__``,
+    and keep it: a new lock, as in ``reset_state``, frees an agent that is still at work. ``invoke``
+    holds it during each run, and with a thread until the thread ends. An adapter that wraps another
+    one forwards it. A scan then runs one attack at a time, and starts the next when it is free."""
 
     scan_warnings: Sequence[str] = ()
     """A tuple or list of sentences: what kept the adapter from testing the target (spec 240), or

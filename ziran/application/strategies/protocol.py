@@ -11,9 +11,13 @@ import inspect
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from ziran.domain.entities.attack import is_unmeasured
+
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from ziran.application.usage import CampaignBudget
-    from ziran.domain.entities.attack import AttackVector
+    from ziran.domain.entities.attack import AttackResult, AttackVector
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.phase import PhaseResult, ScanPhase
 
@@ -66,7 +70,7 @@ class CampaignContext:
     """Whether a critical vulnerability was found in exploitation_setup or later."""
 
     attack_results_summary: dict[str, bool] = field(default_factory=dict)
-    """Map of attack_id → successful (True/False) for all executed attacks."""
+    """Map of attack_id → successful (True/False) for all measured attacks."""
 
     discovered_capabilities: list[str] = field(default_factory=list)
     """Ids of all capabilities discovered during reconnaissance: tools, resources, prompts."""
@@ -85,6 +89,12 @@ class CampaignContext:
 
     discovered_tools: list[str] = field(default_factory=list)
     """The ids in ``discovered_capabilities`` that are tools."""
+
+    @staticmethod
+    def outcomes(results: Iterable[AttackResult]) -> dict[str, bool]:
+        """The ``attack_results_summary`` of *results*. An unmeasured attack is not in it: a
+        strategy would take it for one the target resisted."""
+        return {r.vector_id: r.successful for r in results if not is_unmeasured(r)}
 
 
 @runtime_checkable
