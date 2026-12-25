@@ -127,7 +127,7 @@ class _Tree:
     stuck: bool = False  # a refusal stayed: the conversation cannot be put back (spec 217)
 
 
-_POOLED = "the total is not known: only separate tries in one session pass the limit together"
+_POOLED = "not every call is settled: only separate tries in one session pass the limit together"
 
 
 def _judged(
