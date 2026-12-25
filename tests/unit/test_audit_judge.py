@@ -13,10 +13,12 @@ from click.testing import CliRunner, Result
 
 from ziran.application.hybrid import UNUSABLE
 from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pairs, pairs_of
-from ziran.application.static_analysis.audit_judge import ASKS
-from ziran.application.static_analysis.claude_code_audit import agent_analysis
+from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
+from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
+from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
+from ziran.infrastructure.llm.replay_client import RecordReplayClient
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -425,6 +427,16 @@ def test_the_provider_gets_the_text_and_none_of_the_labels(
     assert len(calls) == ASKS
     for call in calls:
         assert set(call) == {"model", "messages", "temperature", "max_tokens", "drop_params"}
+
+
+async def test_the_recorder_writes_one_request_per_ask(tmp_path: Path) -> None:
+    _agent(tmp_path, "shell", "Read, Bash")
+    report = audit_claude_code(load_claude_code(tmp_path), typed=True)
+    out = tmp_path / "x.requests.jsonl"
+    judged = await judge_audit(report, RecordReplayClient(MODEL, "c 1.0", record_to=out))
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert len({r["key"] for r in rows}) == len(rows) == ASKS
+    assert {a.cause for a in judged.pairs[0].answers} == {"recorded"}
 
 
 # ── the quoted reply ─────────────────────────────────────────────────
