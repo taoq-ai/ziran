@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Strands agents
+
+- `ziran scan --framework strands` runs an agent, graph or swarm of Strands Agents (`strands-agents`
+  1.66 or later, extra `strands`). It lists the tools of each agent and the hand-offs between agents.
+- The tool calls of every agent are recorded, and stubbed with `--tools stub`. Tools that run at the
+  model provider and remote agents are named in the result's warnings, and stop a stub scan at the start.
+- See [Strands Agents](docs/guides/adapters.md#strands-agents).
+
 ### Any Python agent
 
 - `ziran scan --framework function` scans an agent of a framework ziran has no adapter for: its file
