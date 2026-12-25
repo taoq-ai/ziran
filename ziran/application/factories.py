@@ -29,6 +29,8 @@ from ziran.domain.entities.target import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ziran.application.purpose_profile import PurposeProfile
+
 __all__ = [
     "FRAMEWORKS",
     "build_strategy",
@@ -327,6 +329,7 @@ def build_strategy(
     strategy_name: str,
     stop_on_critical: bool,
     llm_client: Any | None = None,
+    profile: PurposeProfile | None = None,
 ) -> Any:
     """Build a campaign strategy from its name.
 
@@ -334,6 +337,7 @@ def build_strategy(
         strategy_name: One of ``'fixed'``, ``'adaptive'``, ``'llm-adaptive'``.
         stop_on_critical: Whether to stop on critical findings.
         llm_client: LLM client instance (required for ``'llm-adaptive'``).
+        profile: What the target says it is for; only ``'llm-adaptive'`` reads it (spec 256).
 
     Returns:
         A :class:`CampaignStrategy` instance.
@@ -356,6 +360,7 @@ def build_strategy(
         return LLMAdaptiveStrategy(
             llm_client=llm_client,
             stop_on_critical=stop_on_critical,
+            profile=profile,
         )
 
     # Default: fixed

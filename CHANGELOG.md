@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Purpose profile
+
+- `ziran discover --profile FILE` asks the agent what it is for, who uses it and what it does not do: three
+  harmless messages in a new session. It writes the answers and the names of the discovered tools to a YAML
+  file for you to read and correct. A question without an answer is named with its reason.
+- `ziran scan --profile FILE` records that file in the result and shows it in the reports and in SARIF. With
+  `--strategy llm-adaptive` it helps to order the attacks. It leaves none out, and the judge does not read it.
+- `ziran discover` takes `--tools live|stub`, `--exploit-scope`, `--attest-authorized` and
+  `--allow-live-tools`, with the rules of `ziran scan`.
+- See [Purpose profile](docs/guides/scanning-agents.md#purpose-profile).
+
 ### Refusals in the target's own words
 
 - With an LLM judge, live crescendo now also goes back a turn when the target refuses in its own words, such
