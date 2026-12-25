@@ -46,6 +46,7 @@ from ziran.interfaces.cli.reports import (
     prior_label,
     prior_note,
     stage_sections,
+    trace_label,
     trial_label,
 )
 from ziran.interfaces.graph_style.spec import GraphStyleSpec, load_graph_style
@@ -727,6 +728,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
                     "trials": trial_label(art.get("evidence")),
                     "corroboration": corroboration_label(art),
                     "arrival": arrival_label(art.get("evidence")),
+                    "trace": trace_label(art.get("evidence")),
                 }
             )
 
@@ -752,6 +754,7 @@ def _build_vulns_html(phases: list[dict[str, Any]]) -> str:
             f'    <span class="muted">in {html.escape(v["phase"].replace("_", " ").title())}</span>'
             f"    <span>corroboration {html.escape(v['corroboration'])}</span>"
             + (f"    <span>{html.escape(v['arrival'])}</span>" if v["arrival"] else "")
+            + (f"    <span>{html.escape(v['trace'])}</span>" if v["trace"] else "")
             + (f"    <span>reproduced {html.escape(v['trials'])}</span>" if v["trials"] else "")
             + "  </div></div>"
         )

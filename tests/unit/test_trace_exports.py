@@ -6,11 +6,14 @@ import asyncio
 import json
 import os
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from ziran.application.calibration import inputs
+from ziran.domain.entities.trace import ExportReading
 from ziran.domain.ports.trace_ingestor import ExportError
 from ziran.infrastructure.trace_ingestors import export_file
 from ziran.infrastructure.trace_ingestors.langfuse_ingestor import LangfuseIngestor
@@ -378,6 +381,91 @@ def test_a_fifo_is_refused_before_it_is_opened(tmp_path: Path) -> None:
     for ingestor in (OTelIngestor(), LangfuseIngestor(), LangSmithIngestor()):
         with pytest.raises(ExportError, match="Not a regular file"):
             asyncio.run(ingestor.ingest(fifo))
+
+
+def test_a_fifo_put_in_place_of_the_file_is_not_waited_for(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapped in after the path was checked: the open file is what counts."""
+    path.write_text("{}")
+    real = os.open
+
+    def swapped(name: Any, flags: int, *args: Any, **more: Any) -> int:
+        if Path(name) == path:
+            assert flags & os.O_NONBLOCK, "would wait for a writer"
+            path.unlink()
+            os.mkfifo(path)
+        return real(name, flags, *args, **more)
+
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(ExportError, match="Not a regular file"):
+        asyncio.run(OTelIngestor().ingest(path))
+
+
+def test_a_link_and_a_deleted_file_on_a_descriptor_are_read(path: Path, tmp_path: Path) -> None:
+    """A shell's here-string over the size of a pipe is a deleted regular file."""
+    path.write_text(json.dumps(_batch(_span({"gen_ai.tool.name": _text("x")}))))
+    link = tmp_path / "link"
+    link.symlink_to(path)
+    [session] = asyncio.run(OTelIngestor().ingest(link))
+    assert len(session.tool_calls) == 1
+    with path.open() as handle:
+        path.unlink()
+        [session] = asyncio.run(OTelIngestor().ingest(Path(f"/dev/fd/{handle.fileno()}")))
+    assert len(session.tool_calls) == 1
+
+
+def test_a_link_put_in_place_of_a_file_is_refused_unless_followed(
+    path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = tmp_path / "other"
+    other.write_text("secret")
+    real = os.open
+
+    def swapped(name: Any, flags: int, *args: Any, **more: Any) -> int:
+        path.unlink()
+        path.symlink_to(other)
+        return real(name, flags, *args, **more)
+
+    path.write_text("{}")
+    monkeypatch.setattr(os, "open", swapped)
+    with pytest.raises(inputs.InputError, match="Cannot read"), inputs.regular_file(path):
+        pass
+
+
+@pytest.mark.parametrize("operator", [False, True])
+def test_a_large_file_is_read_to_the_limit_only(
+    path: Path, monkeypatch: pytest.MonkeyPatch, operator: bool
+) -> None:
+    path.write_bytes(b" " * 10_000)
+    read: list[int] = []
+    module: Any = inputs if operator else export_file
+    real = module.regular_file
+
+    @contextmanager
+    def watched(path: Path, **more: Any) -> Any:
+        with real(path, **more) as stream:
+            yield stream
+            read.append(stream.tell())
+
+    monkeypatch.setattr(module, "regular_file", watched)
+    if operator:
+        with pytest.raises(inputs.InputError, match="Larger than"):
+            inputs.read_operator_file(path, 100)
+    else:
+        monkeypatch.setattr(export_file, "MAX_BYTES", 100)
+        assert list(export_file.read_documents(path, ExportReading(bounded=True))) == []
+    assert read == [101]
+
+
+def test_a_pipe_on_a_descriptor_is_refused_as_what_it_is() -> None:
+    read, write = os.pipe()
+    try:
+        with pytest.raises(ExportError, match="Not a regular file"):
+            asyncio.run(OTelIngestor().ingest(Path(f"/dev/fd/{read}")))
+    finally:
+        os.close(read)
+        os.close(write)
 
 
 # ── Langfuse and LangSmith ───────────────────────────────────────────

@@ -113,8 +113,12 @@ def sent_attacks(results: Sequence[AttackResult], library: AttackLibrary) -> lis
             # spec 214: a request more, still about the prompt before it, so later turns move on
             at = row["turn"] - 1
             turns[at:at] = turns[at - 1 : at]
-        judged = not _by_nonce(result, vector)
-        attacks.append(Attack(result.vector_id, turns, setup, result.probe_markers, judged, token))
+        unjudged = "vector_without_text" if vector is None and not turns else ""
+        if _by_nonce(result, vector):
+            unjudged = "nonce_vector"
+        attacks.append(
+            Attack(result.vector_id, turns, setup, result.probe_markers, unjudged, token)
+        )
     return attacks
 
 
