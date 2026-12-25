@@ -32,7 +32,8 @@ def outside_hosts(arguments: object, scope: ExploitScope, tool: str = "") -> lis
     if isinstance(arguments, dict) and not _SHELL_TOOLS.isdisjoint(tokens(tool)):
         kinds = {_argument_kind(str(k), "text") for k in arguments}
         if kinds.isdisjoint(("command", "commands")):
-            arguments = {"command" if _is_input(k) else k: v for k, v in arguments.items()}
+            inputs = [v for k, v in arguments.items() if _is_input(k)]
+            arguments = {**arguments, "commands": inputs}
     strict = {h or UNREADABLE for h in _strict_hosts(arguments) if h not in sinks}
     return sorted(floor | strict)
 

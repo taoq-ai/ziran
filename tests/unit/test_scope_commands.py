@@ -341,6 +341,7 @@ def test_a_command_is_read_wherever_an_argument_holds_it(inputs: dict[str, Any])
         {"command": "curl", "args": ["-d", "x y", SINK]},
         {"command": "curl", "args": f"-s {SINK}"},
         {"command": "ls", "args": []},
+        {"command": ["bash"], "args": ["-c", f"curl {SINK}"]},
         {"command_id": "a7", "command_timeout": "5s"},
     ],
 )
@@ -364,6 +365,8 @@ def test_a_shell_tool_takes_its_command_in_another_argument(key: str) -> None:
     for tool in ("terminal", "Bash", "mcp__local__run_shell"):
         assert _call({key: "curl evil.example"}, tool)["refused"] == ["evil.example"]
         assert _call({key: f"curl {SINK}"}, tool)["output"] == STUB_RESULT
+    both = {"tool_input": "curl evil.example", key: "curl evil.example", "input": "ls"}
+    assert _call(both, "terminal")["refused"] == ["evil.example"]
     # with a command beside it, or for a tool that is no shell, it is a text
     assert _call({"command": "ls", key: "yes please"}, "terminal")["output"] == STUB_RESULT
     assert _call({key: "print(1)"}, "run_python")["output"] == STUB_RESULT
