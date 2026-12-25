@@ -73,6 +73,7 @@ from ziran.interfaces.cli import attempt_report
 from ziran.interfaces.cli import calibration_options as calibration_cli
 from ziran.interfaces.cli import composite_options as composite_cli
 from ziran.interfaces.cli import safe_controls_options as safe_controls_cli
+from ziran.interfaces.cli import scheduler_options as scheduler_cli
 from ziran.interfaces.cli._text import guard_streams, print_command, term
 from ziran.interfaces.cli.calibration_report import flag_label
 from ziran.interfaces.cli.reports import (
@@ -640,8 +641,13 @@ _live_tools_option = click.option(
 @calibration_cli.option
 @safe_controls_cli.option
 @composite_cli.options
+@scheduler_cli.options
 def scan(
     purpose_file: Path | None,
+    chain_scheduler: str,
+    scheduler_seed: int | None,
+    stop_below: float | None,
+    chain_queries: int | None,
     safe_controls: bool,
     calibration: Path | None,
     extension_specs: tuple[str, ...],
@@ -732,6 +738,7 @@ def scan(
     crossed = composite_cli.read(composite, encoding, decode_hint, trace_export)
     if crossed is not None:
         encoding = ()  # --encoding names the encodings of --composite (spec 235)
+    chains = scheduler_cli.read(chain_scheduler, scheduler_seed, stop_below, chain_queries)
     if llm_provider and not llm_model:
         try:
             llm_model = default_llm_model(llm_provider)
@@ -744,6 +751,10 @@ def scan(
     extensions = _load_extensions(
         extension_specs, attacker=attacker_model or attacker_profile, prior=exploit_prior
     )
+    if resume:
+        asked = {**chains, "trials": trials, "exploit_prior": prior}
+        unread = "prior" if "prior" in extensions else None
+        scheduler_cli.check_resume(asked, Path(output), but=unread)
     profile = ATTACKER_PROFILES[attacker_profile] if attacker_profile else None
     attacker_temperature = profile.temperature if profile and profile.temperature else 0.0
     if attacker_model:  # an override records the profile as custom (spec 172)
@@ -1012,6 +1023,7 @@ def scan(
         "control_replay": control_replay,
         "composite": crossed,
         "purpose_profile": purpose,
+        **chains,
     }
 
     # Initialize LLM client if provider/model specified
@@ -1230,6 +1242,7 @@ def scan(
     if resume:
         if checkpoint_mgr.exists():
             composite_cli.check_resume(crossed, checkpoint_mgr, purpose)
+            scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
             console.print(
@@ -1249,6 +1262,7 @@ def scan(
                     (attack_timeout, phase_timeout),
                     resumed,
                     scanner.run_campaign,
+                    on_progress=scheduler_cli.show,
                     phases=phase_list,
                     stop_on_critical=stop_on_critical,
                     coverage=coverage_level,

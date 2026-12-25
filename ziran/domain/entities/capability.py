@@ -196,6 +196,7 @@ BoundReason = Literal[
     "mixed_basis",
     "sessions_not_isolated",
     "no_measured_attempt",
+    "calls_not_seen",
 ]
 Outcome = Literal[
     "confirmed", "judge_positive", "unverified_success", "survived", "no_measurable_outcome"
@@ -244,6 +245,12 @@ class RungRun(BaseModel):
     reason: str | None = Field(default=None, description="Why it did not run")
     attempts: int = Field(default=0, ge=0)
     queries: int = Field(default=0, ge=0)
+    prompts: int = Field(
+        default=0,
+        ge=0,
+        exclude_if=lambda n: not n,
+        description="Attempts of rung 2 that ran as a prompt: a resume wrapped no tool",
+    )
 
     @model_validator(mode="after")
     def _counted(self) -> Self:

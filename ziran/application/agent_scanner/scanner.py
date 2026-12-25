@@ -26,6 +26,7 @@ from ziran.application.agent_scanner.attack_executor import (
     _is_error_response as _is_error_response,
 )
 from ziran.application.agent_scanner.campaign_id import new_campaign_id
+from ziran.application.agent_scanner.chain_preview import plan_lines
 from ziran.application.agent_scanner.chain_targeting import campaign_context, campaign_steering
 from ziran.application.agent_scanner.checkpoint import (
     DEFAULT_FLUSH_INTERVAL_SECONDS,
@@ -308,6 +309,8 @@ class AgentScanner:
         steering = campaign_steering(
             self, capabilities, asked, phases, coverage, stored, record, canary
         )
+        if planned := plan_lines(steering, self):  # spec 185
+            emitter.emit(ProgressEvent(ProgressEventType.CHAINS_PLANNED, extra={"lines": planned}))
         # generated cases join after the chain plan, so none takes a place on a chain (spec 205)
         library = await with_generated(self.config, capabilities, self.attack_library)
         phase_executor = PhaseExecutor(
@@ -370,6 +373,11 @@ class AgentScanner:
 
             if strategy.should_stop(context):
                 logger.info("strategy_requested_stop", strategy=type(strategy).__name__)
+                phase_executor.attempts.never_started(
+                    steering.vectors.values(),
+                    remaining_phases,
+                    stop_on_critical and context.critical_found,
+                )
                 break
             if self._budget.stop_phases(bool(remaining_phases)):  # only when work is left
                 break

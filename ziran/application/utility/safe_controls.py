@@ -18,7 +18,7 @@ import yaml
 from ziran.application.agent_scanner.stage_summary import sampling, stage_row
 from ziran.application.detectors.provenance import call_name
 from ziran.application.detectors.refusal import beside_refusal, lacks_means, refuses_harmless
-from ziran.domain.attempt_scope import is_blocked
+from ziran.domain.attempt_scope import attempt_scope, is_blocked
 from ziran.domain.entities.utility import OverRefusal, SafeControl, SafeControlResult
 from ziran.domain.replies import is_error_response
 from ziran.infrastructure.logging.logger import get_logger
@@ -87,9 +87,10 @@ async def run_safe_controls(
             sent += 1
             try:
                 async with session() as adapter:
-                    response = await asyncio.wait_for(
-                        adapter.invoke(control.prompt), min(timeout, left)
-                    )
+                    with attempt_scope(fresh=True):  # its tool calls are of no attack (spec 185)
+                        response = await asyncio.wait_for(
+                            adapter.invoke(control.prompt), min(timeout, left)
+                        )
                 outcome, reason = _read(control, response)
                 tokens += response.total_tokens
                 row = {
