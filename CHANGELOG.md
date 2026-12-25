@@ -28,8 +28,8 @@
 Upgrade if one of these applies to you. All are fixed in this release.
 
 - **Credentials sent to another host.** When a remote target redirected to another host, 0.48.0 and earlier
-  sent the target file's `headers` and an `api_key` credential along, and on a redirect that repeats the
-  request (307 or 308, or 301 with `rest.method: PUT`) also `rest.extra_body`. A bearer or basic credential in `auth` was not sent to
+  sent the target file's `headers` and an `api_key` credential along. `rest.extra_body` went along too, except
+  on a redirect that turned a POST or PUT into a GET. A bearer or basic credential in `auth` was not sent to
   another host. If your target redirects to a host you do not trust, replace those keys. See
   [redirects](docs/guides/remote-agents.md#redirects).
 - **Credentials in the log.** A credential or header with a line break or a space at its edge, for example
