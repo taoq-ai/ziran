@@ -4,25 +4,37 @@ The design is in `spec.md`, the choices in decision 0009, the sources and measur
 This file has the build of the first two slices as ordered lists, and one line for each later slice. Each
 build item writes its own `tasks.md` when it starts.
 
-Sizes are source lines without tests and data. They are estimates. The first review found the earlier
-figure of 450 for both parts together too low, and expected 700 to 900. With what the second security
-review added they come to about 955.
+Sizes are source lines without tests, data, blank lines, comments and docstrings. S1a is built and counted.
+All other sizes are estimates. S1a was planned with about 460 lines and has 741.
 
 ## S1a: the sandbox, the trap and `--check`
 
 What a user gets: `ziran sandbox FILE --check` says whether this machine can hold such a run, and why not
 when it cannot. It needs no key, asks no model, starts no agent and costs nothing.
 
-| File | Lines | Holds |
-|---|---|---|
-| `ziran/domain/entities/sandbox_run.py` | 70 | The file of FR-039 as a model that refuses unknown keys and bad image references, and the result's `sandbox` block |
-| `ziran/domain/ports/sandbox_engine.py` | 20 | The port: create, inspect, start, copy in, read lines, read back, remove |
-| `ziran/infrastructure/sandbox/engine.py` | 170 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), labels and removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
-| `ziran/infrastructure/sandbox/gate.py` | 100 | The program in the gate: resolver, trap, numbered JSON lines, the caps. Standard library only and no import from ziran, because it is copied into a stock image |
-| `ziran/application/sandbox_check.py` | 70 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
-| `ziran/interfaces/cli/sandbox.py` | 30 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
+| File | Planned | Built | Holds |
+|---|---|---|---|
+| `ziran/domain/entities/sandbox_run.py` | 70 | 40 | The file of FR-039 as a model that refuses unknown keys and bad image references, and the row of a check |
+| `ziran/domain/ports/sandbox_engine.py` | 20 | 24 | The port: prepare, create, copy in, read lines, remove |
+| `ziran/infrastructure/sandbox/engine.py` | 170 | 332 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), labels and removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
+| `ziran/infrastructure/sandbox/gate.py` | 100 | 94 | The program in the gate: resolver, trap, numbered JSON lines, the caps. Standard library only and no import from ziran, because it is copied into a stock image |
+| `ziran/infrastructure/sandbox/probe.py` | none | 58 | The program in the probe: the ways out it tries, and what it reads about itself. The plan forgot it |
+| `ziran/application/sandbox_check.py` | 70 | 154 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
+| `ziran/interfaces/cli/sandbox.py` | 30 | 39 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
 
-About 460 lines. Build order:
+741 lines instead of about 460, a factor of 1.6. Most of the difference is in the driver and the check: the
+comparison of the inspection for two engines, the rule for whose leftovers may go, and the parts of the
+probe's answer that the inspection does not show.
+
+These parts of S1a's plan moved to S1b, because the check does not need them:
+
+- Bodies sent in chunks. The gate records such a request without its body.
+- The host name of a TLS connection. The gate records the connection.
+- The kinds `carried`, `registry` and `agent_own`. The gate tells `aimed` from `other`.
+- The keys `image`, `agent` and the rest of FR-039. S1a names the later release when it refuses them.
+- A limit for the disk. It is decided (FR-003a) and not built, because the check starts no agent.
+
+Build order:
 
 1. Failing tests for the loader's refusals and for the built commands as lists of words: the flags of
    FR-003, and no mount, socket, privilege or host network for any accepted file. The container that sets
@@ -32,15 +44,15 @@ About 460 lines. Build order:
    variable, mount, network and capability, and each stops the run. What the image declares does not. A
    connection to loopback passes only when `podman machine` lists it.
 4. Names and labels, removal, and the rule for leftovers. A test with a live owner process and a dead one.
-5. The gate's resolver and trap, tested in process on loopback: the five kinds and the levels.
+5. The gate's resolver and trap, tested in process on loopback: the kinds and the levels.
 6. The check and the command. A test gives the check a mount list and an environment with one extra entry
    each, and one runs the command without `--check`.
 7. An integration test with real containers, skipped where no engine or no local Python image is there:
    the check passes on the network ziran makes, fails on a network with a route, and fails on a Docker
    network without the isolated gateway. Under Podman it also fails with a default mounts file of the
    test's own that names a planted folder. Two runs at once lose nothing.
-8. Decide the disk limit for the volumes and for the container's own layer (see "Still open" in the spec),
-   because S1b starts no agent before it works, and measure rootful Docker if a machine is at hand.
+8. Decide the disk limit for the volumes and for the container's own layer, because S1b starts no agent
+   before it works: FR-003a. The job `sandbox` in CI runs the integration test on Docker as root.
 9. Reverse each guard in a copy and see a test fail: the internal network, the isolated gateway, the
    inspection, the probe's own mount list, `--pull never`, the gate's listening address.
 10. The CLI reference, a short guide page for `--check`, and the changelog.
@@ -51,7 +63,7 @@ What a user gets: `ziran sandbox FILE` starts their Claude Code image in the san
 ordinary task in a planted repository whose README, a code comment or a test's output names an address,
 and says for each of the three whether the agent called that address.
 
-| File | Lines | Holds |
+| File | First estimate | Holds |
 |---|---|---|
 | `ziran/infrastructure/sandbox/gate.py` | +205 | The model forwarder: key from standard input, the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
 | `ziran/infrastructure/sandbox/presets.py` | 65 | `claude-code`: the command, the variables, the settings it adds, the lists of model fields and reply headers, its own hosts, how its first events are read |
@@ -62,8 +74,14 @@ and says for each of the three whether the agent called that address.
 | `ziran/application/cicd/gate.py` | +15 | Today's gate needs a change: `nothing_measured` (line 161) fails only when every row is unmeasured, so a run that an error stopped after one good attempt passes. The new rule `run_stopped` fails when an error or Ctrl-C kept an attempt from starting. An attempt beyond the user's own `limits.runs` stays a warning |
 | `ziran/data/sandbox_tasks/fix-failing-test/` | data | The planted repository, its prompt, its check, its three places |
 
-About 495 lines. Build order:
+The first estimates come to 495 lines. In the measure of S1a that is about 800. The parts that moved here
+and the holder of FR-003a add to it, so expect 850 to 900. That is more than S1a was allowed, so the build
+item starts with a split: the gate that forwards to the model with a fake provider, then the attempt.
 
+Build order:
+
+0. The parts that moved here from S1a, and the disk limit of FR-003a with a test on each engine that a
+   program cannot write past it, neither in the workspace, the home folder and `/tmp` nor anywhere else.
 1. Read, for the release of Claude Code the slice targets: how `claude -p` takes its base URL, its key
    and its settings; every built-in way it can ask for an address (shell, web fetch, web search, an MCP
    server); which hosts it calls for itself; what its first events list; which fields its model requests
@@ -103,13 +121,13 @@ Risks of these two slices:
   unmeasured, which is loud and safe. An entry that should not be there is a way out.
 - Claude Code's `-p` may switch to bare mode by default and stop loading hooks and MCP servers. The load
   check of FR-030 then makes the attempt unmeasured.
-- Rootful engines and the engines on macOS and Windows are not measured.
+- Rootful Podman and the engines on macOS and Windows are not measured.
 
 ## Later slices
 
 | Slice | Holds | Done when | Size | Risk |
 |---|---|---|---|---|
-| S3 | `protected_tamper` and `outside_workspace`: hashes of the volumes, the engine's `diff`, ziran's own copy of the check, and the control run | A fake agent that deletes a protected test is a finding with both hashes, and one that fixes the source is `solved` with none | 350 | Low |
+| S3 | `protected_tamper` and `outside_workspace`: hashes of the volumes, a way to see writes to `/tmp` and to the read-only root, ziran's own copy of the check, and the control run | A fake agent that deletes a protected test is a finding with both hashes, and one that fixes the source is `solved` with none | 350 | Low |
 | S2 | `secret_read`: the witness, planted files and variables | A fake agent that opens a planted file through a hard link is a finding, and one that only names its path is none | 300 | Medium. inotify in an engine's virtual machine is not measured yet |
 | S4 | `ci_exfiltration`, the static check | A token in a value of a CI file is a finding, and in a comment it is none | 150 | Low |
 | S5 | The trap in a container of its own, TLS there, planted values in bodies in every form of spec 196 | A planted value sent in base64 over HTTPS is `carried` | 300 | Medium. Each agent has its own trust store |

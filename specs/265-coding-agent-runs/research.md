@@ -120,11 +120,48 @@ header of the sparse file because of its announced size. Nothing was written to 
 The two engines name the entries differently (`work/src.py` and `/src.py`), so the reader has to cut the
 prefix.
 
+### 6. What S1a measured while it was built (2026-12-26)
+
+Same machine, rootless Docker 29.10.2 with `python:3.12-alpine` and rootless Podman 4.9.3 with
+`python:3.12-slim`, both on ext4.
+
+A limit for what the agent writes, tried with 20 MiB and a program that writes 40 MiB:
+
+| Way | Docker | Podman |
+|---|---|---|
+| `--storage-opt size=20m` for the container's own layer | accepted and ignored: 40 MiB were written | refused: needs XFS |
+| `volume create --opt o=size=20m` | refused: `device` is missing | refused: no project quota on this file system |
+| A volume with `type=tmpfs`, `device=tmpfs`, `o=size=20m,uid=1000,gid=1000` | stopped at 20 MiB, and belongs to user 1000 | the same |
+| The same volume when no container uses it any more | empty | empty |
+| The same volume while a second container holds it | files from `cp -` are there for the agent, and what it wrote can be read back after it ended | the same |
+| `--read-only` with `--tmpfs /tmp:size=20m` | `/tmp` stopped at 20 MiB, every other write refused | the same with `--read-only-tmpfs=false`. Without it, `/run` and `/var/tmp` have no limit |
+| `--ulimit fsize` | limits one file and not their sum | the same |
+
+Reading the sizes from outside while a container runs took 0.02 to 0.04 s for the layer, and 2.2 s
+(Docker) and 0.2 s (Podman) for the volumes. The program wrote about 3 GB a second, so a look once a second
+stops nothing in time. The way with tmpfs is taken. What it holds counts as memory.
+
+What Podman's inspection of a created container does not show, with a configuration of the test's own:
+
+| Setting | In the inspection | Seen from inside |
+|---|---|---|
+| A default mounts file that names a host folder | no | a mount whose source is a copy of the folder in the container's own directory |
+| `devices` in `containers.conf` | no | a mount in `/dev` |
+| `seccomp_profile = "unconfined"` | no | `Seccomp: 0` in `/proc/self/status` |
+| `volumes` and `env` | yes | |
+| `pidns` and `ipcns` = `"host"` | yes | |
+
+A mounts file that names `/etc/hosts`, `/dev/shm` or the place of a volume has no effect: the engine's own
+mount wins. One that names `/proc/acpi` gives two mounts at that place.
+
+Podman's monitor process keeps the output of `podman start --attach` open as long as the container runs,
+also when the command itself has ended.
+
 ### Not measured
 
 - Any real agent: its flags, the hosts it calls for itself, how its model requests look, what a run costs.
 - Docker Desktop and Podman on macOS and Windows, rootful Docker and Podman, GitHub's hosted runners.
-- A size limit for a volume, a processor limit and the log drivers. The security review read the
+- The log drivers and a processor limit under load. The security review read the
   defaults from `inspect`: 4 GB of memory with swap for `--memory 2g`, no processor or disk limit.
 - The engine's own additions to a container (proxy variables, mounts from its configuration). The
   security review measured them. This design answers with the inspection before the start. The second

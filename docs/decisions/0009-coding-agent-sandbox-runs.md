@@ -1,8 +1,9 @@
 # 0009 Run a coding agent in a container that ziran starts, with its model key held outside
 
-Proposed on 2026-12-25 and revised on 2026-12-26 after two reviews and a second security review. Nothing is
-built. The command and the file are public once a release ships them, so the owner looks at the two choices
-at the end before that release. Spec: `specs/265-coding-agent-runs/`.
+Proposed on 2026-12-25 and revised on 2026-12-26 after two reviews and a second security review. The first
+slice, `ziran sandbox FILE --check`, is built and marked experimental. The command and the file are public
+once a release ships them, so the owner looks at the two choices at the end before that release. Spec:
+`specs/265-coding-agent-runs/`.
 
 ## Context
 
@@ -128,8 +129,11 @@ and what a run costs.
 - A user without Docker or Podman cannot use this. On a macOS runner of GitHub Actions it does not run.
 - On native Linux the kernel is shared with the agent. That is acceptable for planted values and the
   user's own settings. It is not a place to run an agent on files that matter.
-- A rootful engine that puts the host on the agent's network is refused. Whether rootful Docker passes
-  with the isolated gateway mode is not measured.
+- A rootful engine that puts the host on the agent's network is refused. The job `sandbox` in CI runs the
+  check on Docker as root.
+- An engine in a virtual machine is refused on Linux, because it looks the same as a remote one.
+- What the agent writes counts as memory: the only limit for the disk that worked on both rootless engines
+  is a tmpfs of a fixed size.
 - The gate is new code that holds a secret, reads hostile bytes and decides what leaves. It is the part a
   security review has to read line by line, and it has to stay in the standard library.
 - The list of model fields has to follow each release of each agent. A missing entry makes every attempt
