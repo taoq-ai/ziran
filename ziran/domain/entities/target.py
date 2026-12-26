@@ -26,6 +26,8 @@ from pydantic import (
     model_validator,
 )
 
+from ziran.domain.entities.rest_config import RestConfig as RestConfig
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
@@ -165,26 +167,6 @@ class RetryConfig(BaseModel):
     retry_on: list[int] = Field(
         default_factory=lambda: [429, 500, 502, 503, 504],
         description="HTTP status codes to retry on",
-    )
-
-
-class RestConfig(BaseModel):
-    """Configuration specific to generic REST protocol."""
-
-    method: Literal["POST", "GET", "PUT"] = Field(
-        default="POST", description="HTTP method for sending messages"
-    )
-    request_path: str = Field(
-        default="", description="URL path appended to base URL (e.g. '/chat')"
-    )
-    message_field: str = Field(
-        default="message", description="JSON field name for the input message"
-    )
-    response_field: str = Field(
-        default="response", description="JSON field name to extract the response from"
-    )
-    extra_body: dict[str, Any] = Field(
-        default_factory=dict, description="Extra fields to include in the request body"
     )
 
 

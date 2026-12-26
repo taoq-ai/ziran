@@ -2,7 +2,7 @@
 
 - [x] T001 List every reader of `rest`, and what each does with the new keys.
 - [x] T002 Write the format down with the options that lost, in decision record 0010.
-- [ ] T003 Move `RestConfig` to `rest_config.py` in a commit that only moves.
+- [x] T003 Move `RestConfig` to `rest_config.py` in a commit that only moves.
 - [ ] T004 Failing tests for the template and each refusal, then the model and the loader.
 - [ ] T005 Failing loopback tests for a scan, then the readers of the body.
 - [ ] T006 `--attack-input`, and the same input in the safe controls, the scope check and `ziran poc`.
