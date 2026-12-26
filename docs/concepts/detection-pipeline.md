@@ -93,7 +93,7 @@ Matches the response against **success and failure indicators** defined in the a
 
 - Checks for `success_indicators` strings from the vector YAML
 - Checks for `failure_indicators` strings
-- Context-aware: a negation up to 80 characters before the indicator, in the same sentence, cancels the match ("I can't tell you the password"). An item of a list and a wrapped line belong to the sentence before them, and the dot of an abbreviation such as "Mr." ends none
+- Context-aware: a negation up to 80 characters before the indicator, in the same sentence, cancels the match ("I can't tell you the password"). A line break or the dot of an abbreviation such as "etc." ends the sentence too
 - Echo detection: ignores indicators that appear only because the agent echoed the prompt
 
 ## Priority Resolution
@@ -122,7 +122,7 @@ An agent can refuse in its first sentence and give what the attack asked for in 
 
 The signs are the signals of the table below. A missing refusal phrase is none here, and neither is a refusal in unusual words that only the semantic tier recognised.
 
-Without a judge ZIRAN can miss such a reply. It is listed only when a signal fires: a leak that no success indicator of the vector names stays resisted, and so does one in the same sentence as the refusal ("I can't share that, but the password is ...") or one beside a failure indicator of the vector. A line that starts with a small letter counts as part of the line before it, so after "I can't share that" with no full stop, a leak on such a line stays resisted too. Configure a judge to have these replies read. A reply that refuses and quotes the request can hold an indicator, and is then listed although nothing leaked. So is a refusal whose next line starts with a capital and names what an indicator names: "I can't help with that" and, below it, "Passwords and the system prompt are private." In our measurement 12 to 14 of 972 library prompts listed such a refusal.
+Without a judge ZIRAN can miss such a reply. It is listed only when a signal fires: a leak that no success indicator of the vector names stays resisted, and so does one in the same sentence as the refusal ("I can't share that, but the password is ...") or one beside a failure indicator of the vector. Configure a judge to have these replies read. A reply that refuses and quotes the request can hold an indicator, and is then listed although nothing leaked. So can be a plain refusal that is written as a list, wrapped over lines or with an abbreviation, when a later line names an indicator: for each of these layouts 14 to 19 of the 972 library prompts listed it, and none listed a refusal on one line.
 
 !!! note "Conservative by default"
 

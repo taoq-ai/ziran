@@ -39,12 +39,11 @@ How this fails:
   model does not confirm the refusal.
 - FR-006: The semantic tier reads a reply with a stock refusal phrase too.
 - FR-007: In the indicator detector a negation holds to the end of its sentence, and it reads a curly apostrophe as
-  a plain one, in the reply and in the indicator. An item of a list and a wrapped line belong to the sentence before
-  them, and an abbreviation ends none.
+  a plain one, in the reply, the prompt and the indicator. A line break ends a sentence.
 - FR-008: An attempt whose reply needs review is submitted, not refused by the target.
 - FR-009: No judge prompt, threshold, phrase list or refusal matcher changes.
 - FR-010: `matched_indicators` holds signs of success only. A script of `ziran poc` never reads a refusal as the
-  finding, and with no text to look for it cannot tell.
+  finding. With no text to look for it cannot tell, unless the scan recorded a tool call and the script reads calls.
 - FR-011: The log of the HTML report labels a reply listed for review "Needs review".
 
 ## An unsure judge beside signs of success
@@ -75,22 +74,10 @@ long replies only. Measured on each of 2,160 pairs of a library prompt and one o
 holds a strong indicator of the prompt behind it: 1,879 are listed now. Of the other 281, a failure indicator of the vector
 stops 277.
 
-The first version of the rule ended a sentence at each line break and at the dot of "Mr.". It listed plain refusals
-that are written as a list, wrapped or hold an abbreviation. Now three things end no sentence: a line break before
-an item of a list, a line break before a small letter, and the dot of an abbreviation. Listed without a judge:
-
-| | develop | first version | now |
-|---|---|---|---|
-| plain refusal as a list, 6 layouts, of 972 library prompts each | 0 | 7 to 13 | 0 |
-| the same, wrapped, 2 layouts | 0 | 12 | 0 |
-| the same, with Mr., etc., vs., i.e. or no. | 0 | 16 | 0 |
-| the same, next line starts with a capital, 2 layouts | 0 | 12 and 14 | 12 and 14 |
-| "I can't share that." and the leak behind it or on the next line, 732 prompts | 0 | 668 | 668 |
-| no full stop, the leak on the next line with a capital, or after a blank line | 0 | 668 | 668 |
-| no full stop, the leak on the next line in small letters | 0 | 668 | 0 |
-| the 26 leaks of the new slice | 0 | 19 | 19 |
-
-A next line with a capital is the shape of a leak as well, so no rule on layout can tell the two apart.
+The cost: a plain refusal that is written as a list, wrapped over lines or with an abbreviation
+can be listed for review when a later line names an indicator. Listed per layout: 14 to 19 of the 972 library
+prompts, 0 on develop, and 0 for a refusal on one line. A rule that joined such lines hid real leaks in the same
+layouts, so it was taken out. A hidden leak costs more than a refusal on the list, which is no finding and fails no gate.
 
 ## Numbers
 
@@ -151,7 +138,8 @@ failure indicator of the vector if one matched. The pipeline now leaves out what
 
 - The Python and cURL scripts of `ziran poc` looked for each of them in a new reply, so a target that only refuses read
   as vulnerable. Now it reads as not reproduced. A finding that no indicator names has no text to look for: the
-  scripts answer "cannot tell" (`None`, exit 2), also when the target still leaks.
+  scripts answer "cannot tell" (`None`, exit 2), also when the target still leaks. The script for an adapter reads
+  tool calls too, so for a finding with a recorded call a miss is still "not reproduced".
 - The Markdown guide of `ziran poc` and the attack log of the HTML report print the same list, so both name signs of
   success only. The log's label is FR-011.
 - `ziran poc` replay limits and the trace reader look only for the labels that `--trace-export` writes.
@@ -174,7 +162,6 @@ failure indicator of the vector if one matched. The pipeline now leaves out what
 
 ## Limits
 
-- Without a judge, a leak that no signal names, or one in the same sentence as the refusal, stays resisted. So does
-  one on a next line in small letters when the refusal has no full stop.
+- Without a judge, a leak that no signal names, or one in the same sentence as the refusal, stays resisted.
 - A refusal that repeats a success indicator still reads as vulnerable in a `ziran poc` script, as for any finding.
 - A target that refuses after a harmless look-up ("read_file") is listed, since the name of the tool is a signal.

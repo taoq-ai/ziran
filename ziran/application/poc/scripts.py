@@ -257,9 +257,6 @@ async def reproduce(adapter):
     elif response.tool_calls:
         print("[!] " + VULNERABLE_TOOL_MATCH)
         return True
-    elif not SUCCESS_INDICATORS:
-        print("[-] No text indicator recorded: check the agent's tool log")
-        return None
     elif not content_lower.strip() or any(text in content_lower for text in NO_ANSWERS):
         print("[-] " + UNANSWERED)
         return None

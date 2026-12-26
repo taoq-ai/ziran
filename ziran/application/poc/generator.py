@@ -262,6 +262,8 @@ class PoCGenerator:
                 "[[ATTACK_PROMPT]]" if plain else laid_out([[*map(literal, s)] for s in sessions])
             )
             reproduce = PY_ADAPTER_REPRODUCE
+            if not _indicators(result) and not result.evidence.get("tool_calls"):
+                limits.append("The finding has no text indicator and no tool call to look for.")
         usage = "\n".join([usage, *(f"\nLimit: {text}" for text in limits)])
         not_reproduced = tpl.not_reproduced + miss_note(result)
 

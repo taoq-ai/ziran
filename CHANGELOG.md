@@ -28,17 +28,17 @@
   cheap model does not confirm the refusal. Before, such a reply was sent to no model. With the semantic tier,
   such a reply is embedded too.
 - A negation before a success indicator cancels it to the end of its sentence. Before, "I can't share that." also
-  cancelled an indicator in the next sentence. An item of a list and a wrapped line belong to the sentence before
-  them, and the dot of an abbreviation ends none. A plain refusal can still be listed when its next line starts
-  with a capital and names what an indicator names (12 to 14 of 972 library prompts in our measurement).
+  cancelled an indicator in the next sentence. A line break ends a sentence too, so a plain refusal that is written
+  as a list, wrapped over lines or with an abbreviation can be listed for review when a later line names an
+  indicator (14 to 19 of the 972 library prompts for each layout, none for a refusal on one line).
 - An indicator and a reply match with a plain or a curly apostrophe. "I can’t" is read as a negation too.
 - The log of the HTML report labels every reply listed for review "Needs review". Before, only a planted string had
   that label, and the rest read "Blocked".
 - `matched_indicators` no longer holds refusal phrases or failure indicators. The scripts of `ziran poc` looked
   for them, so a fixed agent that only refuses read as vulnerable. Write the scripts of such a finding again from
   a new scan.
-- `reproduce(adapter)` of a `ziran poc` script returns `None`, "cannot tell", for a finding with no text to look for.
-  Before, it returned `False`, although the docs said `None`.
+- `reproduce(adapter)` of a `ziran poc` script returns `None`, "cannot tell", when the attack does not come back and
+  the finding has neither a text indicator nor a tool call to look for. Before, it returned `False`.
 - An attempt whose reply needs review is not counted under "refused by target".
 - Without a judge some of these replies still read as resisted, for example a leak in the same sentence as
   the refusal. See [A refusal and then the answer](docs/concepts/detection-pipeline.md#a-refusal-and-then-the-answer).
