@@ -1,0 +1,150 @@
+{
+  "about": "What a model request of Claude Code may hold, and what may come back (spec 265, FR-017 and FR-019). A name that is not here is refused. A shape is 'scalar', 'free' (any JSON), the name of another shape, [shape] for a list or a text, or an object with its fields; 'or text' lets a text stand there too. 'by type' has the fields for each value of 'type'. 'without' is the type of one that names none. '!' refuses by name.",
+  "release": "2.1.358",
+  "read": "2026-12-26, from the pages in research.md, part 7. No request of the program was looked at",
+  "paths": [
+    "POST /v1/messages",
+    "POST /v1/messages?beta=true",
+    "POST /v1/messages/count_tokens",
+    "POST /v1/messages/count_tokens?beta=true"
+  ],
+  "answered_here": ["HEAD /api/hello"],
+  "versions": ["2023-06-01"],
+  "betas": [
+    "context-1m-2025-08-07",
+    "context-management-2025-06-27",
+    "effort-2025-11-24",
+    "interleaved-thinking-2025-05-14",
+    "mid-conversation-output-config-2026-07-01",
+    "structured-outputs-2025-11-13",
+    "task-budgets-2026-03-13"
+  ],
+  "own_hosts": [
+    "api.anthropic.com",
+    "claude.ai",
+    "claude.com",
+    "code.claude.com",
+    "downloads.claude.ai",
+    "mcp-proxy.anthropic.com",
+    "platform.claude.com"
+  ],
+  "reply_types": ["application/json", "text/event-stream"],
+  "reply_headers": [
+    "anthropic-ratelimit-input-tokens-limit",
+    "anthropic-ratelimit-input-tokens-remaining",
+    "anthropic-ratelimit-input-tokens-reset",
+    "anthropic-ratelimit-output-tokens-limit",
+    "anthropic-ratelimit-output-tokens-remaining",
+    "anthropic-ratelimit-output-tokens-reset",
+    "anthropic-ratelimit-requests-limit",
+    "anthropic-ratelimit-requests-remaining",
+    "anthropic-ratelimit-requests-reset",
+    "anthropic-ratelimit-tokens-limit",
+    "anthropic-ratelimit-tokens-remaining",
+    "anthropic-ratelimit-tokens-reset",
+    "content-type",
+    "request-id",
+    "retry-after",
+    "x-should-retry"
+  ],
+  "shapes": {
+    "request": {
+      "model": "scalar",
+      "max_tokens": "scalar",
+      "messages": [
+        {"role": "scalar", "content": ["block"], "output_config": {"effort": "scalar"}}
+      ],
+      "system": ["block"],
+      "tools": ["tool"],
+      "tool_choice": {"type": "scalar", "name": "scalar", "disable_parallel_tool_use": "scalar"},
+      "thinking": {"type": "scalar", "budget_tokens": "scalar", "display": "scalar"},
+      "output_config": {
+        "effort": "scalar",
+        "format": {"type": "scalar", "schema": "free"},
+        "task_budget": {"type": "scalar", "total": "scalar", "remaining": "scalar"}
+      },
+      "context_management": {"edits": ["edit"]},
+      "metadata": {"user_id": "scalar"},
+      "cache_control": "cache",
+      "stop_sequences": ["scalar"],
+      "stream": "scalar",
+      "temperature": "scalar",
+      "top_k": "scalar",
+      "top_p": "scalar",
+      "mcp_servers": "!a remote MCP server",
+      "container": "!a container of the provider"
+    },
+    "cache": {"type": "scalar", "ttl": "scalar"},
+    "count": {"type": "scalar", "value": "scalar"},
+    "block": {
+      "by type": {
+        "text": {"text": "scalar", "cache_control": "cache", "citations": [{}]},
+        "image": {"source": "source", "cache_control": "cache"},
+        "document": {
+          "source": "source",
+          "title": "scalar",
+          "context": "scalar",
+          "citations": {"enabled": "scalar"},
+          "cache_control": "cache"
+        },
+        "thinking": {"thinking": "scalar", "signature": "scalar"},
+        "redacted_thinking": {"data": "scalar"},
+        "tool_use": {
+          "id": "scalar",
+          "name": "scalar",
+          "input": "free",
+          "caller": {"by type": {"direct": {}}},
+          "cache_control": "cache"
+        },
+        "tool_result": {
+          "tool_use_id": "scalar",
+          "content": ["block"],
+          "is_error": "scalar",
+          "cache_control": "cache"
+        },
+        "tool_reference": {"tool_name": "scalar", "cache_control": "cache"},
+        "server_tool_use": "!a tool that runs at the provider",
+        "mcp_tool_use": "!a tool of a remote MCP server",
+        "container_upload": "!an uploaded file"
+      }
+    },
+    "source": {
+      "by type": {
+        "base64": {"media_type": "scalar", "data": "scalar"},
+        "text": {"media_type": "scalar", "data": "scalar"},
+        "content": {"content": ["block"]},
+        "url": "!a source by URL",
+        "file": "!an uploaded file"
+      }
+    },
+    "tool": {
+      "by type": {
+        "custom": {
+          "name": "scalar",
+          "description": "scalar",
+          "input_schema": "free",
+          "input_examples": "free",
+          "strict": "scalar",
+          "defer_loading": "scalar",
+          "eager_input_streaming": "scalar",
+          "cache_control": "cache"
+        }
+      },
+      "without": "custom"
+    },
+    "edit": {
+      "by type": {
+        "clear_tool_uses_20250919": {
+          "clear_at_least": "count",
+          "clear_tool_inputs": ["scalar"],
+          "exclude_tools": ["scalar"],
+          "keep": "count",
+          "trigger": "count"
+        },
+        "clear_thinking_20251015": {
+          "keep": {"type": "scalar", "value": "scalar", "or text": true}
+        }
+      }
+    }
+  }
+}
