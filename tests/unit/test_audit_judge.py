@@ -364,6 +364,8 @@ _NAMED = _commands("""
     gh pr view:*  gh pr view 1  gh pr diff *  gh pr checks *  gh issue list:*  gh run view *
     gh auth status  gh status  gh --version  gh repo view *  gh secret list  gh workflow list *
     pnpm run build*  pnpm run test:*  python3_lint *  python_lint *  7z *  2to3 *
+    npm run 2build  npm run 2build*  pnpm run 2build  pnpm run 2build*  yarn run 2build  bun run 2build
+    deno run 2build  uv run 2to3 x.py
     docker ps *  docker ps  docker images *  docker info  docker version  docker --version
     sudo --help
     ls:*  make  make *  pytest *  cargo test *  mkdir -p *  shellcheck *  cat *.py

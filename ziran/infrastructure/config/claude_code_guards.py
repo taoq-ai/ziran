@@ -35,7 +35,7 @@ _SENDERS: Final = frozenset(
     | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
 )
 _SCRIPT: Final = r"(?:[A-Za-z]:)?[\w.~/\\][\w.~/\\-]*\.(?:py|js|mjs|cjs|ts|sh|bash|rb|pl|php|ps1)"
-_RUN: Final = rf"run (?:[A-Za-z_][\w.-]*|{_SCRIPT})"
+_RUN: Final = rf"run (?:\w[\w.-]*|{_SCRIPT})"
 #: the plain forms of the other programs that ziran knows, and anything may follow one (spec 264)
 _FORMS: Final = {
     program: re.compile(rf" (?:{form}|--(?:version|help)$)(?!\S)")
@@ -49,12 +49,12 @@ _FORMS: Final = {
         "node nodejs ruby perl php tsx ts-node bash sh zsh dash ksh fish pwsh": _SCRIPT,
         # ci can take another registry or folder. npm run env runs what follows, so no wildcard
         # that can stand for env
-        "npm": r"test|ci$|run (?!e(?:nv?)?\*)[A-Za-z_][\w.:-]*\*?",
+        "npm": r"test|ci$|run (?!e(?:nv?)?\*)\w[\w.:-]*\*?",
         # neither tool has a command of these four names: the project's script runs, or a program
         # with that name
-        "pnpm": r"test|build|lint|typecheck|format|run (?:\*|[A-Za-z_][\w.:-]*\*?)",
-        "yarn": rf"test|build|lint|typecheck|format|run [A-Za-z_][\w.:-]*|{_RUN}",
-        "bun": rf"test|run [A-Za-z_][\w.:-]*|{_RUN}",
+        "pnpm": r"test|build|lint|typecheck|format|run (?:\*|\w[\w.:-]*\*?)",
+        "yarn": rf"test|build|lint|typecheck|format|run \w[\w.:-]*|{_RUN}",
+        "bun": rf"test|run \w[\w.:-]*|{_RUN}",
         "deno uv poetry": _RUN,
         "npx": r"(?:@[\w.-]+/)?\w[\w.-]*",
         # they work on the local repository. Not rebase and grep: --exec and -O run a program
