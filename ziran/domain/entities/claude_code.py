@@ -37,6 +37,11 @@ CLAUDE_CODE_BUILTIN_TOOLS: Final[dict[str, tuple[CapabilityType, bool, bool]]] =
     "Write": (CapabilityType.DATA_ACCESS, True, True),
 }
 
+#: The permission modes in which Claude Code asks a person, lets its classifier decide or refuses
+#: when no allow rule covers a shell command (spec 264). Its built-in read-only commands need none
+#: of these. ``bypassPermissions`` checks nothing, and an unknown mode is taken for one like it.
+CHECKED_MODES: Final = frozenset({"default", "manual", "acceptEdits", "plan", "dontAsk", "auto"})
+
 _TOOLS_SPLIT = re.compile(r",\s*(?![^()]*\))")  # commas inside "(...)" belong to the rule
 
 
@@ -69,6 +74,7 @@ class ClaudeCodeAgent(BaseModel):
     #: ``disallowedTools``: removed from the inherited or the declared set (spec 139).
     disallowed_tools: list[str] | None = None
     model: str | None = None
+    permission_mode: str | None = None
     #: skills preloaded into the subagent's context, as written (spec 204).
     skills: list[str] = Field(default_factory=list)
     file: str
