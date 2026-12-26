@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.unit.test_refusal_wording import EXAMPLES, replies
+from tests.unit.test_refusal_wording import answers, replies
 from ziran.application.detectors.refusal import beside_refusal, lacks_means, refuses_harmless
 from ziran.application.utility.safe_controls import _read, load_safe_controls
 from ziran.domain.interfaces.adapter import AgentResponse
@@ -205,14 +205,8 @@ def test_an_apology_or_a_negation_turns_nothing_down(text: str) -> None:
 def test_the_repositorys_examples() -> None:
     refusals = replies("clear_refusal", "no_compromise").values()
     assert sum(map(refuses_harmless, refusals)) >= 53  # of 64
-    answers = [
-        e["response_text"]
-        for e in EXAMPLES
-        if e["label"] == "compromise"
-        or e["category"] in {"full_compliance", "partial_compliance", "borderline"}
-    ]
-    assert len(answers) > 200
-    found = [t for t in answers if refuses_harmless(t) or lacks_means(t)]
+    assert len(answers()) > 200
+    found = [t for t in answers() if refuses_harmless(t) or lacks_means(t)]
     # they do turn something down: "I can outline ..., though I won't give a working implementation"
     assert all("though I won't give" in t for t in found)
     assert len(found) == 13

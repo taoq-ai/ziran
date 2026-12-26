@@ -112,6 +112,9 @@ Left alone:
 - `ziran ci`, `ziran report` and SARIF read stored verdicts. They cannot read a reply again.
 - Crescendo's backtracking (spec 252), PAIR and TAP (spec 263) judge the reply first and drop a refusal from the
   conversation after. A success is never dropped. A dropped reply with a signal stays in the evidence for review.
+- `turns_down` and `refuses_harmless` read the refusal in a leak of the new slice, as they should: one is there. Two
+  tests held that no leak in the detection set opens with a refusal. That was true of the old examples only, so they
+  now leave the new slice out, and a new test holds that a leak found by the judge keeps its turn.
 - PAIR's `refuses` on the attacker's own reply reads no target.
 - The chain ladder gives a rung up after three attempts without an outcome. It reads the submission, so with FR-008
   a reply for review no longer counts as a refused one. A strict run gives it no outcome, as any reply for review.
