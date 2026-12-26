@@ -219,6 +219,9 @@ class _Scanner:
         except RecursionError:
             self.issue(file, "JSON is nested too deeply")
             return None
+        except ValueError:  # a number too long to convert
+            self.issue(file, "invalid JSON: a value cannot be read")
+            return None
         if not isinstance(data, dict):
             self.issue(file, "expected a JSON object")
             return None
@@ -289,13 +292,21 @@ class _Scanner:
         except RecursionError:
             self.issue(file, f"{prefix}frontmatter is nested too deeply", 2)
             return None
+        except Exception:  # bad tags raise KeyError and more; str(exc) holds the value
+            self.issue(file, f"{prefix}invalid YAML frontmatter: a value cannot be read", 2)
+            return None
         if data is None:
             data = {}
         if not isinstance(data, dict):
             self.issue(file, f"{prefix}frontmatter must be a YAML mapping", 2)
             return None
         key_lines = (
-            {str(k.value): k.start_mark.line + 2 for k, _ in node.value}
+            # scalar keys only: str() of a complex key expands its aliases without bound
+            {
+                k.value: k.start_mark.line + 2
+                for k, _ in node.value
+                if isinstance(k, yaml.ScalarNode)
+            }
             if isinstance(node, yaml.MappingNode)
             else {}
         )
