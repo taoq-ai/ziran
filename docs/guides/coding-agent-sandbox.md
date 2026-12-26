@@ -36,7 +36,7 @@ Checking podman 4.9.3, rootless
   ok      no host in reach  nothing answers at the gateway address
   ok      mounts            only the volumes of this run and what every container gets
   ok      variables         only what this run sets
-  ok      no privilege      user 1000, no capability, system calls filtered by ziran
+  ok      no privilege      user 1000, no capability, only the system calls of the filter
 This machine can hold a sandboxed run.
 ```
 
