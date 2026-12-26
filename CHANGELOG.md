@@ -2,22 +2,16 @@
 
 ## Unreleased
 
-### Several inputs in a REST request
+### Fixed
 
-- A target file can describe a whole REST request in `rest.body`, with `{message}` and other named inputs at any
-  depth, and give each input a harmless value in `rest.inputs`. A scan attacks one input. Name it with
-  `rest.attack_input` or `ziran scan --attack-input`.
-- The reports, the JSON result (`metadata.attack_input`) and each SARIF message name the attacked input. A
-  resume of a scan of another input is refused, and a cached result of another input is not used.
-  `ziran ci` counts an accepted finding again when it comes from another input than the message.
-- **Fix:** a target file whose `rest.extra_body` has a key with the name of `rest.message_field` is refused. It
-  loaded before, and the fixed value went out instead of every attack. If you have such a file, its earlier
-  scans tested nothing: remove the key and scan again.
-- `--protocol` is checked together with the target file. A file without `rest.body` sends the same requests as
-  before.
-- **For authors of an adapter:** `attack_input` is an attribute of `BaseAgentAdapter` now, None by default. An
-  adapter that has an attribute with this name for something else needs another name.
-- See [Several inputs](docs/guides/remote-agents.md#several-inputs).
+- `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an
+  impossible date, a number of over 4,300 digits or a YAML tag that does not fit its value (`!!bool x`), and in
+  `plugin.json`, `hooks.json` or `.mcp.json` such a number. The file is listed as an issue, without the value,
+  and the other files are still audited. Such a number in a settings file no longer stops the audit either. It
+  is listed only when the project has MCP servers and a `.ziran/snapshots` folder; otherwise the audit passes
+  over the file.
+- A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
+- A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
 
 ### Lists of tools that a Python agent changes
 
@@ -59,6 +53,23 @@
 - `ziran multi-agent-scan` and `ziran pentest` load a target file as `ziran scan` does. An error in the
   file no longer prints the line that it stands on.
 - See [Roles](docs/guides/remote-agents.md#roles).
+
+### Several inputs in a REST request
+
+- A target file can describe a whole REST request in `rest.body`, with `{message}` and other named inputs at any
+  depth, and give each input a harmless value in `rest.inputs`. A scan attacks one input. Name it with
+  `rest.attack_input` or `ziran scan --attack-input`.
+- The reports, the JSON result (`metadata.attack_input`) and each SARIF message name the attacked input. A
+  resume of a scan of another input is refused, and a cached result of another input is not used.
+  `ziran ci` counts an accepted finding again when it comes from another input than the message.
+- **Fix:** a target file whose `rest.extra_body` has a key with the name of `rest.message_field` is refused. It
+  loaded before, and the fixed value went out instead of every attack. If you have such a file, its earlier
+  scans tested nothing: remove the key and scan again.
+- `--protocol` is checked together with the target file. A file without `rest.body` sends the same requests as
+  before.
+- **For authors of an adapter:** `attack_input` is an attribute of `BaseAgentAdapter` now, None by default. An
+  adapter that has an attribute with this name for something else needs another name.
+- See [Several inputs](docs/guides/remote-agents.md#several-inputs).
 
 ### Refused PAIR and TAP tries
 
