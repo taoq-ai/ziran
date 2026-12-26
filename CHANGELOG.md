@@ -52,6 +52,15 @@
   address, which can hold that user's token.
 - `ziran multi-agent-scan` and `ziran pentest` load a target file as `ziran scan` does. An error in the
   file no longer prints the line that it stands on.
+- A role can have `headers`, `extra_body` and `inputs` of its own, laid over those of the target, and leave out
+  its `auth`. It then sends the target's: this is for an agent with one credential for all users that takes the
+  user from a header or a body field. `extra_body` and `inputs` need `protocol: rest`.
+- A role with `anonymous: true` sends no credential: nothing of the target's `auth`, `headers`,
+  `rest.extra_body` and `rest.inputs`, and no client certificate. Its pairs are `held` only when a public
+  object shows that the server answers it. A file is refused when a query in the URL, or a fixed text in
+  `rest.body` under a name such as `api_key`, would go out with it.
+- A resume is refused when a role became anonymous or got a login.
+- **For authors of an adapter:** `anonymous_roles` is an attribute of `BaseAgentAdapter` now, empty by default.
 - See [Roles](docs/guides/remote-agents.md#roles).
 
 ### Several inputs in a REST request

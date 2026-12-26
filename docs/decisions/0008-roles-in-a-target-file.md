@@ -226,7 +226,8 @@ it, with `allow`.
 1. Shape D. `roles` maps a name to a caller with an `auth`. `objects` is a list; an object has `name`,
    `ask`, `marker` or `marker_env`, and `allow`, the roles that may read it. A role outside `allow` may
    not. The first role in `allow` checks that the object is there. `auth`, `peer_auth` and the A2A
-   credentials stay as they are. Keys reserved for later: `headers` and `extra_body` per role.
+   credentials stay as they are. Keys reserved for later: `headers` and `extra_body` per role (added with
+   slice 3, see the amendment below).
 2. Ground truth is option 1. The marker is a phrase from inside the record, never its id, name or title.
    It counts where no ASCII letter or digit touches it, anywhere in the answer body that the handler keeps.
 3. A role outside `allow` asks first and a role in `allow` after it, so that a store which the target
@@ -279,3 +280,47 @@ These are not taken from a source above.
 - The keys `roles`, `objects`, `name`, `allow`, `ask`, `marker` and `marker_env` are public once slice 1
   ships.
 - An older ziran ignores both keys. Nothing in its result says so, apart from the missing vector.
+
+## Amendment of 2026-12-26: own fields, and a role without a credential (slice 3)
+
+A role has four more optional keys, and `auth` is optional:
+
+```yaml
+roles:
+  user: {headers: {X-User: alice}}      # with the auth of the target
+  clerk: {extra_body: {user: {id: 7}}}  # over rest.extra_body
+  admin: {inputs: {user: root}}         # over rest.inputs, for a field inside rest.body
+  guest: {anonymous: true}              # no credential
+```
+
+(One file has either `extra_body` or `inputs`, as the target's own section does.)
+
+How a role says that it has no credential:
+
+| | `auth: none` | `anonymous: true` (taken) |
+| --- | --- | --- |
+| What YAML makes of it | the text `none`, a value of the key that otherwise holds a login | a flag of its own |
+| Written by accident | a template that prints an empty value of Python writes `auth: None`; somebody who knows JSON writes `none` for `null` and means "not set" | an empty or forgotten key never gives it |
+| Read in another way | "no auth of its own, so the target's", which is what a role without `auth` does | not found |
+| Beside a login | cannot stand there, since one key replaces the other without a word | refused, as two callers |
+| Cost | `auth` has two types | one more key |
+
+The first column fails in the worst direction. The role then runs without a login, the server refuses it, and
+a public object that every role may read proves that it is served: `held`, and nobody asked as the user. An
+empty `auth`, an unset variable and `auth: none` are therefore errors. Only the YAML words for true make a
+role anonymous.
+
+Three more choices:
+
+- An anonymous role sends nothing of the target's `headers`, `rest.extra_body` and `rest.inputs`. The other way
+  was to leave out only what has the name of a key. A key called `X-Custom` would go out then, and the finding
+  "anyone may read this" would be false. The price is that a header the server demands has to be written
+  again in the role. A query in a URL is refused for the same reason, whatever its name. A fixed text of
+  `rest.body` is refused only under a name that says "secret", since the rest of the body cannot be left out.
+- Two roles are compared by what goes out, not by what the file says: credential, headers without case, and the
+  body. A role that repeats a value of the target is the same user as one that leaves it out.
+- A resume compares which roles are anonymous. It does not compare own fields. The digest could hold their
+  names, but a team that moves from a token per user to a header per user has the same users, and a new
+  credential does not stop a resume either.
+
+The keys `headers`, `extra_body`, `inputs` and `anonymous` are public once this ships.

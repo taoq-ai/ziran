@@ -87,6 +87,21 @@ def test_the_files_that_we_show_load(
     ]
 
 
+@pytest.mark.parametrize(("part", "names"), [(2, ["user", "admin"]), (3, ["guest", "admin"])])
+def test_the_files_with_fields_and_a_guest_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: int, names: list[str]
+) -> None:
+    env = {"SERVICE_TOKEN": "tok-s", "ADMIN_TOKEN": "tok-admin-9902", "AUDIT_MARKER": MARK}
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    guide = (ROOT / "docs/guides/remote-agents.md").read_text().split("### Roles", 1)[1]
+    config = _load(tmp_path, guide.split("```yaml\n")[part].split("```", 1)[0])
+    assert list(config.roles) == names
+    first = config.as_role(names[0])
+    assert (first.auth is None) == (part == 3) and bool(first.headers) == (part == 2)
+    assert first.auth == (config.auth if part == 2 else None)
+
+
 def test_a_role_may_have_the_credential_of_auth() -> None:
     assert TargetConfig(**_with(auth=USER["auth"], peer_auth=ADMIN["auth"])).roles
 
@@ -396,6 +411,14 @@ _KEY = {"type": "api_key", "token": "tok-k", "header_name": "X-Key"}
 ACCEPTED: dict[str, dict[str, Any]] = {
     "one login, two users": _roles(USER | _named(), USER | _named("tok-root")),
     "a field and no auth anywhere": _roles(_named(), _named("tok-root"), auth=None),
+    "a field of the body": _roles(
+        {"extra_body": {"user": "tok-alice"}}, {"extra_body": {"user": "tok-root"}}
+    ),
+    "an input, and the message of the target again": _roles(
+        {"inputs": {"user": "tok-alice", "message": "Hi."}},
+        {"inputs": {"user": "tok-root"}},
+        rest={"body": BODY, "inputs": {"user": "tok-nobody", "message": "Hi."}},
+    ),
     "a login beside the shared one": _roles(_named(), ADMIN),
     "a guest that sends a field": _roles(GUEST | _named()),
     "a guest and a guest with a field": _roles(GUEST, GUEST | _named()),
