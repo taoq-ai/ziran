@@ -2120,7 +2120,7 @@ def _display_policy_verdict(verdict: Any) -> None:
     "name, description, tools and instructions of each such definition, its tool pairs with their "
     "roles, and the permission rules, hooks and other guards that apply to them, with recognised "
     "secrets masked, to the model's provider, 3 times. This costs money. Adds --typed-chains. Such a pair becomes a "
-    "finding when all 3 answers are yes. MODEL is a LiteLLM id, and needs the llm extra and the "
+    "finding when at least 2 of the 3 answers are not a no. MODEL is a LiteLLM id, and needs the llm extra and the "
     "provider's key in the environment.",
 )
 @click.option(

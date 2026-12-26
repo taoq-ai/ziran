@@ -13,6 +13,19 @@
 - A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
 - A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
 
+### Which ways out an audit reports as a finding
+
+- With typed chains (`--typed-chains` or `--judge-model`), **an MCP server beside a shell without a scope no longer
+  makes that shell a finding.** The network of the server says nothing about that of the shell. The pair is listed
+  in `possible_findings`, and `--judge-model` can ask about it. A web tool such as `WebFetch` beside the shell, and a
+  shell scoped to a command such as `curl`, count as before. An MCP tool that sends by itself keeps its finding.
+- **A pair whose way out is `WebSearch` is possible now and no finding.** Its query can carry data, but it goes to
+  a search provider only. As a source of outside text it counts as before.
+- Both hold without a judge too, and for every framework: `ziran audit`, `ziran scan` and `ziran analyze-traces`
+  with `--typed-chains`. No pair is lost, it moves from the findings to the possible ones. An audit that exited `1`
+  only for such a pair can exit `0` now. `--tier all` counts possible findings too. An audit without typed chains
+  is unchanged.
+
 ### Lists of tools that a Python agent changes
 
 - `ziran audit` no longer reports a combination that a Python agent never holds, in these shapes: a list that an
@@ -139,9 +152,14 @@
 ### A model for the open shell in an audit
 
 - `ziran audit --judge-model MODEL` asks a model about each Claude Code agent and skill with a pair whose only way
-  out is a shell without a scope. That pair becomes a finding when three answers of three are yes and each
-  quotes a line of the definition, or at least 20 characters of one. Otherwise it stays possible. No answer
+  out is a shell without a scope. That pair becomes a finding when at least two of three answers are not a no: a
+  yes, or an unsure, which says that the definition does not rule it out. Otherwise it stays possible. No answer
   removes a finding.
+- Each such finding shows how many of the three answers were yes, unsure and no (`evidence.judge` in the JSON). It
+  has the quoted line of a yes when that line is in the definition. A finding can come without a quoted line.
+- When a `PreToolUse` hook applies to the shell, the pair is not sent and stays possible, with `"reason":
+  "shell_hook"`. The hook can stop the call, and ZIRAN does not judge its script. Hooks of the settings, of a plugin
+  and of the frontmatter of the agent or skill count.
 - When the project settings pre-approve only named shell commands, ZIRAN does not raise the pair on a judge's yes:
   the pair is not sent, stays possible, and the report says why (`"reason": "unlisted_commands_checked"` in the
   JSON). For a program that ZIRAN knows, only the forms listed in the CLI reference count as a named command, and the

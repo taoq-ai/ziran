@@ -2,6 +2,11 @@
 
 **Applies to:** the first release that holds spec 167. Not breaking: it removes typed findings only.
 
+!!! note "Changed again by spec 268"
+    An `mcp__` tool beside an unscoped shell no longer makes the shell a send, and `WebSearch` is no longer an
+    evidenced send. Both pairs are now possible chains, listed in `possible_findings`. A web tool beside the shell
+    counts as described here. See [tool chains](../concepts/tool-chains.md).
+
 ## What changed
 
 This changes what `ziran audit --typed-chains` and the hybrid audit report. The default `ziran audit` is unchanged.

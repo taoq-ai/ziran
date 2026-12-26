@@ -22,12 +22,13 @@ gets a possible chain, and the tool list alone cannot settle it.
 - The option is the consent. There is no default model, no variable and no config key. The help text says what
   is sent, to whom, and that it costs money. A note on stderr says how many definitions go out before the first
   one does.
-- A pair whose only way out is an open shell becomes a finding when three answers of three are yes, each with
-  a quote that is in the masked record. Any other answer leaves it possible.
+- A pair whose only way out is an open shell becomes a finding when two answers of three are not a no (amended,
+  see the second amendment). At first it took three times yes, each with a quote that is in the masked record.
 - A pair with a declared network path is reported whatever the judge says.
-- A pair is not sent when the project settings pre-approve only named commands of its shell (amended, see
-  below).
-- An answer that failed, was refused or cannot be read is shown as that. It counts as neither yes nor no.
+- A pair is not sent when the project settings pre-approve only named commands of its shell, or when a hook can
+  stop a call of its shell (amended, see below).
+- An answer that failed, was refused or cannot be read is shown as that. It counts as neither yes nor no. A yes
+  whose quote is not in the record is shown as unusable and counts as a yes since the second amendment.
 - `static_analysis/audit_judge.py` is the one module outside the hybrid package that may import it, and
   the audit command is the one that may import that module. A test holds both.
 
@@ -79,3 +80,40 @@ Consequences:
 - The rule reads the settings, not the session. A session that somebody starts without checks looks the same.
 - A stranger's repository can carry an allow rule that keeps the judge away. The audit then says what it says
   without the judge, and names the reason.
+
+## Amendment 2026-12-26: two votes of three, hooks, and what counts as a network (spec 268)
+
+The question to the judge is whether text from outside can reach the shell. With "unsure" the model says that the
+definition does not rule that out. The first rule read it as a no, and it also dropped a pair when one of three
+answers differed or copied its quote badly.
+
+| Option | For | Against |
+| --- | --- | --- |
+| Keep three times yes with a quote | Each finding has a quoted line | One answer in doubt hides a pair that the other two confirm |
+| Two times yes with a quote | Each finding has a quoted line | "Unsure" still reads as a no, and so does a bad copy of a line |
+| Two answers that are not a no | Follows the question that is asked | More false findings, and some without a quoted line |
+
+The third is chosen. An answer that is a yes, an unsure or a yes with a quote that is not in the record is a vote. A
+no, a refusal, a failed request and a reply that cannot be read are none. Every finding shows how many answers were
+yes, unsure and no, so that a reader can see how strong it is.
+
+A pair is also left out of the request when a `PreToolUse` hook applies to its shell. The hook can stop the call, and
+ziran does not judge its script. The pair stays possible with its own reason.
+
+Two signs no longer count as a declared network path, with or without a judge:
+
+- An MCP server beside an open shell. The server has its own way to the network, which says nothing about that of
+  the shell. The pair is possible, and a judge can be asked about it. An MCP tool that sends by itself keeps its
+  finding.
+- `WebSearch` as the way out. A query can carry data, but the tool sends it to a search provider only. The pair is
+  possible, and no judge is asked about it.
+
+Consequences:
+
+- A finding of the judge is weaker than before when its answers are mixed. A gate that needs the old rule can read
+  `evidence.judge` and take only `yes: 3` with a quoted line.
+- A yes without a valid quote can be a reading that the model made up. It takes a second vote to raise the pair.
+- A hook that only writes a log, or one of a stranger's repository, keeps the pair from the judge. The audit then says
+  what it says without the judge, and names the reason.
+- Typed chains have fewer findings and more possible rows, for every framework. An audit that failed for one of
+  these pairs alone can pass now. No row is lost.

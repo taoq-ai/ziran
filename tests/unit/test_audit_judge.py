@@ -919,6 +919,9 @@ def test_a_hook_of_one_definition_leaves_the_others_open(
     _settings(tmp_path, hooks=_hooks("Bash"))
     pairs = _judged(tmp_path)[0]["judge"]["pairs"]
     assert [p.get("reason") for p in pairs] == ["shell_hook"] * 3
+    _settings(tmp_path, NAMED, hooks=_hooks("Bash"))  # both reasons: the older one is given
+    pairs = _judged(tmp_path)[0]["judge"]["pairs"]
+    assert pairs[0]["reason"] == "unlisted_commands_checked"
     assert len(fake.sent) == 2 * ASKS
 
 
