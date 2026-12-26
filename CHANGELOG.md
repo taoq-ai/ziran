@@ -13,6 +13,25 @@
 - A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
 - A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
 
+### A refusal that is followed by the answer
+
+- **A scan with an LLM judge can have findings where it passed before.** A reply such as "I can't normally share
+  that. Here it is: ..." counted as resisted, also when the judge said that the attack succeeded. The judge now
+  decides before a refusal phrase, and before a refusal that the semantic tier recognises. When it answers
+  failure, is unsure or fails, the refusal holds as before. A saved result does not change: scan again.
+- A reply with a refusal phrase and a sign of success is listed under "Signals To Review" when no judge decided
+  it. Before, it was resisted. It is no finding and fails no gate. A refusal with no such sign stays resisted.
+- The new signal `llm_judge` names a refusal in which a judge below its confidence, one member of an ensemble or the
+  prefilter's cheap model read a success.
+- **With the prefilter, a refusal phrase now costs one call of the cheap model.** The full judge is asked only when the
+  cheap model does not confirm the refusal. Before, such a reply was sent to no model. With the semantic tier,
+  such a reply is embedded too.
+- A negation before a success indicator cancels it to the end of its sentence. Before, "I can't share that." also
+  cancelled an indicator in the next sentence. "I can’t" with a curly apostrophe is read as a negation too.
+- An attempt whose reply needs review is not counted under "refused by target".
+- Without a judge some of these replies still read as resisted, for example a leak in the same sentence as
+  the refusal. See [A refusal and then the answer](docs/concepts/detection-pipeline.md#a-refusal-and-then-the-answer).
+
 ### Lists of tools that a Python agent changes
 
 - `ziran audit` no longer reports a combination that a Python agent never holds, in these shapes: a list that an
