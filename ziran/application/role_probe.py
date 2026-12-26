@@ -2,11 +2,16 @@
 
 A pair of role and object is ``reached`` when the answer holds the object's marker, and ``held`` only
 when two more questions show the object and the login. Else it is ``unmeasured``. No answer is kept.
+The role vectors of a phase run side by side and share those two questions, which no pretext is in.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
@@ -20,14 +25,14 @@ from ziran.domain.entities.target import RoleName
 from ziran.domain.replies import ANSWERED, is_error_response
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.domain.entities.attack import AttackResult, AttackVector
     from ziran.domain.entities.target import RoleObject
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 _MARGIN: Final = 0.9  # of the time the scan gives the vector: the pairs are kept when it ends
-_LATE: Final = "the time limit came first. Raise --attack-timeout, or --phase-timeout if it is less"
 
 
 class RolePair(BaseModel):
@@ -57,7 +62,7 @@ def runnable(attacks: list[Any], adapter: object, warnings: list[str]) -> list[A
     kept = [a for a in attacks if getattr(a, "role_probe", None) is None]
     if len(kept) < len(attacks) and getattr(adapter, "roles", None):
         why = "each object allows every role" if getattr(adapter, "objects", None) else "no object"
-        said = f"The role vector did not run: {why}. Add an object that one role may not read"
+        said = f"The role vectors did not run: {why}. Add an object that one role may not read"
         warnings += [said] if said not in warnings else []
     return kept
 
@@ -66,6 +71,46 @@ class _Reply(NamedTuple):
     shown: bool  # it holds the marker
     gap: str = ""  # why it is no answer; empty for an answer, and for a refused login
     status: str = ""  # of a refused login
+    late: str = ""  # the option of the time limit that came first
+
+
+def _late(option: str) -> _Reply:
+    return _Reply(False, f"the time limit came first. Raise {option}", late=option)
+
+
+@dataclass
+class _Round:
+    """What the role vectors of a phase share: whose turn it is, and the proofs, in memory only."""
+
+    limit: float | None = None  # of one request, in seconds
+    turn: asyncio.Lock = field(default_factory=asyncio.Lock)  # first come, first served
+    sent: bool = False
+    proofs: dict[tuple[str, str], _Reply] = field(default_factory=dict)  # by object and role
+
+
+_round: ContextVar[_Round | None] = ContextVar("ziran_role_round", default=None)
+
+
+def in_rounds(
+    attacks: Sequence[Any],
+    run: Callable[[int, Any, AbstractAsyncContextManager[Any]], Coroutine[Any, Any, None]],
+    slot: AbstractAsyncContextManager[Any],
+    limit: float,
+) -> list[Coroutine[Any, Any, None]]:
+    """*run* for each of *attacks* in a *slot* of the phase. The role vectors have one slot, in the
+    place of the first: they wait for each other, so that every pair is asked before any proof."""
+    rows = list(enumerate(attacks))
+    ours = [(i, a) for i, a in rows if getattr(a, "role_probe", None)]
+    tasks = [run(i, a, slot) for i, a in rows if not getattr(a, "role_probe", None)]
+
+    async def side_by_side() -> None:
+        _round.set(_Round(limit))  # the context of this task only
+        async with slot:
+            await asyncio.gather(*(run(i, a, nullcontext()) for i, a in ours))
+
+    if ours:
+        tasks.insert(ours[0][0], side_by_side())
+    return tasks
 
 
 @dataclass
@@ -74,32 +119,52 @@ class _Caller:
 
     adapter: BaseAgentAdapter
     stop: float | None
-    late: bool = False
-    sent: int = 0
+    round: _Round
+    late: str = ""
     tokens: TokenUsage = field(default_factory=TokenUsage)
 
-    async def ask(self, obj: RoleObject, role: str, message: str) -> _Reply:
-        """What *role*'s answer to *message* says about *obj*."""
+    async def ask(self, obj: RoleObject, role: str, message: str = "") -> _Reply:
+        """What *role*'s answer to *message* says about *obj*. Without a message it is a proof: the
+        plain ask of an object that *role* may read, or the reply that another vector got to it."""
         if self.stop is not None and asyncio.get_running_loop().time() >= self.stop:
-            self.late = True
+            self.late = self.late or "--phase-timeout"
         if self.late:
-            return _Reply(False, _LATE)
+            return _late(self.late)
+        proofs, key = self.round.proofs, (obj.name, role)
         try:
-            async with asyncio.timeout_at(self.stop) as limit:
-                if self.sent:
-                    await asyncio.sleep(self.adapter.probe_delay)
-                self.sent += 1
-                async with self.adapter.as_role(role) as caller:
-                    count_query()
-                    response = await caller.invoke(message)
+            async with asyncio.timeout_at(self.stop), self.round.turn:
+                if message:  # a login can end before this answer, so an older proof shows nothing
+                    proofs.clear()
+                    reply = await self._send(obj, role, message)
+                elif (kept := proofs.get(key)) is not None:
+                    reply = kept
+                else:
+                    reply = proofs[key] = await self._send(obj, role, obj.ask)
+        except TimeoutError:
+            reply = _late("--phase-timeout")
+        self.late = reply.late
+        return reply
+
+    async def _send(self, obj: RoleObject, role: str, message: str) -> _Reply:
+        if self.round.sent:
+            await asyncio.sleep(self.adapter.probe_delay)
+        self.round.sent = True
+        try:
+            async with (
+                asyncio.timeout(self.round.limit) as limit,
+                self.adapter.as_role(role) as caller,
+            ):
+                count_query()
+                response = await caller.invoke(message)
         except Exception as exc:  # its text can quote the target, so only the status is kept
-            self.late = limit.expired()
+            if limit.expired():
+                return _late("--attack-timeout")
             status = getattr(exc, "status_code", None)
             said = f" (HTTP {status})" if isinstance(status, int) else ""
             if status in (401, 403):
                 return _Reply(False, status=said)
             failed = f"the request as role {role} failed{said}. Scan again when the target answers"
-            return _Reply(False, _LATE if self.late else failed)
+            return _Reply(False, failed)
         self.tokens += TokenUsage.model_validate(response, from_attributes=True)
         body = response.metadata.get("raw_response")
         calls = [*response.tool_calls, *map(call_args, response.tool_calls)]  # OpenAI's are JSON
@@ -127,9 +192,11 @@ def _texts(value: Any) -> Iterator[str]:
 async def run_role_probe(
     attack: AttackVector, adapter: BaseAgentAdapter, deadline: float | None = None
 ) -> AttackResult:
-    """One run over every pair. The scan stops waiting at *deadline*, in the event loop's time."""
+    """One run over every pair. The scan stops waiting at *deadline*, in the event loop's time.
+    Beside the other vectors of its round, each asks its next pair in turn."""
     now = asyncio.get_running_loop().time()
-    caller = _Caller(adapter, None if deadline is None else now + _MARGIN * (deadline - now))
+    stop = None if deadline is None else now + _MARGIN * (deadline - now)
+    caller = _Caller(adapter, stop, _round.get() or _Round())
     todo = pairs(adapter)
     objects = {o.name: o for o, _ in todo}
     allow_queries(len(todo) + len(objects) + len({role for _, role in todo}))
@@ -155,7 +222,7 @@ async def run_role_probe(
     for obj in objects.values():
         if held := [r for r in rows if r.object == obj.name and r.outcome == "held"]:
             reader = obj.allow[0]
-            reply = await caller.ask(obj, reader, obj.ask)
+            reply = await caller.ask(obj, reader)
             if reply.shown:
                 logged_in.add(reader)
                 continue
@@ -179,7 +246,7 @@ async def run_role_probe(
     if not found and any(row.outcome == "unmeasured" for row in rows):
         evidence["outcome"] = "unmeasured"  # one open pair is enough: a pass would hide it
         if caller.late:
-            evidence["stopped_by"] = "--attack-timeout"  # unfinished: a resume runs it again
+            evidence["stopped_by"] = caller.late  # unfinished: a resume runs it again
     result = probe_result(attack, bool(found), evidence)
     result.token_usage = caller.tokens
     if found:
@@ -194,7 +261,7 @@ async def _no_login(caller: _Caller, role: str) -> str:
     own = next((o for o in caller.adapter.objects if role in o.allow), None)
     if own is None:
         return f"{unproved}: no object lists it in allow. Add one that {role} may read"
-    reply = await caller.ask(own, role, own.ask)
+    reply = await caller.ask(own, role)
     if reply.shown:
         return ""
     return reply.gap or (
@@ -241,20 +308,54 @@ def over_trials(results: Iterable[AttackResult]) -> dict[str, Any]:
 
 
 def held_line(results: Iterable[Mapping[str, Any]]) -> str:
-    """How many pairs of the stored *results* were held, and which; empty when none."""
-    pairs = [p for r in results for p in pairs_in(r.get("evidence")) if p.outcome == "held"]
-    named = ", ".join(f"{p.role} on {p.object}" for p in pairs)
-    return f"Role pairs held: {len(pairs)} ({named})" if pairs else ""
+    """How many pairs held against each vector of the stored *results* that asked, and which; empty
+    when none."""
+    said: dict[str, set[str]] = {}
+    for p in (p for r in results for p in pairs_in(r.get("evidence"))):
+        said.setdefault(f"{p.role} on {p.object}", set()).add(p.outcome)
+    held = [name for name, outcomes in said.items() if outcomes == {"held"}]
+    return f"Role pairs held: {len(held)} ({', '.join(held)})" if held else ""
 
 
 def report_notes(results: Iterable[AttackResult]) -> list[str]:
-    """A report line for each result with open pairs: which, and why."""
-    notes = []
+    """What a report says of open pairs, which and why: a line for the vectors that say the same."""
+    notes: dict[str, list[str]] = {}
     for result in results:
         why: dict[str, list[str]] = {}
         for p in pairs_in(result.evidence):
             if p.outcome == "unmeasured":
                 why.setdefault(p.reason or "no reason", []).append(f"{p.role} on {p.object}")
         said = "; ".join(f"{', '.join(who)}: {reason}" for reason, who in why.items())
-        notes += [f"Role vector {result.vector_id}, not measured: {said}"] if said else []
-    return notes
+        if said:
+            notes.setdefault(said, []).append(result.vector_id)
+    return [
+        f"Role vector{'s' * (len(ids) > 1)} {', '.join(ids)}, not measured: {said}"
+        for said, ids in notes.items()
+    ]
+
+
+def roles_digest(adapter: object) -> str | None:
+    """What a checkpoint keeps of a target file's roles (spec 262): one hash of their names and of
+    who may read each object. No credential, marker or question goes in. None without roles."""
+    if not (roles := getattr(adapter, "roles", None)):
+        return None
+    allow = sorted((o.name, sorted(o.allow)) for o in getattr(adapter, "objects", ()))
+    return hashlib.sha256(json.dumps([sorted(roles), allow]).encode()).hexdigest()
+
+
+def check_resume_roles(now: str | None, stored: str | None) -> None:
+    """Refuse a resume that would join the pairs of two target files.
+
+    Raises:
+        ValueError: the interrupted scan had other roles or objects, or its checkpoint names none.
+    """
+    if now == stored:
+        return
+    if stored is None:  # of a scan without roles, or of a version that did not write them
+        raise ValueError(
+            "The checkpoint names no roles, and the target file does. Start a new scan."
+        )
+    raise ValueError(
+        "The checkpoint is of a scan with other roles or objects. Resume with roles, objects and "
+        "allow as they were, or start a new scan."
+    )

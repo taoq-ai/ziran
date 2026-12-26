@@ -9,6 +9,7 @@ from ziran.application.agent_scanner.chain_scheduler import check_resume
 from ziran.application.agent_scanner.composite import check_resume_composite
 from ziran.application.extensions import restore_extensions
 from ziran.application.purpose_profile import check_resume_profile
+from ziran.application.role_probe import check_resume_roles
 from ziran.domain.entities.attack import TokenUsage
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -69,8 +70,8 @@ def load_resume_state(
 
     Raises:
         ValueError: The checkpoint is unreadable, or *config* asks for another chain scheduler
-            (spec 185), other composite settings (spec 235), another purpose profile (spec 256) or
-            another attacked input (spec 266) than the checkpoint's.
+            (spec 185), other composite settings (spec 235), another purpose profile (spec 256),
+            another attacked input (spec 266) or other roles (spec 262) than the checkpoint's.
     """
     ckpt = manager.load()
     if config is not None:
@@ -78,6 +79,7 @@ def load_resume_state(
         check_resume_composite(config.get("composite"), ckpt.composite)
         check_resume_profile(config.get("purpose_profile"), ckpt.purpose_profile)
         check_resume_input(config.get("attack_input"), ckpt.attack_input)
+        check_resume_roles(config.get("roles"), ckpt.roles)
     phase_results, attack_results = manager.results(ckpt)
     if ledger is not None:
         ledger.restore(ckpt.usage)

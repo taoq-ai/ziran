@@ -255,6 +255,8 @@ SHOWN: list[tuple[str, str, bool]] = [
     (MARK, f"{MARK}__now__", True),
     (MARK, "**Note**__tea__ fund, *second* drawer`x`", True),
     ("204817", "rec__204817", True),
+    ("blue kettle", "blue_kettle", False),  # one underscore is part of a name
+    ("blue kettle", "blue__kettle", True),
     ("204817", "17**20481793**", False),
     (MARK, "| tea fund, | second drawer |", False),  # a table that splits it: the guide says so
 ]

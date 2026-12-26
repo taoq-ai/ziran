@@ -110,6 +110,7 @@ class CampaignCheckpoint(BaseModel):
     )
     purpose_profile: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 256
     attack_input: InputName | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 266
+    roles: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 262, a digest
     checkpoint_time: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
 
 
@@ -205,6 +206,7 @@ class CheckpointManager:
         composite: dict[str, Any] | None = None,
         purpose_profile: str | None = None,
         attack_input: str | None = None,
+        roles: str | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -233,6 +235,7 @@ class CheckpointManager:
             composite=composite,
             purpose_profile=purpose_profile,
             attack_input=attack_input,
+            roles=roles,
         )
 
 
@@ -306,5 +309,6 @@ class IncrementalCheckpointer:
                 composite=composite_record(self._config.get("composite")),
                 purpose_profile=(p := self._config.get("purpose_profile")) and p.digest(),
                 attack_input=self._config.get("attack_input"),
+                roles=self._config.get("roles"),
             )
         )

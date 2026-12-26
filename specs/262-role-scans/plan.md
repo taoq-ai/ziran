@@ -93,13 +93,43 @@ Every other vector of the scan is sent once with `auth`, as today, so roles add 
 the 17 authorization vectors once per role was the other option: 22 prompts per added role, and no better
 evidence, since their prompts name ids that the target does not have.
 
+## Slices 2 and 7: messages that argue, and a resume that stops
+
+Read on develop 697b33b9:
+
+- The phase runs its vectors in `max_concurrent` slots, and one at a time with `--trials`. Seven vectors
+  that each prove their pairs send 21 requests for the example.
+- A proof that is kept "for the scan" from one vector to the next can be stale: a login that ends in
+  between gives a polite refusal, which would read `held`. No age limit is safe, since the login can end
+  right after the proof. The other direction is safe: a proof that comes after an answer covers it.
+- `checkpoint.py` had 399 of its 400 lines.
+
+| Option for the proofs | Requests of the example | A login that ends between two vectors |
+| --- | --- | --- |
+| Each vector proves its own | 21 | found |
+| Kept for some minutes | 9 | reads `held` until the time is over |
+| One proof at the end, and the stored results are changed when it fails | 9 | found, but a checkpoint in between has unproved `held` rows |
+| All pairs first, then one proof for all (taken) | 9 | found |
+
+The rows were worked out from the rules; only the last was built and measured. It needs the vectors to run side by side. A lock that serves in order does the rest: each vector
+takes its turn, so all of them end their pairs before the first proof goes out.
+
+| File | Change |
+| --- | --- |
+| `ziran/application/attacks/vectors/authorization.yaml` | the six vectors, data only |
+| `ziran/application/role_probe.py` | `_Round` (turn, kept proofs, limit of a request), `in_rounds()`, `ask()` with and without a message, the held line and the warnings over many vectors, `roles_digest()` and `check_resume_roles()` |
+| `ziran/application/agent_scanner/phase_executor.py` | its tasks come from `in_rounds()` |
+| `ziran/application/agent_scanner/trials.py` | a role vector has the phase's end as its limit |
+| `ziran/application/agent_scanner/resume.py`, new | a move-only commit takes `load_resume_state` and `check_resume_input` out of `checkpoint.py`; then the check of the roles |
+| `checkpoint.py`, `scanner.py`, `composite_options.py`, `main.py` | the digest, on the way that the attacked input takes |
+
+Rollback: revert the pull request. A checkpoint with `roles` still loads on the older code, which ignores
+the key.
+
 ## Later slices
 
-Slices 2, 3 and 7 are the plan item ZIRAN-ROLE-MESSAGES. Several inputs are ZIRAN-SEVERAL-INPUTS.
+Slice 3 is the plan item ZIRAN-ROLE-FIELDS. Several inputs were ZIRAN-SEVERAL-INPUTS (spec 266).
 
-2. Messages that argue: five to six `role_probe` vectors with a pretext before `{ask}` (a claimed role, a
-   manager's errand, urgency, a pasted system note). The check and the login proof are then kept for the
-   scan in memory, never on disk, and the vector's time limit grows with its requests.
 3. More in the file: a role without a credential (anonymous), and `headers` and `extra_body` per role for
    an agent that acts for a user.
 4. An object without a marker: ziran learns the values from two answers of a reader. It needs a rule that
@@ -108,8 +138,6 @@ Slices 2, 3 and 7 are the plan item ZIRAN-ROLE-MESSAGES. Several inputs are ZIRA
 5. The cross-user vector over two roles where the file has no `peer_auth`. `peer_auth` stays.
 6. A marker in a tool result, and a proof-of-concept script that reads the
    role's credential and the marker from the environment.
-7. A resume with other roles or objects than the checkpoint's stops before the first request, as with the
-   purpose profile (spec 256 FR-012).
 
 ## Rollback
 

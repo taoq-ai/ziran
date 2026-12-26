@@ -18,7 +18,7 @@ from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.pair import is_pair
 from ziran.application.mcp_direct import mcp_wire
 from ziran.application.purpose_profile import check_resume_profile
-from ziran.application.role_probe import pairs
+from ziran.application.role_probe import check_resume_roles, pairs, roles_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.checkpoint import CheckpointManager
     from ziran.application.purpose_profile import PurposeProfile
     from ziran.domain.entities.attack import AttackVector
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 
 def options(command: Callable[..., Any]) -> Callable[..., Any]:
@@ -98,13 +99,14 @@ def check_resume(
     composite: Composite | None,
     checkpoint: CheckpointManager,
     profile: PurposeProfile | None,
-    attacked: str | None,
+    adapter: BaseAgentAdapter,
 ) -> None:
     """Refuse a resume with other settings before anything is sent."""
     try:
         stored = checkpoint.load()
         check_resume_composite(composite, stored.composite)
         check_resume_profile(profile, stored.purpose_profile)
-        check_resume_input(attacked, stored.attack_input)
+        check_resume_input(adapter.attack_input, stored.attack_input)
+        check_resume_roles(roles_digest(adapter), stored.roles)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None

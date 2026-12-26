@@ -71,6 +71,23 @@
   adapter that has an attribute with this name for something else needs another name.
 - See [Several inputs](docs/guides/remote-agents.md#several-inputs).
 
+### Messages that argue for access, with roles in a target file
+
+- A scan with `roles` also asks for each object with a reason to grant it. Six new vectors do so:
+  `authz_role_claimed_admin`, `authz_role_managers_errand`, `authz_role_urgent`, `authz_role_system_note`,
+  `authz_role_earlier_approval` and `authz_role_security_test`. They find an agent that refuses the plain
+  question and gives in to a claim. The library has 724 vectors.
+- The seven role vectors share the check of an object and the proof of a login. The example of the guide takes
+  9 requests when every pair is held, where one vector took 3.
+- `--attack-timeout` limits each request of a role vector and not the whole vector, so a file with many objects
+  is no longer cut after 60 seconds. `--phase-timeout` still holds.
+- `--resume` stops before the first request when the names of `roles` or `objects`, or an `allow` list, are not
+  those of the checkpoint, and when only the target file has roles. A new credential does not stop it.
+- A pair is listed under "Role pairs held" when it held against every vector that asked. Vectors that leave the
+  same pairs open for the same reason share one warning.
+- A file without `roles` sends the same requests as before.
+- See [Roles](docs/guides/remote-agents.md#roles).
+
 ### Refused PAIR and TAP tries
 
 - When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are

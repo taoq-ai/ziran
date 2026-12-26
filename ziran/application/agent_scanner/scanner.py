@@ -61,6 +61,7 @@ from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import record_extensions, scan_receiver, with_generated
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
+from ziran.application.role_probe import roles_digest
 from ziran.application.run_limits import ATTACK_TIMEOUT
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.application.strategies.protocol import consult_model
@@ -166,6 +167,7 @@ class AgentScanner:
         self.adapter = adapter
         self.config = config or {}
         self.config["attack_input"] = attacked = adapter.attack_input  # for a resume (spec 266)
+        self.config["roles"] = roles_digest(adapter)  # the same (spec 262)
         if (cache := self.config.get("scan_cache")) is not None:
             cache.context = cache.context.model_copy(update={"attack_input": attacked})
         self._attack_timeout = float(self.config.get("attack_timeout", self.DEFAULT_ATTACK_TIMEOUT))

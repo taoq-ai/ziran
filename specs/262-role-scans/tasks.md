@@ -29,3 +29,17 @@ Slice 1 (a builder):
 - [x] T021 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
 - [x] T022 After the review: no text of the target in a log line or in the warning for a refused redirect, one loader
   for every command, one clean-up for marker and answer, held pairs in the reports, and a test for each.
+
+Slices 2 and 7 (feat/role-messages):
+
+- [x] T023 Move what a resume reads out of `checkpoint.py` in a commit that only moves.
+- [x] T024 Write scenarios 20 to 31 as failing tests against the server of slice 1.
+- [x] T025 Add the six vectors.
+- [x] T026 Run the role vectors of a phase as one round: every pair before any proof, one request at a time.
+- [x] T027 Keep a proof for the answers before it, and drop it with the next pair.
+- [x] T028 Let `--attack-timeout` limit each request, and the phase the vector.
+- [x] T029 Name a held pair once, and join the warnings of vectors that say the same.
+- [x] T030 Put the digest of roles and objects in the checkpoint, and refuse a resume with another.
+- [x] T031 Add the two tests that the gates of slice 1 missed: one underscore in a marker, and a trial without pairs.
+- [x] T032 Correct the guide, the option reference, the vector counts and the changelog.
+- [x] T033 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
