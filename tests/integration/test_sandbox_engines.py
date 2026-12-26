@@ -188,11 +188,10 @@ async def test_what_the_engine_adds_stops_the_run_before_the_start(
         assert engine.started == ["owner"]
 
 
+@pytest.mark.parametrize("name", ["podman"], indirect=True)
 async def test_podman_defaults_that_the_inspection_hides_fail_from_inside(
     name: Name, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if name != "podman":
-        pytest.skip("only Podman has a mounts file and a containers.conf")
     planted = tmp_path / "planted"
     planted.mkdir()
     (planted / "note.txt").write_text("a file of the host")
@@ -219,11 +218,10 @@ async def test_podman_defaults_that_the_inspection_hides_fail_from_inside(
     assert "hunter2" not in failed and engine.started == []
 
 
+@pytest.mark.parametrize("name", ["docker"], indirect=True)
 async def test_a_proxy_in_dockers_own_configuration_is_named(
     name: Name, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if name != "docker":
-        pytest.skip("only Docker passes on the proxies of its config.json")
     address = subprocess.run(
         ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
         capture_output=True,

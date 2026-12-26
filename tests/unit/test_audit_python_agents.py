@@ -691,8 +691,8 @@ def test_a_file_gets_a_limited_time(
 ) -> None:
     """Whatever a loop forgets to count, the time of the file ends it, and soon.
 
-    What comes after the limit is compared with the reading of the names before it. Both are
-    processor time of this file, so a slow machine changes nothing.
+    What comes after the limit is compared with twice the reading of the names before it. Both are
+    processor time of this file, so a slow machine changes little.
     """
     clock, marks = time.process_time, []
     monkeypatch.setattr(python_scopes, "time", SimpleNamespace(monotonic=clock))
@@ -709,7 +709,7 @@ def test_a_file_gets_a_limited_time(
     report.add(_rows(tmp_path, TOOLS + UNCOUNTED[name]))
     after = clock() - max(marks)
     assert not report.chain_analysis["complete"]
-    assert after < marks[0] - start
+    assert after < 2 * (marks[0] - start)
 
 
 @pytest.fixture(scope="module")

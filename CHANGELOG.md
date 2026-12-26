@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Check for a coding-agent sandbox (experimental)
+
+- `ziran sandbox FILE --check` says whether this machine can hold a sandboxed run of a coding agent, and why
+  not when it cannot. It makes a closed network with Podman or Docker, probes it for a way out from inside a
+  container, and removes it. No agent is started, no model is asked and no key is needed.
+- It refuses an engine on another machine, a network with a route or a host in reach, and an engine whose own
+  configuration adds a mount, a device, a variable or a privilege to every container.
+- The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
+  [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
+
 ### Refused PAIR and TAP tries
 
 - When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are

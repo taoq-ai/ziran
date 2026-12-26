@@ -171,8 +171,8 @@ def judge(
         ("no IPv6", found["ipv6"], "no address", "Switch IPv6 off for the engine's networks"),
         ("trap", missed, "a lookup and a request were recorded", lost),
         ("no host in reach", there, "nothing answers at the gateway address", near),
-        ("mounts", extra, "only ziran's volumes and what every container gets", own),
-        ("variables", names, "only what ziran set", own),
+        ("mounts", extra, "only the volumes of this run and what every container gets", own),
+        ("variables", names, "only what this run sets", own),
         ("no privilege", rights, "user 1000, no capability, system calls filtered", own),
     )
     return [
