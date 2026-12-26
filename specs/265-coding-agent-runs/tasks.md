@@ -65,3 +65,7 @@ The tasks of the design round, of slice S1a and of part 1 of S1b. The build of p
       a provider, each limit and each network wrong once, Node under the filter. The CI job gets Node.
 - [x] T029 A fuzz test of the readers, and each guard reversed in a copy with a test that fails for it.
 - [x] T030 The spec, the plan, the research, the decision, the guide and the changelog.
+- [x] T031 Take in the first review: one unlisted field and one body at a time, a limit for all headers
+      together, 16 MiB of stack, an address found whatever else is wrong, a reply in another coding dropped,
+      the line of a request before it is sent, a bridge name for each Podman network, no core files, and a
+      busy provider passed on as one (FR-003, FR-007, FR-011, FR-017, FR-019 to FR-021).

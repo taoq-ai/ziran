@@ -53,7 +53,13 @@ each container with what it asked for before it starts it. At the end it removes
 
 The gate is also on a second network, which has a way out. A later release passes the agent's requests to
 its model through it and keeps your key in the gate. The check gives the gate no key, so it passes nothing
-on. The probe shows that the agent's place does not reach the second network.
+on. The probe shows that the agent's place does not reach the second network. The line `way to the model`
+shows that the gate has a route out. It looks up no name and asks no provider, so a machine whose
+containers cannot resolve names passes it too.
+
+A risk stays for the key in that later release. The agent never gets it, but an agent that was taken over can
+still ask the model through the gate and spend your money, up to the limit of requests. Use a key of its own
+with a low spending limit at your provider.
 
 The probe can write to three folders and nowhere else: the workspace (512 MiB), the home folder and `/tmp`
 (256 MiB each). They are in memory and take nothing from your disk. A program that fills one gets the error
@@ -83,7 +89,9 @@ nothing is sent. When there is a route, one connection attempt goes to it and th
 
 When the engine itself shows such an addition, the check stops with a message before the container starts.
 A message that ends with "This is the container engine's own error" is not about your image or ZIRAN. When
-several checks run at once, it can go away with the next try.
+several checks run at once, it can go away with the next try. With rootless Podman 4.0 to 4.4 it can also say
+"already has an IP address". Then it comes back until all your other Podman containers have stopped. From
+Podman 4.5 on, ZIRAN avoids it.
 
 An engine on another machine is refused. On Linux, so is one that runs in a virtual machine, such as
 Docker Desktop, because it looks the same as a remote one. The check refuses what it cannot tell. When it
@@ -94,6 +102,10 @@ socket is forwarded from another machine. A Podman there passes only when `podma
 
 Nothing after the end, after an error or after Ctrl-C. The removal can take a few minutes on a slow
 engine, and a second Ctrl-C does not stop it. If the engine itself fails, ZIRAN says what to look for.
+
+Rootless Podman with its older network program (CNI) has one exception. While another of your containers runs
+on a Podman network, each check leaves two unused network bridges in Podman's own network space, not in your
+machine's. All of them go when the last such container stops.
 
 When ZIRAN is killed, its containers end by themselves after two minutes and the next check on that engine removes
 what is left. It never touches a run that is still going. Podman's own machine is not compared by its boot

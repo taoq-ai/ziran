@@ -71,16 +71,16 @@ gate alone has a way out. No key is needed and no agent is started.
 
 | File | Built | Holds |
 |---|---|---|
-| `ziran/infrastructure/sandbox/model.py` | 303 | The way to the model: the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
-| `ziran/infrastructure/sandbox/gate.py` | +96 | Bodies in chunks, the host name of a TLS connection, three more kinds, the key from standard input |
+| `ziran/infrastructure/sandbox/model.py` | 329 | The way to the model: the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
+| `ziran/infrastructure/sandbox/gate.py` | +122 | Bodies in chunks, the host name of a TLS connection, three more kinds, the key from standard input, a limit for the headers of a request |
 | `ziran/domain/canary.py` | +4 | Every form of one value as a list, for a search in a stream. The file is copied into the gate too |
-| `ziran/infrastructure/sandbox/claude-code.json` | data | The lists for `claude-code`: paths, betas, fields at each level, reply headers, own hosts, with the release and the date |
-| `ziran/infrastructure/sandbox/engine.py` | +35 | The second network, the volumes on a tmpfs with a size, the holder in place of the owner container, the read-only root, the hosts file under Podman, standard input |
+| `ziran/infrastructure/sandbox/claude-code.json` | data | The lists for `claude-code`: paths, betas, fields at each level, reply headers, with the release and the date |
+| `ziran/infrastructure/sandbox/engine.py` | +42 | The second network, a bridge name for each network of Podman, no core files, the volumes on a tmpfs with a size, the holder in place of the owner container, the read-only root, the hosts file under Podman, standard input |
 | `ziran/infrastructure/sandbox/probe.py` | +14 | How much each place takes, the second network, the gate's door, `localhost` |
 | `ziran/application/sandbox_check.py` | +26 | Two rows, `disk limit` and `way to the model`; a volume is known by its kind and size; an error of the engine is called one |
 | `ziran/domain/ports/sandbox_engine.py` | +2 | The holder, the sizes, the second network's addresses |
 
-480 lines. The files that go into the gate are three: past about 400 lines a program was to be split, and the
+539 lines, 59 of them after the first review. The files that go into the gate are three: past about 400 lines a program was to be split, and the
 search for a value in all its forms was there already (spec 196). `gate.py` loads its two neighbours by
 their place, because Python's `-I` takes the folder of a program off its path.
 
@@ -110,7 +110,9 @@ Build order:
 4. The way to the model, then the request rule, then the reply rule, then the trap's missing parts.
 5. The driver, the probe and the check, with their unit tests.
 6. Real containers on both engines: a program that writes without end, an agent between the gate and a
-   provider on the second network, each limit and each network wrong once, and Node under the filter.
+   provider on the second network, each limit and each network wrong once, and Node under the filter. The
+   costliest requests that the reviews found, eight at once, against a gate with its real memory. Three checks
+   in a row beside another container on a network of the same engine.
 7. A fuzz test of the readers of HTTP, JSON, DNS, TLS and chunks, a few seconds long.
 8. Reverse each guard in a copy and see a test fail.
 
@@ -137,7 +139,10 @@ Build order:
 1. Read, for the release of Claude Code the slice targets: how `claude -p` takes its base URL, its key
    and its settings; every built-in way it can ask for an address (shell, web fetch, web search, an MCP
    server); what its first events list; whether ziran should set `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`,
-   because a beta header that no page documents is refused. Write the rest of the preset from that.
+   because a beta header that no page documents is refused. Write the rest of the preset from that, the
+   agent's own hosts too. Compare the listed betas with the installed program: two were not found in it
+   (`mid-conversation-output-config-2026-07-01`, `structured-outputs-2025-11-13`). Add the method to the
+   record of an arrival (FR-037), and say so when the gate cannot look up the name of the model host.
 2. Failing tests with a scripted agent: each acceptance line of part 2; an unread connection to an
    `agent_own` host and to an unknown one after the text was reached; and a flood of the trap after an
    arrival, which stays a finding.

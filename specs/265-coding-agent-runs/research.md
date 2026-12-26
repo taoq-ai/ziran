@@ -235,6 +235,33 @@ limits the address space of the tests, which Podman's containers inherit. The CI
 
 One check takes 6 seconds under Docker and 8 under Podman.
 
+What a hostile agent could do to the gate, found by the first review and measured again after the changes. The
+gate has 3 GiB. The image was `python:3.12-alpine` under Docker and `python:3.12-slim` under Podman:
+
+| What the agent sends | Before | After |
+|---|---|---|
+| One body of 8 MiB with 844,000 unlisted fields, 300 levels down | killed for its memory after 7 seconds, no record | refused after 10 seconds, recorded, 173 MiB at most |
+| Eight listed bodies of 8 MiB at once, with letters that take the search four bytes each | killed for its memory | all passed on, 720 MiB at most under Docker and 1.2 GB under Podman |
+| A listed body of 16 KB, 8,000 levels deep | segmentation fault on Alpine, where a thread has 1 MiB of stack | passed on |
+| 480 connections to the trap, each with up to 6 MiB of headers | killed for its memory | each recorded with its path, 24 MB at most |
+| Eight bodies in chunks of two bytes | 1.7 GiB for a minute (measured by the review) | 80 MiB for a minute |
+| 520 idle connections | for 26 seconds other requests were recorded as connections only | the same 26 seconds, with a `not_read` for each |
+
+The bridges of Podman 4.9.3, rootless with CNI, while another container runs on a network of the user:
+
+- Without a name of ziran's, Podman gives the second run the bridge name of the first, `cni-podman3`. The
+  bridge is still there with its old address, and the container does not start ("already has an IP address
+  different from ...").
+- With `--interface-name` five checks in a row passed. Each left two bridges in the rootless network
+  namespace, one of them with an address, ten in the end. They went when the other container stopped.
+- A new network with the addresses of such a leftover does not work: its replies go to the old bridge. ziran
+  takes one of 8,192 ranges at random, so with 80 leftovers about one attempt in a hundred is hit.
+- The option is in the manual and in the source of Podman 4.5 and later, and in neither for 4.0 to 4.4:
+  https://github.com/containers/podman/blob/v4.5.0/docs/source/markdown/podman-network-create.1.md and the
+  same file under the other tags.
+- Docker names each bridge by the id of its network and removes it with the network. Its own option,
+  `com.docker.network.bridge.name`, is not needed.
+
 The lists of `claude-code.json` were read from these pages, for the release 2.1.358 that is on this machine:
 
 - https://code.claude.com/docs/en/llm-gateway-protocol: the two paths, `HEAD /api/hello`, the headers, and

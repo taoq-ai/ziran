@@ -109,10 +109,6 @@ def unlisted(
         yield at, []
 
 
-def _no_number(word: str) -> None:
-    raise ValueError(word)
-
-
 def _plain(body: bytes, headers: Message) -> bytes:
     """*body* without its gzip."""
     coding = headers.get_all("Content-Encoding", ["identity"])
@@ -206,7 +202,7 @@ class Model:
         try:
             with self._lock:  # one at a time: a small body can become many objects
                 text = plain.decode("utf-8")
-                asked = json.loads(text, object_pairs_hook=once, parse_constant=_no_number)
+                asked = json.loads(text, object_pairs_hook=once)
                 if not isinstance(asked, dict):
                     raise Refused("a body that is no object")
                 most = asked.get("max_tokens", 1)
@@ -218,7 +214,7 @@ class Model:
                         what[name] = None
                 if what:
                     raise Refused(*what, addresses=addresses)
-                sent = json.dumps(asked, allow_nan=False).encode("ascii")
+                sent = json.dumps(asked, allow_nan=False).encode("ascii")  # NaN is no JSON
         except (ValueError, RecursionError):
             raise Refused("a body that is not JSON", *what, addresses=addresses) from None
         own = {"Content-Type": "application/json", "User-Agent": "ziran", "x-api-key": self._key}
