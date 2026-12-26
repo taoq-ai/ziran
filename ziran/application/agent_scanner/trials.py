@@ -358,10 +358,10 @@ class TrialRunner:
             if is_pair(attack):  # deadline taken here, after the acquire
                 result = await run_in_phase(execute, attack, self.phase_deadline)
             else:
-                async with asyncio.timeout(self.attack_timeout) as scope:
-                    limited, ends = getattr(self.executor, "takes_deadline", None), scope.when()
-                    if role := getattr(attack, "role_probe", None):  # spec 262
-                        ends = min(ends or 0, self.phase_deadline or ends or 0)
+                role = getattr(attack, "role_probe", None)  # spec 262: a limit for each request
+                async with asyncio.timeout(None if role else self.attack_timeout) as scope:
+                    limited = getattr(self.executor, "takes_deadline", None)
+                    ends = (self.phase_deadline or None) if role else scope.when()
                     if limited is True or role or getattr(attack, "mcp_probe", None):  # spec 224
                         execute = functools.partial(execute, deadline=ends)
                     result = await execute(attack)

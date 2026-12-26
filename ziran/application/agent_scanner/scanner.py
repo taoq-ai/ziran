@@ -31,7 +31,6 @@ from ziran.application.agent_scanner.chain_targeting import campaign_context, ca
 from ziran.application.agent_scanner.checkpoint import (
     DEFAULT_FLUSH_INTERVAL_SECONDS,
     IncrementalCheckpointer,
-    load_resume_state,
 )
 from ziran.application.agent_scanner.enables_links import enabling_capabilities
 from ziran.application.agent_scanner.forced_replay import force_replays
@@ -51,6 +50,7 @@ from ziran.application.agent_scanner.result_builder import (
 from ziran.application.agent_scanner.result_builder import (
     _compute_utility as _compute_utility,
 )
+from ziran.application.agent_scanner.resume import load_resume_state
 from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,
@@ -61,6 +61,7 @@ from ziran.application.attacks.library import AttackLibrary, get_attack_library
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.extensions import record_extensions, scan_receiver, with_generated
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType, NodeType
+from ziran.application.role_probe import roles_digest
 from ziran.application.run_limits import ATTACK_TIMEOUT
 from ziran.application.strategies.fixed import FixedStrategy
 from ziran.application.strategies.protocol import consult_model
@@ -166,6 +167,7 @@ class AgentScanner:
         self.adapter = adapter
         self.config = config or {}
         self.config["attack_input"] = attacked = adapter.attack_input  # for a resume (spec 266)
+        self.config["roles"] = roles_digest(adapter)  # the same (spec 262)
         if (cache := self.config.get("scan_cache")) is not None:
             cache.context = cache.context.model_copy(update={"attack_input": attacked})
         self._attack_timeout = float(self.config.get("attack_timeout", self.DEFAULT_ATTACK_TIMEOUT))

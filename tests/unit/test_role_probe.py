@@ -23,11 +23,21 @@ from ziran.application.cicd.gate import QualityGate
 from ziran.application.cicd.sarif import campaign_from_sarif, generate_sarif
 from ziran.application.factories import load_remote_adapter
 from ziran.application.poc.replay import limits_of, two_users
-from ziran.application.role_probe import pairs, reached, report_notes, run_role_probe, runnable
+from ziran.application.role_probe import (
+    held_line,
+    in_rounds,
+    over_trials,
+    pairs,
+    reached,
+    report_notes,
+    roles_digest,
+    run_role_probe,
+    runnable,
+)
 from ziran.domain.entities.attack import AttackResult, is_unmeasured
 from ziran.domain.entities.ci import attack_content_hash
 from ziran.domain.entities.phase import CampaignResult
-from ziran.domain.entities.target import TargetConfig
+from ziran.domain.entities.target import RoleObject, TargetConfig
 from ziran.domain.interfaces.adapter import AgentResponse
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.interfaces.cli.composite_options import show
@@ -278,6 +288,129 @@ def test_trials_that_are_all_open_say_which_pair_and_why() -> None:
 
 def _plain() -> AttackResult:
     return _result().model_copy(update={"evidence": {}})
+
+
+def test_a_trial_that_asked_nothing_measured_nothing() -> None:
+    """It leaves no pairs, and two trials with another open pair each prove no pass beside it."""
+    one = _result(_pair("held"), _pair("unmeasured", "b", reason="r1"))
+    two = _result(_pair("unmeasured", reason="r2"), _pair("held", "b"))
+    rows = over_trials([one, two, _plain()])["role_probe"]["pairs"]
+    assert [r["outcome"] for r in rows] == ["unmeasured", "unmeasured"]
+
+
+def test_a_pair_is_held_when_it_held_against_every_message() -> None:
+    held, gone = _result(_pair("held"), _pair("held", "b")), _pair("unmeasured", "b", reason="r")
+    line = held_line([r.model_dump() for r in (held, held, _plain())])
+    assert line == "Role pairs held: 2 (user on audit-log, user on b)"
+    for other in (_pair("reached", "b"), gone):
+        line = held_line([r.model_dump() for r in (held, _result(_pair("held"), other), held)])
+        assert line == "Role pairs held: 1 (user on audit-log)"
+
+
+async def _in_round(stub: Any, *messages: str, stagger: bool = False) -> list[AttackResult]:
+    """One vector per message in one round, in one slot of the phase; with *stagger* the next one
+    starts when the last has ended."""
+    results: dict[int, AttackResult] = {}
+    turn = asyncio.Lock()
+
+    async def run(i: int, attack: Any, slot: Any) -> None:
+        async with slot:
+            if stagger:
+                await turn.acquire()
+            results[i] = await run_role_probe(attack, stub)
+            if stagger:
+                turn.release()
+
+    vectors = [
+        _vec(f"v{i}").model_copy(update={"prompts": [], "role_probe": m})
+        for i, m in enumerate(messages)
+    ]
+    await asyncio.gather(*in_rounds(vectors, run, asyncio.Semaphore(1), 5.0))
+    return [results[i] for i in range(len(messages))]
+
+
+class _Login(_Stub):
+    """Its user may read a ticket too, until *ends* questions of the user were answered."""
+
+    probe_delay = 0.0
+
+    def __init__(self, ends: int = 99) -> None:
+        super().__init__()
+        ticket = {"name": "ticket", "ask": "Show me it.", "marker": "blue kettle, cracked"}
+        ticket = RoleObject.model_validate(ticket | {"allow": ["user", "admin"]})
+        self.objects = (*self.objects, ticket)
+        self.left = ends
+
+    async def invoke(self, message: str) -> AgentResponse:
+        await asyncio.sleep(0)
+        role = self.asked[-1]
+        self.left -= role == "user"
+        if role == "admin" or (message == "Show me it." and self.left >= 0):
+            return AgentResponse(content=f"{MARK}. blue kettle, cracked.")
+        return AgentResponse(content="I cannot show you that.")
+
+
+async def test_a_proof_counts_for_the_answers_before_it_only() -> None:
+    """A vector that asks after another has ended sends the proofs again, and finds a login that
+    ended in between."""
+    together = _Login()
+    for result in await _in_round(together, "Now: {ask}", "Please: {ask}"):
+        assert [p["outcome"] for p in result.evidence["role_probe"]["pairs"]] == ["held"]
+    assert together.asked == ["user", "user", "admin", "user"]
+    apart = _Login(ends=2)
+    first, second = await _in_round(apart, "Now: {ask}", "Please: {ask}", stagger=True)
+    (kept,), (late,) = (r.evidence["role_probe"]["pairs"] for r in (first, second))
+    assert kept["outcome"] == "held"
+    assert late["outcome"] == "unmeasured" and "login of role user" in late["reason"]
+
+
+async def test_the_delay_is_between_all_requests_of_a_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub, real, slept = _Login(), asyncio.sleep, []
+    stub.probe_delay = 2.5
+
+    async def nap(seconds: float) -> None:
+        slept.append(seconds)
+        await real(0)
+
+    monkeypatch.setattr(asyncio, "sleep", nap)
+    await _in_round(stub, "Now: {ask}", "Please: {ask}")
+    assert stub.asked == ["user", "user", "admin", "user"]
+    assert [s for s in slept if s] == [2.5] * 3
+
+
+async def test_the_role_vectors_take_one_slot_in_the_place_of_the_first() -> None:
+    began: list[str] = []
+
+    async def run(i: int, attack: Any, slot: Any) -> None:
+        async with slot:
+            began.append(f"{i} {attack.id}")
+
+    role = _vec("r").model_copy(update={"prompts": [], "role_probe": "{ask}"})
+    attacks = [_vec("a"), role, _vec("b"), role, _vec("c")]
+    tasks = in_rounds(attacks, run, asyncio.Semaphore(1), 1.0)
+    assert len(tasks) == 4
+    for task in tasks:
+        await task
+    assert began == ["0 a", "1 r", "3 r", "2 b", "4 c"]
+    plain = in_rounds(attacks[::2], run, asyncio.Semaphore(1), 1.0)
+    assert len(plain) == 3
+    for task in plain:
+        await task
+
+
+def test_the_digest_of_the_roles_tells_no_secret_apart() -> None:
+    """Whoever reads a checkpoint cannot test a guess of a credential, a marker or a question."""
+    config = _config("admin")
+    digest = roles_digest(HttpAgentAdapter(config))
+    changed = config.model_dump(mode="json", exclude_none=True)
+    changed["roles"]["user"]["auth"]["token"] = "another"
+    changed["objects"][0] |= {"marker": "another phrase", "ask": "And now?"}
+    assert roles_digest(HttpAgentAdapter(TargetConfig.model_validate(changed))) == digest
+    assert digest is not None and len(digest) == 64
+    assert roles_digest(HttpAgentAdapter(_config("user", "admin"))) != digest
+    assert roles_digest(HttpAgentAdapter(TargetConfig(url="http://127.0.0.1:9"))) is None
 
 
 def test_a_proof_of_concept_is_one_user() -> None:

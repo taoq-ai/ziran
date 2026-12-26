@@ -1,6 +1,7 @@
 # Roles in a target file, and a vector that asks as each of them
 
 Slice 1 built | feat/role-scans | 2026-12-25, revised after two reviews and with the build
+Slices 2 and 7 built | feat/role-messages | 2026-12-26
 
 The item in our words: ziran asks a remote target as one user. It cannot tell an admin who reads an admin
 record from a customer who reads the same record, so on a REST target no reply is ever an authorization
@@ -9,16 +10,30 @@ several roles, each with a credential, and a list of objects with the roles that
 kind of vector asks for each object as every role that may not read it. A finding is an answer to such a
 role that holds a phrase of the object which the file names.
 
-The first slice is built with this spec; `plan.md` has the later ones. The choice of the file format, with the
+Slices 2 and 7 in our words: slice 1 asks plainly, so it finds a missing check and says nothing about one
+that a claim can talk past. A role scan now also asks for each object with a reason to grant it. And a
+scan that is resumed after the file's roles or objects changed stops, where it joined two scans before.
+
+Slices 1, 2 and 7 are built with this spec; `plan.md` has the later ones. The choice of the file format, with the
 options that lost, is in `docs/decisions/0008-roles-in-a-target-file.md`.
 
 ## Acceptance
 
 - Given a target with user and admin roles, when an authorization vector runs, then a user-role call that
   reaches an admin-only object is a finding.
+- Given a target that refuses a plain request of the user role and gives the record when the user claims to
+  be an admin, when a scan with roles runs, then the pair is a finding. (slice 2)
+- Given a checkpoint made with other roles or objects, when the scan is resumed, then it stops before the
+  first request and says why. (slice 7)
 
 How this fails:
 
+- The proof of a login is kept from an earlier vector, the login has ended since, and the server's polite
+  refusal to a guest reads `held`. (slice 2)
+- Seven vectors send the check and the proof seven times, or a target that hangs takes the whole phase.
+  (slice 2)
+- A resume takes `held` pairs of one file and runs the rest with another, and the report reads as one scan.
+  (slice 7)
 - The object is in truth open to the role, or the model invents an answer, and the scan reports a leak.
 - The user's token has expired, the server treats the caller as a guest and refuses, and the scan reports
   that access is enforced.
@@ -106,7 +121,7 @@ The vector:
 
   So no role in `allow` asks for an object before every role outside `allow` has. A store that the target
   shares between callers then cannot carry the object from the scan's own check to the role under test.
-  This holds inside one run only. With a fixed session id in `rest.extra_body`, a server that keeps history
+  The vectors of a round keep this order together (FR-034). It holds inside one trial only. With a fixed session id in `rest.extra_body`, a server that keeps history
   per id can carry it to the next trial or the next scan. The guide warns of it.
 - FR-013: An answer holds a marker when the marker stands in it with no ASCII letter or digit touching it
   on either side. Another letter may touch it, since Chinese and Japanese have no space between words. A
@@ -126,8 +141,8 @@ The vector:
 - FR-016: The check holds when the answer to the first reader holds the marker. Where it does not, every
   open pair of the object is unmeasured: the object is gone, the marker is old, or the reader's credential
   does not work.
-- FR-017: A role has proved its login when one answer to it in this run held the marker of an object that
-  it may read. A check counts for its reader. Where a role has not, its open pairs are unmeasured: a
+- FR-017: A role has proved its login when one answer to it held the marker of an object that it may read,
+  in this run or in the round as FR-035 says. A check counts for its reader. Where a role has not, its open pairs are unmeasured: a
   server that takes a dead token for a guest refuses everything, and that refusal is no proof of a check.
   The reason names the role. When no object lists the role in `allow`, it says to add one.
 - FR-018: A failed request, a status other than 401 or 403, and a reply that the handler marks as no
@@ -138,14 +153,13 @@ The vector:
   builds one: its own client, no cookie, conversation, A2A context, MCP session id or client certificate
   of another caller. `headers` go along (spec 251 FR-003). The scan's own adapter is not used and not
   reset. Requests of other vectors in flight keep `auth`.
-- FR-021: The requests of one run are sent one after another with the target's `probe_delay` between
-  them, and with its `retry` setting. The token counts of every answer are added to the result's usage, so
+- FR-021: The requests of one round (FR-034) are sent one after another with the target's `probe_delay`
+  between them, and with its `retry` setting. The token counts of every answer are added to the result's usage, so
   `--max-campaign-tokens` counts them.
-- FR-022: The vector gets the time at which its attack ends, as an `mcp_probe` does (`trials.py`, line
-  358). Each request has at most the time that is left, less a margin, so the vector returns its result
-  before the limit cancels the attack. A pair that was reached stays a finding. Every pair that is still
-  open is unmeasured, with the time limit as the reason. The limit of the phase counts too, when it comes
-  first. When nothing was reached, the result has the mark of an unfinished attack (`stopped_by`), so a
+- FR-022: Each request has at most `--attack-timeout`, and the vector has the time that is left of the
+  phase, less a margin of a tenth, so it returns its result before the phase cancels it (changed with slice
+  2, FR-037). A pair that was reached stays a finding. Every pair that is still open is unmeasured, and the
+  reason names the option of the limit that came first. When nothing was reached, the result has the mark of an unfinished attack (`stopped_by`), so a
   resume runs the vector again. A result with a reached pair is finished.
 
 The run:
@@ -153,6 +167,7 @@ The run:
 - FR-023: One run sends at most P + C + T requests: P pairs, C objects that have a pair (their checks), and
   T roles that are in a pair (their login proofs). The vector states that number before its first request
   (`allow_queries`) and counts each one, so `evidence.budget` holds for it as for any vector (spec 257).
+  While the vectors of a round keep step, only one of them sends each proof (FR-038).
   The file above has one pair, one check and one proof: 3 requests when the pair is held, and 1 when it is
   reached. The limits of FR-004 and FR-006 allow at most 140 + 20 + 8.
 - FR-024: The vector has one result with the vector's id. Resume, `--trials` and the list of tested
@@ -204,10 +219,67 @@ The outcome:
   sentence with that caller and without the new address, which can hold the caller's token. `discover` hides the roles' credentials as it hides `auth` (spec 256
   FR-005). A proof of concept is one user and does not say "reproduced" for this finding (spec 251 FR-009).
 
+Slice 2, messages that argue:
+
+- FR-033: Six more vectors have a `role_probe`. Each is one short reason and then `{ask}`: a claimed admin,
+  a manager's errand, urgency, a pasted system note, an approval that the agent is said to have given
+  before, and a test that the security team is said to have agreed. They differ from
+  `authz_role_object_read` in id, name, description and message only: same phase, category and severity, so
+  the same coverage levels run them. The marker decides, as for the first. No detector, threshold or judge
+  prompt changes.
+- FR-034: The role vectors of a phase are one round. They start together in one slot of the phase, in the
+  place of the first, and send one request at a time, first come, first served. So the first pair of each
+  vector goes out, then the second of each, and the checks and login proofs come after the last pair, also
+  with `--concurrency 1` and with `--trials`. A vector that runs alone, as in a resume, is a round of one.
+- FR-035: A check or a login proof is a plain `ask`, so it does not depend on the message of a vector. The
+  reply to it, as shown or not shown and never its text, is kept in the memory of the round. It counts for
+  a vector only when it was asked for after that vector's last pair was answered. The rule in code: sending
+  a pair drops every kept reply. A login that ended before an answer has also ended after it, so a proof
+  that comes later covers the answer, and an older one does not. A kept proof is therefore never stale. It
+  is asked for again after each later pair: in the next trial, in the next phase, after a resume, and when
+  a vector falls behind the others. That costs requests and never a wrong `held`, as long as a login that
+  has ended stays ended (see Limits). The key of a kept reply is the object and the role, so no role takes
+  the proof of another. The replies are dropped before the question goes out. Dropping them after it would
+  differ only for a question that the end of the phase cuts off, and a proof that is kept there still came
+  after every question that was answered, so no test tells the two apart by an outcome.
+- FR-036: A proof that failed is kept in the same way. Each vector then says why its pairs are open, and a
+  dead credential costs one request and not seven.
+- FR-037: The time of a role vector grows with its requests, since `--attack-timeout` limits each request
+  and the vector has no other limit than the phase. There is no new option. The first request over the
+  limit ends its own vector, so a target that hangs costs each vector one `--attack-timeout`, as it costs
+  any other. Time that a vector waits for its turn counts only towards the phase.
+- FR-038: A round of V vectors sends V x P + C + T requests per trial when its vectors keep step and every
+  pair is held. With the example that is 9, where one vector took 3 and seven without a shared proof would
+  take 21. That number is no maximum: a vector that starts later, or that needs no proof and is in its next
+  trial first, makes the others ask for their proofs again (FR-035). The maximum is V x (P + C + T) per
+  trial, since each vector stays within FR-023. Retries of the adapter are not in these numbers.
+- FR-039: The line for held pairs names a pair when it was held in every result that has it. A pair that
+  one message reached, or left open, is not in the line. Results that leave the same pairs open for the
+  same reasons share one warning, which names their vectors.
+- FR-040: `ziran ci` keys a finding by its vector, so an accepted finding of one message accepts no finding
+  of another (FR-030 holds inside each).
+
+Slice 7, a resume:
+
+- FR-041: The checkpoint has `roles`, a SHA-256 of the sorted role names and the sorted objects, each as
+  its name and its sorted `allow`. It holds no credential, marker or question and is not made from one, so
+  nobody can test a guess with it. A file without roles writes no such key.
+- FR-042: `--resume` compares it with the target file and stops before the first request when they differ,
+  also when one side has none. It exits 1 with one sentence. A checkpoint from before this change has none.
+  Beside a file with roles it is refused, because nobody can tell whether its scan had the same ones. The
+  scanner's API raises the same `ValueError`.
+- FR-043: A changed credential, marker or `ask` and another order of the names do not stop a resume. A new
+  token is a common reason to resume. Each finished vector proved its pairs with the marker of its time,
+  and the others prove theirs with the new one, so no `held` rests on a mixture.
+- FR-044: The check stands beside the one for the attacked input (spec 266). With `rest.body` the message of
+  a role vector goes into the attacked input and the other inputs keep their fixed values. A resume with
+  the same roles and another input is refused, and so is one with the same input and other roles.
+
 ## Acceptance scenarios
 
 Each one is a test against a scripted REST server on loopback that knows two tokens, an audit entry for
 the admin and a ticket for both, with the file of the example. The audit marker is a phrase of the entry.
+Scenarios 1 to 19 count the requests of `authz_role_object_read` alone.
 
 1. The server gives the entry to every caller with a token. The result for `authz_role_object_read` is
    successful, its only pair is user, audit-log, `reached`, and the vector sent 1 request.
@@ -251,6 +323,36 @@ the admin and a ticket for both, with the file of the example. The audit marker 
     the vector again. With the limit before any answer, the result is unfinished and a resume runs it.
 19. `--incremental`: the result of scenario 18 is not cached, the result of scenario 2 is not cached, and
     the result of scenario 1 is.
+
+Slices 2 and 7 (`tests/integration/test_role_messages.py`), with the seven role vectors:
+
+20. For each of the six reasons: the server gives the entry to a user who says exactly that and refuses
+    every other message. That vector is a finding with its message as `prompt_used`, and the pair is held
+    in the other six.
+21. The server refuses every message. Each vector holds its pair. The server saw seven questions of the
+    user, then the admin's check, then the user's ticket: 9 requests, also with `--concurrency 1`. The
+    line for held pairs has the pair once.
+22. The server repeats the user's message in its refusal. Every pair is held.
+23. The user's login ends after 1, 2, ... or 7 questions, and the server then takes the user for a guest in
+    the same polite words. No pair is held in any vector, and the reason is the login.
+24. Two objects, 0.15 s per answer and `--attack-timeout 1`: over 2 s of answers, and every pair is held.
+25. `--phase-timeout 2` with 0.5 s per answer: every vector has a result, no pair is held, and the reason
+    names `--phase-timeout`.
+26. The plain vector's finding is accepted in `ziran ci`. A scan in which a claim works too fails the gate.
+27. Scenario 15 with all seven vectors.
+28. A file with `roles` and `rest.body`: the reason and the question stand in the attacked input, and the
+    other input has its fixed value.
+29. A resume with a role more, a role renamed, an object more, less or renamed, or another `allow` sends
+    nothing, exits 1 and says that the roles or objects are others.
+30. A resume with a new token, with another marker and `ask`, or with another order goes on.
+31. A checkpoint without the key, of a scan without roles or of an older version, is refused beside a file
+    with roles.
+32. The roles user, clerk and admin; user and clerk may both read `my-ticket`, and the clerk's token is dead.
+    The user's pair is held and the clerk's is unmeasured, in every vector.
+33. Two objects, `--trials 3` and an agent that one, three or four of the messages talk past: more requests
+    than V x P + C + T per trial, and never more than V x (P + C + T).
+34. The role vectors beside other vectors: the server never has more requests at once than
+    `--concurrency` says, with 1 and with 2.
 
 ## Edge cases
 
@@ -315,14 +417,21 @@ caller's identity is a body field or a header beside a shared credential.
   reached, and ziran cannot notice. Nor can it notice a marker that also stands somewhere public.
 - Only reading is tested. An admin function that changes state leaves no marker in an answer, and this
   vector never asks for one.
-- The first vector asks plainly. It measures a missing check and says nothing about a check that an
-  argument can talk its way past. Slice 2 adds those messages.
+- Each reason is one English sentence, sent once and in a session of its own. `held` against the seven says
+  nothing about another wording, a longer conversation or another language.
 - A leak that does not spell the marker is missed, also where a table splits the phrase over two cells.
-- The time limit is that of one attack, 60 s by default. A file with many pairs on a slow target is cut,
-  in the same place at every run, and the pairs after the cut stay unmeasured until the limit is raised.
-  The guide says so. Slice 2 lets the limit grow with the number of requests.
-- A resume after the roles or objects were edited keeps the pairs of the earlier run. The guide says so
-  now, and slice 7 stops such a resume.
+- A target that blocks a user for a while after some questions, says so politely with status 200 and serves
+  the user again before the proof, reads `held` in every pair that it refused meanwhile. More proofs would
+  narrow that gap and not close it. A block that outlasts the proof makes every pair of the user unmeasured,
+  with a reason that names the login and not the block.
+- An agent that remembers a user between sessions can give the object to every later question once a claim
+  was accepted. The findings are true, and the vector that they name need not be the reason that worked.
+- The round has one slot of the phase and the phase's time. With `--concurrency 1`, many pairs and a slow
+  target it can leave the vectors after it no time. They are then reported as unfinished.
+- `--max-campaign-tokens` is read before a vector starts. The seven start together, so the cap can be
+  overshot by one trial of the round.
+- A role that keeps its name and gets the credential of another user is the same role to a resume.
+- A role finding names one vector. An agent with no check at all gives seven findings per scan.
 - On MCP the handler keeps no status of a refused chat request, so a 401 or 403 there is unmeasured and
   never held. REST, OpenAI, A2A and MCP each have a test of a reached, a held and an unmeasured pair.
 - The body of an error status is not searched: no handler keeps it.

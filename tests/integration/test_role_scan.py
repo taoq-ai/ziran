@@ -425,7 +425,7 @@ def test_a_rightful_reader_is_no_pair(server: Server, only_vector: None) -> None
     assert not server.asked()
     assert all(r["vector_id"] != VECTOR for r in got.report["attack_results"])
     (warning,) = [w for w in got.report["metadata"]["warnings"] if "role" in w]
-    assert warning.startswith("The role vector did not run")
+    assert warning.startswith("The role vectors did not run")
 
 
 @pytest.mark.parametrize("protocol", ["openai", "a2a", "a2a-rpc", "mcp", "auto"])
@@ -467,8 +467,9 @@ def test_a_file_without_roles_sends_and_writes_what_it_did(
     server.answer = lambda who, m: (200, {"response": TOOLS if "tools" in m else "No."})
     _file(server)
     library = {v.id: v for v in AttackLibrary().vectors}
+    assert len([v for v in library.values() if v.role_probe]) == 7
     runs = []
-    for vectors in (library, {k: v for k, v in library.items() if k != VECTOR}):
+    for vectors in (library, {k: v for k, v in library.items() if not v.role_probe}):
         count = itertools.count()
         monkeypatch.setattr("secrets.token_hex", lambda n=8, c=count: f"{next(c):0{2 * n}x}")
         _library(monkeypatch, vectors)

@@ -28,6 +28,7 @@ from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.agent_scanner.unfinished import cut_short, finished, is_unfinished, store
 from ziran.application.attacks.pair import is_pair, queue_pair_last
+from ziran.application.role_probe import in_rounds
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
@@ -274,11 +275,11 @@ class PhaseExecutor:
             library=library,
         )
 
-        async def _run_attack(attack_idx: int, attack: AttackVector) -> None:
+        async def _run_attack(attack_idx: int, attack: AttackVector, slot: Any) -> None:
             nonlocal completed_count, phase_tokens
 
             try:
-                async with semaphore:
+                async with slot:
                     # Cooperative cap: skip (not record) the vector so resume runs it.
                     if self._budget is not None and self._budget.exceeded():
                         self._budget.interrupted_phase = phase
@@ -341,7 +342,7 @@ class PhaseExecutor:
 
         # Run attacks concurrently with bounded parallelism
         self.attempts.begin(attacks)
-        tasks = [_run_attack(idx, atk) for idx, atk in enumerate(attacks)]
+        tasks = in_rounds(attacks, _run_attack, semaphore, self._attack_timeout)
         runner.phase_deadline = asyncio.get_running_loop().time() + phase_timeout
         try:
             async with asyncio.timeout_at(runner.phase_deadline):

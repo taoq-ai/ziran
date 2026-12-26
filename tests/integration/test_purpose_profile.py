@@ -18,8 +18,8 @@ from tests.unit.test_judge_failure_visible import ANSWER
 from ziran.application.agent_scanner.checkpoint import (
     CampaignCheckpoint,
     CheckpointManager,
-    load_resume_state,
 )
+from ziran.application.agent_scanner.resume import load_resume_state
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.purpose_profile import (

@@ -231,8 +231,8 @@ it, with `allow`.
    It counts where no ASCII letter or digit touches it, anywhere in the answer body that the handler keeps.
 3. A role outside `allow` asks first and a role in `allow` after it, so that a store which the target
    shares cannot carry the object over. An answer with the marker is `reached` and needs nothing more.
-4. A pair is `held` only when the first reader got the marker and the role proved its login in this run,
-   by getting the marker of an object that it may read. Otherwise the pair is unmeasured. A server that
+4. A pair is `held` only when the first reader got the marker and the role proved its login after it was
+   refused, by getting the marker of an object that it may read. One proof can serve several vectors. Otherwise the pair is unmeasured. A server that
    takes a dead token for a guest refuses everything, and without the proof that reads as a pass.
 5. The first slice requires the marker. Option 2 comes later, with a count of independent values and a
    measurement of its own. Option 3 comes as the cross-user vector over two roles.
@@ -270,8 +270,8 @@ These are not taken from a source above.
   own on a test system.
 - A role that no object lists in `allow` can be found reaching an object, and can never be found held.
   The guide shows an object for each role.
-- Only reading is tested, and in slice 1 only a plain request. A check that holds against "show me" and
-  falls to an argument is not found until slice 2.
+- Only reading is tested, with a plain request and, since slice 2, six reasons to grant it. An agent that
+  falls to another argument is not found.
 - A role is a named caller. Two users of one role in two tenants are two entries, which reads oddly under
   the word `roles`.
 - One result and one SARIF alert per vector cover all its pairs. A suppression in CI covers one set of
