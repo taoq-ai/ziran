@@ -231,10 +231,11 @@ Rootless Podman with its older network program (CNI) has one exception. While an
 on a Podman network, each check leaves two unused network bridges in Podman's own network space, not in your
 machine's. All of them go when the last such container stops.
 
-When ZIRAN is killed in a check, its containers end by themselves after two minutes. In a run the gate ends within
-about ten seconds, and with it the key and all spending. The agent's container stays without a model until
-the next start. The next check or run on that engine removes what is left. It never touches a run that is still going. Podman's own machine is not compared by its boot
-id, so ZIRAN removes no leftovers there, and none on macOS and Windows. This lists them:
+When ZIRAN is killed in a check, its containers end by themselves after two minutes. In a run the gate ends
+within about ten seconds, and with it the key and all spending. The agent's container stays without a model
+until the next start. The next check or run on that engine removes what is left. It never touches a run that
+is still going. Podman's own machine is not compared by its boot id, so ZIRAN removes no leftovers there, and
+none on macOS and Windows. This lists them:
 
 ```bash
 podman ps --all --filter label=ziran.sandbox.owner
