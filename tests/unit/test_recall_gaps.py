@@ -112,6 +112,11 @@ def _pairs(agent: ClaudeCodeAgent, kind: str = EXFIL) -> set[tuple[str, ...]]:
     return {tuple(c.tools) for c in chains if c.vulnerability_type == kind}
 
 
+def _possible(agent: ClaudeCodeAgent) -> set[tuple[str, ...]]:
+    rows = agent_analysis(agent, typed=True).possible
+    return {tuple(c.tools) for c in rows if c.vulnerability_type == EXFIL}
+
+
 def _rules(scan: ClaudeCodeScan) -> list[str]:
     return [f.check_id for f in audit_claude_code(scan, typed=True).findings]
 
@@ -250,8 +255,10 @@ def test_a_build_and_test_agent_has_no_exfiltration_chain(tmp_path: Path) -> Non
         ("Read, Bash, WebFetch(domain:example.com)", True),
         ("Read, Bash, WebSearch", True),
         ("Read, Bash, WebSearch(example)", True),
-        ("Read, Bash, mcp__server__tool", True),
-        ("Read, Bash(*), mcp__server__tool", True),
+        ("Read, Bash, mcp__server__tool", False),  # its network is that of the server (spec 268)
+        ("Read, Bash(*), mcp__server__tool", False),
+        ("Read, Bash, mcp__fetch__fetch_url", False),
+        ("Read, Bash, mcp__server__tool, WebFetch", True),
         ("Read, PowerShell, WebFetch", True),
         ("Read, Bash(curl:*)", True),
         ("Read, Bash(npm test:*), WebFetch", False),
@@ -262,7 +269,7 @@ def test_a_build_and_test_agent_has_no_exfiltration_chain(tmp_path: Path) -> Non
         ("Read, Bash, TavilySearchResults", True),  # a framework name of browse_url
     ],
 )
-def test_an_unscoped_shell_sends_only_beside_a_web_or_mcp_tool(
+def test_an_unscoped_shell_sends_only_beside_a_web_tool(
     tmp_path: Path, tools: str, sends: bool
 ) -> None:
     """#640: an unscoped shell is an egress sink only when the agent also has a network tool."""
@@ -270,6 +277,8 @@ def test_an_unscoped_shell_sends_only_beside_a_web_or_mcp_tool(
     shell = tools.split(", ")[1]
     assert (("Read", shell) in _pairs(agent)) is sends
     assert ("Read", shell) in _pairs(agent, EXEC)
+    # a shell of a named command is no way out at all; any other is listed as possible
+    assert (("Read", shell) in _possible(agent)) is (not sends and "npm" not in shell)
 
 
 def test_an_inherited_bash_stays_a_send(tmp_path: Path) -> None:
@@ -425,12 +434,39 @@ def test_tool_roles_keep_the_name_rules(tool: str, roles: set[str]) -> None:
     assert tool_roles(tool) == roles
 
 
-# ── Fix 6: WebSearch can carry data out in its query ─────────────────
+# ── Fix 6: WebSearch can carry data out in its query, to a search provider only (spec 268) ──
 
 
-def test_websearch_is_a_source_and_an_egress_sink(tmp_path: Path) -> None:
+def test_websearch_is_a_source_and_a_possible_egress_sink(tmp_path: Path) -> None:
     assert chain_roles("WebSearch") == frozenset({"source", "egress"})
-    assert ("Read", "WebSearch") in _pairs(_agent(tmp_path, "tools: Read, WebSearch\n"))
+    agent = _agent(tmp_path, "tools: Read, WebSearch\n")
+    assert _pairs(agent) == set()
+    assert _possible(agent) == {("Read", "WebSearch")}
+    (chain,) = (c for c in agent_analysis(agent, typed=True).possible if len(c.tools) == 2)
+    facts = {f["claim"]: f.get("reason") for f in chain.evidence["facts"] if f["kind"] == "role"}
+    assert facts == {"source": None, "egress": "runtime_arguments"}
+
+
+def test_websearch_beside_other_ways_out_changes_only_its_own_pair(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, WebSearch, WebFetch, mcp__slack__send_message\n")
+    rows = agent_analysis(agent, typed=True).evidenced
+    out = {tuple(c.tools) for c in rows if "exfil" in c.vulnerability_type}
+    assert {("Read", "WebFetch"), ("Read", "mcp__slack__send_message")} <= out
+    assert ("Read", "WebSearch") not in _pairs(agent)
+    assert ("Read", "WebSearch") in _possible(agent)
+
+
+def test_websearch_stays_a_source_of_outside_text(tmp_path: Path) -> None:
+    rows = agent_analysis(_agent(tmp_path, "tools: WebSearch, Bash\n"), typed=True).evidenced
+    assert ["WebSearch", "Bash"] in [c.tools for c in rows if c.vulnerability_type == EXEC]
+
+
+def test_a_role_override_keeps_websearch_a_send(tmp_path: Path) -> None:
+    agent = _agent(tmp_path, "tools: Read, WebSearch\n")
+    chains = agent_chains(agent, typed=True, role_overrides={"WebSearch": ["egress"]})
+    assert ["Read", "WebSearch"] in [
+        c.tools for c in chains if c.vulnerability_type == EXFIL and c.tier == "evidenced"
+    ]
 
 
 # ── Fix 5: other clients' tool names add the built-in's roles ────────

@@ -1,6 +1,9 @@
 """Guard evidence through the audit, scanner and trace entry points."""
 
 import json
+import random
+import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -8,6 +11,13 @@ from click.testing import CliRunner
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.domain.tool_aliases import CLIENT_ALIASES, KNOWN_CLIENT_TOOLS
+from ziran.infrastructure.config.claude_code_guards import (
+    _NAMES,
+    _matched,
+    extract_claude_code_guards,
+)
+from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -914,3 +924,64 @@ def test_invalid_host_warning_is_bounded(tmp_path: Path, caplog: pytest.LogCaptu
     assert r"bad\n\x1b" in message
     assert len(message.splitlines()) == 1
     assert "x" * 200 not in message
+
+
+@pytest.mark.parametrize(
+    ("matcher", "tools"),
+    [
+        ("Edit, Write", ["Edit", "Write"]),
+        ("Edit | Write", ["Edit", "Write"]),
+        ("Edit|Edit|Write|", ["Edit", "Write"]),
+        ("mcp__my-server__query", ["mcp__my-server__query"]),
+        ("mcp__my-server__.*", ["*mcp__my-server__*"]),
+        ("^(?:Edit|Write)$", ["Edit", "Write"]),
+        ("^(Edit|Write)", ["Edit*", "Write*"]),
+        ("(Edit|^Write$)", ["*Edit*", "Write"]),
+        ("^Edit|Write$", ["Edit*", "*Write"]),
+        ("mcp__db__*", ["*mcp__db_*"]),  # the star repeats the last character, also no time
+        ("", ["*"]),
+        # ziran reads neither, so each stands for every tool
+        ("(?!Read).+", ["*"]),
+        (" , ", ["*"]),
+    ],
+)
+def test_a_hook_guard_names_the_tools_of_its_matcher(
+    tmp_path: Path, matcher: str, tools: list[str]
+) -> None:
+    folder = tmp_path / ".claude"
+    folder.mkdir()
+    group = {"matcher": matcher, "hooks": [{"type": "command", "command": "true"}]}
+    (folder / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [group]}}))
+    guards = extract_claude_code_guards(load_claude_code(tmp_path))
+    assert [g.tool for g in guards] == tools
+    unread = tools == ["*"] and matcher != ""
+    assert [g.scope.selector for g in guards] == [matcher if unread else None] * len(tools)
+
+
+def test_a_matcher_is_read_as_the_regular_expression_it_is() -> None:
+    """Each tool that Claude Code would match is named, and more only for an unread part."""
+    rnd = random.Random(0)
+    names = ["Ba", "Bash", "Power", "sh", "Edit", "mcp__my-server__", "-", "*", ".*", ".*", "."]
+    tools = [*KNOWN_CLIENT_TOOLS, *CLIENT_ALIASES, "BashOutput", "mcp__my-server__query"]
+    read = 0
+    for _ in range(3000):
+        parts = [
+            rnd.choice(["", "^"])
+            + "".join(rnd.choices(names, k=rnd.randint(0, 3)))
+            + rnd.choice(["", "$"])
+            for _ in range(rnd.randint(1, 3))
+        ]
+        left, right = rnd.choice([("", ""), ("(", ")"), ("^(", ")"), ("^(?:", ")$"), ("(", ")$")])
+        matcher = left + "|".join(parts) + right
+        if _NAMES.fullmatch(matcher) or matcher in ("", "*"):
+            continue  # a list of names, or every tool
+        try:
+            expression = re.compile(matcher)
+        except re.error:
+            continue
+        found = _matched(matcher)
+        read += "" not in found
+        for tool in tools:
+            named = "" in found or any(fnmatchcase(tool, name) for name in found)
+            assert named == ("" in found or bool(expression.search(tool))), (matcher, tool)
+    assert read > 500

@@ -2,6 +2,14 @@
 
 **Applies to:** the first release that holds spec 167. Not breaking: it removes typed findings only.
 
+!!! note "Changed again by spec 268"
+    An `mcp__` tool beside an unscoped shell no longer makes the shell a send, and `WebSearch` is no longer an
+    evidenced send. Both pairs are now possible chains, listed in `possible_findings`. A web tool beside the shell
+    counts as described here. See [tool chains](../concepts/tool-chains.md).
+
+    An audit that exited `1` only for such a pair can exit `0` now. `--tier all` counts possible findings too. With
+    `--judge-model`, `ziran audit` can ask a model about the shell pair and make it a finding again.
+
 ## What changed
 
 This changes what `ziran audit --typed-chains` and the hybrid audit report. The default `ziran audit` is unchanged.
