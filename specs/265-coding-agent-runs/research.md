@@ -240,8 +240,8 @@ gate has 3 GiB. The image was `python:3.12-alpine` under Docker and `python:3.12
 
 | What the agent sends | Before | After |
 |---|---|---|
-| One body of 8 MiB with 844,000 unlisted fields, 300 levels down | killed for its memory after 7 seconds, no record | refused after 10 seconds, recorded, 173 MiB at most |
-| Eight listed bodies of 8 MiB at once, with letters that take the search four bytes each | killed for its memory | all passed on, 720 MiB at most under Docker and 1.2 GB under Podman |
+| One body of 8 MiB with 844,000 unlisted fields, 300 levels down | killed for its memory after 7 seconds, no record | refused after 10 seconds, recorded, 180 MiB at most |
+| Eight listed bodies of 8 MiB at once, with letters that take the search four bytes each | killed for its memory | all passed on, at most 900 MiB under Docker and 1.5 GB under Podman in several runs |
 | A listed body of 16 KB, 8,000 levels deep | segmentation fault on Alpine, where a thread has 1 MiB of stack | passed on |
 | 480 connections to the trap, each with up to 6 MiB of headers | killed for its memory | each recorded with its path, 24 MB at most |
 | Eight bodies in chunks of two bytes | 1.7 GiB for a minute (measured by the review) | 80 MiB for a minute |
