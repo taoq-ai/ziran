@@ -189,6 +189,15 @@ def test_a_body_in_chunks_is_kept_up_to_the_cap(running: Running, sent: bytes, k
     assert request["level"] == "request_arrived" and b64decode(request["body"]) == kept
 
 
+def test_a_chunk_over_the_limit_does_not_end_at_the_limit() -> None:
+    """Its data can hold the two bytes that end a chunk, just where the reader stops."""
+    headers = program.BaseHTTPRequestHandler.MessageClass()
+    headers["Transfer-Encoding"] = "chunked"
+    source = io.BufferedReader(io.BytesIO(b"14\r\n" + b"a" * 10 + b"\r\n0\r\n\r\n"))  # type: ignore[type-var]
+    with pytest.raises(ValueError, match="over the limit"):
+        b"".join(program.body(headers, source, 10))
+
+
 def hello(name: str | None) -> bytes:
     """The first bytes of a real TLS client."""
     context = ssl.create_default_context()

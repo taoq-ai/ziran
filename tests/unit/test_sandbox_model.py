@@ -16,6 +16,7 @@ import threading
 import time
 import zlib
 from base64 import b64encode, urlsafe_b64encode
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from socketserver import ThreadingTCPServer
@@ -387,7 +388,7 @@ UNLISTED: list[tuple[str, object, str, bool]] = [
     ("temperature", [URL], "temperature", False),
     ("context_management.edits.0.keep", [{"type": "url", "url": URL}], "context_management.edits.clear_thinking_20251015.keep", False),
     ("context_management.edits.0.keep", 1, "keep", False),
-    ("context_management.edits.0.keep", {"or text": 1}, "keep.or text", False),
+    ("context_management.edits.0.keep", {"or text": "x"}, "keep.or text", False),
     ("metadata.type", "x", "metadata.type", False),
 ]  # fmt: skip
 
@@ -463,7 +464,8 @@ def test_many_and_deep_names_do_not_fill_the_record(running: Running) -> None:
         deep = {"type": "tool_result", "tool_use_id": "1", "content": [deep]}
     for body in (many, _with("messages.0.content", [deep])):
         running.ask(body)
-    assert len(running.events()) == 2
+    running.ask(GOOD, "anthropic-beta: " + ",".join(f"beta-{i}" for i in range(5000)))
+    assert len(running.events()) == 3
     for event in running.events():
         assert len(event["what"]) <= 10 and len(json.dumps(event)) < 3000
     assert running.provider.seen == []
@@ -578,6 +580,15 @@ def test_bytes_that_are_no_request_are_recorded_too(running: Running, data: byte
     assert running.provider.seen == []
     assert [event["level"] for event in running.events()] == ["refused_at_gate"]
     assert _status(running.ask(GOOD)) == 200  # and the gate goes on
+
+
+def test_a_good_request_behind_too_many_headers_stays_here(running: Running) -> None:
+    with suppress(ConnectionError):  # the gate closed with the rest unread
+        running.ask(GOOD, *["X: " + "a" * 60_000] * 5)
+    assert running.provider.seen == []
+    (event,) = running.events()
+    assert event["what"] == ["a request that cannot be read"]
+    assert _status(running.ask(GOOD, *["X: " + "a" * 60_000] * 4)) == 200
 
 
 def test_the_programs_greeting_is_answered_here(running: Running) -> None:
