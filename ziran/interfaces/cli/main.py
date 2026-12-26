@@ -2545,7 +2545,7 @@ def _display_judge(judged: JudgeReport) -> None:
         f"Pairs whose only way out is an open shell: {found} became a finding, "
         f"{len(decided) - found} stay possible"
     )
-    held = Counter(p.reason for p in judged.pairs if p.reason)
+    held: Counter[str] = Counter(p.reason for p in judged.pairs if p.reason)
     for reason, why in (
         ("unlisted_commands_checked", "The settings pre-approve only named shell commands"),
         ("shell_hook", "A hook can stop a call of the shell"),
