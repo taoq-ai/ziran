@@ -891,6 +891,14 @@ async def test_a_list_that_another_run_disturbs_is_asked_again(times: int) -> No
             await _check(engine)
 
 
+async def test_a_list_that_fails_for_another_reason_is_asked_once() -> None:
+    engine = Scripted("podman")
+    engine.fail = lambda words: "cannot connect" if words[1] == "ls" else None
+    with pytest.raises(SandboxError, match="cannot connect"):
+        await engine.remove()
+    assert len(engine.calls) == 1
+
+
 async def test_an_engine_that_dies_says_what_to_look_for() -> None:
     engine = Scripted("podman")
     engine.fail = lambda words: "cannot connect" if engine.started else None
