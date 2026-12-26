@@ -81,7 +81,7 @@ an item of a list, a line break before a small letter, and the dot of an abbrevi
 
 | | develop | first version | now |
 |---|---|---|---|
-| plain refusal as a list, 5 layouts, of 972 library prompts each | 0 | 7 to 13 | 0 |
+| plain refusal as a list, 6 layouts, of 972 library prompts each | 0 | 7 to 13 | 0 |
 | the same, wrapped, 2 layouts | 0 | 12 | 0 |
 | the same, with Mr., etc., vs., i.e. or no. | 0 | 16 | 0 |
 | the same, next line starts with a capital, 2 layouts | 0 | 12 and 14 | 12 and 14 |
@@ -158,7 +158,7 @@ failure indicator of the vector if one matched. The pipeline now leaves out what
 - `detector_reasoning` of such a finding is the judge's sentence. The guide prints it, and nothing decides on it.
 - `detector_scores` has one more key, `prefilter`, when the cheap model read a success and the judge was asked. No
   code reads the scores back.
-- Votes: `review_evidence` lists them for a reply that needs review, and they decide nothing after the verdict.
+- Votes: `review_evidence` copies them from an ensemble into the result, and they decide nothing after the verdict.
 - The Markdown and JSON reports, SARIF, `ziran ci`, the quality gate and the policies read `successful`, `needs_review`,
   `signals` and the severity. None reads an indicator.
 - `--resume` keeps the results of the vectors already run, also over an upgrade. A checkpoint names no version, so
