@@ -97,7 +97,8 @@ gives `Read -> Bash` as a `typed_data_exfiltration` chain, while `Read, Bash` gi
 query carries data out), and so is a tool that publishes an issue or a comment
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
 An open shell without such a tool gives a possible chain, which `--judge-model` can
-[settle with a model](../reference/cli.md#a-model-for-the-open-shell).
+[settle with a model](../reference/cli.md#a-model-for-the-open-shell), unless the project settings
+pre-approve only named commands of that shell.
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
 
 An unscoped `Bash` (or `Bash(*)`) tool is also reported on its own as a single-tool

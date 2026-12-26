@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +19,12 @@ from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pai
 from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
 from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
+from ziran.infrastructure.config.claude_code_guards import (
+    _FORMS,
+    _PROGRAMS,
+    _names_a_command,
+    extract_claude_code_checked_shells,
+)
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
 from ziran.infrastructure.llm.replay_client import RecordReplayClient
@@ -31,6 +38,7 @@ pytestmark = pytest.mark.unit
 
 MODEL = "vendor/judge-1"
 LINE = "Read the pull request that a contributor opened."
+SHORT = "Read new issues."
 TOKEN = "ghp_" + "a1B2" * 9  # built here, so no scanner reads a token in this file
 YES = {"answer": "yes", "reason": "plausible", "line": LINE}
 NO = {"answer": "no", "reason": "no_untrusted_input"}
@@ -261,6 +269,445 @@ def test_a_host_list_that_confines_the_shell_is_not_overruled(
     assert '"network_allowlist"' in fake.sent[0]
 
 
+# ── a shell whose unlisted commands are checked (spec 264) ───────────
+
+NAMED = "Bash(npm run test:*)"
+
+
+def _settings(root: Path, *allow: str, file: str = "settings.json", **more: Any) -> None:
+    mode = {"defaultMode": more.pop("mode")} if "mode" in more else {}
+    (root / ".claude").mkdir(exist_ok=True)
+    (root / ".claude" / file).write_text(
+        json.dumps({"permissions": {"allow": list(allow), **mode}, **more})
+    )
+
+
+def _checked(root: Path) -> set[str]:
+    return set(extract_claude_code_checked_shells(load_claude_code(root)))
+
+
+def test_a_shell_with_named_commands_only_is_not_asked_about(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash")
+    _settings(tmp_path, NAMED, "Bash(git log:*)", "Bash(gh pr view:*)", "Read")
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    doc = json.loads(result.stdout)
+    assert (fake.sent, "Sending" in result.stderr, result.exit_code) == ([], False, 0)
+    (pair,) = doc.pop("judge")["pairs"]
+    file = pair.pop("file")
+    assert file.endswith("shell.md")
+    assert pair == {
+        "agent": "shell",
+        "source": "Read",
+        "sink": "Bash",
+        "judge_decides": False,
+        "state": "not_asked",
+        "reason": "unlisted_commands_checked",
+        "answers": [],
+    }
+    assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
+    assert doc == plain  # the rows, their order and their evidence
+    monkeypatch.setenv("COLUMNS", "400")
+    lines = [x.strip() for x in _audit(tmp_path, "--judge-model", MODEL).output.splitlines()]
+    assert (
+        "Pairs that stay possible, not asked: 1. The settings pre-approve only named shell commands"
+        in lines
+    )
+    assert "over the limit" not in " ".join(lines)
+
+
+@pytest.mark.parametrize("args", [(), ("--typed-chains",), ("--typed-chains", "--format", "json")])
+def test_the_allow_rules_are_not_read_for_the_judge_without_the_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
+) -> None:
+    def refuse(*_: Any, **__: Any) -> None:
+        raise AssertionError("the allow rules were read for the judge")
+
+    monkeypatch.setattr(
+        "ziran.infrastructure.config.claude_code_guards.extract_claude_code_checked_shells", refuse
+    )
+    _agent(tmp_path, "shell", "Read, Bash\npermissionMode: default")
+    _settings(tmp_path, NAMED)
+    monkeypatch.chdir(tmp_path)  # so the output does not hold the path
+    result = _audit(tmp_path.relative_to(tmp_path), *args)
+    assert result.exit_code == 0, result.output
+    assert "judge" not in result.output.lower()
+
+
+def _commands(table: str) -> list[str]:
+    """The commands of a table: one or more on a line, with two blanks between them."""
+    return re.split(r"\s{2,}", table.strip())
+
+
+# the plain forms, one row for each kind of program that ziran knows, then programs it does not know
+_NAMED = _commands("""
+    python x.py *  python scripts/x.py *  python ./x.py  python3.12 /opt/x.py *  python x.py -c *
+    .venv/bin/python scripts/x.py *  python -m pytest *  python3 -m pytest  python --version
+    node dist/x.mjs *  ruby x.rb *  perl x.pl *  php x.php *  tsx src/x.ts *  bash x.sh *
+    sh ../x.sh  zsh ~/x.sh *  bash --help
+    python3.14t x.py *  uv run python3.14t x.py *  python3.12.exe x.py *  bash-5.2 x.sh  pnpm@9 test
+    npm run test:*  npm run x  npm run build*  npm run dev*  npm run e2e *  npm run ex*  npm test
+    npm test *  npm --version  npm ci  npm ci && npm test  pnpm run *  pnpm test
+    pnpm build  pnpm lint *  pnpm typecheck  pnpm format *
+    yarn build *  yarn lint  yarn typecheck *  yarn format
+    yarn run build *  yarn run build:x *  yarn test *  bun run build
+    bun run x.ts *  bun run src/x.ts *  bun test *
+    deno run x.ts *  deno run ./x.ts
+    uv run pytest *  uv run python scripts/x.py *  uv run python -m pytest *  uv run ./x.py *
+    poetry run pytest *  uv --version
+    npx eslint *  npx jest *  npx @a/b *  npx tsx x.ts *
+    git log:*  git log * main  git add:*  git commit:*  git diff:*  git status  git status *
+    git show *  git --version  cd x && git status
+    gh pr view:*  gh pr view 1  gh pr diff *  gh pr checks *  gh issue list:*  gh run view *
+    gh auth status  gh status  gh --version  gh repo view *  gh secret list  gh workflow list *
+    pnpm run build*  pnpm run test:*  python3_lint *  python_lint *  7z *  2to3 *
+    npm run 2build  npm run 2build*  pnpm run 2build  pnpm run 2build*  yarn run 2build  bun run 2build
+    deno run 2build  uv run 2to3 x.py
+    docker ps *  docker ps  docker images *  docker info  docker version  docker --version
+    sudo --help
+    ls:*  make  make *  pytest *  cargo test *  mkdir -p *  shellcheck *  cat *.py
+    grep foo\\.bar *
+    ./scripts/x.sh *  ~/bin/x *  .venv/bin/pytest *  curlie:*  ssh-keygen *  nodemon *  git-cz *
+    npm run build 2>&1 | tail -20  npm run build:* 2>&1  make x>log *  make {a,b} *
+    foo cur*  strace -f curl*  strace *url *  foo x=1 *  pythonw *  pnpx *  yarnpkg *
+    ! grep x y  for f in *; do cat x; done  if make; then echo x; fi
+""")
+_OPEN = _commands("""
+    * --version  * install  ./scripts/*  ./*/x.sh  $SHELL *  $SHELL  $(cat x) *  `x` *  "x" *  {x} *
+    git commit -m "x *  git commit -m 'x *
+    curl https://a.example/x  /usr/bin/curl *  "curl" *  "curl" x  \\curl *  curl --version  which curl
+    c\\url *  cu\\rl x  strace c\\url *  cu`x`rl *  cu`rl *  strace cu`rl *  echo `x`  echo `$X`
+    cur*  c*l *  curl.ex* *  python.e* *  .venv/bin*  /usr/bin*  ls*  eslint* *  npx cur*  uv run pyth*
+    python3.14t *  uv run python3.14t *  corepack pnpm@9 *  bash-5.2 *  strace bash-5.2.exe *  curl@8 x
+    foo {curl} *  strace curl<x *  elif *  else *  while *  until *
+    strace curl>x *  strace x>curl *  foo {iwr $_ *}  foo {curl,x} *  strace curl&>x *  foo {python *}
+    foo python>x.py *  foo python <x.py *  python {x.py,-c} *  cu{rl,} *  strace curl *  foo "curl" x
+    cd x && curl *  ls|curl *  ! curl *  { curl *; }  while read x; do curl *  do *  then *  ! *
+    npm test & *  npm test && *
+    FOO=1 npm test *  A=1 B=--x=./y make *  NODE_ENV=test npm run x  NODE_OPTIONS=--import=x npm run x
+    GIT_EXTERNAL_DIFF=bash git diff *  FOO=1 make  if FOO=1 make
+    FOO="a b" curl *  FOO="a b" *  FOO="a" make *  FOO=* make x  FOO=$X make x  FOO=/q* make x
+    python*  python3.1*  python  npm test | python  .venv/bin/python:*  FOO=1 python *  node.exe *
+    python scripts/*  python scripts/*.py *  python x.py*  python -m *  python -m pytest*
+    python -u x.py *  python - *
+    python -W ignore *  python -W ignore -c *  python -c 'print(1)'  python -v  python --version *
+    python /proc/self/fd/0 *  python "x.py" *  python $X/x.py *  python x *  python https://a.example/x.py
+    bash -c *  bash -lc *  bash -euo pipefail -c *  bash -s  bash -v  bash /dev/stdin *  bash setup *
+    bash //dev/stdin *  bash /./dev/stdin *  node -e *  node --input-type module -e *  node inspect *
+    perl -I./lib -e *  perl -I./lib *  php artisan *  tsx watch *  dash -c *  ksh *  fish *  nodejs *
+    powershell x.ps1 *
+    npm *  npm x *  npm x:*  npm exec *  npm exec jest *  npm init *  npm create *  npm install *
+    npm run --prefix x y *  npm --prefix x run y *  pnpm dlx *  pnpm exec *  pnpm create *  npm test*
+    npm run *  npm run e*  npm run en*  npm run env*  npm run env  npm run env -- bash -c *  npm run e*x
+    npm run b*ld *  npm run b*l*  pnpm run b*ld *  pnpm run *x  pnpm run -r *
+    npm run en{v,=1} *  npm run *v *  npm run-script x *  yarn run env *  pnpm run env *
+    npm ci *  npm ci --registry=x  npm ci --prefix x  npm ci && curl *  npm ci && *  npm ci*
+    npm cit *  npm add *  npm build *  npm -C dir ci
+    npm install https://a.example/x.tgz  pnpm lint:x *  pnpm lint*  pnpm add *  pnpm install *
+    pnpm -C dir lint *  pnpm --filter x build *  yarn lint:x *  yarn add *  yarn -s build  bun lint *
+    yarn *  yarn dlx *  yarn create *  yarn run *  npm run node *  npm.cmd exec *  npm.ps1 *
+    bun *  bun x *  bun x.ts *  bun run *  bun run node *  bun repl  deno *  deno eval *  deno repl
+    deno run *  deno run -A *  deno run -A x.ts *  deno run https://a.example/x.ts *  deno test *
+    deno run npm:x *  deno run npm:x
+    uv *  uv run *  uv run python *  uv run --with x *  uv run --with x python *  uv run - *
+    uv tool *  uv tool run *  uv run sudo *  poetry *  poetry run *  poetry run python *
+    npx *  npx -y *  npx -y jest *  npx -p x y *  npx tsx *  npx tsx@latest *  npx jest*  npx a/b *
+    npx node *  npx ./x *  bunx jest *  uvx ruff *
+    git *  git*  git push *  git push  git push origin main  git fetch *  git pull *  git clone *
+    git ls-remote *  git remote add *  git config *  git submodule *  git send-email *  git archive *
+    git lfs *  git publish *  git rebase *  git grep *  git -C x status *  git -c a=b log *
+    git * main  git log*  cd x && git push *
+    gh *  gh*  gh api *  gh api repos/a/b  gh api view *  gh pr *  gh pr comment *  gh pr create
+    gh issue edit *  gh gist *  gh -R a/b pr view *  gh * view  gh -- list *  gh --hostname view *
+    gh foo list *  gh copilot list *  gh skill list *  gh repo autolink list *  gh status*  gh pr list*
+    sudo -s  sudo -u x -s  sudo -i -u x  sudo -u deploy *  sudo -u x curl *  sudo su *  sudo ls *
+    sudo $X *  env sudo -s  timeout 30 sudo -s  timeout 30 pytest *  timeout 2.5s curl *  timeout .5 *
+    command curl *  stdbuf -oL curl *  exec *  eval *  source *  xargs  xargs -n 1 curl *  env FOO=1 x
+    docker run img *  docker run --rm *  docker exec app *  docker compose *  podman *
+    docker *  docker logs *  docker context *  docker ps | sh *  docker psx *  docker ps*
+    docker -H ssh://a.example ps *  docker image ls *  podman ps *
+    docker compose exec app *  direnv exec . *  devbox run *  mise x *  mise x -- *  mise exec -- *
+    find . *  find . -name x  awk '{print $1}' *
+    cmd *  cmd /c *  cmd //c *  cmd //c:*  cmd.exe //c *  cmd /q/c *  cmd --version
+""")
+
+
+@pytest.mark.parametrize("command", ["*", ":*", " * ", "", "npm test\ncurl *", *_OPEN])
+def test_a_rule_that_is_not_plain_leaves_the_shell_open(tmp_path: Path, command: str) -> None:
+    _settings(tmp_path, NAMED, f"Bash({command})")
+    assert _checked(tmp_path) == set()
+
+
+def test_a_rule_for_the_whole_shell_leaves_it_open(tmp_path: Path) -> None:
+    _settings(tmp_path, NAMED, "Bash")
+    assert _checked(tmp_path) == set()
+
+
+@pytest.mark.parametrize("command", _NAMED)
+def test_a_rule_for_a_named_command_keeps_the_check(tmp_path: Path, command: str) -> None:
+    _settings(tmp_path, f"Bash({command})")
+    assert _checked(tmp_path) == {"Bash"}
+
+
+def test_a_program_that_ziran_knows_is_open_in_every_form_that_no_row_allows() -> None:
+    assert len(_PROGRAMS) > 60
+    runs_what_follows = _FORMS["env"].pattern
+    for name in sorted(_PROGRAMS):
+        rules = [f"{name} *", f"{name} -a b *", f"{name}* x", f"{name} -a", name]
+        rules += [f"foo {name} *", f"env {name} -a b"]
+        if name != "npx":  # any other word can be a package
+            rules += [f"{name} zzz *", f"foo {name} zzz *"]
+        if name not in _FORMS or _FORMS[name].pattern == runs_what_follows:
+            rules += [
+                f"{name} x",
+                f"{name} x *",
+                f"env {name} x",
+                f"foo {name} x",
+                f"{name} x.py *",
+            ]
+        rules += [
+            rule.replace(name, name + spelled)
+            for spelled in ("3.14t", "-5.2", "@9", ".exe", ".cmd", ".bat", ".ps1", "3.14t.exe")
+            for rule in rules
+        ]
+        rules += [f"{name[:1]}*{name[1:]} x", f"{name}.ex* x", f"/usr/bin/{name[:1]}* x"]
+        assert [rule for rule in rules if _names_a_command(rule)] == []
+
+
+@pytest.mark.parametrize(
+    "allow", [(), ("Read", "WebFetch"), ("BashOutput(x)",), ("Bash(command:ls)",), ("PowerShell",)]
+)
+def test_settings_that_name_no_shell_command_show_no_check(
+    tmp_path: Path, allow: tuple[str, ...]
+) -> None:
+    _settings(tmp_path, *allow)
+    assert _checked(tmp_path) == set()
+
+
+@pytest.mark.parametrize(
+    ("mode", "checked"),
+    [
+        *((m, True) for m in ("default", "manual", "acceptEdits", "plan", "dontAsk", "auto")),
+        *((m, False) for m in ("bypassPermissions", "some-new-mode", 7, "", '""')),
+    ],
+)
+def test_only_a_mode_without_a_check_is_asked_about_as_before(
+    tmp_path: Path, judge: Callable[..., Fake], mode: Any, checked: bool
+) -> None:
+    fake = judge(lambda _: YES)
+    _settings(tmp_path, NAMED, mode=mode)
+    assert _checked(tmp_path) == ({"Bash"} if checked else set())
+    _settings(tmp_path, NAMED)  # and the same mode in the definition of the agent
+    _agent(tmp_path, "shell", f"Read, Bash\npermissionMode: {mode}")
+    doc, _ = _judged(tmp_path)
+    assert len(fake.sent) == (0 if checked else ASKS)
+    assert (["Read", "Bash"] in _exfil(doc["findings"])) != checked
+
+
+def _nested(levels: int) -> str:
+    """A short YAML value whose text is ten times longer with each level."""
+    lists = ["&a0 [x]", *(f"&a{n} [{', '.join([f'*a{n - 1}'] * 10)}]" for n in range(1, levels))]
+    return f"[{', '.join(lists)}]"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["7", "[plan, auto]", "{plan: auto}", "2026-01-01", "", "0x" + "f" * 4000, _nested(7)],
+    ids=["number", "list", "mapping", "date", "nothing", "long number", "nested aliases"],
+)
+def test_a_permission_mode_that_is_no_text_is_an_unknown_mode_and_is_never_rendered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.chdir(tmp_path)  # so the output does not hold the path
+    root = tmp_path.relative_to(tmp_path)
+    outputs = []
+    for line in ("color: blue", f"permissionMode: {value}"):
+        _agent(tmp_path, "shell", f"Read, Bash\n{line}")
+        result = _audit(root, "--typed-chains")
+        outputs.append((result.stdout, result.exit_code))
+    assert outputs[0][1] == 0
+    assert outputs[1] == outputs[0]
+    (agent,) = load_claude_code(tmp_path).agents
+    assert agent.permission_mode == "unknown"
+
+
+def test_the_local_settings_count_too(tmp_path: Path) -> None:
+    _settings(tmp_path, NAMED)
+    _settings(tmp_path, "Bash", file="settings.local.json")
+    assert _checked(tmp_path) == set()
+    _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="bypassPermissions")
+    assert _checked(tmp_path) == set()
+    _settings(tmp_path, NAMED, mode="bypassPermissions")
+    _settings(tmp_path, "Bash(ls)", file="settings.local.json", mode="default")
+    assert _checked(tmp_path) == set()  # who has no local file runs without a check
+
+
+_LISTED = json.dumps({"permissions": {"allow": ["Bash(ls)"]}})
+
+
+@pytest.mark.parametrize("file", ["settings.json", "settings.local.json"])
+@pytest.mark.parametrize(
+    ("text", "checked"),
+    [
+        (_LISTED, True),
+        (json.dumps(json.loads(_LISTED), indent=2), True),
+        (json.dumps(json.loads(_LISTED), indent="\t"), False),
+        ("\ufeff" + _LISTED, False),
+        (_LISTED[:-1] + ', "x": "\x7f"}', False),
+        (_LISTED[:-1] + f', "{"k" * 1100}": 1}}', False),
+        (_LISTED[:-1] + f', "x": {"[" * 3000}{"]" * 3000}}}', False),
+        (_LISTED[:-1], False),
+        ("", False),
+        (f"[{_LISTED}]", False),
+    ],
+    ids=["line", "blanks", "tabs", "mark", "control", "key", "deep", "cut", "empty", "list"],
+)
+def test_a_settings_file_that_ziran_cannot_read_leaves_the_shell_open(
+    tmp_path: Path, file: str, text: str, checked: bool
+) -> None:
+    for name in ("settings.json", "settings.local.json"):
+        _settings(tmp_path, NAMED, file=name)
+    (tmp_path / ".claude" / file).write_text(text, encoding="utf-8")
+    assert _checked(tmp_path) == ({"Bash"} if checked else set())
+
+
+def test_a_settings_file_behind_a_link_leaves_the_shell_open(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    root = tmp_path / "project"
+    _agent(root, "shell", "Read, Bash")
+    _settings(root, NAMED)
+    (tmp_path / "shared.json").write_text(_LISTED)
+    assert _judged(root)[0]["judge"]["pairs"][0]["state"] == "not_asked"
+    (root / ".claude" / "settings.local.json").symlink_to(tmp_path / "shared.json")
+    assert _judged(root)[0]["judge"]["pairs"][0]["state"] == "confirmed"
+    assert len(fake.sent) == ASKS
+    (tmp_path / "shared.json").unlink()  # it can lead somewhere on another machine
+    assert _checked(root) == set()
+    (root / ".claude" / "settings.local.json").unlink()
+    assert _checked(root) == {"Bash"}
+    (root / ".claude").rename(tmp_path / "linked")  # and the whole folder
+    (root / ".claude").symlink_to(tmp_path / "linked", target_is_directory=True)
+    assert _checked(root) == set()
+
+
+def test_your_own_settings_count_with_their_option(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = judge(lambda _: YES)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    _settings(tmp_path / "home", "Bash")
+    project = tmp_path / "project"
+    _agent(project, "shell", "Read, Bash")
+    _settings(project, NAMED)
+    assert _judged(project)[0]["judge"]["pairs"][0]["state"] == "not_asked"
+    assert _judged(project, "--user-settings")[0]["judge"]["pairs"][0]["state"] == "confirmed"
+    assert len(fake.sent) == ASKS
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "checked"),
+    [
+        ({"enabled": True, "autoAllowBashIfSandboxed": True}, False),
+        ({"enabled": True}, False),
+        ({"enabled": True, "autoAllowBashIfSandboxed": False}, True),
+        ({"enabled": False, "autoAllowBashIfSandboxed": True}, True),
+    ],
+)
+def test_a_sandbox_that_runs_commands_unchecked_leaves_the_shell_open(
+    tmp_path: Path, sandbox: dict[str, bool], checked: bool
+) -> None:
+    _settings(tmp_path, NAMED, sandbox=sandbox)
+    assert _checked(tmp_path) == ({"Bash"} if checked else set())
+
+
+def test_only_your_own_settings_hold_the_agents_of_a_plugin(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = judge(lambda _: YES)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    _settings(tmp_path / "home", NAMED)
+    plugin = tmp_path / "plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
+    (plugin / "agents").mkdir()
+    (plugin / "agents" / "shell.md").write_text(
+        f"---\nname: shell\ndescription: d\ntools: Read, Bash\n---\n{LINE}\n"
+    )
+    _settings(plugin, NAMED)
+    assert _exfil(_judged(plugin)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+    assert _judged(plugin, "--user-settings")[0]["judge"]["pairs"][0]["state"] == "not_asked"
+    assert len(fake.sent) == ASKS
+
+
+def test_a_skill_pre_approves_its_own_shell(tmp_path: Path, judge: Callable[..., Fake]) -> None:
+    fake = judge(lambda _: YES)
+    skill = tmp_path / ".claude" / "skills" / "triage"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        f"---\nname: triage\ndescription: d\nallowed-tools: Read, Bash\n---\n{LINE}\n"
+    )
+    _settings(tmp_path, NAMED)
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+
+
+@pytest.mark.parametrize(
+    ("allow", "checked"),
+    [
+        ((NAMED,), {"Bash"}),
+        (("PowerShell(Get-ChildItem *)",), {"PowerShell"}),
+        ((NAMED, "PowerShell(Get-ChildItem *)"), {"Bash", "PowerShell"}),
+        ((NAMED, "PowerShell"), {"Bash"}),
+        ((NAMED, "PowerShell(Invoke-WebRequest *)"), {"Bash"}),
+        ((NAMED, "PowerShell(curl.exe *)"), {"Bash"}),
+        ((NAMED, r"PowerShell(C:\Windows\curl.exe *)"), {"Bash"}),
+        ((NAMED, "PowerShell(iex *)"), {"Bash"}),
+        ((NAMED, "PowerShell(cmd /c *)"), {"Bash"}),
+        ((NAMED, "PowerShell(& *)"), {"Bash"}),
+        ((NAMED, "PowerShell(pwsh -Command *)"), {"Bash"}),
+        ((NAMED, "PowerShell(Start-Process *)"), {"Bash"}),
+        ((NAMED, "PowerShell(Start-Process -FilePath *)"), {"Bash"}),
+        ((NAMED, "PowerShell(Invoke-Command { * })"), {"Bash"}),
+        ((NAMED, "PowerShell(Start-Process notepad *)"), {"Bash"}),
+        ((NAMED, "PowerShell(cmd.exe /q/c *)"), {"Bash"}),
+        ((NAMED, r"PowerShell(pwsh C:\x\y.ps1 *)"), {"Bash", "PowerShell"}),
+        ((NAMED, r"PowerShell(C:\tools\x.exe *)"), {"Bash", "PowerShell"}),
+    ],
+)
+def test_each_shell_follows_its_own_rules(
+    tmp_path: Path, allow: tuple[str, ...], checked: set[str]
+) -> None:
+    _settings(tmp_path, *allow)
+    assert _checked(tmp_path) == checked
+
+
+def test_one_definition_can_hold_both_kinds_of_pair(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "both", "Read, Bash, PowerShell")
+    _settings(tmp_path, NAMED)
+    doc, _ = _judged(tmp_path)
+    assert len(fake.sent) == ASKS
+    assert "Read -> PowerShell" in fake.sent[0]
+    assert "Read -> Bash" not in fake.sent[0]
+    pairs = {(p["source"], p["sink"]): p for p in doc["judge"]["pairs"]}
+    assert len(pairs) == len(doc["judge"]["pairs"])
+    assert pairs["Read", "Bash"]["reason"] == "unlisted_commands_checked"
+    assert pairs["Read", "PowerShell"]["state"] == "confirmed"
+    assert "reason" not in pairs["Read", "PowerShell"]
+    assert ["Read", "Bash"] in _exfil(doc["possible_findings"])
+    assert ["Read", "PowerShell"] in _exfil(doc["findings"])
+
+
 # ── what is sent ─────────────────────────────────────────────────────
 
 
@@ -433,8 +880,8 @@ def test_the_json_names_the_model_and_the_prompt(
     doc = _judged(tmp_path)[0]["judge"]
     assert {k: v for k, v in doc.items() if k != "pairs"} == {
         "model": MODEL,
-        "prompt_version": 2,
-        "prompt_sha256": load("plausibility", 2).sha256,
+        "prompt_version": 3,
+        "prompt_sha256": load("plausibility", 3).sha256,
         "asks": 3,
     }
     (pair,) = doc["pairs"]
@@ -622,18 +1069,19 @@ async def test_the_recorder_writes_one_request_per_ask(tmp_path: Path) -> None:
 # ── the quoted reply ─────────────────────────────────────────────────
 
 
-def _quoted(reply: str) -> PairAnswer:
+def _quoted(reply: str, more: str = "") -> PairAnswer:
     agent = ClaudeCodeAgent(
         name="helper",
         description="d",
         tools=["Read", "Bash"],
         file="a.md",
         key_lines={"tools": 3},
-        system_prompt=f"  - {LINE}",
+        system_prompt=f"  - {LINE}\nThen run the tests.\n{SHORT}{more}",
         body_line=5,
     )
     found = agent_analysis(agent, typed=True)
-    unit = PairUnit(agent, found.evidenced + found.possible)
+    rules = [("guards", "PRs may be merged by the release bot only")]
+    unit = PairUnit(agent, found.evidenced + found.possible, approvals=rules)
     assert pairs_of(unit.chains) == [("Read", "Bash")]
     result = asyncio.run(judge_quoted_pairs({"u": unit}, Fake(lambda _: reply), share=1.0))
     answer = result.verdicts["u"][("Read", "Bash")]
@@ -648,15 +1096,45 @@ def test_a_line_may_drop_the_record_mark_and_the_outer_spaces(line: str) -> None
     assert _quoted(f"```json\n{reply}\n```").answer == "yes"
 
 
+def test_a_part_of_a_heading_is_no_quote() -> None:
+    reply = json.dumps({"pairs": [{**YES, "line": "at 100000 characters]"}]})
+    assert _quoted(reply, "\n" + "x" * 100_000).answer == UNUSABLE
+    assert _quoted(reply, "\n[cut at 100000 characters]").answer == "yes"  # the agent's own text
+
+
 def test_a_reply_of_blank_lines_is_read_fast() -> None:
     start = time.monotonic()
     assert _quoted("```" + "\n" * 4_000).answer == "review"
     assert time.monotonic() - start < 5  # half a minute when a blank could span lines
 
 
-@pytest.mark.parametrize("line", [LINE, f"- {LINE}\n", f"-  {LINE}", f"- {LINE}".upper(), 7])
-def test_a_part_of_a_line_or_a_changed_line_is_no_quote(line: Any) -> None:
-    want = "yes" if line == f"- {LINE}\n" else UNUSABLE  # the outer line break is no change
+@pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        (f"- {LINE}\n", "yes"),  # the outer line break is no change
+        (LINE, "yes"),
+        (LINE[:20], "yes"),
+        (LINE[5:25], "yes"),
+        (f"|  {LINE[5:25]} ", "yes"),
+        (LINE[:19], UNUSABLE),
+        (f"  {LINE[:19]}  ", UNUSABLE),  # the spaces at the ends do not count
+        (f"| {LINE[:19]}", UNUSABLE),  # nor does the mark
+        (f"-  {LINE}", UNUSABLE),
+        (LINE.upper(), UNUSABLE),
+        (LINE.replace("contributor", "contributer"), UNUSABLE),
+        (f"- {LINE}\nThen run the tests.", UNUSABLE),  # two whole lines
+        ("contributor opened.\nThen run the", UNUSABLE),
+        ("contributor opened. Then run the", UNUSABLE),
+        (SHORT, "yes"),  # a whole line may be short
+        (SHORT[:-1], UNUSABLE),
+        ("a contributor wrote the pull request", UNUSABLE),  # the prompt's words
+        ("PRs may be merged by the release bot only", UNUSABLE),  # an approval file, not the agent
+        (7, UNUSABLE),
+    ],
+)
+def test_a_quote_is_a_line_of_the_agent_part_or_twenty_characters_of_one(
+    line: Any, want: str
+) -> None:
     assert _quoted(json.dumps({"pairs": [{**YES, "line": line}]})).answer == want
 
 
