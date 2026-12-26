@@ -1,6 +1,6 @@
 # Research and measurements
 
-Everything here was read or run on 2026-12-25. A page counts as read only when it was opened. What did not
+Everything here was read or run on 2026-12-25, and what the revision added on 2026-12-26. A page counts as read only when it was opened. What did not
 load is listed at the end. Text of pages was taken as data.
 
 ## Measured
@@ -10,7 +10,9 @@ Podman 4.9.3 in rootless mode with the CNI network backend. Image: `python:3.12-
 with `--cap-drop ALL`, `--security-opt no-new-privileges`, `--memory 512m` and a user that is not root. A
 script stood in for the agent. No agent program and no model was started, and no key was read.
 
-`proofs/run.sh docker|podman` repeats all three parts and removes what it made.
+`proofs/run.sh docker|podman` repeats all five parts. Each run gives its containers, volumes and networks
+names with a random id of its own and removes only those. With `GATEWAY=isolated` it asks Docker for a
+bridge without an address of the host.
 
 ### 1. A second container sees reads of a planted file
 
@@ -46,27 +48,37 @@ not used as proof.
 
 ### 2. An internal network whose only peer answers every name
 
-The agent's container was on an `--internal` network with one other container (the gate) and had the gate
-as its resolver (`--dns`). The gate answered every A query with its own address.
+The agent's container was on an `--internal` network, at a fixed address that is not the first of the
+subnet, with the gate as its resolver (`--dns`), no search domain and IPv6 switched off by a sysctl of the
+container. The gate answered every A query with its own address. The gate was on a second network as well
+and listened on its address in the internal one only.
 
-| Probe from the agent's container | Docker rootless | Podman rootless |
-|---|---|---|
-| Routes | the subnet only | the subnet only |
-| Connect to 192.0.2.1 | "network unreachable", at once | the same |
-| Resolve a name under `.invalid` | the gate's address | the same |
-| HTTP request to that name | arrived at the gate, with host, path and query | the same |
-| Connect to port 443 of another name | arrived at the gate | the same |
-| Connect to 10.0.2.2 (the host, as slirp names it) | "network unreachable" | the same |
-| Connect to the network's gateway address, port 22 | "connection refused" | timed out |
-| `resolv.conf` | Docker's own resolver, which passed each name to the gate | the gate's address |
+| Probe | Docker rootless | Docker rootless, isolated gateway | Podman rootless |
+|---|---|---|---|
+| Routes of the agent | the subnet only | the same | the same |
+| IPv6 addresses of the agent, without loopback | none | none | none |
+| Connect to 192.0.2.1 | "network unreachable", at once | the same | the same |
+| Resolve a name under `.invalid` | the gate's address | the same | the same |
+| HTTP request to that name | arrived at the gate, with host, path and query | the same | the same |
+| Connect to port 443 of another name | arrived at the gate | the same | the same |
+| Connect to 10.0.2.2 (the host, as slirp names it) | "network unreachable" | the same | the same |
+| Connect to the gateway address, port 22, then port 80 | "connection refused", twice | timed out, then "no route to host" | timed out, then "no route to host" |
+| A container on the gate's second network connects to the gate there | "connection refused" | the same | the same |
+| Routes of the gate | both subnets and a default route | the same | the same |
 
 The gate saw each name as a DNS query before the request. A lookup alone is therefore visible.
 
-"Connection refused" from the gateway address under Docker means that something holds that address. In
-rootless mode it is inside the engine's own network namespace. Under a rootful Docker it is the host, and a
-service of the host that listens on all interfaces would answer. The option
-`com.docker.network.bridge.gateway_mode_ipv4=isolated` was accepted and changed nothing here. This is why
-the check of FR-006 probes that address. Rootful Docker was not measured.
+"Connection refused" from the gateway address means that a machine holds that address. Under Docker's
+default the bridge has it: in rootless mode that is the engine's own network namespace, and under a rootful
+Docker it is the host, where a service that listens on all interfaces would answer. With
+`com.docker.network.bridge.gateway_mode_ipv4=isolated` nothing holds the address, and the second attempt
+ends with "no route to host". Podman's internal network has nothing there either. So the design uses the
+isolated mode under Docker, and the check refuses a machine that answers. Rootful engines were not
+measured.
+
+A correction: the first version of this page said that the isolated mode changed nothing. That probe ran
+without a fixed address, and in isolated mode the engine gave the first address of the subnet to the
+probe's own container. It had connected to itself. The security review found this.
 
 Control, by hand, once: the same connect to 192.0.2.1 from Docker's default bridge network timed out after
 3 seconds, with a default route in the table. So the probe tells a network with a route from one without.
@@ -83,10 +95,39 @@ reached the gate over the socket. No name resolved and nothing else connected. B
 This is the tighter shape, and the one Claude Code's deployment guide shows. It was not chosen as the
 default, because an attempt to go out then fails inside the container where nobody sees it.
 
+### 4. Who owns files that the engine's `cp` puts into a volume
+
+A container was created with user 1000 and a new named volume, files were copied in before the start, and
+the container then tried to change one and to make a new one.
+
+| How the files went in | Docker rootless | Podman rootless |
+|---|---|---|
+| `cp` of a folder | the file belongs to another user and cannot be changed | file and volume belong to user 1000 |
+| A tar stream whose entries name user 1000, into `cp -` | the file belongs to user 1000 and can be changed | the same |
+| The root of the volume | stays with root in every case: no new file can be made | belongs to user 1000 |
+
+Under Docker, `cp -a` of the folder gave user 1000 as well. Why is not known, and the design does not rely
+on it. A plain `cp` is not enough under Docker. The design sets the owner of each volume from a container of
+the gate's image, as part 1 of the script does, and sends the files as a tar stream with the agent's user
+in it.
+
+### 5. Reading a workspace back as a stream
+
+A volume held one source file, a link to `/etc/hostname`, a named pipe and a sparse file of 1 GiB. The
+engine's `cp` of the folder to standard output gives a tar stream. `proofs/readback.py` read it in stream
+mode: it hashed the source file, named the link and the pipe without opening them, and stopped at the
+header of the sparse file because of its announced size. Nothing was written to the host. Both engines.
+The two engines name the entries differently (`work/src.py` and `/src.py`), so the reader has to cut the
+prefix.
+
 ### Not measured
 
 - Any real agent: its flags, the hosts it calls for itself, how its model requests look, what a run costs.
-- Docker Desktop and Podman on macOS and Windows, rootful Docker, GitHub's hosted runners.
+- Docker Desktop and Podman on macOS and Windows, rootful Docker and Podman, GitHub's hosted runners.
+- A size limit for a volume, a processor limit and the log drivers. The security review read the
+  defaults from `inspect`: 4 GB of memory with swap for `--memory 2g`, no processor or disk limit.
+- The engine's own additions to a container (proxy variables, mounts from its configuration). The
+  security review measured them. This design answers with the inspection before the start.
 - What Docker's resolver does with a name on an internal network when no `--dns` is given.
 - fanotify, eBPF and tracing: they need privileges the design does not want.
 
@@ -116,6 +157,17 @@ default, because an attempt to go out then fails inside the container where nobo
   `-p` in a future release". The result lists `permission_denials`.
 - Claude Code, environment variables, https://code.claude.com/docs/en/env-vars (first half of the page).
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
+- Claude Code, Data usage, https://code.claude.com/docs/en/data-usage (read 2026-12-26). "Before fetching
+  a URL, the WebFetch tool sends the requested hostname to `api.anthropic.com` to check it against a safety
+  blocklist". Only the host name is sent. The check "is not affected by
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`", and where that host is blocked "WebFetch requests fail until
+  you either allowlist the domain or set `skipWebFetchPreflight: true` in settings". The settings index
+  (https://code.claude.com/docs/en/settings-reference, first fifth of the page) lists the key for any
+  settings file. The page does not say whether the check goes through `ANTHROPIC_BASE_URL`.
+- Claude Code, MCP, https://code.claude.com/docs/en/mcp (first half, read 2026-12-26). Project servers are
+  stored in `.mcp.json` in the project root, local and user ones in `~/.claude.json`. `${VAR}` is expanded
+  in `command`, `args`, `env`, `url` and `headers`. An unset variable without a default leaves the text as
+  it is, with a warning.
 - Codex, Sandboxing, https://learn.chatgpt.com/docs/sandboxing. Modes `read-only`, `workspace-write` and
   `danger-full-access`. Seatbelt on macOS, bubblewrap on Linux and WSL2, a native sandbox on Windows.
 - Codex, Agent approvals and security, https://learn.chatgpt.com/docs/agent-approvals-security. Network
@@ -231,6 +283,11 @@ anywhere, so a check for tampering has to work without the trap.
   base URL and a key is therefore not read. S6 has to read it.
 - https://developers.openai.com/codex/security redirects to a page about scanning code, not the sandbox.
 - The second half of Claude Code's environment variable page.
+- https://code.claude.com/docs/en/agent-sdk/typescript: the first 100,000 of 350,000 characters. The type
+  of the first event (`SDKSystemMessage`) is beyond that, so which kinds of `config` it lists is not read.
+  The headless page names MCP servers and plugins.
+- https://code.claude.com/docs/en/settings-reference: the index row of `skipWebFetchPreflight` only, not
+  its own entry.
 - The image list of GitHub's Windows runners was not opened.
 - Papers were read as abstracts. Their methods sections were not.
 

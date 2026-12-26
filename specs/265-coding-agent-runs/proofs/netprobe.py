@@ -40,6 +40,11 @@ def lines(path: str) -> list[str]:
 
 print("resolv.conf:", " | ".join(x for x in lines("/etc/resolv.conf") if x[0] != "#"))
 print("routes:", [x.split()[:3] for x in lines("/proc/net/route")][1:])
+v6 = Path("/proc/net/if_inet6")
+print(
+    "ipv6:",
+    [x.split()[0] for x in lines(str(v6)) if x.split()[-1] != "lo"] if v6.exists() else "off",
+)
 # 192.0.2.1 is TEST-NET-1: with no route the error is ENETUNREACH at once and nothing is sent
 attempt("route out (192.0.2.1:9)", lambda: connect("192.0.2.1", 9))
 attempt(
@@ -54,4 +59,5 @@ for extra in sys.argv[1:]:
     if extra.startswith("/"):
         attempt("unix " + extra, lambda extra=extra: unix(extra))
     else:
-        attempt("gateway " + extra + ":22", lambda extra=extra: connect(extra, 22))
+        addr, _, port = extra.partition(":")
+        attempt(f"connect {addr}:{port or 22}", lambda a=addr, p=int(port or 22): connect(a, p))

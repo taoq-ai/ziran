@@ -1,4 +1,7 @@
-"""Stand-in gate: answers every DNS name with its own address and records what arrives."""
+"""Stand-in gate: answers every DNS name with its own address and records what arrives.
+
+It listens on that one address only, so nothing on a second network of the container reaches it.
+"""
 
 import contextlib
 import os
@@ -17,7 +20,7 @@ def log(*parts: object) -> None:
 
 def dns() -> None:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("0.0.0.0", 53))
+    s.bind((ME, 53))
     while True:
         q, peer = s.recvfrom(512)
         labels, at = [], 12
@@ -54,7 +57,7 @@ def serve(sock: socket.socket, label: str) -> None:
 def tcp(port: int) -> None:
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("0.0.0.0", port))
+    s.bind((ME, port))
     s.listen(16)
     serve(s, f"TCP{port}")
 
