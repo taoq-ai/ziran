@@ -42,11 +42,28 @@ SETUP = {
     "TextAuto": "class TextAuto(StrEnum):\n    U = auto()\n    D = auto()",
     "Number": "class Number(IntEnum):\n    ONE = 1\n    TWO = 2",
     "Empty": 'class Empty(Enum):\n    pass\nclass Kind(Empty):\n    USER = "u"\n    OTHER = "d"',
-    "Init": 'class Init:\n    USER = "u"\n    OTHER = "d"\n    def __init__(self):\n        self.n = 1',
+    "OwnEq": 'class OwnEq:\n    USER = "u"\n    OTHER = "d"\n    def __eq__(self, other):\n        return True',
     "Either": 'if 0:\n    class Either:\n        USER = "d"\nelse:\n    class Either:\n        USER = "u"',
     "Call": 'class Call(Enum):\n    USER = str("u")\n    OTHER = str("u")',
     "Digit": "class Digit(str, Enum):\n    ONE = 1",
     "Tally": "class Tally(str, Enum):\n    U = auto()",
+    "Word": 'class Word(StrEnum):\n    USER = "u"',
+    "Count": "class Count:\n    ONE = 1",
+    "Noted": 'class Noted:\n    USER: str = "u"\n    SAME: str = "u"\n    OTHER: str = "d"\n    late: str',
+    "Equal": "class Equal(Enum):\n    USER = 1\n    OTHER = 2\n    def __eq__(self, other):\n"
+    "        return True\n    def __hash__(self):\n        return 1",
+    "Given": "class Given(Enum):\n    def _generate_next_value_(name, start, count, last):\n"
+    "        return 1\n    USER = auto()\n    OTHER = auto()",
+    "Label": 'class Label(Enum):\n    USER = "u"\n    OTHER = "d"\n    def __init__(self, value):\n        self.n = value',
+    "Two": 'try:\n    import absent_sdk\n    class Two(Enum):\n        USER = "u"\n        DEFAULT = USER\n'
+    'except ImportError:\n    class Two(Enum):\n        USER = "u"\n        DEFAULT = USER',
+    "Side": 'if len("a") > 1:\n    class Side(StrEnum):\n        USER = "u"\n        DEFAULT = "u"\nelse:\n'
+    '    class Side(str, Enum):\n        USER = "u"\n        DEFAULT = "u"',
+    "Bare": 'if len("a") > 1:\n    class Bare:\n        USER = "a"\n        DEFAULT = "b"\nelse:\n'
+    '    class Bare:\n        USER = "u"\n        DEFAULT = "u"',
+    "Fallback": 'try:\n    from absent_kit import Fallback\nexcept ImportError:\n    class Fallback:\n'
+    '        USER = "u"\n        DEFAULT = USER',
+    "func": 'def func():\n    pass\nfunc.USER = "u"\nfunc.DEFAULT = "u"',
     "Own": 'class Own(Enum):\n    USER = 1\n    OTHER = 2\n    def __new__(cls, n):\n'
     '        one = object.__new__(cls)\n        one._value_ = "u"\n        return one',
 }  # fmt: skip
@@ -58,10 +75,12 @@ KEYS = [
     "Made.SAME", "Made.LESS", "Role.USER", "Role.OTHER", "Role.USER.value", "Level.USER", "Same.USER",
     "Same.DEFAULT", "Same.MORE", "Same.OTHER", "Auto.USER", "Auto.OTHER", "Mixed.USER", "Mixed.OTHER",
     "Text.USER", "Text.OTHER", "TextAuto.U", "TextAuto.D", "Number.ONE", "Number.TWO", "Kind.USER",
-    "Kind.OTHER", "Own.USER", "Own.OTHER", "Init.USER", "Either.USER", "Call.USER", "Call.OTHER", "Digit.ONE",
-    "Tally.U", '"1"',
+    "Kind.OTHER", "Own.USER", "Own.OTHER", "OwnEq.USER", "Either.USER", "Call.USER", "Call.OTHER", "Digit.ONE",
+    "Tally.U", '"1"', "Word.USER", "Count.ONE", "Noted.USER", "Noted.SAME", "Noted.OTHER", "Equal.USER",
+    "Equal.OTHER", "Given.USER", "Given.OTHER", "Label.USER", "Label.OTHER", "Two.USER", "Two.DEFAULT", "Side.USER",
+    "Side.DEFAULT", "Bare.USER", "Bare.DEFAULT", "Fallback.USER", "Fallback.DEFAULT", "func.USER", "func.DEFAULT",
 ]  # fmt: skip
-BESIDE = ['"1"', '"u"', "U", "Plain.USER", "Role.USER", "Text.USER"]
+BESIDE = ["1", '"1"', '"u"', "U", "Plain.USER", "Role.USER", "Text.USER"]
 WAYS = {
     "literal": "R = {%(a)s: [%(first)s], %(b)s: [%(second)s]}",
     "set": "R = {%(a)s: [%(first)s]}\nR[%(b)s] = [%(second)s]",
@@ -75,8 +94,20 @@ APART = [
     ("Auto.USER", "Auto.OTHER"), ("Text.USER", "Text.OTHER"), ("TextAuto.U", "TextAuto.D"),
     ("Number.ONE", "Number.TWO"), ("Kind.USER", "Kind.OTHER"),
     ("Plain.USER", "Text.OTHER"), ("Auto.USER", "Role.USER"), ("Role.USER", '"u"'), ("Same.USER", "Same.OTHER"),
-    ("Alias.USER", '"d"'), ("Init.USER", "Init.OTHER"), ("Plain", "Role"),
+    ("Alias.USER", '"d"'), ("OwnEq.USER", "OwnEq.OTHER"), ("Plain", "Role"),
+    ("Noted.USER", "Noted.OTHER"), ("Label.USER", "Label.OTHER"),
 ]  # fmt: skip
+# and to be one key: what is put under both is a row
+SAME = [
+    ("Plain.USER", '"u"'), ("Text.USER", '"u"'), ("Word.USER", '"u"'), ("Digit.ONE", '"1"'), ("Count.ONE", "1"),
+    ("Twice.USER", "Twice.DEFAULT"), ("Noted.USER", "Noted.SAME"), ("Same.USER", "Same.MORE"),
+]  # fmt: skip
+# a ``StrEnum`` of the project, that keeps a name as it is
+NAMES = """class StrEnum(str, Enum):
+    @staticmethod
+    def _generate_next_value_(name, start, count, last):
+        return name
+"""
 
 
 def program(a: str, b: str, way: str, lists: tuple[str, str]) -> str | None:
@@ -126,6 +157,42 @@ def test_keys_that_a_class_shows_to_differ_are_apart(a: str, b: str, way: str) -
         assert source
         assert not holds_both(source)
         assert answer(source) == "quiet", source
+
+
+@pytest.mark.parametrize(("a", "b"), SAME)
+def test_keys_that_a_class_shows_to_be_equal_are_one(a: str, b: str) -> None:
+    for one, other in ((a, b), (b, a)):
+        source = program(one, other, "setdefault", LISTS[0])
+        assert source
+        assert holds_both(source)
+        assert answer(source) == "row", source
+
+
+@pytest.mark.parametrize("where", ["here", "in a file", "in a fallback"])
+@pytest.mark.parametrize("beside", ['"USER"', "Name.USER"])
+def test_auto_in_a_str_enum_of_the_project_can_keep_the_name(
+    tmp_path: Path, where: str, beside: str
+) -> None:
+    (tmp_path / "kit.py").write_text(f"from enum import Enum\n{NAMES}")
+    fallback = f"try:\n    from absent_kit import StrEnum\nexcept ImportError:\n{textwrap.indent(NAMES, '    ')}"
+    source = (
+        f"{ {'here': NAMES, 'in a file': 'from kit import StrEnum', 'in a fallback': fallback}[where] }\n"
+        'class Role(StrEnum):\n    USER = auto()\nclass Name:\n    USER = "USER"\nR = {}\n'
+        f"R.setdefault(Role.USER, []).append(read_note)\nR.setdefault({beside}, []).append(share)\n"
+        'Agent(name="Desk", tools=R[Role.USER])\n'
+    )
+    assert answer(source, tmp_path) == "message"
+
+
+def test_a_class_in_a_fallback_beside_a_followed_one(tmp_path: Path) -> None:
+    kit = 'class K:\n    USER = "u"\n    DEFAULT = USER\n'
+    (tmp_path / "kit.py").write_text(kit)
+    source = (
+        f"try:\n    from kit import K\nexcept ImportError:\n{textwrap.indent(kit, '    ')}R = {{}}\n"
+        "R.setdefault(K.USER, []).append(read_note)\nR.setdefault(K.DEFAULT, []).append(share)\n"
+        'Agent(name="Desk", tools=R[K.USER])\n'
+    )
+    assert answer(source, tmp_path) == "message"
 
 
 @pytest.mark.parametrize("reach", ["import kit", "from kit import K", "from kit import K as kit"])

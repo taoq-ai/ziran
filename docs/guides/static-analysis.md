@@ -161,7 +161,7 @@ full. Other files only add to an agent: each combination that its own file shows
 | A tool on one side of an `if`, a `match` or a ternary and a second tool on another side: each side sets `tools`, appends to it, or fills the same key of a dict | The same message, and only when the two would be a combination. An agent that picks one of two search tools gets no message. Two separate `if`s can both run, so their tools count together. A tool from before the `if` counts with each side that keeps it. A function that calls itself, or a `break` before the side sets `tools`, can give this message where the tools do come together. |
 | A list that a side replaces after tools were added to it, or that a `case` or an `if` inside an `if` replaces and then adds to, also in a loop | The same message, and only when tools of the old and the new list would be a combination |
 | A key of a dict that an `if` sets a second time | The same message, when the first and the second value together would give a combination. Without an `if` the last value counts. |
-| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. Two `return`s of one list, one of them early, are read like the sides of an `if`. `ROLES[Role.USER]` is what stands under that member. What is appended under one key counts in full: the same text, number, constant, enum member, or a variable that keeps its value. Two keys are apart only when the code shows that they differ. Else, such as `ROLES[role]` beside `ROLES["user"]`, or a member with a second name (`DEFAULT = USER`), from a base class or set by a call, you see the message. |
+| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. Two `return`s of one list, one of them early, are read like the sides of an `if`. `ROLES[Role.USER]` is what stands under that member. What is appended under one key counts in full: the same text, number, constant, enum member, or a variable that keeps its value. Two keys are apart only when the code shows that they differ. Else, such as `ROLES[role]` beside `ROLES["user"]`, or a member with a second name (`DEFAULT = USER`), from a base class, set by a call or of a class defined on two sides of an `if` or a `try`, you see the message. |
 | Agents made in a loop with other tools in each turn | The same message |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
@@ -190,6 +190,10 @@ What is not found:
   earlier turn,
 - two constants or members with one value, from a file that ZIRAN does not follow, as keys of a dict: they
   count as two keys,
+- two keys that are equal only because something outside the class body changes the value of a member: a base
+  class with its own `__new__` or `_generate_next_value_`, a metaclass, `__init_subclass__`,
+  `setattr(Role, ...)`, an assigned `__eq__`, a `:=` in the class body, or another class under the name `Enum`,
+- two members of a `StrEnum` set by `auto()` whose names differ only in upper and lower case, as keys of a dict,
 - a web search tool, or `curl` started as a program, beside a tool that reads a file,
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.

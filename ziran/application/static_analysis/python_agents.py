@@ -560,7 +560,11 @@ class SourceFile(ImportedNames):
             name = ".".join(map(str, what[0][1:]))
             once = len(self.member(owner, name)) == 1 and not self.is_patched(owner, name)
             return (once and self._members(owner).get(name)) or (what, "name")
-        fixed = bound and all(b.kind in ("definition", "import") for b in bound)
+        # a class on two sides, or an attribute of a function, can have a second name for a value
+        fixed = bound and all(
+            b.kind == "import" or (b.kind, len(w)) == ("definition", 1)
+            for b, w in zip(bound, what, strict=True)
+        )
         return (what, "import") if fixed else ((*parts, what), None)
 
     def _items(self, agent: PythonAgent, holder: ast.expr, here: bool = True) -> _Items:
@@ -656,17 +660,16 @@ def _under(items: _Items, key: _Key) -> tuple[list[ast.expr], list[list[ast.expr
 
 def _members(owner: ast.ClassDef) -> dict[str, _Key]:
     """The members of a class as keys, without those that can have the value of another one."""
-    found: dict[str, ast.AST] = {}
+    found: dict[str, ast.expr | None] = {}
     for one in owner.body:
         match one:
             case ast.Assign([ast.Name(name)], value) | ast.AnnAssign(ast.Name(name), _, value):
-                found[name] = value or one
-            case ast.FunctionDef(name) if owner.bases and re.match("__(new|init|eq)__|_gen", name):
+                found[name] = value
+            case ast.FunctionDef(name) if owner.bases and re.match("__(new|eq)__|_gen", name):
                 return {}
     bases = [_dotted(base)[1][-1:] for base in owner.bases]
     texts = {k: v.value for k, v in found.items() if isinstance(v, ast.Constant)}
     autos = {k: k for k, v in found.items() if "auto" in _dotted(getattr(v, "func", owner))[1]}
-    texts = texts or {k: k.lower() for k in autos if bases == [["StrEnum"]]}
     if texts and bases in ([], [["str"], ["Enum"]], [["StrEnum"]]):  # equal to a text
         return {k: (str(v) if bases else v, "text") for k, v in texts.items()}
     kind = "text" if bases == [["Enum"]] else owner  # an Enum is equal to no text
