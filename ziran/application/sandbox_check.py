@@ -194,7 +194,7 @@ def judge(
         ("no host in reach", there, "nothing answers at the gateway address", near),
         ("mounts", extra, "only the volumes of this run and what every container gets", own),
         ("variables", names, "only what this run sets", own),
-        ("no privilege", rights, "user 1000, no capability, only the system calls of the filter", own),
+        ("no privilege", rights, "user 1000, no capability, filtered system calls", own),
     )
     return [
         SandboxCheck(

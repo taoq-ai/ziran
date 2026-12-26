@@ -182,6 +182,9 @@ second machine was not at hand: the tests change the boot id that ziran reads fo
 `rm --time` stands in Podman's manual from 4.0 on and not in 3.4. The oldest versions that ran are Docker
 28.0 and Podman 4.9.
 
+Podman's `volume ls` fails with "no such volume" when a volume of another run goes while it lists: 9 of 377
+calls beside runs that came and went. ziran asks again, up to ten times, so that a removal does not stop there.
+
 Podman's monitor process keeps the output of `podman start --attach` open as long as the container runs,
 also when the command itself has ended.
 

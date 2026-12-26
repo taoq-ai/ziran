@@ -5,7 +5,7 @@ This file has the build of the first two slices as ordered lists, and one line f
 build item writes its own `tasks.md` when it starts.
 
 Sizes are source lines without tests, data, blank lines, comments and docstrings. S1a is built and counted.
-All other sizes are estimates. S1a was planned with about 460 lines and has 849.
+All other sizes are estimates. S1a was planned with about 460 lines and has 850.
 
 ## S1a: the sandbox, the trap and `--check`
 
@@ -16,7 +16,7 @@ when it cannot. It needs no key, asks no model, starts no agent and costs nothin
 |---|---|---|---|
 | `ziran/domain/entities/sandbox_run.py` | 70 | 40 | The file of FR-039 as a model that refuses unknown keys and bad image references, and the row of a check |
 | `ziran/domain/ports/sandbox_engine.py` | 20 | 26 | The port: prepare, clear what dead runs left, create, copy in, read lines, remove |
-| `ziran/infrastructure/sandbox/engine.py` | 170 | 350 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
+| `ziran/infrastructure/sandbox/engine.py` | 170 | 351 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
 | `ziran/infrastructure/sandbox/leftovers.py` | in the driver | 34 | Who owns what a run left, and whether that process has ended (FR-005) |
 | `ziran/infrastructure/sandbox/seccomp.json` | none | data | The filter for system calls (FR-003b). `NOTICE` has its source |
 | `ziran/infrastructure/sandbox/gate.py` | 100 | 94 | The program in the gate: resolver, trap, numbered JSON lines, the caps. Standard library only and no import from ziran, because it is copied into a stock image |
@@ -24,10 +24,9 @@ when it cannot. It needs no key, asks no model, starts no agent and costs nothin
 | `ziran/application/sandbox_check.py` | 70 | 173 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
 | `ziran/interfaces/cli/sandbox.py` | 30 | 54 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
 
-849 lines instead of about 460, a factor of 1.85. The first review added about 100 of them. Most of the
-difference is in the driver and the check: the
-comparison of the inspection for two engines, the rule for whose leftovers may go, and the parts of the
-probe's answer that the inspection does not show.
+850 lines instead of about 460, a factor of 1.85. The first review added about 100 of them. Most of the
+difference is in the driver and the check: the comparison of the inspection for two engines, the rule for
+whose leftovers may go, and the parts of the probe's answer that the inspection does not show.
 
 These parts of S1a's plan moved to S1b, because the check does not need them:
 

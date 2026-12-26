@@ -873,6 +873,24 @@ async def test_a_failed_removal_keeps_the_first_reason() -> None:
         await _check(engine)
 
 
+@pytest.mark.parametrize("times", [4, 1000])
+async def test_a_list_that_another_run_disturbs_is_asked_again(times: int) -> None:
+    """Podman's list of volumes fails when one of them goes while it looks: 9 in 377 here."""
+    engine = Scripted("podman")
+    left = iter(range(times))
+    engine.fail = lambda words: (
+        "podman volume failed: Error: no such volume"
+        if words[:2] == ("volume", "ls") and next(left, None) is not None
+        else None
+    )
+    if times == 4:
+        assert all(passed for passed, _ in (await _check(engine)).values())
+        assert engine.objects == {}
+    else:
+        with pytest.raises(SandboxError, match=rf"no such volume[^\n]*\n.*{engine.run}"):
+            await _check(engine)
+
+
 async def test_an_engine_that_dies_says_what_to_look_for() -> None:
     engine = Scripted("podman")
     engine.fail = lambda words: "cannot connect" if engine.started else None

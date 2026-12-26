@@ -44,17 +44,12 @@ _FILTER = Path(__file__).with_name("seccomp.json")  # for system calls. NOTICE s
 #: What the inspection of a created container has to say, whatever the engine's own configuration.
 _HOST: dict[str, tuple[object, ...]] = {
     "Privileged": (False,),
-    "PidMode": ("", "private"),
+    **dict.fromkeys(("PidMode", "UTSMode"), ("", "private")),
     "IpcMode": ("", "private", "shareable"),
-    "UTSMode": ("", "private"),
     "UsernsMode": ("",),
-    "Devices": (None, []),
-    "DeviceRequests": (None, []),
-    "VolumesFrom": (None, []),
-    "GroupAdd": (None, []),
+    **dict.fromkeys(("Devices", "DeviceRequests", "VolumesFrom", "GroupAdd"), (None, [])),
     "PortBindings": (None, {}),
-    "Memory": (_MEMORY,),
-    "MemorySwap": (_MEMORY,),
+    **dict.fromkeys(("Memory", "MemorySwap"), (_MEMORY,)),
     "PidsLimit": (_PROCESSES,),
     "NanoCpus": (_PROCESSORS * 10**9,),
 }
@@ -123,9 +118,8 @@ class Engine(SandboxEngine):
             info = json.loads(await self._call("info", "--format", "{{json .}}"))
             if self.name == "docker":
                 self.version = info["ServerVersion"]
-                system, kernel = info["OSType"], info["KernelVersion"]
+                system, kernel, remote = info["OSType"], info["KernelVersion"], False
                 self.rootless = "name=rootless" in info["SecurityOptions"]
-                remote = False
             else:
                 host = info["host"]
                 self.version = info["version"]["Version"]
@@ -213,8 +207,9 @@ class Engine(SandboxEngine):
                 return
             except SandboxError as exc:  # another run or another network has these addresses
                 if attempt == 4:
-                    need = "a closed network with free addresses in 10.213.0.0/16"
-                    raise SandboxError(f"{exc}. ziran needs {need}") from None
+                    raise SandboxError(
+                        f"{exc}. ziran needs free addresses in 10.213.0.0/16"
+                    ) from None
 
     async def clear(self, booted: str) -> None:
         # Podman's own machine is another start of another kernel on this computer. A run there
@@ -307,17 +302,23 @@ class Engine(SandboxEngine):
         """Kind, run, owner and name of everything on this engine that a ziran made."""
         found = []
         for kind, field in (("container", "Names"), ("volume", "Name"), ("network", "Name")):
-            words = [kind, "ls", "--filter", f"label={OWNER}"]
-            words += ["--all"] if kind == "container" else []
-            if self.name == "docker":
-                words += ["--format", f'{{{{.{field}}}}} {{{{.Label "{OWNER}"}}}}']
-                rows = (await self._call(*words)).splitlines()
-            else:  # it has no such word for a network, and writes the keys of one in small letters
-                rows = []
-                for row in json.loads(await self._call(*words, "--format", "json") or "[]"):
-                    row = {key.lower(): value for key, value in row.items()}
-                    name = row.get("name") or row["names"][0]
-                    rows.append(f"{name} {(row.get('labels') or {}).get(OWNER, '')}")
+            every = ["--all"] if kind == "container" else []
+            words = [kind, "ls", *every, "--filter", f"label={OWNER}"]
+            one = f'{{{{.{field}}}}} {{{{.Label "{OWNER}"}}}}'  # Docker has one label by its key
+            words += ["--format", one if self.name == "docker" else "json"]
+            for attempt in range(10):
+                try:
+                    listed = await self._call(*words)
+                    break
+                except SandboxError as exc:  # Podman, when something goes while it looks
+                    if attempt == 9 or "no such" not in str(exc):
+                        raise
+            podman = self.name == "podman"
+            rows = [] if podman else listed.splitlines()
+            for row in json.loads(listed or "[]") if podman else []:
+                row = {key.lower(): value for key, value in row.items()}  # small for a network
+                name = row.get("name") or row["names"][0]
+                rows.append(f"{name} {(row.get('labels') or {}).get(OWNER, '')}")
             for name, _, theirs in (row.partition(" ") for row in rows):
                 # the name has to be ziran's too. A label without an owner is never gone
                 if match := _NAME.fullmatch(name):
