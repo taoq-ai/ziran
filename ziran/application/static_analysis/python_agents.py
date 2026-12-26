@@ -32,7 +32,7 @@ from ziran.application.static_analysis.python_tools import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
 _NO_SIDE: When = frozenset()
 _GONE = (-1, 0)  # in a ``When``: replaced before the agent gets it, but for a break or an error
@@ -131,6 +131,7 @@ class SourceFile(ImportedNames):
         self._made: dict[int, PythonTool] = {}
         self._taken: set[object] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
+        self._returned: set[int] = set()  # the values that a function returns
         self._own = _NO_SIDE  # the sides that this call is on
         self._when = _NO_SIDE  # and those that lead to the value that is read
         self._sides: dict[int, When] = {}  # of each value of a name that is read now
@@ -417,8 +418,10 @@ class SourceFile(ImportedNames):
             elif one.kind in ("value", "added"):
                 if not _is_empty(one.node):
                     self._collect(agent, one.node, depth + 1)
-                elif len(bound) == 1 and not (
-                    isinstance(node, ast.Name) and len(self.find(node, [name], here=False)) > 1
+                elif len(bound) == 1 and not (  # an early return of a list that is filled below
+                    id(node) in self._returned
+                    and one in (later := self.find(node, self.names(node)[1], here=False))
+                    and len(later) > 1
                 ):
                     agent.gap(f"'{name}' starts empty and is filled elsewhere", node)
             elif isinstance(one.node, Function) and _is_property(one.node):
@@ -475,26 +478,16 @@ class SourceFile(ImportedNames):
             ):
                 agent.gap(f"'{self.name(value.id)}' comes from the caller", value)
 
-    def _is_one(self, returned: list[ast.expr]) -> bool:
-        """Whether all of *returned* are made from one list: its sides are those of an if."""
-        named = [
-            {
-                tuple(parts)
-                for base, parts, one in ((*self.names(n), n) for n in self.nodes(value))
-                if base is None and any(b.kind in ("value", "added") for b in self.find(one, parts))
-            }
-            for value in returned
-        ]
-        return bool(named and set.intersection(*named))
-
     def _collect_returned(
         self, agent: PythonAgent, node: ast.expr, function: ast.AST, name: str, depth: int
     ) -> None:
         returned = self.returned(function, (ast.Return,))
         yielded = self.returned(function, (ast.Yield, ast.YieldFrom))
+        self._returned |= {id(v) for v in returned if isinstance(v, ast.Name)}
         for value in returned:
             self._place(agent, value, [Bound("value", value)], f"'{name}'")
-        sure = self._is_one(returned)
+        named = [{ast.dump(one) for one in _lists(value)} for value in returned]
+        sure = bool(named and set.intersection(*named))  # of one list the sides are those of an if
         self._one_of(agent, node, [[value] for value in returned], f"'{name}'", depth, sure)
         for value in yielded:
             self._collect(agent, value, depth + 1)
@@ -562,7 +555,7 @@ class SourceFile(ImportedNames):
         # by what it is and not by its import, since two files can import it
         what = tuple((b.path or b.node, *parts[1 + b.passed :]) for b in bound)
         fixed = bound and all(b.kind in ("definition", "import") for b in bound)
-        return what or tuple(parts), "member" if fixed else None
+        return (what, "member") if fixed else ((*parts, what), None)
 
     def _items(self, agent: PythonAgent, holder: ast.expr, here: bool = True) -> _Items:
         """The values of a dict or a list by key. Empty if unsure."""
@@ -655,6 +648,26 @@ def _under(items: _Items, key: _Key) -> tuple[list[ast.expr], list[list[ast.expr
         v for k, v in items.items() if k[0] != key[0] and (k[1] != key[1] or k[1] not in apart)
     ]
     return same, other if same or other else [*items.values()]
+
+
+def _lists(value: ast.expr) -> Iterator[ast.expr]:
+    """The lists that *value* is, or is added up from."""
+    left = [value]
+    while left:
+        match node := left.pop():
+            case ast.BinOp(one, ast.Add(), other):
+                left += [one, other]
+            case ast.List(elts) | ast.Tuple(elts):
+                left += [e.value for e in elts if isinstance(e, ast.Starred)]
+            case (
+                ast.Subscript(one)
+                | ast.ListComp(generators=[ast.comprehension(iter=one), *_])
+                | ast.Call(ast.Attribute(one, "get"))
+                | ast.Call(ast.Name("list" | "tuple" | "sorted"), [one, *_])
+            ):
+                left.append(one)
+            case ast.Name() | ast.Attribute():
+                yield node
 
 
 def _is_empty(node: ast.AST) -> bool:

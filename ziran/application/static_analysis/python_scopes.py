@@ -203,9 +203,9 @@ class Names:
             case ast.MatchMapping(rest=str(name)):
                 self._put(scope, name, Bound("value", node))
             case ast.Break() | ast.Continue():
-                while block not in self._loops and block not in self._jumped:
-                    self._jumped.add(block)
-                    block = self._outer[block]
+                while block != _NOWHERE and block not in self._jumped:
+                    self._jumped.add(block)  # the body of the loop too: its end can be skipped
+                    block = _NOWHERE if block in self._loops else self._outer[block]
             case ast.Return() if block in self._in_function:
                 self._leaves.add(block)
             case ast.AugAssign():
@@ -426,9 +426,9 @@ class Names:
             if b.block == _NOWHERE:
                 continue
             later, new = at is not None and b.at > at, b.kind != "added"
-            if at and not later and self._has_left(b.block, around):
+            again = self._is_in(b.block, loops)  # another turn of a loop adds to the same list
+            if at and not later and self._has_left(b.block, around) and (new or b.how or not again):
                 continue
-            again = self._is_in(b.block, loops)  # the next turn of the loop sees it
             if later and not again and any(not self._is_in(b.block, {block}) for block in left):
                 continue
             if later and not again:
@@ -437,7 +437,8 @@ class Names:
                     maybe = getattr(b.node, "args", None) and called != ["list"]
                     if maybe or isinstance(b.node, ast.BoolOp | ast.IfExp):
                         continue  # tools = tools or [x] can be the same list
-                    if b.block in around and not self._is_in(b.block, self._tried):
+                    skipped = b.block in self._jumped or self._is_in(b.block, self._tried)
+                    if b.block in around and not skipped:
                         break
                     renewed.add(b.block)
                 if self._is_in(b.block, renewed):
@@ -445,6 +446,7 @@ class Names:
             elif new and not later:
                 if b.block in around:
                     live = [*next_turn]
+                    loops = {n for n in loops if not self._is_in(b.block, {n})}  # these keep it
                 else:
                     renewed.add(b.block)
             elif at and again and not (later or b.how or self._is_in(b.block, renewed)):
@@ -723,7 +725,7 @@ def _added_to(name: str, value: ast.expr) -> list[ast.expr]:
     rest = [
         p for p in parts if _dotted(p.value if isinstance(p, ast.Starred) else p) != (None, [name])
     ]
-    if len(rest) + 1 != len(parts):
+    if len(rest) == len(parts):
         return []
     if isinstance(value, ast.List):
         return [ast.List(rest, ast.Load(), lineno=value.lineno)]

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import json
+import textwrap
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +16,7 @@ from tests.unit.audit_agent_cases import TOOLS
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
@@ -260,6 +264,66 @@ SHAPES = {
         'R = {cfg["role"]: [read_note]}\nR[cfg["role"]].append(share)\ntools = R[cfg["role"]]\n' + DESK, "row"),
     "a field as a key, set twice": (
         "R = {}\nR[cfg.role] = read_note\ncfg.next()\nR[cfg.role] = share\ntools = list(R.values())\n" + DESK, "row"),
+    # a way out of a loop that stands in its body itself
+    "a return in the body, after a continue": (
+        "def make():\n    tools = [share]\n    for a in ARGS:\n        if a:\n            tools.append(read_note)\n"
+        f"            continue\n        return None\n    {DESK}", "row"),
+    "a return in the body, after a break": (
+        f"def make():\n    {ONE}    while True:\n        tools.append(share)\n        if WEB:\n            break\n"
+        f"        return None\n    {DESK}", "row"),
+    "a new list in the body, after a break": (
+        "for _ in range(3):\n    tools = []\n    tools.append(read_note)\n    tools.append(share)\n    if ok():\n"
+        f"        break\n    tools = []\n{DESK}", "row"),
+    "a new list in the body, after a break and the agent": (
+        f"for _ in range(3):\n    {ONE}    {DESK}    if ok():\n        break\n    tools = []\ntools.append(share)", "row"),
+    "a return in the turn after the agent": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        if a:\n            tools.append(share)\n"
+        f"            return\n        {DESK}", "row"),
+    "a return in the turn after the agent, the list made there": (
+        "def make():\n    for a in ARGS:\n        tools = [read_note]\n        if a:\n            tools.append(share)\n"
+        f"            return\n        {DESK}", "clean"),
+    "a return in the turn after the agent, maybe the same list": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        tools = tools or []\n        if a:\n"
+        f"            tools.append(share)\n            return\n        {DESK}", "row"),
+    "a return in a loop, the list made there": (
+        "def make():\n    for a in ARGS:\n        tools = [read_note]\n        if a:\n"
+        f"            {DESK}            return tools\n        tools.append(share)", "clean"),
+    "a list made on a side of a loop": (
+        f"for a in ARGS:\n    if a:\n        tools = [read_note]\n        {DESK}        continue\n    tools.append(share)",
+        "row"),
+    "a call in the turn after the agent": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        tools = known(tools)\n        if a:\n"
+        f"            tools.append(share)\n            return\n        {DESK}", "row"),
+    "another list in the turn after the agent": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        if a:\n            tools = [share]\n            return\n"
+        f"        {DESK}", "clean"),
+    "a break of the inner loop": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        for b in ARGS:\n            if b:\n                break\n"
+        f"        tools.append(share)\n        return\n    {DESK}", "clean"),
+    # returns of two lists, and of one
+    "two returns that share a helper": (
+        "def make(client):\n    if WEB:\n        return [clock(client)]\n    return [read_note, share, clock(client)]\n"
+        'Agent(name="Desk", tools=make(1))', "named"),
+    "two returns of two keys": (
+        'def make():\n    R = {"a": [now], "b": [read_note]}\n    if WEB:\n        return R["a"]\n'
+        '    R["b"].append(share)\n    return R.get("b", [])\nAgent(name="Desk", tools=make())', "row"),
+    "two returns that share a tool": (
+        "def make():\n    if WEB:\n        return [now, other]\n    return [read_note, share, now]\n"
+        'Agent(name="Desk", tools=make())', "named"),
+    "returns of one list with more": (
+        "def make():\n    tools = [now]\n    if WEB:\n        return [*tools, other]\n"
+        '    tools.append(read_note)\n    return tools + [share]\nAgent(name="Desk", tools=make())', "row"),
+    "a return of a part": (
+        "def make():\n    tools = [now]\n    if WEB:\n        return [t for t in tools if t.ok]\n"
+        "    tools = [read_note, share]\n    return list(tools)\n"
+        'Agent(name="Desk", tools=make())', "row"),
+    "two names of one unpacking as keys": (
+        "READER, WRITER = range(2)\nR = {READER: [], WRITER: []}\nR[READER].append(read_note)\n"
+        f"R[WRITER].append(share)\ntools = R[READER]\n{DESK}", "named"),
+    "a sum in a function that sets a global": (
+        "tools = [now]\ndef more():\n    global tools\n    tools = [read_note]\n    tools = tools + [share]\n"
+        f"more()\n{DESK}", "row"),
+    "a break outside a loop": (f"{ONE}tools.append(share)\n{DESK}if WEB:\n    break", "row"),
 }  # fmt: skip
 
 
@@ -298,6 +362,85 @@ def test_sums_are_read_in_full(tmp_path: Path) -> None:
     _, doc = _audit(_write(tmp_path, SHAPES["12 sums"][0]))
     assert doc["possible_findings"] == []
     assert _desk(doc)[0]
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        (
+            f"tools = []\nregister(tools)\n{DESK}if WEB:\n    tools = [now]\n",
+            "'tools' starts empty and is filled elsewhere",
+        ),
+        (
+            "def make():\n    tools = []\n    register(tools)\n    return tools\n"
+            'Agent(name="Desk", tools=make())\n',
+            "'tools' starts empty and is filled elsewhere",
+        ),
+        (f"{ONE}for tools in [*tools, share]:\n    {DESK}", ""),  # one tool in each turn
+    ],
+    ids=["another list of that name", "returned", "the variable of a loop"],
+)
+def test_an_agent_that_is_not_read_is_named(tmp_path: Path, body: str, why: str) -> None:
+    found, gaps = _desk(_audit(_write(tmp_path, body))[1])
+    assert found == []
+    assert len(gaps) == 1
+    assert why in gaps[0]
+
+
+LOOPS = ["for _ in range(3):", "while True:", "for _ in range(2):\n        for _ in range(2):"]
+WAYS_OUT = ["break", "continue", "return"]
+
+
+def _holds_both(source: str) -> bool:
+    """Whether an agent of *source* holds both tools in some run."""
+
+    class TooLong(BaseException):
+        pass
+
+    for coins in itertools.product((True, False), repeat=5):
+        lists: list[list[str]] = []
+        coin, turns = iter(coins), iter(range(6))
+
+        def turn(turns: Iterator[int] = turns) -> None:
+            if next(turns, None) is None:
+                raise TooLong
+
+        names = {
+            "read_note": "read_note",
+            "share": "share",
+            "turn": turn,
+            "maybe": lambda coin=coin: next(coin, False),
+            "Agent": lambda name, tools, lists=lists: lists.append(tools),
+        }
+        with contextlib.suppress(TooLong):
+            exec(source, names)
+        if any({"read_note", "share"} <= set(tools) for tools in lists):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("before", ["", "if maybe():\n    break\n"], ids=["", "break first"])
+@pytest.mark.parametrize("way_out", WAYS_OUT)
+@pytest.mark.parametrize("loop", LOOPS, ids=["for", "while", "nested"])
+def test_no_way_out_of_a_loop_hides_an_agent(
+    tmp_path: Path, loop: str, way_out: str, before: str
+) -> None:
+    """Each small program is run too: an agent that holds both tools in a run has a row."""
+    held = 0
+    leaves = [
+        f"tools.append(share)\n{before}{way_out}\n",
+        f"if maybe():\n    tools.append(share)\n    {way_out}\n",
+        f"if maybe():\n    {way_out}\ntools = tools + [share]\n",
+    ]
+    for leave, in_loop in itertools.product(leaves, (True, False)):
+        body = f"turn()\n{leave}" + (DESK if in_loop else "")
+        inner = textwrap.indent(body, " " * (12 if "\n" in loop else 8))
+        source = f"def make():\n    {ONE}    {loop}\n{inner}" + ("" if in_loop else f"    {DESK}")
+        source += "make()\n"
+        if _holds_both(source):
+            held += 1
+            assert _desk(_audit(_write(tmp_path, source))[1])[0], source
+    assert held
 
 
 def test_a_dict_of_another_file_is_read_by_its_keys(tmp_path: Path) -> None:

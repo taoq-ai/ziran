@@ -186,6 +186,8 @@ What is not found:
   it uses the list by `from tools import TOOLS`,
 - an object that a third file puts into a module, such as `state.client = httpx.Client()` in a `main.py` that
   the agent does not import,
+- a tool that one side of an `if` in a loop adds to a list that the other side made for an agent in an
+  earlier turn,
 - a web search tool, or `curl` started as a program, beside a tool that reads a file,
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
@@ -195,8 +197,10 @@ ZIRAN can also add up too much, and report tools that the agent never has togeth
 - a list filtered by the names of the tools, and a loop that sorts the tools into two lists by `if` and
   `else`,
 - a list that both sides of an `if` replace after the agent was made, and then get a tool,
-- a `raise` or a `continue` inside an `if` before the rest of the code adds tools, a `return` in a loop or
-  after a `break`, and a list that a `try` replaces before the `except` adds to it,
+- a `raise`, a `break` or a `continue` before the rest of the code adds tools or makes a new list, and code
+  after them or after a `return` that never runs,
+- a list that is replaced or returned inside a `try` or a `with suppress(...)`: an error can come first,
+- two keys of a dict that can be the same one, when the list of one of them has all these tools,
 - `ROLES[t.name].append(t)` in a loop: each tool of the loop counts under each key,
 - a copy of a list, such as `Agent(tools=list(tools))`, when a later line adds to the first list.
 
