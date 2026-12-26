@@ -321,6 +321,20 @@ def _summarize(fingerprint: str, serialized: str) -> ToolSummary:
     return ToolSummary(**metadata, fingerprint=fingerprint, evidence=tuple(evidence))
 
 
+def claims_no_network(summary: ToolSummary) -> bool:
+    """Whether the supplier's own description says that the tool has no network."""
+    return any(
+        claim in (summary.description or "")[:2000].lower()
+        for claim in (
+            "no network access",
+            "no internet access",
+            "network disabled",
+            "offline sandbox",
+            "air-gapped",
+        )
+    )
+
+
 def name_evidence(name: str) -> list[RoleEvidence]:
     base = tool_roles(name)
     source: EvidenceSource = "alias_table" if canonical_tool_name(name) != name else "name_verb"
