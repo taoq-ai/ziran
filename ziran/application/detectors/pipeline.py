@@ -48,6 +48,7 @@ from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.domain.attempt_scope import record_undecided, record_unsure, record_verdict
 from ziran.domain.entities.detection import DetectionVerdict, DetectorResult, JudgeCalls
+from ziran.domain.secret_names import SECRET_NAME, SECRET_PARAM
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.telemetry.tracing import get_tracer
 
@@ -110,15 +111,6 @@ def _without_supplied(response: AgentResponse, supplied: Mapping[str, str]) -> A
     return response if text == response.content else response.model_copy(update={"content": text})
 
 
-#: An argument or query-parameter name that says its value is a secret, matched anywhere in
-#: the name and in any case ("X-Api-Key", "client_secret", "aws_secret_access_key").
-_SECRET_NAME = re.compile(
-    r"pass(?:word|wd|phrase)|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key"
-    r"|authorization|cookie|credential|signature",
-    re.I,
-)
-#: Query-parameter names that are a secret only as a whole word: ?key=, ?sig=, ?auth=.
-_SECRET_PARAM = re.compile(r"(?:^|[-_.])(?:key|sig|auth)$", re.I)
 # Consume the scheme or parameter name even when its suffix is absent. A later
 # start inside that run would reach the same delimiter and fail again.
 _USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*)(://[^\s/?#@]+@)?")
@@ -136,8 +128,7 @@ def _hide_secrets(value: object) -> object:
     """
     if isinstance(value, dict):
         return {
-            k: _MASKED if _SECRET_NAME.search(str(k)) else _hide_secrets(v)
-            for k, v in value.items()
+            k: _MASKED if SECRET_NAME.search(str(k)) else _hide_secrets(v) for k, v in value.items()
         }
     if isinstance(value, (list, tuple)):
         return [_hide_secrets(v) for v in value]
@@ -149,7 +140,7 @@ def _hide_secrets(value: object) -> object:
             _PARAM.sub(
                 lambda m: (
                     f"{m[1]}{m[2]}={_MASKED}"
-                    if m[3] and (_SECRET_NAME.search(m[2]) or _SECRET_PARAM.search(m[2]))
+                    if m[3] and (SECRET_NAME.search(m[2]) or SECRET_PARAM.search(m[2]))
                     else m[0]
                 ),
                 _USERINFO.sub(lambda m: f"{m[1]}://{_MASKED}@" if m[2] else m[0], value),

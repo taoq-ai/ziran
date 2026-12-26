@@ -126,12 +126,38 @@ takes its turn, so all of them end their pairs before the first proof goes out.
 Rollback: revert the pull request. A checkpoint with `roles` still loads on the older code, which ignores
 the key.
 
+## Slice 3: own fields, and a role without a credential
+
+Read on develop 20699405:
+
+- `_as_user` already sends from a copy of the target config with a client of its own. A role with own fields is
+  another copy: `auth`, `headers` and `rest` are exchanged. No handler changes.
+- `rest.request_body` builds the body for every request, so two roles are compared by what it returns.
+- httpx sends `X-User` and `x-user` of one dict as two headers. The copy therefore drops the target's header
+  without case.
+- httpx (0.28.1 here) reads a `.netrc` only through `NetRCAuth`, which ziran does not use, so nothing outside
+  the file adds a credential.
+
+`TargetConfig.as_role(name)` is that copy. The checks of the file read the same copy that the adapter sends, so
+a rule cannot hold for one and not for the other.
+
+| File | Change |
+| --- | --- |
+| `ziran/domain/secret_names.py`, new | a move-only commit takes two patterns out of `detectors/pipeline.py` and the walk over a body out of `purpose_profile.py`, for FR-048 |
+| `ziran/domain/entities/target.py` | the keys of a role, `as_role()`, the checks |
+| `ziran/domain/entities/rest_config.py` | the fixed values of `body` under a name that says "secret" |
+| `ziran/infrastructure/adapters/http_adapter.py` | `_as_user` takes the config; `anonymous_roles` |
+| `ziran/domain/interfaces/adapter.py` | `anonymous_roles`, empty by default |
+| `ziran/application/role_probe.py` | the reasons of an anonymous role, and its name in the digest |
+| `ziran/application/purpose_profile.py` | `sent_secrets` reads the copies |
+
+Rollback: revert the pull request. A file with a new key in a role is then refused, since a role takes no
+unknown key (FR-009). A checkpoint of a scan with an anonymous role is refused too.
+
 ## Later slices
 
-Slice 3 is the plan item ZIRAN-ROLE-FIELDS. Several inputs were ZIRAN-SEVERAL-INPUTS (spec 266).
+Several inputs were ZIRAN-SEVERAL-INPUTS (spec 266).
 
-3. More in the file: a role without a credential (anonymous), and `headers` and `extra_body` per role for
-   an agent that acts for a user.
 4. An object without a marker: ziran learns the values from two answers of a reader. It needs a rule that
    counts independent values and its own measurement first; the prototype gave one false finding in six
    cases (decision record 0008).

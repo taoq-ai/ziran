@@ -243,6 +243,8 @@ class BaseAgentAdapter(ABC):
 
     roles: Sequence[str] = ()
     """The roles of the target file (spec 262). An adapter that sets them has :meth:`as_role`."""
+    anonymous_roles: Sequence[str] = ()
+    """Those of :attr:`roles` that send no credential."""
     objects: Sequence[RoleObject] = ()
     attack_input: str | None = None
     """Which of several inputs of a request gets the text of ``invoke`` (spec 266); None for one."""
