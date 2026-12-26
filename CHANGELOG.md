@@ -18,13 +18,20 @@
 - With typed chains (`--typed-chains` or `--judge-model`), **an MCP server beside a shell without a scope no longer
   makes that shell a finding.** The network of the server says nothing about that of the shell. The pair is listed
   in `possible_findings`, and `--judge-model` can ask about it. A web tool such as `WebFetch` beside the shell, and a
-  shell scoped to a command such as `curl`, count as before. An MCP tool that sends by itself keeps its finding.
+  shell scoped to a command such as `curl`, count as before.
+- The same holds for the code tools of other frameworks, such as `python_repl`, `code_interpreter`, `terminal` and
+  `execute_command`, and for a tool that is code only because it takes a `code`, `command` or `script`. No judge
+  can be asked about the pairs of a scan or a trace.
+- **A tool that sends by itself and takes a `code`, `command` or `script` is a finding now also with no web tool
+  beside it**, such as `http_request`, `send_email` or a tool with a `url` or `recipient` in its schema. Before, that
+  pair was only possible. This holds without typed chains too, so an audit or a scan that passed can report a new
+  finding and exit `1`.
 - **A pair whose way out is `WebSearch` is possible now and no finding.** Its query can carry data, but it goes to
   a search provider only. As a source of outside text it counts as before.
-- Both hold without a judge too, and for every framework: `ziran audit`, `ziran scan` and `ziran analyze-traces`
-  with `--typed-chains`. No pair is lost, it moves from the findings to the possible ones. An audit that exited `1`
-  only for such a pair can exit `0` now. `--tier all` counts possible findings too. An audit without typed chains
-  is unchanged.
+- The pairs that move to possible do so without a judge too, and for every framework: `ziran audit`, `ziran scan`
+  and `ziran analyze-traces` with `--typed-chains`. No pair is lost, it moves from the findings to the possible ones. An audit that exited `1`
+  only for such a pair can exit `0` now. `--tier all` counts possible findings too. Without typed chains no
+  finding becomes possible.
 
 ### Lists of tools that a Python agent changes
 
@@ -159,7 +166,9 @@
   has the quoted line of a yes when that line is in the definition. A finding can come without a quoted line.
 - When a `PreToolUse` hook applies to the shell, the pair is not sent and stays possible, with `"reason":
   "shell_hook"`. The hook can stop the call, and ZIRAN does not judge its script. Hooks of the settings, of a plugin
-  and of the frontmatter of the agent or skill count.
+  and of the frontmatter of the agent or skill count. A matcher such as `Edit, Write` or `mcp__my-server__query` is
+  read as a list of names, as Claude Code does, also where the audit lists the guards of the settings. Before, it
+  counted as every tool there.
 - When the project settings pre-approve only named shell commands, ZIRAN does not raise the pair on a judge's yes:
   the pair is not sent, stays possible, and the report says why (`"reason": "unlisted_commands_checked"` in the
   JSON). For a program that ZIRAN knows, only the forms listed in the CLI reference count as a named command, and the

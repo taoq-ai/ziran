@@ -630,9 +630,13 @@ is safe, because a hook can also let every call through.
   agent or skill itself. Claude Code ignores hooks in the agent files of a plugin, and so does ZIRAN. Your own
   settings count with `--user-settings`.
 - The matcher has to name the shell (`Bash`, `Edit|Bash`, `Ba.*`) or every tool (`*`, an empty matcher or none). A
-  matcher that ZIRAN cannot read, such as `(?!Read).+`, counts as every tool.
+  matcher of letters, digits, `_`, `-`, blanks, commas and `|` only, such as `Edit, Write`, is a list of exact
+  names, as in Claude Code. Any other is a regular expression. ZIRAN reads the simple ones, each part as the whole
+  name of a tool. One that it cannot read, such as `(?!Read).+`, counts as every tool.
 - A hook on another tool or on another event, such as `PostToolUse`, changes nothing.
 - `Bash` and `PowerShell` each follow their own hooks.
+- `disableAllHooks`, and the `async` and `if` of a hook, are not read. Such a hook still keeps the pair from the
+  judge, also when it is off, cannot stop a call or runs for a few commands only.
 
 A pair is also not asked about when the project settings pre-approve only named commands of its shell, such as
 `Bash(npm run test:*)`. For any other command Claude Code asks a person, lets its classifier decide or refuses,

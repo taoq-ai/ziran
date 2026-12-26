@@ -103,17 +103,22 @@ ziran does not judge its script. The pair stays possible with its own reason.
 Two signs no longer count as a declared network path, with or without a judge:
 
 - An MCP server beside an open shell. The server has its own way to the network, which says nothing about that of
-  the shell. The pair is possible, and a judge can be asked about it. An MCP tool that sends by itself keeps its
-  finding.
+  the shell. The pair is possible, and a judge can be asked about it. The same holds for a code tool of another
+  framework, such as `python_repl`, `code_interpreter`, `terminal` or `execute_command`, and for a tool that is code
+  only because it takes a `code`, `command` or `script`. No judge can be asked about the pairs of a scan or a trace.
+  A tool that sends by its own name, schema or description keeps its finding, also when it takes such an argument.
 - `WebSearch` as the way out. A query can carry data, but the tool sends it to a search provider only. The pair is
   possible, and no judge is asked about it.
 
 Consequences:
 
-- A finding of the judge is weaker than before when its answers are mixed. A gate that needs the old rule can read
-  `evidence.judge` and take only `yes: 3` with a quoted line.
+- A finding of the judge is weaker than before when its answers are mixed. A gate that needs the old rule reads the
+  answers of the pair in `judge.pairs` and takes it only when all three have `state: answered` and `answer: yes`.
+  The counts in `evidence.judge` cannot show this, because a yes with a bad quote counts as a yes there.
 - A yes without a valid quote can be a reading that the model made up. It takes a second vote to raise the pair.
 - A hook that only writes a log, or one of a stranger's repository, keeps the pair from the judge. The audit then says
   what it says without the judge, and names the reason.
 - Typed chains have fewer findings and more possible rows, for every framework. An audit that failed for one of
   these pairs alone can pass now. No row is lost.
+- A tool that sends by itself and takes a `code`, `command` or `script` is a finding also with no web tool beside it,
+  where it was possible before. This holds without typed chains too, for the pairs of the pattern table.

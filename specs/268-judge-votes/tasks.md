@@ -10,3 +10,6 @@
 - [x] T008 Run the static and regression benchmarks on both.
 - [x] T009 Break the new code in a copy and see a test fail each time.
 - [x] T010 Amend decision 0007, the docs and the changelog.
+- [x] T011 Keep the finding of a tool that sends by itself and takes code, and compare graphs with tool schemas with the base.
+- [x] T012 Read a matcher as Claude Code does, and bound the hooks of a definition.
+- [x] T013 List the open-shell pairs over the limit of a request when no other pair is asked about.
