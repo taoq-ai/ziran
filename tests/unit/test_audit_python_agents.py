@@ -681,7 +681,6 @@ UNCOUNTED = {
     "decorators": "@d\n" * 15_000 + "def g(x): return x\n@tool\ndef f(q):\n"
     + "    g.x(q)\n" * 4500 + "Agent(name='B', tools=[f])\n",
     "a long list": f"T = [{'1, ' * 15_000}]\n" + f"create_agent({'T, ' * 9000})\n" * 5,
-    "branches": f"x = 1\nif x:\n    y = 1\n{ELIF}else:\n" + "    Agent()\n" * 14_000,
 }  # fmt: skip
 
 

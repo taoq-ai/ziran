@@ -576,6 +576,15 @@ async def test_an_unnamed_volume_of_the_image_is_known_by_its_folder(
     assert (await _check(engine))["mounts"][0] == passes
 
 
+async def test_a_hosts_file_under_podman_is_an_addition() -> None:
+    """It has the names of the user's own network, and --no-hosts leaves it out."""
+    engine = Scripted("podman")
+    root = f"/containers/overlay-containers/{CONTAINER}/userdata/hosts"
+    engine.probe = lambda found: found["mounts"].append(["/etc/hosts", "ext4", root])
+    passed, detail = (await _check(engine))["mounts"]
+    assert not passed and "/etc/hosts" in detail
+
+
 def test_the_filter_differs_from_its_source_in_what_notice_says() -> None:
     """Sockets to the host and the keys of the user stay shut, on the ways around too."""
     rules = json.loads(FILTER.read_text())

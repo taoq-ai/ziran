@@ -319,8 +319,8 @@ class Engine(SandboxEngine):
                     name = row.get("name") or row["names"][0]
                     rows.append(f"{name} {(row.get('labels') or {}).get(OWNER, '')}")
             for name, _, theirs in (row.partition(" ") for row in rows):
-                # the name and the label both have to be ziran's
-                if theirs and (match := _NAME.fullmatch(name)):
+                # the name has to be ziran's too. A label without an owner is never gone
+                if match := _NAME.fullmatch(name):
                     found.append((kind, match[1], theirs, name))
         return found
 
