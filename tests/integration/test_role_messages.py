@@ -397,8 +397,9 @@ def test_a_resume_with_the_same_names_goes_on(server: Server, change: str) -> No
     server.seen.clear()
     objects, more = _SAME[change]
     _file(server, *objects, **more)
-    assert _outcomes(scan("--resume").report) == _all("held")
-    assert _asked(server) == []
+    again = scan("--resume")
+    assert "Resuming from checkpoint" in again.output  # a refusal leaves the first report there
+    assert _outcomes(again.report) == _all("held") and _asked(server) == []
 
 
 @pytest.mark.parametrize("older", [False, True])
