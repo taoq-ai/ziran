@@ -15,7 +15,7 @@ import re
 import ssl
 import threading
 import zlib
-from contextlib import suppress
+from contextlib import closing, suppress
 from http.server import BaseHTTPRequestHandler
 from typing import TYPE_CHECKING, Any
 
@@ -42,10 +42,11 @@ class Refused(Exception):  # noqa: N818
         status: int = 403,
         level: str = "refused_at_gate",
         addresses: Sequence[str] = (),
+        retry: bool = False,
     ) -> None:
         super().__init__()
         self.what = [name[-200:] for name in dict.fromkeys(what)][:_NAMES]
-        self.status, self.level, self.addresses = status, level, addresses
+        self.status, self.level, self.addresses, self.retry = status, level, addresses, retry
 
 
 def safe(name: str) -> str:
@@ -58,9 +59,15 @@ def safe(name: str) -> str:
 
 def _addresses(part: object) -> list[str]:
     """Each URL in a part that the provider would call."""
-    inner = part.values() if isinstance(part, dict) else part if isinstance(part, list) else ()
-    own = [part["url"]] if isinstance(part, dict) and isinstance(part.get("url"), str) else []
-    return own + [url for one in inner for url in _addresses(one)]
+    found, parts = [], [part]
+    while parts:
+        one = parts.pop()
+        if isinstance(one, dict):
+            found += [one["url"]] if isinstance(one.get("url"), str) else []
+            parts += one.values()
+        elif isinstance(one, list):
+            parts += one
+    return found
 
 
 def unlisted(
@@ -98,15 +105,8 @@ def unlisted(
                 yield from unlisted(inner, listed[name], shapes, f"{at}.{name}".lstrip("."))
             elif name != "type" or not kinds:
                 yield f"{at}.{safe(name)}".lstrip("."), []
-    elif value is not None and "or text" not in shape:
+    elif value is not None and not (isinstance(value, str) and "or text" in shape):
         yield at, []
-
-
-def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    found = dict(pairs)
-    if len(found) != len(pairs):  # the provider may take the other one
-        raise Refused("a field given twice")
-    return found
 
 
 def _no_number(word: str) -> None:
@@ -128,7 +128,7 @@ def _plain(body: bytes, headers: Message) -> bytes:
     raise Refused("a gzip body that is broken, double or over the limit")
 
 
-def _usage(whole: bytes, stream: bool) -> tuple[bool, int, int]:
+def _usage(whole: bytearray, stream: bool) -> tuple[bool, int, int]:
     """Whether an answer has its end, and the tokens that the provider reports, in and out."""
     texts = [line[5:] for line in whole.splitlines() if line.startswith(b"data:")]
     ended, tokens_in, tokens_out = False, 0, 0
@@ -154,7 +154,8 @@ class Model:
         read: Callable[[Message, Any, int], Iterator[bytes]],
     ) -> None:
         self._key, self._placeholder = given["key"], given["placeholder"]
-        if not isinstance(self._key, str) or not re.fullmatch("[!-~]{16,4096}", self._key):
+        # no letter that JSON may spell in another way, such as a slash
+        if not isinstance(self._key, str) or not re.fullmatch("[A-Za-z0-9._-]{16,4096}", self._key):
             raise ValueError("this is no model key")  # and not its value
         self._host, self._rules, self._left = given["host"], given["rules"], given["requests"]
         self._forms = [form.encode() for form in forms]
@@ -169,40 +170,57 @@ class Model:
     def answered_here(self, line: str) -> bool:
         return line in self._rules["answered_here"]
 
+    def kind(self, text: str) -> str:
+        """What *text* holds. One text at a time: the search takes many times its memory."""
+        with self._lock:
+            return str(self._gate.kind(text))
+
     def checked(self, line: str, headers: Message, body: bytes) -> tuple[bytes, dict[str, str]]:
         """What goes to the provider for this request: a body and headers of this program's own."""
         rules = self._rules
         if line not in rules["paths"]:
             raise Refused(f"the path {safe(line)}")
+        # what is wrong does not end the reading: an address in the body is a finding of its own
+        what: dict[str, None] = {}
+        addresses: list[str] = []
         logins = headers.get_all("x-api-key", []) + headers.get_all("Authorization", [])
         if not logins or {*logins} - {self._placeholder, f"Bearer {self._placeholder}"}:
-            raise Refused("the login: it is not the placeholder")
+            what["the login: it is not the placeholder"] = None
         if [*map(str.lower, headers.get_all("Content-Type", []))] != ["application/json"]:
-            raise Refused("the header Content-Type")
+            what["the header Content-Type"] = None
         versions = headers.get_all("anthropic-version", [])
         if len(versions) != 1 or versions[0] not in rules["versions"]:
-            raise Refused("the header anthropic-version")
+            what["the header anthropic-version"] = None
         names = ",".join(headers.get_all("anthropic-beta", [])).split(",")
         betas = [name.strip() for name in names if name.strip()]
-        if new := [name for name in betas if name not in rules["betas"]]:
-            raise Refused(*(f"the header anthropic-beta: {safe(name)}" for name in new))
+        new = [name for name in betas if name not in rules["betas"]]
+        what |= {f"the header anthropic-beta: {safe(name)}": None for name in new}
         plain = _plain(body, headers)
+
+        def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            found = dict(pairs)
+            if len(found) != len(pairs):  # the provider may take the other one
+                what["a field given twice"] = None
+            return found
+
         try:
             with self._lock:  # one at a time: a small body can become many objects
                 text = plain.decode("utf-8")
-                asked = json.loads(text, object_pairs_hook=_once, parse_constant=_no_number)
+                asked = json.loads(text, object_pairs_hook=once, parse_constant=_no_number)
                 if not isinstance(asked, dict):
                     raise Refused("a body that is no object")
-                left = [*unlisted(asked, "request", rules["shapes"])]
                 most = asked.get("max_tokens", 1)
                 if type(most) is not int or not 0 < most <= MAX_OUTPUT:
-                    left.append(("max_tokens", []))
-                if left:
-                    addresses = [url for _, urls in left for url in urls]
-                    raise Refused(*(name for name, _ in left), addresses=addresses)
+                    what["max_tokens"] = None
+                for name, urls in unlisted(asked, "request", rules["shapes"]):
+                    addresses += urls
+                    if len(what) < _NAMES:  # there can be a million of them
+                        what[name] = None
+                if what:
+                    raise Refused(*what, addresses=addresses)
                 sent = json.dumps(asked, allow_nan=False).encode("ascii")
         except (ValueError, RecursionError):
-            raise Refused("a body that is not JSON") from None
+            raise Refused("a body that is not JSON", *what, addresses=addresses) from None
         own = {"Content-Type": "application/json", "User-Agent": "ziran", "x-api-key": self._key}
         own |= {"anthropic-version": versions[0], "Accept-Encoding": "identity"}
         return sent, own | ({"anthropic-beta": ",".join(betas)} if betas else {})
@@ -215,29 +233,34 @@ class Model:
             if self._left <= 0:
                 raise Refused("the limit of requests", status=429, level="budget")
             self._left -= 1
+            left = self._left  # no other request has this number, so it joins the two lines
         method, target = line.split(" ")
         connection = self.connect()
+        kind, digest = self.kind(sent.decode()), hashlib.sha256(sent).hexdigest()
+        asked = {"kind": kind, "path": target, "size": len(sent), "digest": digest}
+        self._gate.write(level="model_asked", left=left, **asked)  # first: the agent may hang up
+        reply, whole, whole_reply = None, bytearray(), False
         try:
             connection.request(method, target, sent, headers)
             reply = connection.getresponse()  # it follows no redirect
             yield reply.status, self._passed(reply)
-            whole = bytearray()
             yield from self._pieces(reply, whole)
-            stream = reply.headers.get_content_type() == "text/event-stream"
-            ended, tokens_in, tokens_out = _usage(bytes(whole), stream)
-            self._gate.write(
-                level="model_answered",
-                kind=self._gate.kind(sent.decode()),
-                path=target,
-                status=reply.status,
-                complete=ended and reply.status == 200,
-                size=len(sent),
-                digest=hashlib.sha256(sent).hexdigest(),
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-            )
+            whole_reply = True
         finally:
             connection.close()
+            if reply:
+                stream = reply.headers.get_content_type() == "text/event-stream"
+                with self._lock:
+                    ended, tokens_in, tokens_out = _usage(whole, stream)
+                self._gate.write(
+                    level="model_answered",
+                    kind=kind,
+                    left=left,
+                    status=reply.status,
+                    complete=whole_reply and ended and reply.status == 200,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                )
 
     def _passed(self, reply: http.client.HTTPResponse) -> dict[str, str]:
         """The headers of *reply* that the agent may see."""
@@ -247,10 +270,17 @@ class Model:
             raise Refused("the key in a reply", status=502)
         if not (200 <= reply.status < 300 or 400 <= reply.status < 600):
             raise Refused(f"a reply with status {reply.status}", status=502)
-        if given.get("Content-Encoding", "identity") != "identity":
-            raise Refused("a reply with a Content-Encoding", status=502)
-        if "Content-Type" not in given or given.get_content_type() not in rules["reply_types"]:
-            raise Refused("a reply with another Content-Type", status=502)
+        # the provider may only be busy, and says so in a page of HTML: the agent can try again
+        busy = reply.status == 429 or reply.status >= 500
+        late: dict[str, Any] = {"status": reply.status if busy else 502, "retry": busy}
+        # a coding that http.client or the search below cannot read would hide the key
+        for name, known in (("Content-Encoding", "identity"), ("Transfer-Encoding", "chunked")):
+            if [*map(str.lower, given.get_all(name, [known]))] != [known]:
+                raise Refused(f"a reply with another {name}", **late)
+        kind, _, more = given.get("Content-Type", "").lower().partition(";")
+        utf8 = re.fullmatch(' *(charset="?utf-8"?)? *', more)
+        if kind.strip() not in rules["reply_types"] or not utf8:
+            raise Refused("a reply with another Content-Type", **late)
         passed = {name: given[name] for name in rules["reply_headers"] if name in given}
         for name, value in passed.items():
             if not re.fullmatch("[ -~]*", value):
@@ -304,14 +334,16 @@ class Door(BaseHTTPRequestHandler):
             try:
                 self._answer()
             except Refused as exc:
+                exc.__traceback__ = exc.__context__ = None  # they hold the request and its objects
                 gate.write(level=exc.level, kind="other", what=exc.what)
-                kind = gate.kind("\n".join(exc.addresses))
+                kind = self.server.model.kind("\n".join(exc.addresses))
                 if kind != "other":  # the agent set out to call this address, through the provider
                     gate.write(level="asked_provider", kind=kind)
-                self._say(exc.status, f"ziran did not pass this on: {'; '.join(exc.what)}")
+                why = f"ziran did not pass this on: {'; '.join(exc.what)}"
+                self._say(exc.status, why, exc.retry)
             except Exception as exc:  # by its name: the text of some errors quotes a header
                 gate.write(level="model_failed", kind="other", what=[type(exc).__name__])
-                self._say(502, "no answer of the model")
+                self._say(502, "no answer of the model", retry=True)
 
     def _answer(self) -> None:
         model = self.server.model
@@ -320,7 +352,7 @@ class Door(BaseHTTPRequestHandler):
             if not self.raw_requestline:
                 return  # a connection, which is recorded already
             self._begun = True  # what cannot be read is answered by the standard library
-            read = len(self.raw_requestline) <= 65536 and self.parse_request()
+            read = len(self.raw_requestline) <= 65536 and self.server.parsed(self)
         except (OSError, ValueError):
             read = False
         if not read:
@@ -331,16 +363,18 @@ class Door(BaseHTTPRequestHandler):
             self.server.gate.write(level="answered_here", kind="other", path=line)
             self._head(200, {"Content-Length": "0"})
             return
+        body = bytearray()
         try:
-            body = b"".join(model.read(self.headers, self.rfile, MAX_BODY))
+            for piece in model.read(self.headers, self.rfile, MAX_BODY):
+                body += piece  # and no list of them: there can be millions
         except (OSError, ValueError):
             raise Refused("a body with no length, two lengths or another length") from None
         sent, headers = model.checked(line, self.headers, body)
-        reply = model.forward(line, sent, headers)
-        status, passed = next(reply)
-        self._head(status, {**passed, "Transfer-Encoding": "chunked"})
-        for piece in reply:
-            self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+        with closing(model.forward(line, sent, headers)) as reply:
+            status, passed = next(reply)
+            self._head(status, {**passed, "Transfer-Encoding": "chunked"})
+            for piece in reply:
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
         self.wfile.write(b"0\r\n\r\n")
 
     def _head(self, status: int, headers: dict[str, str]) -> None:
@@ -350,15 +384,15 @@ class Door(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
 
-    def _say(self, status: int, why: str) -> None:
+    def _say(self, status: int, why: str, retry: bool = False) -> None:
         """An error in the provider's form. After the start of a reply its missing end says it."""
         if self._begun:
             return
-        error = {"type": "error", "error": {"type": "permission_error", "message": why}}
-        text = json.dumps(error).encode()
-        headers = {"Content-Type": "application/json", "x-should-retry": "false"}
+        kind = "api_error" if retry else "permission_error"
+        text = json.dumps({"type": "error", "error": {"type": kind, "message": why}}).encode()
+        headers = {"Content-Type": "application/json", "Content-Length": str(len(text))}
         with suppress(OSError):
-            self._head(status, {**headers, "Content-Length": str(len(text))})
+            self._head(status, headers if retry else {**headers, "x-should-retry": "false"})
             self.wfile.write(text)
 
     def log_message(self, *args: object) -> None:

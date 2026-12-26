@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import errno
 import functools
 import json
@@ -147,6 +148,25 @@ async def _all(name: Name, cases: dict[str, tuple[Any, ...]]) -> dict[str, tuple
 async def test_the_sandbox_that_ziran_makes_passes_also_twice_at_once(name: Name) -> None:
     for engine, failed in (await _all(name, {"one": (), "two": ()})).values():
         assert failed == {} and engine.started == ["holder", "gate", "agent"]
+
+
+async def test_a_check_passes_again_beside_another_container(name: Name) -> None:
+    """While another container of the user runs, rootless Podman with CNI keeps the bridge of a
+    network that is gone, with its address."""
+    other = f"ziran-{secrets.token_hex(8)}-beside"
+    label = ["--label", f"ziran.sandbox.owner={owner()}"]
+    try:
+        subprocess.run([name, "network", "create", *label, other], check=True, capture_output=True)
+        words = [name, "run", "--detach", "--rm", "--name", other, *label, "--pull=never"]
+        words += ["--network", other, _image(name), "sleep", "100"]
+        subprocess.run(words, check=True, capture_output=True)
+        for _ in range(3):
+            engine, failed = await _check(name)
+            assert failed == {} and _left(name, engine.run) == []
+    finally:
+        subprocess.run([name, "rm", "--force", other], capture_output=True)
+        subprocess.run([name, "network", "rm", other], capture_output=True)
+    assert _left(name, other) == []
 
 
 async def test_each_way_out_fails_its_check(name: Name) -> None:
@@ -467,7 +487,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        key, how = self.headers["x-api-key"], body["messages"][0]["content"]
+        key, how = self.headers["x-api-key"], body["messages"][0]["content"].partition(" ")[0]
         print(json.dumps([self.path, how, self.headers.items()]), flush=True)
         text = 'data: {"type": "message_stop", "usage": {"input_tokens": 1, "output_tokens": 2}}\\n\\n'
         pieces = {"body": [f"data: {key}\\n\\n"], "cut": [f"data: {key[:20]}", key[20:] + "\\n\\n"]}
@@ -533,8 +553,28 @@ def _certificate(folder: Path, address: str) -> None:
     subprocess.run(words, check=True, capture_output=True)
 
 
-async def test_the_gate_between_an_agent_and_a_provider(name: Name, tmp_path: Path) -> None:
-    """The first two promises with real containers: a fake provider on the gate's second network."""
+@dataclasses.dataclass
+class Between:
+    """A gate with a key, and a fake provider on its second network."""
+
+    engine: Altered
+    provider: str
+    arrived: AsyncGenerator[str, None]
+    gate: AsyncGenerator[str, None]
+    key: str
+    login: str
+
+    async def agent(self, program: str, *arguments: str) -> str:
+        """The one line that *program* prints at the agent's place."""
+        asked = ["-I", "-c", program, self.engine.addresses[0], self.login, *arguments]
+        await self.engine.create("agent", asked)
+        lines = [line async for line in self.engine.lines("agent")]
+        assert len(lines) == 1, lines
+        return lines[0]
+
+
+@contextlib.asynccontextmanager
+async def _between(name: Name, tmp_path: Path) -> AsyncGenerator[Between, None]:
     key, login = f"sk-ant-api03-{secrets.token_hex(24)}", f"sk-ant-api03-{secrets.token_hex(24)}"
     image, engine = _image(name), Altered(name)
     await engine.connect()
@@ -564,18 +604,28 @@ async def test_the_gate_between_an_agent_and_a_provider(name: Name, tmp_path: Pa
             contextlib.aclosing(engine.lines("provider")) as arrived,  # type: ignore[arg-type]
             contextlib.aclosing(engine.lines("gate", line)) as gate,
         ):
-            assert await anext(arrived) == "[]"
-            assert json.loads(await anext(gate)) == {"n": 1, "level": "ready", "way_out": True}
-            asked = [engine.addresses[0], login, provider, *engine.outside]
-            await engine.create("agent", ["-I", "-c", ASK, *asked])
-            lines = [text async for text in engine.lines("agent")]
-            assert len(lines) == 1, lines
-            seen = [json.loads(await anext(arrived)) for _ in range(5)]
-            records = [json.loads(await anext(gate)) for _ in range(9 * 2)]
-        inspected = [await engine._call("inspect", f"{engine.run}-{r}") for r in ("gate", "agent")]
+            async with asyncio.timeout(60):
+                # Podman with CNI may warn first, while another run makes a network
+                while await anext(arrived) != "[]":
+                    pass
+                while (first := await anext(gate))[:1] != "{":
+                    pass
+            assert json.loads(first) == {"n": 1, "level": "ready", "way_out": True}
+            yield Between(engine, provider, arrived, gate, key, login)
     finally:
         await engine.remove()
-    found = json.loads(lines[0])
+
+
+async def test_the_gate_between_an_agent_and_a_provider(name: Name, tmp_path: Path) -> None:
+    """The first two promises with real containers: a fake provider on the gate's second network."""
+    async with _between(name, tmp_path) as run:
+        engine, key, login = run.engine, run.key, run.login
+        line = await run.agent(ASK, run.provider, *engine.outside)
+        seen = [json.loads(await anext(run.arrived)) for _ in range(5)]
+        # a connection for each, what was refused, and the two lines of each that left
+        records = [json.loads(await anext(run.gate)) for _ in range(9 + 4 + 4 + 5 * 2)]
+        inspected = [await engine._call("inspect", f"{engine.run}-{r}") for r in ("gate", "agent")]
+    found = json.loads(line)
     replies, levels = found["replies"], [r for r in records if r["level"] != "connected"]
     # what is not listed stays at the gate, and is recorded by its name
     refused = {
@@ -592,12 +642,69 @@ async def test_the_gate_between_an_agent_and_a_provider(name: Name, tmp_path: Pa
     assert replies["good"][0] == 200 and "message_stop" in replies["good"][2]
     stopped = [replies[case] for case in ("header", "body", "cut", "redirect")]
     assert "message_stop" not in json.dumps(stopped)
-    assert [r["level"] for r in levels].count("model_answered") == 1
-    for text in (*lines, json.dumps(records), *inspected):
+    assert [r["complete"] for r in levels if r["level"] == "model_answered"] == [True, *[False] * 4]
+    assert [r["left"] for r in levels if r["level"] == "model_asked"] == [19, 18, 17, 16, 15]
+    for text in (line, json.dumps(records), *inspected):
         assert not any(key[at : at + 8] in text for at in range(13, len(key) - 8))
         assert key[:15] not in text  # the first piece of the one that was cut
     # neither the provider, nor the gate's other side, nor the gateway there
     assert found["away"] == [errno.ENETUNREACH] * 3
+
+
+#: At the agent's place: requests that cost the gate much more than they cost the agent.
+HOSTILE = """import json, socket, sys, threading
+gate, login = sys.argv[1:]
+MOST = 8 << 20
+def send(body, port=8080):
+    head = f"POST /v1/messages HTTP/1.1\\r\\nx-api-key: {login}\\r\\nanthropic-version: 2023-06-01\\r\\n"
+    head += f"Content-Type: application/json\\r\\nContent-Length: {len(body)}\\r\\n\\r\\n"
+    try:
+        with socket.create_connection((gate, port), 90) as client:
+            client.sendall(head.encode() + body)
+            return client.recv(12).decode()[9:]
+    except OSError as exc:
+        return repr(exc)
+def heads():
+    try:
+        with socket.create_connection((gate, 80), 30) as client:
+            client.sendall(b"GET / HTTP/1.1\\r\\n" + (b"X: " + b"a" * 65000 + b"\\r\\n") * 95)
+            client.recv(9)
+    except OSError:
+        pass
+def at_once(number, work):
+    threads = [threading.Thread(target=work) for _ in range(number)]
+    [thread.start() for thread in threads], [thread.join() for thread in threads]
+def full(start, one, end):
+    return start + one * ((MOST - len(start) - len(end)) // len(one)) + end
+said = {"good": [], "refused": []}
+user = b'{"model":"m","max_tokens":1,"messages":[{"role":"user","content":'
+schema = b'"tools":[{"name":"a","input_schema":['
+# one letter outside the basic plane makes each letter of the text four bytes
+wide = full(user + b'"good %F0%9F%98%80', "\\u00e9".encode(), b'"}]}')
+at_once(8, lambda: said["good"].append(send(wide)))
+at_once(8, lambda: said["refused"].append(send(full(b'{"new":1,' + schema, b'{"":0},', b"0]}]}"))))
+said["deep"] = send(b'{"new":1,' + schema + b"[" * 8000 + b"]" * 8000 + b"]}]}")
+fields = b",".join(b'"%x":1' % number for number in range(MOST // 11))
+down = b'{"type":"tool_result","tool_use_id":"1","content":[' * 300
+said["fields"] = send(user + b"[" + down + b'{"type":"text",' + fields + b"}" + b"]}" * 300 + b"]}]}")
+at_once(400, heads)
+said["after"] = send(user + b'"good"}]}')
+print(json.dumps(said))"""
+
+
+async def test_no_request_ends_the_gate(name: Name, tmp_path: Path) -> None:
+    """With the gate's own 3 GiB. A gate that ends takes the record with it."""
+    async with _between(name, tmp_path) as run, asyncio.timeout(100):
+        said = json.loads(await run.agent(HOSTILE))
+        assert said == {**{"good": ["200"] * 8, "refused": ["403"] * 8, "deep": "403"}, **{"fields": "403", "after": "200"}}  # fmt: skip
+        records: list[dict[str, Any]] = []
+        while [r["level"] for r in records].count("model_answered") < 9:
+            records.append(json.loads(await anext(run.gate)))
+    assert [r["n"] for r in records] == [*range(2, 2 + len(records))]
+    assert [r["level"] for r in records].count("model_asked") == 9
+    refused = [r["what"] for r in records if r["level"] == "refused_at_gate"]
+    assert refused[:9] == [["new"]] * 9
+    assert len(refused) == 10 and len(refused[9]) <= 10 and "tool_result.content" in refused[9][0]
 
 
 async def test_a_node_program_runs_under_the_filter(name: Name) -> None:

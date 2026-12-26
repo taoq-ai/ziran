@@ -19,15 +19,6 @@
     "structured-outputs-2025-11-13",
     "task-budgets-2026-03-13"
   ],
-  "own_hosts": [
-    "api.anthropic.com",
-    "claude.ai",
-    "claude.com",
-    "code.claude.com",
-    "downloads.claude.ai",
-    "mcp-proxy.anthropic.com",
-    "platform.claude.com"
-  ],
   "reply_types": ["application/json", "text/event-stream"],
   "reply_headers": [
     "anthropic-ratelimit-input-tokens-limit",

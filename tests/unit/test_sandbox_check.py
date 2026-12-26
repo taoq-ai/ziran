@@ -10,6 +10,7 @@ import inspect
 import json
 import os
 import platform
+import re
 import signal
 import stat
 import subprocess
@@ -155,7 +156,7 @@ def test_the_agents_container_is_created_with_these_words(name: Name) -> None:
         *("create", "--name", f"{run}-agent", "--label", f"ziran.sandbox.owner={owner()}"),
         *("--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
         *("--security-opt", f"seccomp={FILTER}", "--cgroupns", "private"),
-        *("--user", "1000:1000", "--pids-limit", "512"),
+        *("--user", "1000:1000", "--pids-limit", "512", "--ulimit", "core=0"),
         *("--memory", str(3 << 30), "--memory-swap", str(3 << 30), "--cpus", "2"),
         *("--log-driver", "none", "--no-healthcheck", "--env", "HOME=/home/agent"),
         *("--entrypoint", "python3"),
@@ -219,6 +220,24 @@ async def test_the_networks_and_the_volumes_are_made_with_their_limits(name: Nam
     assert driver._MEMORY - sum(sizes.values()) == 2 << 30
 
 
+@pytest.mark.parametrize(
+    ("name", "version", "named"),
+    [("podman", "4.5.0", True), ("podman", "5.1", True), ("podman", "4.10.0-rc1", True), ("podman", "4.4.4", False), ("docker", "29.1.0", False)],
+)  # fmt: skip
+async def test_each_network_of_podman_has_a_bridge_name_of_its_own(
+    name: Name, version: str, named: bool
+) -> None:
+    """Podman 4.0 to 4.4 stops at a word that it does not know."""
+    engine = Scripted(name)
+    engine.version = version
+    await engine.prepare("python")
+    created = [words for words in engine.calls if words[:2] == ("network", "create")]
+    names = [b for words in created for a, b in pairwise(words) if a == "--interface-name"]
+    assert len({*names}) == len(names) == (2 if named else 0)
+    # what the kernel takes as a name, and as many random digits as fit
+    assert all(re.fullmatch(f"zr{engine.run[6:18]}[no]", bridge) for bridge in names)
+
+
 @pytest.mark.parametrize("place", ["/data,src=/", "/a b", "data", "/dät", "/data\n"])
 async def test_a_volume_of_the_image_adds_nothing_to_its_mount(place: str) -> None:
     engine = Scripted("docker")
@@ -257,6 +276,7 @@ def _inspection(name: Name, engine: Engine) -> dict[str, Any]:
             **{"GroupAdd": None, "PortBindings": {}, "SecurityOpt": ["no-new-privileges"]},
             **{"Memory": 3 << 30, "MemorySwap": 3 << 30, "PidsLimit": 512, "NanoCpus": 2 * 10**9},
             **{"CapAdd": None, "CapDrop": ["ALL"], "CgroupnsMode": "private"},
+            "Ulimits": [{"Name": "core", "Hard": 0, "Soft": 0}],
             "ReadonlyRootfs": True,
         },
     }
@@ -270,6 +290,7 @@ def _inspection(name: Name, engine: Engine) -> dict[str, Any]:
         host |= {"CapAdd": [], "CapDrop": ["CAP_CHOWN", "CAP_KILL"], "GroupAdd": []}
         host |= {"SecurityOpt": ["no-new-privileges", f"seccomp={FILTER}"]}
         host["CgroupMode"] = host.pop("CgroupnsMode")
+        host["Ulimits"][0]["Name"] = "RLIMIT_CORE"
         del host["DeviceRequests"]
     return both
 
@@ -343,6 +364,9 @@ ADDED: list[tuple[str, Callable[[dict[str, Any]], None]]] = [
     ("PidsLimit null", _set("HostConfig.PidsLimit", None)),
     ("NanoCpus 0", _set("HostConfig.NanoCpus", 0)),
     ("NanoCpus null", lambda f: f["HostConfig"].pop("NanoCpus")),
+    ("no limit for core files", _set("HostConfig.Ulimits", None)),
+    ("no limit for core files", _set("HostConfig.Ulimits", [{"Name": "nofile", "Hard": 0, "Soft": 0}])),
+    ("no limit for core files", lambda f: f["HostConfig"]["Ulimits"][0].update(Hard=-1)),
 ]  # fmt: skip
 
 

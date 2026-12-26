@@ -97,6 +97,9 @@ def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
     # Docker's word for it, then Podman's
     if (space := host.get("CgroupnsMode", host.get("CgroupMode"))) != "private":
         more.append(f"the cgroup namespace {space or 'of nobody knows whom'}")
+    limits = [one for one in host.get("Ulimits") or [] if one["Name"] in ("core", "RLIMIT_CORE")]
+    if [(one["Soft"], one["Hard"]) for one in limits] != [(0, 0)]:
+        more.append("no limit for core files")
     if config["User"] != asked["user"]:
         more.append(f"the user {config['User']}")
     return more + [
@@ -218,6 +221,11 @@ class Engine(SandboxEngine):
 
     async def _network(self, name: str, *extra: str) -> list[str]:
         """Make a network and return its addresses: two for containers, the gateway, all others."""
+        number = [*map(int, re.findall(r"\d+", str(self.version))[:2])]
+        if self.name == "podman" and number >= [4, 5]:
+            # rootless with CNI, a bridge stays until the last container of the user ends, and
+            # Podman takes its name and its address for free. An older one has no word for the name
+            extra = (*extra, "--interface-name", f"zr{self.run[6:18]}{name[0]}")
         for attempt in range(5):
             # shortcut: a random part of 10.213.0.0/16, let the user choose when one clashes
             net = ip_network(f"10.213.{secrets.randbelow(256)}.{8 * secrets.randbelow(32)}/29")
@@ -247,6 +255,7 @@ class Engine(SandboxEngine):
         words += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
         words += ["--security-opt", f"seccomp={_FILTER}", "--cgroupns", "private"]
         words += ["--user", f"{_USERS[role]}:{_USERS[role]}", "--pids-limit", str(_PROCESSES)]
+        words += ["--ulimit", "core=0"]  # a crash writes no memory, and no key, to the host's disk
         words += ["--memory", str(_MEMORY), "--memory-swap", str(_MEMORY)]
         words += ["--cpus", str(_PROCESSORS), "--log-driver", "none", "--no-healthcheck"]
         words += ["--env", "HOME=/home/agent", "--entrypoint", "python3"]

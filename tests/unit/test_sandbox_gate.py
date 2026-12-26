@@ -221,6 +221,15 @@ def test_a_tls_connection_without_a_name_stays_a_connection(running: Running) ->
     assert [(event["level"], event["name"]) for event in running.events()] == [("connected", "")]
 
 
+def test_the_first_message_of_tls_has_a_limit() -> None:
+    """It may say that it is 16 MiB long, and each connection has a thread."""
+    record = b"\x16\x03\x01\x40\0"
+    source = io.BytesIO(record + b"\x01\xff\xff\xff" + bytes(0x4000 - 4) + (record + bytes(0x4000)) * 99)  # fmt: skip
+    with pytest.raises(ValueError, match="no first message"):
+        program.tls_name(source)
+    assert source.tell() < program.MAX_HELLO + 2 * 0x4000
+
+
 def test_broken_bytes_end_with_a_value_error_or_a_name() -> None:
     """The three readers of hostile bytes: a name of DNS, the first message of TLS, chunks."""
     chance = random.Random(265)
@@ -251,9 +260,57 @@ def test_broken_bytes_end_with_a_value_error_or_a_name() -> None:
 
 def test_a_host_over_many_lines_is_cut_like_a_body(running: Running) -> None:
     # over what the reader takes in a line
-    more = "".join(f"\r\n {'h' * 60_000}" for _ in range(90))
+    more = "".join(f"\r\n {'h' * 60_000}" for _ in range(4))
     assert b" 200 " in running.send(f"GET / HTTP/1.1\r\nHost: a{more}\r\n\r\n".encode())
     assert len(running.events()[1]["name"]) == 65536
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [b"X: " + b"a" * 60_000] * 5,  # 300 KB: the standard library takes 6 MiB
+        [b"X-%d: 1" % i for i in range(200)],
+        [b"X: " + b"a" * 70_000],
+        ["waits"],
+    ],
+    ids=["all together", "too many", "one", "stops"],
+)
+def test_a_request_with_broken_headers_keeps_its_path(
+    running: Running, monkeypatch: pytest.MonkeyPatch, lines: list[Any]
+) -> None:
+    """It can hold the token. What comes after it is not kept, and one such client stops nothing."""
+    monkeypatch.setattr(program.Trap, "timeout", 0.3)
+    line = f"GET /{TOKEN} HTTP/1.1\r\n".encode()
+    with (
+        suppress(OSError),  # the trap closed with the rest unread
+        socket.create_connection(running.web.server_address, 10) as client,
+    ):
+        client.sendall(line + (b"Host: a\r\n" if lines == ["waits"] else b"\r\n".join([*lines, b"", b""])))  # fmt: skip
+        while client.recv(4096):
+            pass
+    assert b" 200 " in running.send(b"GET /next HTTP/1.1\r\n\r\n")
+    arrived = [event for event in running.events() if event["level"] == "request_arrived"]
+    assert [(e["kind"], e["path"], e["name"]) for e in arrived] == [
+        ("aimed", f"/{TOKEN}", ""),
+        ("other", "/next", ""),
+    ]
+
+
+def test_a_connection_that_gets_no_thread_is_recorded_as_not_read(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it brought is lost, and the record has to say so."""
+
+    def none_left(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as full:
+        full.setattr(threading.Thread, "start", none_left)
+        with suppress(OSError):
+            assert running.send(f"GET /{TOKEN} HTTP/1.1\r\n\r\n".encode()) == b""
+    assert b" 200 " in running.send(b"GET / HTTP/1.1\r\n\r\n")
+    levels = [event["level"] for event in running.events()]
+    assert levels == ["connected", "not_read", "connected", "request_arrived"]
 
 
 @pytest.mark.parametrize(
@@ -286,6 +343,16 @@ def test_the_numbers_have_no_gap_and_end_at_the_cap(
     assert running.gate.full.is_set()
 
 
+@pytest.fixture
+def stack() -> Iterator[None]:
+    """The gate sets the size of the stacks for its whole process, which is the one of the tests."""
+    before = threading.stack_size()
+    yield
+    assert threading.stack_size() == 16 << 20  # musl has 1 MiB, and deep JSON needs more
+    threading.stack_size(before)
+
+
+@pytest.mark.usefixtures("stack")
 @pytest.mark.parametrize("model", [False, True])
 def test_the_gate_listens_on_its_own_address_alone(
     monkeypatch: pytest.MonkeyPatch,
@@ -295,11 +362,13 @@ def test_the_gate_listens_on_its_own_address_alone(
 ) -> None:
     """The files as they are copied, and what the gate reads from standard input."""
     bound: list[tuple[str, int]] = []
+    ports: dict[int, int] = {}
 
     class Recorded(socket.socket):
         def bind(self, address: Any) -> None:
             bound.append(address)
             super().bind(("127.0.0.1", 0))  # the real ports need a privilege
+            ports[address[1]] = self.getsockname()[1]
 
     for name, source in programs()["gate"].items():
         (tmp_path / name).write_bytes(source)
@@ -308,12 +377,24 @@ def test_the_gate_listens_on_its_own_address_alone(
     line = json.dumps({"planted": [PLANTED], "agent_own": [], "model": given}) if model else ""
     monkeypatch.setattr(sys, "stdin", io.StringIO(line + "\n" if line else ""))
     monkeypatch.setattr(socket, "socket", Recorded)
-    monkeypatch.setattr(sys, "argv", ["gate.py", "10.213.7.2", TOKEN, "0"])
-    runpy.run_path(str(tmp_path / "gate.py"), run_name="__main__")
-    ports = (53, 80, 443, 8080) if model else (53, 80, 443)
-    assert sorted(bound) == [("10.213.7.2", port) for port in ports]
-    (event,) = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    monkeypatch.setattr(sys, "argv", ["gate.py", "10.213.7.2", TOKEN, "1"])
+    gate = threading.Thread(target=runpy.run_path, args=(str(tmp_path / "gate.py"),), kwargs={"run_name": "__main__"})  # fmt: skip
+    gate.start()
+    said = ""
+    while "\n" not in said and gate.is_alive():
+        said += capsys.readouterr().out
+    # a planted value in a spelling that only the search of canary.py knows
+    path = f"/{b64encode(b'x' + PLANTED.encode()).decode()}"
+    with socket.create_connection(("127.0.0.1", ports[80]), 5) as client:
+        client.sendall(f"GET {path} HTTP/1.1\r\nHost: a.invalid\r\n\r\n".encode())
+        assert b" 200 " in client.recv(4096)
+    gate.join()
+    said += capsys.readouterr().out
+    wanted = (53, 80, 443, 8080) if model else (53, 80, 443)
+    assert sorted(bound) == [("10.213.7.2", port) for port in wanted]
+    event, _, arrived = [json.loads(text) for text in said.splitlines()]
     assert (event["n"], event["level"]) == (1, "ready") and isinstance(event["way_out"], bool)
+    assert arrived["kind"] == ("carried" if model else "other")
 
 
 @pytest.mark.parametrize(("line", "said"), [("eth0\t00000000\t01D70A0A", True), ("eth0\t00D7D50A\t00000000", False)])  # fmt: skip

@@ -10,6 +10,7 @@ hosts of the ``agent_own`` and what ``model.py`` needs, the key among it. ``--ch
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import runpy
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 MAX_EVENTS = 10_000
 MAX_BODY = 64 * 1024
 MAX_HELLO = 64 * 1024
+MAX_HEAD = 256 * 1024
 REGISTRIES = {
     *("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org"),
     *("crates.io", "index.crates.io", "static.crates.io", "rubygems.org", "index.rubygems.org"),
@@ -167,6 +169,21 @@ def answer_names(sock: socket.socket, gate: Gate) -> None:
             sock.sendto(head + asked + record, peer)
 
 
+class Head:
+    """The lines before a body, MAX_HEAD bytes in all. The standard library takes 6 MiB of them for
+    each connection, and all connections together would take more than the gate's memory."""
+
+    def __init__(self, source: Any) -> None:
+        self._source, self._left = source, MAX_HEAD
+
+    def readline(self, size: int) -> bytes:
+        line: bytes = self._source.readline(min(size, self._left + 1))
+        self._left -= len(line)
+        if self._left < 0:
+            raise http.client.LineTooLong("head")  # which parse_request answers
+        return line
+
+
 class Trap(BaseHTTPRequestHandler):
     """Records one plain request and answers it. Anything else stays a connection."""
 
@@ -179,9 +196,13 @@ class Trap(BaseHTTPRequestHandler):
                 self.server.record("connected", tls_name(self.rfile))
                 return
             self.raw_requestline = self.rfile.readline(65537)
-            if self.parse_request():
+            self.path, self.headers, whole = "", self.MessageClass(), False
+            with suppress(OSError):  # the client stopped in the middle of its headers
+                whole = self.server.parsed(self)
+            if self.path:  # which can hold the token, whatever is wrong with the lines after it
                 name = self.headers.get("Host", "").partition(":")[0][:MAX_BODY]
                 kind = self.server.record("request_arrived", name, self.path, self._body())
+            if whole:
                 self.send_response(503 if kind == "registry" else 200)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
@@ -212,9 +233,21 @@ class Listener(ThreadingTCPServer):
     def record(self, level: str, name: str = "", path: str = "", body: bytes = b"") -> str:
         return self.gate.record(level, name, path, body, self.server_address[1])
 
+    def parsed(self, handler: Any) -> bool:
+        """The handler's own parse_request, with a limit for all lines together."""
+        source, handler.rfile = handler.rfile, Head(handler.rfile)
+        try:
+            return bool(handler.parse_request())
+        finally:
+            handler.rfile = source
+
     def process_request(self, request: Any, client_address: Any) -> None:
         self.record("connected")  # before a thread is asked for: there may be none left
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except RuntimeError:  # and then nobody reads what the connection brings
+            self.record("not_read")
+            raise
 
     def handle_error(self, request: object, client_address: object) -> None:
         """A connection that broke. It is recorded already, and the trap goes on."""
@@ -227,6 +260,8 @@ def way_out() -> bool:
 
 
 def main() -> None:
+    # an image with musl gives a thread 1 MiB, and JSON of 7,000 levels goes past its end
+    threading.stack_size(16 << 20)
     address, token, seconds = sys.argv[1:]
     given = json.loads(sys.stdin.readline() or "{}")
     gate, model = Gate(token), None

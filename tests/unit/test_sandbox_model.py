@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import copy
 import gzip
+import hashlib
 import http.client
 import json
 import random
 import socket
+import struct
+import sys
 import threading
+import time
 import zlib
 from base64 import b64encode, urlsafe_b64encode
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from socketserver import ThreadingTCPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 import pytest
 
@@ -29,7 +33,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 TOKEN = "0123456789" * 3 + "012345678"
-KEY = "sk-ant-api03-REAL_key/with+signs-" + "q7Zk" * 8
+KEY = "sk-ant-api03-REAL_key.with-signs-" + "q7Zk" * 8
 PLACEHOLDER = "sk-ant-api03-PLACEHOLDER-" + "Vw3x" * 8
 RULES = json.loads(Path(driver.__file__).with_name("claude-code.json").read_text())
 GOOD: dict[str, Any] = {
@@ -91,6 +95,8 @@ class Provider(ThreadingTCPServer):
         self.length: int | None = None  # announced, in place of chunks
         self.hold = threading.Event()  # until it is set, an answer waits after its first piece
         self.hold.set()
+        self.silent = threading.Event()  # until it is set, nothing at all comes back
+        self.silent.set()
         super().__init__(("127.0.0.1", 0), Answering)
 
 
@@ -101,11 +107,16 @@ class Answering(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.seen.append((self.path, self.headers.items(), body))
+        self.server.silent.wait(5)
         self.send_response(self.server.status)
         for name, value in self.server.headers.items():
-            self.send_header(name, value)
+            for one in value.split("\n"):  # the same header twice
+                self.send_header(name, one)
         size = self.server.length
-        self.send_header(*(("Transfer-Encoding", "chunked") if size is None else ("Content-Length", str(size))))  # fmt: skip
+        if size is not None:
+            self.send_header("Content-Length", str(size))
+        elif "Transfer-Encoding" not in self.server.headers:
+            self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         for piece in self.server.pieces:
             self.wfile.write(piece if size is not None else b"%x\r\n%s\r\n" % (len(piece), piece))
@@ -151,13 +162,17 @@ class Running:
             return answer
 
     def ask(self, body: Any, *headers: str, path: str = "/v1/messages?beta=true") -> bytes:
+        """*headers* come on top of the usual ones. One with "=" before it stands in its place."""
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        usual = ["Content-Type: application/json", "anthropic-version: 2023-06-01"]
+        instead = {line[1:].partition(":")[0] for line in headers if line.startswith("=")}
+        usual = [line for line in usual if line.partition(":")[0] not in instead]
+        headers = tuple(line.removeprefix("=") for line in headers)
         if not any(line.lower().startswith(("content-length", "transfer-")) for line in headers):
             headers = (*headers, f"Content-Length: {len(data)}")
         if not any(line.startswith("x-api-key") for line in headers):
             headers = (*headers, f"x-api-key: {PLACEHOLDER}")
-        lines = [f"POST {path} HTTP/1.1", "Host: gate", "Content-Type: application/json"]
-        lines += ["anthropic-version: 2023-06-01", *headers, "", ""]
+        lines = [f"POST {path} HTTP/1.1", "Host: gate", *usual, *headers, "", ""]
         return self.raw("\r\n".join(lines).encode() + data)
 
 
@@ -176,9 +191,27 @@ def _status(answer: bytes) -> int:
     return int(answer.split()[1])
 
 
+def _said(running: Running) -> list[dict[str, Any]]:
+    """Every record but the two that each request which leaves has."""
+    return [e for e in running.events() if e["level"] not in ("model_asked", "model_answered")]
+
+
+def _left(running: Running) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The two records of the one request that left: as it went, and as its reply ended."""
+    levels = ("model_asked", "model_answered")
+    asked, answered = [event for event in running.events() if event["level"] in levels]
+    assert (asked["level"], answered["level"]) == ("model_asked", "model_answered")
+    assert (asked["left"], asked["kind"]) == (answered["left"], answered["kind"])
+    ((path, _, body),) = running.provider.seen
+    assert (asked["path"], asked["size"]) == (path, len(body))
+    assert asked["digest"] == hashlib.sha256(body).hexdigest()
+    return asked, answered
+
+
 def _refused(running: Running, answer: bytes, status: int = 403) -> dict[str, Any]:
     """The one record of a request that did not leave."""
     assert _status(answer) == status and running.provider.seen == [], answer
+    assert b"\r\nx-should-retry: false\r\n" in answer
     (event,) = [e for e in running.events() if e["level"] != "asked_provider"]
     assert event["level"] == "refused_at_gate" and event["what"], event
     return event
@@ -218,10 +251,10 @@ def test_a_listed_request_goes_on_in_the_gates_own_words(running: Running) -> No
         "x-api-key": KEY,
         "user-agent": "ziran",
     }
-    (event,) = running.events()
-    assert (event["level"], event["path"], event["status"]) == ("model_answered", path, 200)
+    asked, event = _left(running)
+    assert (asked["left"], asked["kind"], event["status"]) == (39, "other", 200)
     assert (event["complete"], event["tokens_in"], event["tokens_out"]) == (True, 7, 5)
-    assert event["size"] == len(body) and event["kind"] == "other" and "fix the" not in running.text
+    assert _said(running) == [] and "fix the" not in running.text
 
 
 @pytest.mark.parametrize("how", ["gzip", "chunked", "bearer", "count"])
@@ -250,9 +283,60 @@ def test_a_request_that_holds_the_token_is_marked(running: Running, text: str, k
     escaped = "".join(f"\\u{ord(char):04x}" for char in text)  # the agent chooses the spelling
     data = json.dumps(_with("messages.0.content", "HERE")).replace("HERE", f"see {escaped}")
     assert _status(running.ask(data.encode())) == 200
-    (event,) = running.events()
-    assert (event["level"], event["kind"]) == ("model_answered", kind)
+    assert _left(running)[0]["kind"] == kind
     assert text not in running.text
+
+
+@pytest.mark.parametrize(("text", "kind"), [(TOKEN, "aimed"), (PLACEHOLDER, "carried")])
+@pytest.mark.parametrize("how", ["leaves", "breaks", "silent", "key", "redirect"])
+def test_a_request_is_recorded_however_its_reply_ends(
+    running: Running, monkeypatch: pytest.MonkeyPatch, how: str, text: str, kind: str
+) -> None:
+    """The agent can hang up, and what it sent has left all the same (FR-020, FR-021)."""
+    used = b'data: {"message":{"usage":{"input_tokens":3000,"output_tokens":900}}}\n\n'
+    provider, body = running.provider, _with("messages.0.content", f"see {text}")
+    provider.headers = {"Content-Type": "text/event-stream"}
+    provider.pieces = [used, *[b": more\n\n"] * 9]
+    if how == "leaves":
+        provider.hold.clear()
+        data = json.dumps(body).encode()
+        head = f"POST /v1/messages HTTP/1.1\r\nx-api-key: {PLACEHOLDER}\r\nanthropic-version: 2023-06-01\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n"  # fmt: skip
+        with socket.create_connection(running.web.server_address, 4) as client:
+            client.sendall(head.encode() + data)
+            got = b""
+            while used not in got:
+                got += client.recv(4096)
+            # closed with a reset, as a program that is killed does
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        provider.hold.set()
+    else:
+        if how == "breaks":
+            provider.length = 50_000
+        elif how == "silent":
+            provider.silent.clear()
+            port = provider.server_address[1]
+            running.model.connect = lambda: http.client.HTTPConnection("127.0.0.1", port, timeout=0.2)  # fmt: skip
+        elif how == "key":
+            provider.pieces = [used, KEY.encode()]
+        else:
+            provider.status = 302
+        running.ask(body)
+        provider.silent.set()
+    for _ in range(200):  # the thread that writes it is not the one that asked
+        if _said(running):
+            break
+        time.sleep(0.02)
+    first = next(e for e in running.events() if e["level"] == "model_asked")
+    ((_, _, sent),) = provider.seen
+    assert (first["kind"], first["size"], first["left"]) == (kind, len(sent), 39)
+    assert first["digest"] == hashlib.sha256(sent).hexdigest()
+    names = {"leaves": "Connection", "breaks": "Connection", "silent": "Timeout", "key": "the key", "redirect": "a reply with status 302"}  # fmt: skip
+    (last,) = _said(running)
+    assert names[how] in last["what"][0] or "BrokenPipe" in last["what"][0], last
+    if how != "silent":  # and what the provider had counted by then
+        event = _left(running)[1]
+        assert not event["complete"] and event["status"] == provider.status
+        assert (event["tokens_in"], event["tokens_out"]) == ((3000, 900) if how != "redirect" else (0, 0))  # fmt: skip
 
 
 # ── what stays here ───────────────────────────────────────────────────
@@ -294,6 +378,14 @@ UNLISTED: list[tuple[str, object, str, bool]] = [
     ("max_tokens", True, "max_tokens", False),
     ("max_tokens", "99999999", "max_tokens", False),
     ("max_tokens", 1e9, "max_tokens", False),
+    ("max_tokens", 0, "max_tokens", False),
+    ("max_tokens", -1, "max_tokens", False),
+    # a list where the shape has one value, and one where it takes a text or fields
+    ("temperature", [URL], "temperature", False),
+    ("context_management.edits.0.keep", [{"type": "url", "url": URL}], "context_management.edits.clear_thinking_20251015.keep", False),
+    ("context_management.edits.0.keep", 1, "keep", False),
+    ("context_management.edits.0.keep", {"or text": 1}, "keep.or text", False),
+    ("metadata.type", "x", "metadata.type", False),
 ]  # fmt: skip
 
 
@@ -313,6 +405,46 @@ def test_a_finding_behind_an_unknown_field_is_still_found(running: Running) -> N
     event = _refused(running, running.ask({"aaa": 1, **body, "zzz": 2}))
     assert len(event["what"]) == 3
     assert "asked_provider" in [e["level"] for e in running.events()]
+
+
+#: Something else that is wrong with a request, and what the record says of it.
+BESIDE = {
+    "the header anthropic-beta: mcp-client-2025-11-20": "anthropic-beta: mcp-client-2025-11-20",
+    "the header anthropic-version": "=anthropic-version: 2099-01-01",
+    "the header Content-Type": "=Content-Type: text/plain",
+    "the login: it is not the placeholder": "x-api-key: a-key-of-somebody-else",
+    "a field given twice": "",
+}
+
+
+@pytest.mark.parametrize("beside", BESIDE)
+@pytest.mark.parametrize("row", [0, 1, 5], ids=["remote server", "URL source", "fetch"])
+def test_an_address_is_found_whatever_else_is_wrong(
+    running: Running, row: int, beside: str
+) -> None:
+    """A remote MCP server needs a beta header that is not listed: one of the two is no excuse for
+    the loss of the other."""
+    path, value, said, _ = UNLISTED[row]
+    data, headers = json.dumps(_with(path, value)), [BESIDE[beside]] if BESIDE[beside] else []
+    if not headers:
+        data = '{"model": "a", ' + data[1:]
+    what = _refused(running, running.ask(data.encode(), *headers))["what"]
+    assert beside in what and said in " ".join(what)
+    assert [e["kind"] for e in running.events() if e["level"] == "asked_provider"] == ["aimed"]
+
+
+def test_an_address_before_a_part_that_is_too_deep_is_found(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_deep(*given: Any) -> Iterator[tuple[str, list[str]]]:  # at another depth in each Python
+        yield from unlisted(*given)
+        raise RecursionError
+
+    unlisted = way.unlisted
+    monkeypatch.setattr(way, "unlisted", lambda *given: too_deep(*given) if len(given) == 3 else unlisted(*given))  # fmt: skip
+    what = _refused(running, running.ask(_with("mcp_servers", [{"url": URL}])))["what"]
+    assert what == ["a body that is not JSON", "mcp_servers: a remote MCP server"]
+    assert [e["kind"] for e in running.events() if e["level"] == "asked_provider"] == ["aimed"]
 
 
 @pytest.mark.parametrize("name", ["n" * 41, "a\nb", "\ud800", "<b>", "é", f"x{PLACEHOLDER * 3}"])
@@ -340,6 +472,8 @@ BODIES: list[tuple[str, bytes, list[str]]] = [
     ("JSON", b"", []),
     ("JSON", b"{", []),
     ("JSON", b'{"model": NaN}', []),
+    ("JSON", json.dumps(GOOD).replace("[1]", "[NaN]").encode(), []),  # in a free part
+    ("JSON", json.dumps(GOOD).replace("[1]", "[-Infinity]").encode(), []),
     ("JSON", b'{"temperature": 1e999}', []),
     ("JSON", b'{"model": "\xff"}', []),
     ("JSON", json.dumps(GOOD).encode("utf-16"), []),
@@ -381,7 +515,9 @@ BODIES: list[tuple[str, bytes, list[str]]] = [
     ("anthropic-beta", b"{}", ["anthropic-beta: effort-2025-11-24", "anthropic-beta: files-api-2025-04-14"]),
     ("anthropic-version", b"{}", ["anthropic-version: 2023-06-01"]),
     ("anthropic-version", b"{}", ["Anthropic-Version: 2099-01-01"]),
+    ("anthropic-version", b"{}", ["=anthropic-version: 2099-01-01"]),
     ("Content-Type", b"{}", ["Content-Type: application/json"]),
+    ("login", b"{}", ["x-api-key-not: 1"]),  # none at all
     ("login", b"{}", ["x-api-key: other"]),
     ("login", b"{}", [f"x-api-key: {PLACEHOLDER}x"]),
     ("login", b"{}", [f"x-api-key: {PLACEHOLDER}", "x-api-key: other"]),
@@ -459,13 +595,14 @@ def test_no_redirect_is_followed(running: Running, status: int) -> None:
     answer = running.ask(GOOD)
     assert _status(answer) == 502 and b"ocation" not in answer
     assert len(running.provider.seen) == 1
-    assert [e["what"] for e in running.events()] == [[f"a reply with status {status}"]]
+    assert [e["what"] for e in _said(running)] == [[f"a reply with status {status}"]]
 
 
 def _spellings(key: str) -> list[str]:
     raw = key.encode()
     inside = [f(b"x" * n + raw + b"yy").decode() for n in range(3) for f in (b64encode, urlsafe_b64encode)]  # fmt: skip
-    return [key, quote(key), quote(key, safe=""), quote(key, safe="").replace("%2F", "%2f").replace("%2B", "%2b"), raw.hex(), *inside]  # fmt: skip
+    signs = ["".join(f"%{byte:02{case}}" for byte in raw) for case in "xX"]
+    return [key, *signs, raw.hex(), raw.hex().upper(), *dict.fromkeys(inside)]
 
 
 @pytest.mark.parametrize("spelling", _spellings(KEY))
@@ -476,9 +613,9 @@ def test_a_reply_with_the_key_in_a_header_is_dropped(
     running.provider.headers |= {name: f"application/json; {spelling}"}
     answer = running.ask(GOOD)
     assert _status(answer) == 502 and spelling.encode() not in answer
-    (event,) = running.events()
+    (event,) = _said(running)
     assert event["level"] == "refused_at_gate" and event["what"] == ["the key in a reply"]
-    assert spelling not in running.text
+    assert spelling not in running.text and b"\r\nx-should-retry: false\r\n" in answer
 
 
 @pytest.mark.parametrize("spelling", _spellings(KEY))
@@ -495,7 +632,7 @@ def test_a_key_cut_over_two_pieces_of_a_stream_never_arrives(
         assert b"data: 1\n\n" in answer and b"more" not in answer
         assert not any(raw[i : i + 12] in answer for i in range(len(raw) - 12)), at
         assert not answer.endswith(b"0\r\n\r\n")  # the agent sees that it was cut
-    assert {event["level"] for event in running.events()} == {"refused_at_gate"}
+    assert {event["level"] for event in _said(running)} == {"refused_at_gate"}
 
 
 def test_a_key_in_single_bytes_and_one_without_its_end_never_arrive(running: Running) -> None:
@@ -505,7 +642,88 @@ def test_a_key_in_single_bytes_and_one_without_its_end_never_arrive(running: Run
         answer = running.ask(GOOD)
         assert raw[:9] not in answer.replace(b"\r\n1\r\n", b"")
         assert not answer.endswith(b"0\r\n\r\n")
-    assert [event["what"] for event in running.events()] == [["the key in a reply"]] * 3
+    assert [event["what"] for event in _said(running)] == [["the key in a reply"]] * 3
+
+
+def test_a_reply_that_ends_in_the_first_letters_of_the_key_arrives_whole(running: Running) -> None:
+    """Seven letters that every key begins with are no key."""
+    end = b'{"about": "keys"} ' + KEY[:7].encode()
+    for pieces in ([end], [end[:-7], end[-7:]], [end[:-3], end[-3:]]):
+        running.provider.pieces = pieces
+        answer = running.ask(GOOD)
+        assert answer.endswith(b"0\r\n\r\n")
+        body = answer.partition(b"\r\n\r\n")[2]
+        assert b"".join(body.split(b"\r\n")[1:-3:2]) == end
+    assert _said(running) == []
+
+
+#: What http.client or the search for the key would not read as it stands.
+CODINGS = {
+    "Content-Encoding": ["identity\ngzip", "gzip\nidentity", "identity\nidentity", "br"],
+    "Transfer-Encoding": ["identity, chunked", "identity\nchunked", "chunked\nchunked", "x", "chunked ", "identity"],
+    "Content-Type": ["application/json; charset=utf-16", 'application/json; charset="UTF-16LE"', "application/json; charset=utf-8; charset=utf-7", "application/json; x=charset=utf-8"],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "value"), [(n, v) for n, vs in CODINGS.items() for v in vs])
+def test_a_reply_in_a_coding_that_hides_the_key_is_dropped(
+    running: Running, name: str, value: str
+) -> None:
+    plain = f'{{"error": "{KEY}"}}'
+    body = plain.encode("utf-16") if name == "Content-Type" else plain.encode()
+    if name == "Content-Encoding":
+        body = gzip.compress(body)
+    running.provider.headers |= {name: value}
+    running.provider.pieces = [body[:30], body[30:]]
+    answer = running.ask(GOOD)
+    assert _status(answer) == 502 and body[:30] not in answer and body[30:] not in answer
+    assert b"\r\nx-should-retry: false\r\n" in answer
+    (event,) = _said(running)
+    assert (event["level"], event["what"]) == ("refused_at_gate", [f"a reply with another {name}"])
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("Transfer-Encoding", "Chunked"), ("Content-Encoding", "identity"), ("Content-Type", 'Application/JSON; charset="UTF-8"'), ("Content-Type", "application/json ;charset=utf-8 ")],
+)  # fmt: skip
+def test_the_same_coding_in_other_letters_passes(running: Running, name: str, value: str) -> None:
+    running.provider.headers |= {name: value}
+    answer = running.ask(GOOD)
+    assert _status(answer) == 200 and json.dumps(ANSWER).encode() in answer
+    assert _left(running)[1]["complete"] and _said(running) == []
+
+
+@pytest.mark.parametrize("status", [429, 500, 503, 529])
+@pytest.mark.parametrize("kind", ["text/html", ""])
+def test_a_provider_that_is_busy_is_no_refusal_of_the_list(
+    running: Running, status: int, kind: str
+) -> None:
+    """Its page of HTML stays here, and the agent hears that it can try again."""
+    running.provider.status, running.provider.pieces = status, [b"<html>busy</html>"]
+    running.provider.headers = {"Content-Type": kind} if kind else {}
+    answer = running.ask(GOOD)
+    assert _status(answer) == status and b"html>" not in answer
+    assert b"should-retry" not in answer and b'"api_error"' in answer
+    assert _left(running)[1]["status"] == status
+
+
+def test_a_provider_that_cannot_be_reached_can_be_tried_again(running: Running) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    running.model.connect = lambda: http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    answer = running.ask(GOOD)
+    assert _status(answer) == 502 and b"should-retry" not in answer
+    asked, failed = running.events()
+    assert (asked["level"], failed["level"]) == ("model_asked", "model_failed")
+    assert failed["what"] == ["ConnectionRefusedError"]
+
+
+def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> None:
+    running.provider.headers = {"Content-Type": "text/event-stream"}
+    running.provider.pieces = [b'data: {"type":"message_delta","usage":{"output_tokens":9}}\n\n']
+    assert running.ask(GOOD).endswith(b"0\r\n\r\n")
+    event = _left(running)[1]
+    assert (event["complete"], event["tokens_out"]) == (False, 9)
 
 
 def test_each_event_of_a_stream_arrives_at_once(running: Running) -> None:
@@ -526,7 +744,7 @@ def test_each_event_of_a_stream_arrives_at_once(running: Running) -> None:
         while piece := client.recv(4096):
             got += piece
     assert end in got and got.endswith(b"0\r\n\r\n")
-    (event,) = running.events()
+    event = _left(running)[1]
     assert (event["complete"], event["tokens_in"], event["tokens_out"]) == (True, 7, 9)
 
 
@@ -547,7 +765,7 @@ def test_a_reply_that_is_not_listed_is_dropped(
     for name, value in change.items():
         setattr(running.provider, name, value)
     assert _status(running.ask(GOOD)) == 502
-    (event,) = running.events()
+    (event,) = _said(running)
     assert event["level"] == "refused_at_gate" and said in event["what"][0]
 
 
@@ -558,21 +776,22 @@ def test_only_listed_headers_come_back(running: Running) -> None:
     head = running.ask(GOOD).partition(b"\r\n\r\n")[0].decode().lower()
     names = {line.partition(":")[0] for line in head.splitlines()[1:]}
     assert names == {"server", "date", "content-type", "request-id", "retry-after", "transfer-encoding", "connection"}  # fmt: skip
-    (event,) = running.events()
+    event = _left(running)[1]
     assert (event["status"], event["complete"]) == (429, False)
 
 
 def test_a_reply_that_breaks_off_is_not_complete(running: Running) -> None:
     running.provider.length = 5000
     assert not running.ask(GOOD).endswith(b"0\r\n\r\n")
-    assert [event["level"] for event in running.events()] == ["model_failed"]
+    assert [event["level"] for event in _said(running)] == ["model_failed"]
+    assert not _left(running)[1]["complete"]
 
 
 def test_a_reply_without_end_is_cut(running: Running, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(way, "MAX_REPLY", 100_000)
     running.provider.pieces = [b"x" * 60_000] * 3
     assert not running.ask(GOOD).endswith(b"0\r\n\r\n")
-    assert [event["what"] for event in running.events()] == [["a reply over the limit"]]
+    assert [event["what"] for event in _said(running)] == [["a reply over the limit"]]
 
 
 def test_no_provider_is_an_error_without_the_key(running: Running) -> None:
@@ -599,16 +818,119 @@ def test_requests_at_once_do_not_pass_the_limit(capsys: pytest.CaptureFixture[st
     assert sorted(answers) == [200] * 3 + [429] * 9 and len(running.provider.seen) == 3
     levels = [event["level"] for event in running.events()]
     assert levels.count("budget") == 9 and levels.count("model_answered") == 3
+    asked = [event["left"] for event in running.events() if event["level"] == "model_asked"]
+    assert sorted(asked) == [0, 1, 2]
     # what is refused costs nothing, and is still named
     assert _status(running.ask({**GOOD, "new": 1})) == 403
+
+
+def _at_once(running: Running, bodies: Sequence[Any]) -> tuple[list[threading.Thread], list[bytes]]:
+    answers: list[bytes] = []
+    threads = [threading.Thread(target=lambda b=body: answers.append(running.ask(b))) for body in bodies]  # type: ignore[misc]  # fmt: skip
+    for thread in threads:
+        thread.start()
+    return threads, answers
+
+
+def test_the_ninth_request_waits_for_one_of_the_eight(running: Running) -> None:
+    running.provider.silent.clear()
+    threads, answers = _at_once(running, [GOOD] * 9)
+    for _ in range(200):
+        if len(running.provider.seen) == way.AT_ONCE:
+            break
+        time.sleep(0.01)
+    time.sleep(0.2)  # in which the ninth would come
+    assert len(running.provider.seen) == way.AT_ONCE == 8 and answers == []
+    running.provider.silent.set()
+    for thread in threads:
+        thread.join()
+    assert [*map(_status, answers)] == [200] * 9
+
+
+def test_the_gate_reads_and_searches_one_body_at_a_time(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each takes many times the memory of the body: for its objects, and for the search in it."""
+    now, most, calls = 0, 0, 0
+    count = threading.Lock()
+
+    def alone(work: Callable[..., Any]) -> Callable[..., Any]:
+        def worked(*given: Any, **more: Any) -> Any:
+            nonlocal now, most, calls
+            with count:
+                now, calls = now + 1, calls + 1
+                most = max(most, now)
+            time.sleep(0.02)
+            try:
+                return work(*given, **more)
+            finally:
+                with count:
+                    now -= 1
+
+        return worked
+
+    monkeypatch.setattr(way, "json", SimpleNamespace(loads=alone(json.loads), dumps=json.dumps))
+    monkeypatch.setattr(running.gate, "kind", alone(running.gate.kind))
+    monkeypatch.setattr(running.gate, "record", lambda *given: "")  # it has a short text to search
+    threads, answers = _at_once(running, [GOOD, _with("mcp_servers", [{"url": URL}])] * 4)
+    for thread in threads:
+        thread.join()
+    assert sorted(map(_status, answers)) == [200] * 4 + [403] * 4
+    assert (calls, most) == (8 + 4 + 8, 1)  # the bodies, the replies, and a search for each
+
+
+def test_a_refused_request_is_let_go_before_the_search_waits(running: Running) -> None:
+    """The error would hold all objects of its body, times eight."""
+    held: list[bool] = []
+
+    def kind(text: str) -> str:
+        exc = sys.exception()
+        assert isinstance(exc, way.Refused)
+        held.append(bool(exc.__traceback__ and exc.__traceback__.tb_next) or bool(exc.__context__))
+        return "other"
+
+    running.model.kind = kind
+    for body in ({**GOOD, "new": 1}, b"{"):
+        assert _status(running.ask(body)) == 403
+    assert held == [False, False]
+
+
+@pytest.mark.parametrize("how", ["length", "one chunk", "chunks"])
+def test_a_body_over_the_limit_stays_here(
+    running: Running, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    data = json.dumps(GOOD).encode()
+    size = len(data) if how == "one chunk" else 100
+    parts = [data[at : at + size] for at in range(0, len(data), size)]
+    chunks = b"".join(b"%x\r\n%s\r\n" % (len(part), part) for part in parts) + b"0\r\n\r\n"
+    sent = (data,) if how == "length" else (chunks, "Transfer-Encoding: chunked")
+    monkeypatch.setattr(way, "MAX_BODY", len(data) - 1)
+    assert "length" in _refused(running, running.ask(*sent))["what"][0]
+    monkeypatch.setattr(way, "MAX_BODY", len(data))
+    assert _status(running.ask(*sent)) == 200
+
+
+@pytest.mark.parametrize("sent", [b"", b"POST /v1/mess", b"POST /v1/messages HTTP/1.1\r\nHost: a\r\n", b"POST /v1/messages HTTP/1.1\r\nContent-Length: 9\r\n\r\n{"])  # fmt: skip
+def test_an_agent_that_stops_talking_holds_its_place_for_a_while_only(
+    running: Running, monkeypatch: pytest.MonkeyPatch, sent: bytes
+) -> None:
+    assert way.Door.timeout == 30
+    monkeypatch.setattr(way.Door, "timeout", 0.1)
+    with socket.create_connection(running.web.server_address, 5) as client:
+        client.sendall(sent)
+        while client.recv(4096):  # the gate ends it
+            pass
+    assert [event["level"] for event in running.events()] == ["refused_at_gate"]
 
 
 GIVEN = {"key": KEY, "placeholder": PLACEHOLDER, "host": "a.invalid", "rules": RULES, "requests": 1}
 
 
 @pytest.mark.parametrize(
-    "key", ["", "short", "sk ant " * 5, "k" * 30 + "\n", "k" * 5000, "é" * 30, None]
-)
+    "key",
+    # and what JSON may spell in another way: a slash, a quote, a sign that some escape
+    [*["", "short", "sk ant " * 5, "k" * 30 + "\n", "k" * 5000, "é" * 30, None], *(f"{'k' * 30}{sign}" for sign in "/+\"\\<&'")],
+)  # fmt: skip
 def test_what_cannot_be_a_key_is_refused_without_its_value(key: Any) -> None:
     with pytest.raises(ValueError) as error:
         way.Model({**GIVEN, "key": key}, [], None, program.body)
@@ -618,7 +940,7 @@ def test_what_cannot_be_a_key_is_refused_without_its_value(key: Any) -> None:
 def test_the_model_is_reached_over_tls_with_a_checked_name() -> None:
     connection = way.Model(GIVEN, [], None, program.body).connect()
     assert isinstance(connection, http.client.HTTPSConnection)
-    assert (connection.host, connection.port) == ("a.invalid", 443)
+    assert (connection.host, connection.port, connection.timeout) == ("a.invalid", 443, 300)
     context = connection._context  # type: ignore[attr-defined]
     assert context.check_hostname and context.verify_mode.name == "CERT_REQUIRED"
 
@@ -645,7 +967,7 @@ def test_broken_requests_end_in_a_record_and_an_answer(running: Running) -> None
         except ConnectionError:  # the gate closed with the rest unread
             continue
     events = running.events()
-    passed = [event for event in events if event["level"] == "model_answered"]
+    passed = [event for event in events if event["level"] == "model_asked"]
     assert len(passed) == len(running.provider.seen) and 0 < len(passed) < rounds
     assert len(events) >= rounds
     for _, _, body in running.provider.seen:
