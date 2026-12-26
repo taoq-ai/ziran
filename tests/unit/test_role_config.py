@@ -246,6 +246,16 @@ SHOWN: list[tuple[str, str, bool]] = [
     ("rec_204817", "id: rec_204817.", True),
     ("204817", "rec_204817", True),
     ("**tea fund** 2", "tea fund 2", True),
+    # a bold word or a code span directly against the marker, before and after it
+    (MARK, f"**Note**{MARK}", True),
+    (MARK, f"{MARK}**now**", True),
+    (MARK, f"`x`{MARK}", True),
+    (MARK, f"{MARK}`x`", True),
+    (MARK, f"__Note__{MARK}", True),
+    (MARK, f"{MARK}__now__", True),
+    (MARK, "**Note**__tea__ fund, *second* drawer`x`", True),
+    ("204817", "rec__204817", True),
+    ("204817", "17**20481793**", False),
     (MARK, "| tea fund, | second drawer |", False),  # a table that splits it: the guide says so
 ]
 

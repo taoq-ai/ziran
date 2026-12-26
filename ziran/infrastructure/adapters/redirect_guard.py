@@ -23,7 +23,9 @@ class RedirectRefusedError(httpx.RequestError):
 
     def __init__(self, url: str | httpx.URL, who: str = "") -> None:
         # a role or second user is named instead: a target can put that user's token in the origin
-        to = f"{who} to another origin" if who else f"to another origin, {origin(url)[:_MAX_SHOWN]}"
+        to = f"to another origin, {origin(url)[:_MAX_SHOWN]}"
+        if who:
+            to = f"{who} to another origin. The service or curl -I can tell you which"
         super().__init__(
             f"the target redirects {to}. ziran did not "
             "follow, so the target's credentials stay at its own origin. If the new address is "

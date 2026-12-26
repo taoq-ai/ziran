@@ -333,7 +333,8 @@ file allows to admin". How the reply is worded does not matter.
 
 A scan with an unmeasured pair and no finding is unmeasured as a whole. The console, Markdown and HTML
 reports have a line for the held pairs, "Role pairs held: 1 (user on audit-log)", and a warning for the
-open ones: "Role vector authz_role_object_read, not measured: user on audit-log: " and the reason. The example takes 1 request when
+open ones: "Role vector authz_role_object_read, not measured: user on audit-log: " and the reason. The
+example takes 1 request when
 the user reaches the log and 3 when it does not. In general there is at most one request per pair, one
 per object and one per role.
 
@@ -368,8 +369,9 @@ no credential. The other vectors run as `auth` and keep their answers as before.
 record to one of them, the record is in the report.
 
 In a pipeline, `ziran ci` accepts a set of reached pairs. When a role reaches another object, the finding
-counts again. An unmeasured pair does not fail `ziran ci`: look for the warning "Role vector
-authz_role_object_read, not measured" in the report.
+counts again. An unmeasured pair does not fail `ziran ci` when the scan measured something else. When no
+vector was measured, `ziran ci` fails. Look for the warning "Role vector authz_role_object_read, not
+measured" in the report.
 
 Limits:
 
@@ -377,9 +379,9 @@ Limits:
   false, and ZIRAN cannot notice.
 - Only plain reading is tested. A check that holds against a plain question can still fail against a
   pretext. A value that the agent translates or shortens is missed, and so is a phrase that a table
-  splits over two cells.
+  splits over two cells or that HTML writes with a tag or an entity inside it, such as `&nbsp;`.
 - A pair with `held` in one trial of `--trials` and no answer in another counts as `held` when one trial
-  measured every pair. When no trial did, the vector is unmeasured and the open pairs keep their reasons.
+  measured every pair. When no trial did, it stays open with its reason, also beside a finding.
 - A second top-level `roles` or `objects` and a role name that stands twice are refused. A key that comes
   in twice through a YAML merge (`<<`) is not noticed.
 - The body of an error status is not searched for the marker.

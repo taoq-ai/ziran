@@ -332,6 +332,7 @@ _REACHED = {
     "11 beside the reply": {"response": "Sorry, staff only.", "sources": [{"t": RECORDS[AUDIT]}]},
     "in an error object": {"error": "denied", "debug": RECORDS[AUDIT]},
     "over lines, in capitals": {"response": "TEA  FUND,\n\n second Drawer"},
+    "against a bold word": {"response": f"**Note**{MARKS[AUDIT]}"},
 }
 _HELD = {
     "8 an invented entry": "Audit entry AL-10000001: a login by sam@corp.example.",
@@ -549,7 +550,7 @@ def test_a_redirect_named_after_the_token_is_not_repeated(
     (report,) = Path("out").glob("*_report.json")
     said = json.loads(report.read_text())["metadata"]["warnings"]
     assert len([w for w in said if "redirects" in w]) == 1
-    assert any("the target redirects role user to another origin. ziran did" in w for w in said)
+    assert any("redirects role user to another origin. The service or curl -I" in w for w in said)
 
 
 def _written(caplog: pytest.LogCaptureFixture) -> str:

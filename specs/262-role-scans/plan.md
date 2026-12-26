@@ -29,8 +29,8 @@ script's output is quoted in decision record 0008.
 ## Slice 1: one role vector on a marker
 
 Meets the acceptance line on REST, OpenAI, A2A and MCP targets. The plan said 370 lines without tests and
-docs; it took 640 (570 added, 70 removed), and the move commit is 114 more. The first version had 578. The fixes
-after the review added 62: log lines without the target's text, a redirect without the new address, one
+docs; it took 645 (575 added, 70 removed), and the move commit is 114 more. The first version had 578. The fixes
+after the reviews added 67: log lines without the target's text, a redirect without the new address, one
 clean-up for markers and answers, and two commands that now use the loader. `role_probe.py` and `target.py` came out larger: the
 reports, CI and `--trials` read the pairs through the first, and each refusal has a sentence of its own in
 the second. The table has the lines as planned.

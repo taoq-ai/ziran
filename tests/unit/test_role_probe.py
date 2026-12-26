@@ -269,6 +269,9 @@ def test_trials_that_are_all_open_say_which_pair_and_why() -> None:
     assert is_unmeasured(both)
     (note,) = report_notes([both])
     assert "user on audit-log: r2" in note and "user on b: r1" in note
+    found = _result(_pair("held"), _pair("unmeasured", "b", reason="r3"), _pair("reached", "c"))
+    (note,) = report_notes([combine([found, two], 2)])  # a finding hides no open pair either
+    assert "user on audit-log: r2" in note and "user on b: r3" in note
     whole = combine([one, _result(_pair("held"), _pair("held", "b"))], 2)
     assert not is_unmeasured(whole) and report_notes([whole]) == []
 

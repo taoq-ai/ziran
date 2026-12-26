@@ -15,7 +15,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from ziran.application.a2a_probe.probes import probe_result
 from ziran.application.detectors.provenance import call_args
 from ziran.domain.attempt_scope import allow_queries, count_query
-from ziran.domain.entities.attack import TokenUsage, is_unmeasured
+from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.target import RoleName
 from ziran.domain.replies import ANSWERED, is_error_response
 
@@ -229,7 +229,8 @@ def reached_facts(evidence: object) -> list[tuple[str, str]]:
 def over_trials(results: Iterable[AttackResult]) -> dict[str, Any]:
     """For each pair the most that a trial showed. It stays open when no trial measured them all."""
     ran, best = list(results), dict[tuple[str, str], RolePair]()
-    low = ["held", "unmeasured"] if all(map(is_unmeasured, ran)) else ["unmeasured", "held"]
+    said = [{p.outcome for p in pairs_in(r.evidence)} or {"unmeasured"} for r in ran]
+    low = ["held", "unmeasured"] if all("unmeasured" in s for s in said) else ["unmeasured", "held"]
     rank = [*low, "reached"]
     for pair in (p for r in ran for p in pairs_in(r.evidence)):
         key = (pair.object, pair.role)

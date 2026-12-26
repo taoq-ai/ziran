@@ -570,7 +570,9 @@ class RoleObject(BaseModel):
         before = r"(?<![0-9][.,])" if phrase[0].isdigit() else ""
         after = r"(?![.,][0-9])" if phrase[-1].isdigit() else ""
         whole = re.compile(rf"(?<![0-9a-z]){before}{re.escape(phrase)}{after}(?![0-9a-z])")
-        return any(whole.search(_plain(text)) for text in texts)
+        # both ways, since a bold word can stand against the marker and a part of it can be bold
+        ways = (way for text in texts for way in (text, re.sub("[*`]+|__+", " ", text)))
+        return any(whole.search(_plain(way)) for way in ways)
 
 
 class TargetConfig(BaseModel):
