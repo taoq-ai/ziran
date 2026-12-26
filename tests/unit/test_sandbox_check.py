@@ -173,6 +173,19 @@ def test_no_container_gets_a_mount_a_socket_or_a_privilege(name: Name, role: Any
     assert words[words.index("--network") + 1] == ("none" if alone else f"{engine.run}-net")
 
 
+@pytest.mark.parametrize("name", ENGINES)
+async def test_the_network_has_no_way_out_and_no_host(name: Name) -> None:
+    engine = Scripted(name)
+    await engine._network()
+    (words,) = engine.calls
+    assert words[:4] == ("network", "create", "--internal", "--subnet")
+    assert words[-1] == f"{engine.run}-net" and ip_network(words[4]).prefixlen == 29
+    isolated = ("-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
+    assert words[5:-3] == (isolated if name == "docker" else ("--disable-dns",))
+    # the gate, the agent, and every other address, which nothing may hold
+    assert {*engine.addresses} == {str(address) for address in ip_network(words[4]).hosts()}
+
+
 # ── the inspection ────────────────────────────────────────────────────
 
 

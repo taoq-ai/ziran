@@ -249,6 +249,27 @@ async def test_a_program_that_cannot_start_leaves_nothing(name: Name) -> None:
         assert engine.started  # it was the program and not the container
 
 
+async def test_the_agent_owns_its_folders_and_what_is_copied_in(name: Name) -> None:
+    engine = Altered(name, list, ())
+    await engine.connect()
+    look = (
+        "import json, os\nplaces = ['/work', '/home/agent', '/work/a.txt']\n"
+        "for place in places[:2]: open(place + '/new', 'w').close()\n"
+        "open('/work/a.txt', 'a').write('more')\n"
+        "print(json.dumps([os.stat(place).st_uid for place in places]))"
+    )
+    chown = "import os\nfor path in ('/work', '/home/agent'): os.chown(path, 1000, 1000)"
+    try:
+        await engine.prepare(_image(name))
+        await engine.create("owner", ["-I", "-c", chown])
+        assert [line async for line in engine.lines("owner")] == []
+        await engine.create("agent", ["-I", "-c", look])
+        await engine.copy_in("agent", "/work", {"a.txt": b"text"})
+        assert [line async for line in engine.lines("agent")] == ["[1000, 1000, 1000]"]
+    finally:
+        await engine.remove()
+
+
 async def test_the_gate_ends_by_itself(name: Name) -> None:
     engine = Altered(name, list, ())
     await engine.connect()

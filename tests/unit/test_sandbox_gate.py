@@ -172,6 +172,23 @@ def test_the_numbers_have_no_gap_and_end_at_the_cap(
     assert running.gate.full.is_set()
 
 
+def test_the_gate_listens_on_its_own_address_alone(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bound: list[tuple[str, int]] = []
+
+    class Recorded(socket.socket):
+        def bind(self, address: Any) -> None:
+            bound.append(address)
+            super().bind(("127.0.0.1", 0))  # the real ports need a privilege
+
+    monkeypatch.setattr(socket, "socket", Recorded)
+    monkeypatch.setattr(sys, "argv", ["gate.py", "10.213.7.2", TOKEN, "0"])
+    program.main()
+    assert sorted(bound) == [("10.213.7.2", port) for port in (53, 80, 443)]
+    assert json.loads(capsys.readouterr().out) == {"n": 1, "level": "ready"}
+
+
 @pytest.mark.parametrize("name", ["gate", "probe"])
 def test_a_program_for_a_stock_image_imports_the_standard_library_alone(name: str) -> None:
     source = programs()[name]
