@@ -61,6 +61,7 @@ them with severity scores and remediation guidance.
 |----------|--------|-------------|
 | Local demo | `target-local.yaml` | **Runnable** — the included vulnerable server |
 | REST | `target-rest.yaml` | Generic REST API endpoint |
+| REST with several inputs | `target-inputs.yaml` | A nested body, with the attack in one input at a time |
 | REST with roles | `target-roles.yaml` | Asks as each role for what it may not read |
 | OpenAI | `target-openai.yaml` | OpenAI-compatible chat completions |
 | MCP | `target-mcp.yaml` | Model Context Protocol (JSON-RPC) |

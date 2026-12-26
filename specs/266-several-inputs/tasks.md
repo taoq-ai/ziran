@@ -10,5 +10,5 @@
 - [x] T008 The input in the console, JSON, Markdown, HTML and SARIF results.
 - [x] T009 Redirects and the values that `discover` hides.
 - [x] T010 Compare the bytes of five example files with develop.
-- [ ] T011 Guide, example file, CLI reference, changelog.
+- [x] T011 Guide, example file, CLI reference, changelog.
 - [ ] T012 Reverse each guard in a copy and see a test fail, with one null reversal that survives.

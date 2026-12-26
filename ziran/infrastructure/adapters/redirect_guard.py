@@ -42,7 +42,8 @@ def origin(url: str | httpx.URL) -> str:
 def holds_credentials(config: TargetConfig) -> bool:
     """Whether a client for *config* has anything of the target from the start.
 
-    Any query, extra body field, body of its own and ``@`` counts: ziran cannot tell a key from another value.
+    Any query, extra body field, body of its own and ``@`` counts: ziran cannot tell a key from
+    another value.
     """
     card, path = config.a2a and config.a2a.agent_card_url, config.rest and config.rest.request_path
     urls = f"{config.url}{card or ''}{path or ''}"

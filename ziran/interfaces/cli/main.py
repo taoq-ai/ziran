@@ -824,7 +824,7 @@ def scan(
         raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
     safe_controls_cli.check(safe_controls, hostile_mcp)
 
-    if attack_input and not has_remote:
+    if attack_input is not None and not has_remote:
         raise click.UsageError("--attack-input needs --target with a rest.body in the file")
     if has_local and (framework is None or agent_path is None):
         console.print(

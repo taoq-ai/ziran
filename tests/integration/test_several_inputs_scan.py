@@ -306,3 +306,32 @@ def test_the_reports_and_ci_name_the_input(server: Server) -> None:
     assert finding(found)[0] == finding(message)[0] == finding(flat)[0]
     assert finding(found)[1] != finding(message)[1] == finding(flat)[1]
     assert finding(campaign_from_sarif(sarif)) == finding(found)
+
+
+def test_the_scope_check_and_validate_read_the_file_with_the_options(server: Server) -> None:
+    """A file that only loads with the options of the command line loads in every step."""
+    _file(server, body={"d": "{document}"}, inputs={"document": "A short text."})
+    target = yaml.safe_load(Path("target.yaml").read_text())
+    Path("target.yaml").write_text(yaml.safe_dump(target | {"protocol": "auto"}))
+    scope = {"operator": "o", "targets": [server.url], "sinks": []}
+    Path("scope.yaml").write_text(yaml.safe_dump(scope))
+    options = ["--protocol", "rest", "--attack-input", "document"]
+    scan(*options, "--exploit-scope", "scope.yaml", "--attest-authorized", "--tools", "live",
+         "--allow-live-tools")  # fmt: skip
+    assert {"d": NASTY} in server.bodies
+
+    server.raw.clear()
+    _file(server, attack_input="subject")
+    target = yaml.safe_load(Path("target.yaml").read_text())
+    Path("target.yaml").write_text(yaml.safe_dump(target | {"protocol": "auto"}))
+    said = [
+        CliRunner().invoke(cli, ["validate", "target.yaml", *more]).output
+        for more in ([], ["--protocol", "rest"])
+    ]
+    assert "rest.body needs protocol: rest" in " ".join(said[0].split())
+    assert "Config schema: URL" in said[1]
+    scoped = ["--exploit-scope", "scope.yaml", "--attest-authorized", "--allow-live-tools"]
+    run = CliRunner().invoke(cli, ["discover", "--target", "target.yaml", *scoped, *options[:2]])
+    assert run.exit_code == 0, run.output
+    assert len(server.bodies) == 8
+    assert all(b["ticket"]["messages"][0]["text"] == MESSAGE for b in server.bodies)

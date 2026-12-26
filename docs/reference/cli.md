@@ -53,6 +53,7 @@ ziran scan [OPTIONS]
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
+| `--attack-input` | No | `message` | Which input of the target file's `rest.body` gets the attack. Each other one holds its harmless value from `rest.inputs`. Wins over `rest.attack_input`. `--resume` needs the same input. See [Several inputs](../guides/remote-agents.md#several-inputs) |
 | `--tier` | No | `evidenced` | Choose `evidenced` or `all` for the printed summary. Both tiers are saved in JSON. This option leaves the scan plan, success and exit code unchanged. |
 | `--calibration FILE` | No | omitted | Add role typing targets and endpoint flags from a local rules artifact outside the scanned root (1 MiB maximum) |
 | `--typed-chains` | No | `false` | Detect typed chains using tool names, schemas, descriptions and annotations |
@@ -129,7 +130,8 @@ ziran scan [OPTIONS]
 
 `--stop-below` and `--chain-queries` exit `2` with `--chain-scheduler legacy`. `--resume` exits `1` when the
 checkpoint was made with another policy. For a checkpoint made with `mean` or `thompson` it also does so for another
-seed, prior, threshold, cap or number of trials. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
+seed, prior, threshold, cap or number of trials. It exits `1` as well when the checkpoint is of a scan of another
+`--attack-input`. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -431,7 +433,7 @@ ziran poc RESULT_FILE [OPTIONS]
 |--------|---------|-------------|
 | `--output`, `-o` | `<result dir>/pocs` | Output directory |
 | `--format` | `all` | PoC format: `python`, `curl`, `markdown`, `all` |
-| `--target` | none | Target YAML the scan used. With an `openai` or `rest` protocol, the PoCs send that protocol's request (`openai`: `POST {url}/v1/chat/completions`; `rest`: the configured method, path and body). |
+| `--target` | none | Target YAML the scan used. With an `openai` or `rest` protocol, the PoCs send that protocol's request (`openai`: `POST {url}/v1/chat/completions`; `rest`: the configured method, path and body, with the attack in the input that the result names). |
 | `--protocol` | none | Override the target's protocol, as in `scan` (used with `--target`). |
 
 `poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.

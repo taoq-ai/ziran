@@ -831,7 +831,7 @@ def load_target_config(
     try:
         if protocol:
             data["protocol"] = protocol
-        if attack_input and isinstance(rest := data.get("rest") or {}, dict):
+        if attack_input is not None and isinstance(rest := data.get("rest") or {}, dict):
             data["rest"] = rest | {"attack_input": attack_input}
         return TargetConfig(**data)
     except (ValueError, TypeError, KeyError) as exc:

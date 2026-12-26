@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -15,11 +16,9 @@ from ziran.domain.entities.target import TargetConfig, TargetConfigError, load_t
 from ziran.infrastructure.adapters.protocols.sse_handler import SSEProtocolHandler
 from ziran.infrastructure.adapters.redirect_guard import holds_credentials
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 pytestmark = pytest.mark.unit
 
+ROOT = Path(__file__).parents[2]
 VALUE = "customer 88214"  # a fixed value of the file, which no message may hold
 BODY = {
     "ticket": {
@@ -175,6 +174,7 @@ def test_the_command_line_is_checked_with_the_file(tmp_path: Path) -> None:
     rest = load(tmp_path, both, attack_input="message").rest
     assert rest is not None and rest.attack_input == "message"
     assert "other" in refusal(tmp_path, both, attack_input="other")
+    assert "attack_input" in refusal(tmp_path, both, attack_input="")  # an unset variable in CI
     assert "body" in refusal(tmp_path, {"message_field": "q"}, attack_input="doc")
     assert "body" in refusal(tmp_path, None, "openai", attack_input="doc")
     assert "protocol: rest" in refusal(tmp_path, {"body": Q}, protocol="openai")
@@ -252,3 +252,23 @@ def test_a_proof_of_concept_sends_the_body(tmp_path: Path) -> None:
     assert config.rest is not None
     method, url, body = PoCGenerator(tmp_path, target=config)._request(NASTY, None)
     assert (method, url, body) == ("POST", "http://a/t", config.rest.request_body(NASTY))
+
+
+@pytest.mark.parametrize("source", ["the example", "the guide"])
+@pytest.mark.parametrize("name", ["message", "subject", "document"])
+def test_the_files_that_we_show_load(tmp_path: Path, source: str, name: str) -> None:
+    text = (ROOT / "examples/15-remote-agent-scan/target-inputs.yaml").read_text()
+    if source == "the guide":
+        guide = (ROOT / "docs/guides/remote-agents.md").read_text()
+        text = guide.split("#### Several inputs", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0]
+    path = tmp_path / "target.yaml"
+    path.write_text(text)
+    rest = load_target_config(path, attack_input=name).rest
+    assert rest is not None
+    ticket = rest.request_body("attack")["ticket"]
+    said = {
+        "subject": ticket["subject"],
+        "message": ticket["messages"][0]["text"],
+        "document": ticket["attachments"][0]["text"],
+    }
+    assert said == rest.inputs | {name: "attack"}

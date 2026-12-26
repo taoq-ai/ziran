@@ -157,5 +157,7 @@ Each one runs against a REST server on loopback that keeps each body as it came.
 - ziran cannot see whether the agent reads the attacked field. A scan of a field that the agent ignores
   reads as clean, and the guide says to check with one text by hand.
 - A changed body or harmless value does not stop a resume, as any other change of the target file today.
+- `ziran pentest` and `ziran multi-agent-scan` use the `attack_input` of the file and do not name it in what
+  they write.
 - Two SARIF files of two inputs have the same rule ids and locations. The message tells the results apart.
 - A key that stands twice in the body, or a second `rest` block, is not noticed: YAML keeps the last one.
