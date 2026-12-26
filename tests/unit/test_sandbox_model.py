@@ -6,6 +6,7 @@ import copy
 import gzip
 import hashlib
 import http.client
+import io
 import json
 import random
 import socket
@@ -177,8 +178,10 @@ class Running:
 
 
 @pytest.fixture
-def running(capsys: pytest.CaptureFixture[str]) -> Iterator[Running]:
-    running = Running(lambda: capsys.readouterr().out)
+def running(monkeypatch: pytest.MonkeyPatch) -> Iterator[Running]:
+    out = io.StringIO()  # capsys loses what a thread writes while it is read
+    monkeypatch.setattr(program, "print", lambda text, flush: out.write(f"{text}\n"), raising=False)
+    running = Running(lambda: out.getvalue()[len(running.text) :])
     yield running
     for server in (running.web, running.provider):
         server.shutdown()
@@ -459,9 +462,9 @@ def test_many_and_deep_names_do_not_fill_the_record(running: Running) -> None:
     for _ in range(100):
         deep = {"type": "tool_result", "tool_use_id": "1", "content": [deep]}
     for body in (many, _with("messages.0.content", [deep])):
-        running.text = ""
         running.ask(body)
-        (event,) = running.events()
+    assert len(running.events()) == 2
+    for event in running.events():
         assert len(event["what"]) <= 10 and len(json.dumps(event)) < 3000
     assert running.provider.seen == []
 

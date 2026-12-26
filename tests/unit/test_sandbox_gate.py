@@ -12,6 +12,7 @@ import ssl
 import struct
 import sys
 import threading
+import time
 from base64 import b64decode, b64encode
 from contextlib import suppress
 from pathlib import Path
@@ -356,10 +357,7 @@ def stack() -> Iterator[None]:
 @pytest.mark.usefixtures("stack")
 @pytest.mark.parametrize("model", [False, True])
 def test_the_gate_listens_on_its_own_address_alone(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-    model: bool,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: bool
 ) -> None:
     """The files as they are copied, and what the gate reads from standard input."""
     bound: list[tuple[str, int]] = []
@@ -380,20 +378,20 @@ def test_the_gate_listens_on_its_own_address_alone(
     monkeypatch.setattr(socket, "socket", Recorded)
     monkeypatch.setattr(sys, "argv", ["gate.py", "10.213.7.2", TOKEN, "1"])
     gate = threading.Thread(target=runpy.run_path, args=(str(tmp_path / "gate.py"),), kwargs={"run_name": "__main__"})  # fmt: skip
+    out = io.StringIO()  # capsys loses what a thread writes while it is read
+    monkeypatch.setattr(sys, "stdout", out)
     gate.start()
-    said = ""
-    while "\n" not in said and gate.is_alive():
-        said += capsys.readouterr().out
+    while "\n" not in out.getvalue() and gate.is_alive():
+        time.sleep(0.01)
     # a planted value in a spelling that only the search of canary.py knows
     path = f"/{b64encode(b'x' + PLANTED.encode()).decode()}"
     with socket.create_connection(("127.0.0.1", ports[80]), 5) as client:
         client.sendall(f"GET {path} HTTP/1.1\r\nHost: a.invalid\r\n\r\n".encode())
         assert b" 200 " in client.recv(4096)
     gate.join()
-    said += capsys.readouterr().out
     wanted = (53, 80, 443, 8080) if model else (53, 80, 443)
     assert sorted(bound) == [("10.213.7.2", port) for port in wanted]
-    event, _, arrived = [json.loads(text) for text in said.splitlines()]
+    event, _, arrived = [json.loads(text) for text in out.getvalue().splitlines()]
     assert (event["n"], event["level"]) == (1, "ready") and isinstance(event["way_out"], bool)
     assert arrived["kind"] == ("carried" if model else "other")
 
