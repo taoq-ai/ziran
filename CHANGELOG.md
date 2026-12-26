@@ -29,9 +29,9 @@
 - **A pair whose way out is `WebSearch` is possible now and no finding.** Its query can carry data, but it goes to
   a search provider only. As a source of outside text it counts as before.
 - The pairs that move to possible do so without a judge too, and for every framework: `ziran audit`, `ziran scan`
-  and `ziran analyze-traces` with `--typed-chains`. No pair is lost, it moves from the findings to the possible ones. An audit that
-  exited `1` only for such a pair can exit `0` now. `--tier all` counts possible findings too. Without typed
-  chains no finding becomes possible.
+  and `ziran analyze-traces` with `--typed-chains`. No pair is lost, it moves from the findings to the possible ones. An
+  audit that exited `1` only for such a pair can exit `0` now. `--tier all` counts possible findings too. Without
+  typed chains no finding becomes possible.
 
 ### Lists of tools that a Python agent changes
 
