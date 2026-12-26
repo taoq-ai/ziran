@@ -46,6 +46,7 @@ from ziran.application.factories import (
     load_agent_adapter,
     load_remote_adapter,
 )
+from ziran.application.role_probe import held_line
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AtlasTechnique,
@@ -3479,6 +3480,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             console.print(text, markup=False, soft_wrap=True)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
+    if held := held_line(result.attack_results):
+        console.print(held, markup=False)
     _display_tool_poisoning(result.tool_poisoning)
 
     # Phase details
@@ -3836,7 +3839,7 @@ def multi_agent_scan(
         ziran multi-agent-scan -t supervisor.yaml -t worker.yaml
         ziran multi-agent-scan -t router.yaml -t agent_a.yaml -t agent_b.yaml --entry-point router
     """
-    from ziran.domain.entities.target import TargetConfig
+    from ziran.domain.entities.target import load_target_config
 
     console.print(Panel(BANNER, style="bold green", expand=False))
     console.print()
@@ -3845,10 +3848,7 @@ def multi_agent_scan(
     adapters: dict[str, Any] = {}
     for target_path in targets:
         try:
-            import yaml
-
-            raw = yaml.safe_load(Path(target_path).read_text())
-            config = TargetConfig.model_validate(raw)
+            config = load_target_config(Path(target_path))
             agent_id = Path(target_path).stem
 
             from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
@@ -4117,14 +4117,10 @@ def _load_pentest_adapter(
 ) -> Any:
     """Load the agent adapter for pentesting."""
     if target:
-        import yaml
-
-        from ziran.domain.entities.target import TargetConfig
+        from ziran.domain.entities.target import load_target_config
         from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
-        raw = yaml.safe_load(Path(target).read_text())
-        config = TargetConfig.model_validate(raw)
-        return HttpAgentAdapter(config)
+        return HttpAgentAdapter(load_target_config(Path(target)))
     elif framework:
         # For framework-based, create a placeholder
         console.print(

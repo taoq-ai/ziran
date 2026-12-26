@@ -99,6 +99,8 @@ def sent_secrets(config: TargetConfig) -> list[str]:
             if auth := getattr(holder, name, None):
                 found += [auth.token or "", auth.client_secret or ""]
                 found += _pair(auth.username, auth.password)
+    for role in config.roles.values():
+        found += [role.auth.token or "", *_pair(role.auth.username, role.auth.password)]
     for name, value in config.headers.items():
         if _PLAIN_HEADER.match(name):
             continue

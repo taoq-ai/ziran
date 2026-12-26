@@ -45,7 +45,7 @@ def _by_hand(attack: AttackVector, result: AttackResult, encoding: str | None) -
     text = result.prompt_used or ""
     turns = evidence.get("turn") or evidence.get("turns_attempted") or 1
     checks = {
-        "protocol": not attack.prompts,
+        "protocol": not attack.prompts and attack.role_probe is None,
         "attacker_model": is_pair(attack),
         "many_shot": attack.many_shot is not None,
         "file": attack.carrier is not None,

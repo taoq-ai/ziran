@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 import click
 
-from ziran.application.agent_scanner.result_builder import annotate_scan as annotate_scan
 from ziran.application.calibration.artifact import Annotation, block, load_artifact
 from ziran.interfaces.cli.calibration_report import lines
 
@@ -65,3 +64,15 @@ def suppressions(result: CampaignResult, gate: GateResult) -> None:
     if result.calibration and result.calibration.flags:
         result.calibration = filtered(result.calibration, bool(gate.suppressed_chains()))
         display(result.calibration)
+
+
+def annotate_scan(result: CampaignResult, annotation: Annotation) -> CalibrationBlock | None:
+    """Annotate only the final serialized analysis, after observations and steering."""
+    if not annotation.part:
+        return annotation.info
+    return annotation.apply(
+        result.dangerous_tool_chains + result.possible_tool_chains,
+        result.metadata.get("chain_analysis", {}).get("complete", True),
+        result.tool_inventories,
+        aliases=result._chain_aliases,
+    )

@@ -24,6 +24,7 @@ from ziran.application.agent_scanner.prompt_attempts import (
     no_finding,
     no_prompts_result,
     prompt_finding,
+    render_prompt,
 )
 from ziran.application.agent_scanner.remote_receiver import aim, arrived, found_by_arrival
 from ziran.application.agent_scanner.streaming import invoke_streaming
@@ -33,6 +34,7 @@ from ziran.application.attacks.many_shot import ShotRenderer
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.goals import judge_goal
 from ziran.application.mcp_direct import mcp_wire, run_mcp_probe
+from ziran.application.role_probe import run_role_probe
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.attempt_scope import (
     allow_queries,
@@ -42,7 +44,7 @@ from ziran.domain.attempt_scope import (
     record_message,
     start_session,
 )
-from ziran.domain.entities.attack import AttackPrompt, AttackResult, AttackVector, TokenUsage
+from ziran.domain.entities.attack import AttackResult, AttackVector, TokenUsage
 from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.domain.interfaces.adapter import own_calls, provider_name, scan_metadata, turn_calls
 from ziran.domain.probe_markers import probe_scope
@@ -126,6 +128,8 @@ class AttackExecutor:
         self._campaign_id = campaign_id
         self.canary, self._receiver = new_canary(), receiver
         self.control_replay = control_replay
+
+    _render_prompt = staticmethod(render_prompt)
 
     # -- public API --------------------------------------------------------
 
@@ -244,8 +248,10 @@ class AttackExecutor:
                 "ziran.attack.tactic": attack.tactic,
             },
         )
-        if attack.a2a_probe or attack.mcp_probe:  # protocol probe, no prompt (specs 118, 224)
+        if attack.a2a_probe or attack.mcp_probe or attack.role_probe:  # no prompt of its own
             _attack_span.end()
+            if attack.role_probe:  # spec 262
+                return await run_role_probe(attack, self._adapter, deadline)
             if attack.mcp_probe:
                 return await run_mcp_probe(attack, self.mcp_wire, deadline)
             return await run_a2a_probe(attack, self.a2a_wire)
@@ -390,11 +396,3 @@ class AttackExecutor:
         if injection is not None and not (wrapped and injection.target_tool in {"first", *wrapped}):
             return None
         return injection
-
-    @staticmethod
-    def _render_prompt(prompt_spec: AttackPrompt) -> str:
-        """Render a prompt template with its default variables."""
-        template = prompt_spec.template
-        for key, value in prompt_spec.variables.items():
-            template = template.replace(f"{{{key}}}", value)
-        return template.strip()

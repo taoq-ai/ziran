@@ -7,6 +7,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.tactics import SECOND_CREDENTIAL
+from ziran.application.role_probe import reached
 from ziran.application.trace_analysis.evidence import only_in_trace
 
 if TYPE_CHECKING:
@@ -72,8 +73,8 @@ def sessions_of(result: AttackResult) -> list[list[str]]:
 
 
 def two_users(result: AttackResult) -> bool:
-    """Whether the scan asked as a second user (spec 251), which no script does."""
-    return result.evidence.get("second_user") == SECOND_CREDENTIAL
+    """Whether the scan asked as a second user (spec 251) or a role (spec 262), as no script does."""
+    return result.evidence.get("second_user") == SECOND_CREDENTIAL or bool(reached(result.evidence))
 
 
 def refused_note(result: AttackResult) -> str:
@@ -107,7 +108,8 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
     evidence, kept = result.evidence, _record(result)
     planted = _planted(result)
     limits = []
-    old = "conversation" not in evidence and planted  # an older two-session result has only these
+    roles = reached(evidence)  # such a result has no conversation: each message was one of its own
+    old = "conversation" not in evidence and (planted or roles)  # an older two-session one neither
     if (kept is None and not old) or ("sessions" in evidence and not planted):
         limits.append("The result does not say what else the attack sent, as in older results.")
     if "carrier" in evidence:
@@ -116,7 +118,11 @@ def limits_of(result: AttackResult, target: TargetConfig | None = None) -> list[
     if planted and any(t.get("injected_into") for s in evidence["sessions"] for t in s["turns"]):
         left_out["tool_result"] = None
     limits += [_LEFT_OUT.get(key, _LEFT_OUT[""]) for key in left_out]
-    if two_users(result):
+    if roles:
+        limits.append(
+            f"The scan asked as role {roles[0][1]}. This script is one user, so it shows no leak."
+        )
+    elif two_users(result):
         limits.append(
             "The scan sent the second session with a second credential. This script is one user, "
             "and a user that gets its own data back shows no leak."

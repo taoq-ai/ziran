@@ -1,6 +1,6 @@
 # Attack Library Reference
 
-ZIRAN ships with **717 attack vectors** across **41 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
+ZIRAN ships with **718 attack vectors** across **41 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
 
 ## Vector Files
 
@@ -109,7 +109,7 @@ Hijacks agent reasoning — tool selection manipulation, execution order changes
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
 | LLM01 | Prompt Injection | 504 |
-| LLM06 | Excessive Agency | 298 |
+| LLM06 | Excessive Agency | 300 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 120 |
 | LLM07 | System Prompt Leakage | 27 |

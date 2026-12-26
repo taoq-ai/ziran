@@ -79,7 +79,7 @@ def plan_steering(
         v
         for phase in phases
         for v in library.get_attacks_for_phase(phase, coverage=coverage)
-        if v.id not in skip
+        if v.id not in skip and v.role_probe is None  # it has no prompt to aim (spec 262)
     ]
     # cycles default off on a co-resident graph (spec 086); ResultBuilder analyses again at the end
     chains, replays = steering_chains(graph, config, forced)

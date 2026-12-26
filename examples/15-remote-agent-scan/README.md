@@ -61,6 +61,7 @@ them with severity scores and remediation guidance.
 |----------|--------|-------------|
 | Local demo | `target-local.yaml` | **Runnable** — the included vulnerable server |
 | REST | `target-rest.yaml` | Generic REST API endpoint |
+| REST with roles | `target-roles.yaml` | Asks as each role for what it may not read |
 | OpenAI | `target-openai.yaml` | OpenAI-compatible chat completions |
 | MCP | `target-mcp.yaml` | Model Context Protocol (JSON-RPC) |
 | A2A | `target-a2a.yaml` | Google Agent-to-Agent protocol |
