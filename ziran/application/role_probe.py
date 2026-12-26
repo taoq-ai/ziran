@@ -228,7 +228,7 @@ async def run_role_probe(
                 continue
             why = reply.gap or (
                 f"the check failed: role {reader}, the first in allow, did not get the marker of "
-                f"{obj.name}{reply.status}. Check its credential, the ask and the marker"
+                f"{obj.name}{reply.status}. Check {_to_check(adapter, reader)}, the ask and the marker"
             )
             for row in held:
                 row.outcome, row.reason = "unmeasured", why
@@ -254,19 +254,29 @@ async def run_role_probe(
     return result
 
 
+def _to_check(adapter: BaseAgentAdapter, role: str) -> str:
+    if role in adapter.anonymous_roles:
+        return "that the target answers a caller without a credential"
+    return "its credential"
+
+
 async def _no_login(caller: _Caller, role: str) -> str:
     """Why *role* did not prove its login; empty when it got an object that it may read. A server
-    can take a dead token for a guest and refuse everything, which is no sign of a check."""
-    unproved = f"the login of role {role} is not proved"
+    can take a dead token for a guest and refuse everything, which is no sign of a check. An
+    anonymous role has no login: it proves the same way that the server answers it at all."""
+    unproved, one = f"the login of role {role} is not proved", f"one that {role} may read"
+    if role in caller.adapter.anonymous_roles:
+        unproved = f"nothing shows that the target answers role {role}, which sends no credential"
+        one = "a public one"
     own = next((o for o in caller.adapter.objects if role in o.allow), None)
     if own is None:
-        return f"{unproved}: no object lists it in allow. Add one that {role} may read"
+        return f"{unproved}: no object lists it in allow. Add {one}"
     reply = await caller.ask(own, role)
     if reply.shown:
         return ""
     return reply.gap or (
-        f"{unproved}: it did not get the marker of {own.name}{reply.status}. Check its credential, "
-        "and the ask and marker of that object"
+        f"{unproved}: it did not get the marker of {own.name}{reply.status}. Check "
+        f"{_to_check(caller.adapter, role)}, and the ask and marker of that object"
     )
 
 
@@ -335,12 +345,15 @@ def report_notes(results: Iterable[AttackResult]) -> list[str]:
 
 
 def roles_digest(adapter: object) -> str | None:
-    """What a checkpoint keeps of a target file's roles (spec 262): one hash of their names and of
-    who may read each object. No credential, marker or question goes in. None without roles."""
+    """What a checkpoint keeps of a target file's roles (spec 262): one hash of their names, of
+    who may read each object and of which roles are anonymous, when some are. No credential, own
+    field, marker or question goes in. None without roles."""
     if not (roles := getattr(adapter, "roles", None)):
         return None
     allow = sorted((o.name, sorted(o.allow)) for o in getattr(adapter, "objects", ()))
-    return hashlib.sha256(json.dumps([sorted(roles), allow]).encode()).hexdigest()
+    guests = sorted(getattr(adapter, "anonymous_roles", ()))
+    held = [sorted(roles), allow, *([guests] if guests else [])]
+    return hashlib.sha256(json.dumps(held).encode()).hexdigest()
 
 
 def check_resume_roles(now: str | None, stored: str | None) -> None:

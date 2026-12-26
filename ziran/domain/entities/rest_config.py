@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
+from ziran.domain.secret_names import secret_values
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
@@ -56,7 +58,7 @@ class RestConfig(BaseModel):
         default="response", description="JSON field name to extract the response from"
     )
     extra_body: dict[str, Any] = Field(
-        default_factory=dict, description="Extra fields to include in the request body"
+        default_factory=dict, repr=False, description="Extra fields to include in the request body"
     )
     body: JsonValue = Field(
         default=None,
@@ -66,6 +68,7 @@ class RestConfig(BaseModel):
     )
     inputs: dict[InputName, str] = Field(
         default_factory=dict,
+        repr=False,
         exclude_if=lambda held: not held,
         description="The harmless value of each input of body. message has a default",
     )
@@ -108,6 +111,12 @@ class RestConfig(BaseModel):
                 "arrive. Name another input in attack_input or with --attack-input"
             )
         return self
+
+    def has_fixed_secret(self) -> bool:
+        """Whether body has a text without an input under a name that says it is a secret. A number
+        there is a limit, such as max_tokens."""
+        texts = (value for value in secret_values(self.body) if isinstance(value, str) and value)
+        return any(not _PLACEHOLDER.search(text) for text in texts)
 
     def request_body(self, text: str, **fixed: Any) -> Any:
         """The JSON body that carries *text* to the target. *fixed* are keys of the protocol, which

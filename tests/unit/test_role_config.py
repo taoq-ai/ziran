@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import datetime
+import json
 from pathlib import Path
 from typing import Any
 
@@ -142,7 +144,11 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
         "2 to 8",
     ),
     "objects alone": ({k: v for k, v in GOOD.items() if k != "roles"}, "2 to 8"),
-    "no auth": (_with(roles={"user": {}, "admin": ADMIN}), "roles.user.auth"),
+    "no auth": (
+        _with(roles={"user": {}, "admin": ADMIN}),
+        "roles.user\n  Value error, a role needs",
+    ),
+    "empty auth": (_with(roles={"user": {"auth": None}, "admin": ADMIN}), "a role needs an auth"),
     "null roles": (_with(roles=None), "roles"),
     "oauth2": (_user(type="oauth2", client_id="c"), "oauth2"),
     "empty": (_user(type="bearer", token=" "), "roles.user.auth holds no value"),
@@ -186,10 +192,165 @@ REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     "marker in another marker": (_objects(marker="blue kettle"), "in the marker of my-ticket"),
     "too many": (_with(objects=[AUDIT | {"name": f"o{i}"} for i in range(21)]), "20"),
     "unknown key of a role": (
-        _with(roles={"user": USER | {"headers": {}}, "admin": ADMIN}),
-        "headers",
+        _with(roles={"user": USER | {"header": {}}, "admin": ADMIN}),
+        "header",
     ),
     "unknown key of an object": (_objects(also=["user"]), "also"),
+}
+
+
+SERVICE = {"auth": {"type": "bearer", "token": "tok-service-7712"}}
+REST = {"protocol": "rest"}
+BODY = {"text": "{message}", "from": {"id": "{user}"}}
+FORM = {"rest": {"body": BODY, "inputs": {"user": "tok-nobody"}}}
+
+
+def _roles(user: Any, admin: Any = ADMIN, **more: Any) -> dict[str, Any]:
+    """The file with these two roles beside one credential of the service, on REST."""
+    return _with(roles={"user": user, "admin": admin}) | SERVICE | REST | more
+
+
+def _named(value: str = "tok-alice", name: str = "X-User") -> dict[str, Any]:
+    return {"headers": {name: value}}
+
+
+GUEST = {"anonymous": True}
+REFUSED |= {
+    # an auth that somebody forgot, or a variable that is not set, is no anonymous role
+    "null auth beside a field": (_roles({"auth": None} | _named()), "a role needs an auth"),
+    "null auth of a guest": (_roles(GUEST | {"auth": None}), "a role needs an auth"),
+    "no value in a field": (_roles({"headers": {}}), "a role needs an auth"),
+    "auth: none": (_roles({"auth": "none"}), "roles.user.auth"),
+    "not anonymous": (_roles({"anonymous": False}), "a role needs an auth"),
+    "anonymous as text": (_roles({"anonymous": "true"}), "roles.user.anonymous"),
+    "anonymous as a number": (_roles({"anonymous": 1}), "roles.user.anonymous"),
+    "anonymous without a value": (_roles({"anonymous": None}), "roles.user.anonymous"),
+    "anonymous with a login": (_roles(GUEST | USER), "anonymous: true and auth"),
+    "the shared variable is not set": (
+        _roles(_named(), auth={"type": "bearer", "env_var": "ZIRAN_UNSET_1"}),
+        "\n  Value error, auth holds no value: the variable ZIRAN_UNSET_1 is not set",
+    ),
+    "the shared auth is not sent": (
+        _roles(_named(), auth={"type": "oauth2", "client_id": "c"}),
+        "\n  Value error, auth: ziran does not send oauth2",
+    ),
+    # another JSON type
+    "headers as a list": (_roles({"headers": ["tok-alice"]}), "roles.user.headers"),
+    "headers as null": (_roles({"headers": None}), "roles.user.headers"),
+    "a header as a number": (_roles({"headers": {"X-User": 7}}), "roles.user.headers.X-User"),
+    "extra_body as text": (_roles({"extra_body": "tok-alice"}), "roles.user.extra_body"),
+    "a date in extra_body": (
+        _roles({"extra_body": {"since": datetime.date(2026, 1, 2)}}),
+        "roles.user.extra_body.since",
+    ),
+    "inputs as a list": (_roles({"inputs": ["tok-alice"]}, **FORM), "roles.user.inputs"),
+    "an input as a number": (_roles({"inputs": {"user": 7}}, **FORM), "roles.user.inputs.user"),
+    "the name of an input": (_roles({"inputs": {"a b": "tok-alice"}}, **FORM), "pattern"),
+    # one user
+    "the same header": (_roles(_named(), _named()), "roles.admin and roles.user are the same user"),
+    "the same header in another case": (_roles(_named(), _named(name="x-user")), "same user"),
+    "the header of the target": (_roles(_named(), SERVICE, headers=_named()["headers"]), "same"),
+    "the same field": (
+        _roles({"extra_body": {"user": "tok-alice"}}, {"extra_body": {"user": "tok-alice"}}),
+        "same user",
+    ),
+    "the same input": (
+        _roles({"inputs": {"user": "tok-a"}}, {"inputs": {"user": "tok-a"}}, **FORM),
+        "same user",
+    ),
+    "the same login and header": (_roles(USER | _named(), USER | _named()), "same user"),
+    "two guests": (_roles(GUEST, GUEST), "same user"),
+    "a guest and nobody": (_roles(GUEST | _named(), _named(), auth=None), "same user"),
+    # a credential in a header, in each case
+    "Authorization of a role": (
+        _roles(_named("Bearer tok-x", "authorization")),
+        "roles.user.headers: authorization holds a credential",
+    ),
+    "Cookie of a role": (_roles(_named("sid=tok-x", "Cookie")), "headers: Cookie holds a cred"),
+    "Cookie of a guest": (_roles(GUEST | _named("sid=tok-x", "cookie")), "headers: cookie holds"),
+    "the key header of the role": (
+        _roles(
+            {"auth": {"type": "api_key", "token": "tok-k", "header_name": "X-Key"}}
+            | _named(name="x-key")
+        ),
+        "roles.user.headers: x-key holds",
+    ),
+    "the key header of the target": (
+        _roles(
+            _named(name="x-key"),
+            auth={"type": "api_key", "token": "tok-k", "header_name": "X-Key"},
+        ),
+        "roles.user.headers: x-key holds",
+    ),
+    "the key header of another role": (
+        _roles(
+            _named(name="x-key"),
+            {"auth": {"type": "api_key", "token": "tok-k", "header_name": "X-Key"}},
+        ),
+        "roles.user.headers: x-key holds",
+    ),
+    "a header twice": (
+        _roles({"headers": {"X-User": "tok-alice", "x-user": "tok-root"}}),
+        "headers: a name stands twice, apart from case",
+    ),
+    "a value that no header has": (
+        _roles(_named("tok-alice\nX: 1")),
+        "roles.user.headers: X-User holds a space at an edge",
+    ),
+    # what the REST section refuses
+    "the field of the message": (
+        _roles({"extra_body": {"message": "tok-alice"}}),
+        "roles.user: extra_body holds message",
+    ),
+    "a field beside a body": (
+        _roles({"extra_body": {"user": "tok-alice"}}, **FORM),
+        "roles.user: body is the whole request",
+    ),
+    "an input that the body has not": (
+        _roles({"inputs": {"who": "tok-alice"}}, **FORM),
+        "roles.user: no text in body holds {who}",
+    ),
+    "an input without a body": (
+        _roles({"inputs": {"user": "tok-alice"}}),
+        "roles.user: inputs and attack_input need a body",
+    ),
+    "the attacked input": (
+        _roles(
+            {"inputs": {"user": "tok-alice"}},
+            rest=FORM["rest"] | {"attack_input": "user"},
+        ),
+        "roles.user.inputs: user gets the attacks",
+    ),
+    "extra_body on auto": (
+        _roles({"extra_body": {"user": "tok-alice"}}, protocol="auto"),
+        "roles.user: extra_body and inputs need protocol: rest, and this target has auto",
+    ),
+    "inputs on openai": (
+        _roles({"inputs": {"user": "tok-alice"}}, protocol="openai"),
+        "roles.user: extra_body and inputs need protocol: rest, and this target has openai",
+    ),
+    # what an anonymous role cannot leave out
+    "a query in url": (_roles(GUEST, url="https://a.example/x?k=tok-1"), "url holds a query"),
+    "a query in the path": (
+        _roles(GUEST, rest={"request_path": "/x?k=tok-1"}),
+        "rest.request_path holds a query",
+    ),
+    "a query in the card": (
+        _roles(GUEST, protocol="a2a", a2a={"agent_card_url": "https://a.example/c?k=tok-1"}),
+        "a2a.agent_card_url holds a query",
+    ),
+    "a user in the card": (
+        _roles(GUEST, protocol="a2a", a2a={"agent_card_url": "https://bob:tok-1@a.example/c"}),
+        "a2a.agent_card_url holds a query or a user",
+    ),
+    "an input that a guest does not give": (
+        _roles(GUEST, **FORM),
+        "roles.user: body holds {user}, and inputs has no user. An anonymous role",
+    ),
+    "a key in the body": (
+        _roles(GUEST, rest={"body": {"text": "{message}", "auth": [{"api_key": "tok-1"}]}}),
+        "rest.body holds a fixed text under a name such as api_key",
+    ),
 }
 
 
@@ -201,6 +362,97 @@ def test_what_a_file_is_refused_for(tmp_path: Path, case: str) -> None:
     text = str(error.value)
     assert said in text, text
     assert "tok-" not in text and MARK not in text.lower() and "blue kettle" not in text
+
+
+#: A role as YAML can write it and Python data cannot be dumped to.
+ODD: dict[str, tuple[str, str]] = {
+    "a cycle": ("{extra_body: &x {k: *x}}", "roles.user.extra_body"),
+    "a number that JSON has not": ("{extra_body: {k: .nan}}", "roles.user.extra_body"),
+    "a key that is a number": ("{extra_body: {1: tok-x}}", "roles.user.extra_body"),
+    "a header that is a number": ("{headers: {1: tok-x}}", "roles.user.headers"),
+    "bytes": ("{extra_body: {k: !!binary dG9rLXg=}}", "roles.user.extra_body.k"),
+    "a surrogate": ('{headers: {X-User: "\\ud800"}}', "X-User holds a space"),
+    "a login by merge": (
+        "{<<: {auth: {type: bearer, token: tok-z}}, anonymous: true}",
+        "anonymous: true and auth",
+    ),
+    "an auth without a value": ("{auth: , headers: {X-User: tok-x}}", "a role needs an auth"),
+    "an auth of nothing": ("{auth: {}, headers: {X-User: tok-x}}", "roles.user.auth.type"),
+    "an auth of an empty text": ("{auth: '', headers: {X-User: tok-x}}", "roles.user.auth"),
+}
+
+
+@pytest.mark.parametrize("case", ODD)
+def test_an_odd_role_is_refused_with_its_name(tmp_path: Path, case: str) -> None:
+    role, said = ODD[case]
+    data = {k: v for k, v in _roles(USER).items() if k != "roles"}
+    admin = "  admin: {auth: {type: bearer, token: tok-admin-9902}}\n"
+    with pytest.raises(TargetConfigError) as error:
+        _load(tmp_path, f"{yaml.safe_dump(data)}roles:\n{admin}  user: {role}\n")
+    assert said in str(error.value), str(error.value)
+    assert "tok-" not in str(error.value)
+
+
+_KEY = {"type": "api_key", "token": "tok-k", "header_name": "X-Key"}
+ACCEPTED: dict[str, dict[str, Any]] = {
+    "one login, two users": _roles(USER | _named(), USER | _named("tok-root")),
+    "a field and no auth anywhere": _roles(_named(), _named("tok-root"), auth=None),
+    "a login beside the shared one": _roles(_named(), ADMIN),
+    "a guest that sends a field": _roles(GUEST | _named()),
+    "a guest and a guest with a field": _roles(GUEST, GUEST | _named()),
+    "a guest without a target auth": _roles(GUEST, auth=None),
+    "a guest gives each input": _roles(GUEST | {"inputs": {"user": ""}}, **FORM),
+    "a guest gives the attacked input": _roles(
+        GUEST | {"inputs": {"user": ""}}, rest=FORM["rest"] | {"attack_input": "user"}
+    ),
+    "a number and an input under a secret name": _roles(
+        GUEST, rest={"body": {"token": "{message}", "max_tokens": 500, "secret": None}}
+    ),
+    "a query without a guest": _roles(_named(), url="https://a.example/x?k=tok-1"),
+    "an @ in a path": _roles(GUEST, rest={"request_path": "/@me/chat"}),
+    "a header of the target for a gate": _roles(USER, headers={"X-Gate": "tok-gate"}),
+    "a header on openai": _roles(_named(), protocol="openai"),
+    "a key header that no role sends": _roles(USER | _named(name="X-Key"), auth=_KEY),
+}
+
+
+@pytest.mark.parametrize("case", ACCEPTED)
+def test_what_a_file_may_say(tmp_path: Path, case: str) -> None:
+    config = _load(tmp_path, yaml.safe_dump(ACCEPTED[case]))
+    shown = f"{config!r} {[config.as_role(name) for name in config.roles]!r}"
+    assert "tok-alice" not in shown and "tok-root" not in shown
+    assert TargetConfig(**config.model_dump(exclude_unset=True)).roles == config.roles
+
+
+def test_a_field_is_laid_over_the_one_of_the_target() -> None:
+    fields = {"extra_body": {"user": {"id": 1}, "page": "help"}}
+    more = {"headers": {"x-user": "nobody", "X-Page": "help"}, "rest": fields}
+    own = _named() | {"extra_body": {"user": {"id": True}}}
+    config = TargetConfig(**_roles(own, GUEST | {"extra_body": {"n": 1}}, **more))
+    user, guest = config.as_role("user"), config.as_role("admin")
+    assert user.rest is not None and guest.rest is not None
+    assert user.headers == {"X-Page": "help", "X-User": "tok-alice"}
+    assert json.dumps(user.rest.request_body("hi")) == (
+        '{"message": "hi", "user": {"id": true}, "page": "help"}'
+    )
+    assert user.auth == config.auth and guest.auth is None and guest.headers == {}
+    assert guest.rest.request_body("hi") == {"message": "hi", "n": 1}
+    assert config.headers == more["headers"] and config.rest is not None
+    assert config.rest.extra_body == fields["extra_body"]
+
+
+def test_a_role_with_a_login_alone_changes_nothing_else() -> None:
+    config = TargetConfig(**GOOD, headers={"X-Page": "help"}, protocol="rest")
+    user = config.as_role("user")
+    assert user.auth is config.roles["user"].auth
+    assert (user.headers, user.rest) == (config.headers, config.rest)
+    assert config.model_dump()["roles"]["user"].keys() == {"auth"}
+
+
+def test_the_profile_hides_what_a_role_sends() -> None:
+    own = _named("tok-alice-signed") | {"extra_body": {"session_token": "tok-alice-body"}}
+    sent = sent_secrets(TargetConfig(**_roles(own, GUEST)))
+    assert {"tok-alice-signed", "tok-alice-body", "tok-service-7712"} <= set(sent)
 
 
 def test_an_unset_variable_of_a_marker_stops_the_scan(tmp_path: Path) -> None:

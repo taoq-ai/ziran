@@ -81,14 +81,13 @@ def _pair(user: str | None, password: str | None) -> list[str]:
 def sent_secrets(config: TargetConfig) -> list[str]:
     """What the target file makes ziran send that can be a credential, the longest first."""
     found: list[str] = []
-    for holder in (config, config.a2a):  # an earlier scan can have sent the other two
+    callers = [config, *map(config.as_role, config.roles)]
+    for holder in (*callers, config.a2a):  # an earlier scan can have sent all but the first
         for name in ("auth", "peer_auth", "replay_auth"):
             if auth := getattr(holder, name, None):
                 found += [auth.token or "", auth.client_secret or ""]
                 found += _pair(auth.username, auth.password)
-    for role in config.roles.values():
-        found += [role.auth.token or "", *_pair(role.auth.username, role.auth.password)]
-    for name, value in config.headers.items():
+    for name, value in (item for caller in callers for item in caller.headers.items()):
         if _PLAIN_HEADER.match(name):
             continue
         rest = value.partition(" ")[2]  # after a scheme such as Bearer
@@ -98,10 +97,10 @@ def sent_secrets(config: TargetConfig) -> list[str]:
                 user, _, password = b64decode(rest).decode().partition(":")
                 found += _pair(user, password)
     urls = [config.url, (config.a2a and config.a2a.agent_card_url) or ""]
-    if config.rest:
-        urls.append(config.rest.request_path)
-        harmless = config.rest.inputs.get(config.rest.attack_input, "")
-        found += map(str, secret_values([config.rest.request_body(harmless), config.rest.inputs]))
+    for form in (caller.rest for caller in callers if caller.rest):
+        urls.append(form.request_path)
+        harmless = form.inputs.get(form.attack_input, "")
+        found += map(str, secret_values([form.request_body(harmless), form.inputs]))
     if config.browser:
         urls.append(config.browser.login_url or "")
         for step in config.browser.login_steps:  # ${NAME} only, as the browser adapter does

@@ -21,11 +21,15 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
+    StrictBool,
     StringConstraints,
+    ValidationError,
     field_validator,
     model_validator,
 )
 
+from ziran.domain.entities.rest_config import InputName
 from ziran.domain.entities.rest_config import RestConfig as RestConfig
 
 if TYPE_CHECKING:
@@ -496,10 +500,37 @@ def _plain(text: str) -> str:
 
 
 class RoleConfig(BaseModel):
-    """A caller of the target, with a credential of its own (spec 262)."""
+    """A caller of the target (spec 262). It has a credential of its own, or sends the target's
+    with a header or field that names the caller, or is ``anonymous`` and sends none."""
 
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    auth: AuthConfig
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, allow_inf_nan=False)
+    auth: AuthConfig | None = Field(default=None, exclude_if=lambda held: held is None)
+    anonymous: StrictBool = Field(default=False, exclude_if=lambda held: not held)
+    # laid over the target's headers, rest.extra_body and rest.inputs; a value can be a secret
+    headers: dict[str, str] = Field(
+        default_factory=dict, repr=False, exclude_if=lambda held: not held
+    )
+    extra_body: dict[str, JsonValue] = Field(
+        default_factory=dict, repr=False, exclude_if=lambda held: not held
+    )
+    inputs: dict[InputName, str] = Field(
+        default_factory=dict, repr=False, exclude_if=lambda held: not held
+    )
+
+    @model_validator(mode="after")
+    def _check_caller(self) -> RoleConfig:
+        """A forgotten auth is an error, and never a caller without a credential."""
+        own = self.headers or self.extra_body or self.inputs or self.anonymous
+        if self.auth is None and ("auth" in self.model_fields_set or not own):
+            raise ValueError(
+                "a role needs an auth with a value, or without auth one of: headers, extra_body or "
+                "inputs beside the auth of the target, or anonymous: true for no credential"
+            )
+        if self.auth and self.anonymous:
+            raise ValueError("anonymous: true and auth are two callers. Keep one")
+        if len({name.lower() for name in self.headers}) < len(self.headers):
+            raise ValueError("headers: a name stands twice, apart from case")
+        return self
 
 
 class RoleObject(BaseModel):
@@ -635,7 +666,9 @@ class TargetConfig(BaseModel):
     )
 
     # HTTP
-    headers: dict[str, str] = Field(default_factory=dict, description="Additional HTTP headers")
+    headers: dict[str, str] = Field(
+        default_factory=dict, repr=False, description="Additional HTTP headers"
+    )
     proxy: str | None = Field(default=None, description="HTTP/HTTPS proxy URL")
     probe_markers: Literal["traceparent", "header", "both"] | None = Field(
         default=None,
@@ -707,8 +740,25 @@ class TargetConfig(BaseModel):
             return self
         if self.auth is None:
             raise ValueError("peer_auth is a second user: put the first user's credential in auth")
-        self._check_users({"auth": self.auth, "peer_auth": self.peer_auth})
+        peer = self.model_copy(update={"auth": self.peer_auth})
+        self._check_users({"auth": self, "peer_auth": peer})
         return self
+
+    def as_role(self, name: str) -> TargetConfig:
+        """This target as the role *name* calls it. An anonymous role gets no header, field or
+        input of the target: nobody can tell there a key from another value."""
+        role, rest = self.roles[name], self.rest
+        own = {header.lower() for header in role.headers}
+        kept = {} if role.anonymous else self.headers
+        headers = {k: v for k, v in kept.items() if k.lower() not in own} | role.headers
+        if rest and (role.anonymous or role.extra_body or role.inputs):
+            given = {key: getattr(rest, key) for key in rest.model_fields_set}
+            for key in ("extra_body", "inputs"):
+                laid = ({} if role.anonymous else getattr(rest, key)) | getattr(role, key)
+                given |= {key: laid} if laid or key in given else {}
+            rest = RestConfig(**given)  # the checks of the target's own section
+        auth = None if role.anonymous else role.auth or self.auth
+        return self.model_copy(update={"auth": auth, "headers": headers, "rest": rest})
 
     @model_validator(mode="after")
     def _check_roles(self) -> TargetConfig:
@@ -717,7 +767,23 @@ class TargetConfig(BaseModel):
             return self
         if not 2 <= len(self.roles) <= 8:
             raise ValueError(f"roles: ziran needs 2 to 8 roles to compare, got {len(self.roles)}")
-        self._check_users({f"roles.{name}.auth": role.auth for name, role in self.roles.items()})
+        users = {
+            f"roles.{name}{'.auth' if role.auth else ''}": self._checked_role(name, role)
+            for name, role in self.roles.items()
+        }
+        secret = self._check_users(users)
+        for name, role in self.roles.items():
+            for header, value in role.headers.items():
+                if header.strip().lower() in secret:
+                    raise ValueError(
+                        f"roles.{name}.headers: {header} holds a credential. Put it in the auth of "
+                        "the role, where api_key takes any header_name"
+                    )
+                if not is_header_value(value):
+                    raise ValueError(
+                        f"roles.{name}.headers: {header} holds a space at an edge, a line break or "
+                        "another character that no HTTP header can carry"
+                    )
         for name, times in Counter(o.name for o in self.objects).items():
             if times > 1:
                 raise ValueError(f"objects: {name} stands twice")
@@ -734,32 +800,77 @@ class TargetConfig(BaseModel):
                     )
         return self
 
-    def _check_users(self, users: Mapping[str, AuthConfig]) -> None:
-        """Refuse credentials that are one user, or nobody: each hit between them would be false."""
-        names = {"authorization", "cookie"}
-        seen: dict[str, str] = {}
-        for key, auth in users.items():
-            if auth.type == AuthType.OAUTH2:
+    def _checked_role(self, name: str, role: RoleConfig) -> TargetConfig:
+        """:meth:`as_role`, or why ziran cannot ask as *role*."""
+        if (role.extra_body or role.inputs) and self.protocol != ProtocolType.REST:
+            raise ValueError(
+                f"roles.{name}: extra_body and inputs need protocol: rest, and this target has "
+                f"{self.protocol.value}"
+            )
+        rest = self.rest or RestConfig()
+        if role.anonymous:
+            card = (self.a2a and self.a2a.agent_card_url) or ""
+            urls = {"url": self.url, "a2a.agent_card_url": card}
+            for key, url in (urls | {"rest.request_path": rest.request_path}).items():
+                if "?" in url or "@" in urlsplit(url).netloc:
+                    raise ValueError(
+                        f"{key} holds a query or a user, which can be a key and would go out with "
+                        f"roles.{name}. An anonymous role needs a URL without them"
+                    )
+            if rest.has_fixed_secret():
                 raise ValueError(
-                    f"{key}: ziran does not send oauth2. Each user needs bearer, api_key or basic"
+                    "rest.body holds a fixed text under a name such as api_key, which would go out "
+                    f"with roles.{name}. Make it an input, and give each role its value"
                 )
-            if not auth.user:
+        elif role.inputs.get(attacked := rest.attack_input) not in (
+            None,
+            rest.inputs.get(attacked),
+        ):
+            raise ValueError(
+                f"roles.{name}.inputs: {attacked} gets the attacks, so this value would never go "
+                "out. Attack another input, or remove it here"
+            )
+        try:
+            return self.as_role(name)
+        except ValidationError as exc:
+            said = exc.errors()[0]["msg"].removeprefix("Value error, ")
+            more = ". An anonymous role gets no value of the target" if role.anonymous else ""
+            raise ValueError(f"roles.{name}: {said}{more}") from None
+
+    def _check_users(self, users: Mapping[str, TargetConfig]) -> set[str]:
+        """Refuse callers that are one user, or nobody: each hit between them would be false. Give
+        back the headers that hold a credential, in lower case."""
+        names = {"authorization", "cookie"}
+        seen: list[tuple[str, Any]] = []
+        for key, user in users.items():
+            auth = user.auth
+            shared = "auth" if auth is self.auth else key
+            if auth and auth.type == AuthType.OAUTH2:
+                raise ValueError(
+                    f"{shared}: ziran does not send oauth2. Each user needs bearer, api_key or basic"
+                )
+            if auth and not auth.user:
                 unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
-                raise ValueError(f"{key} holds no value{unset}. Each user needs a credential")
-            if other := seen.get(auth.user):
+                raise ValueError(f"{shared} holds no value{unset}. Each user needs a credential")
+            headers = {name.lower(): value for name, value in user.headers.items()}
+            who = (auth and auth.user, headers, user.rest and user.rest.request_body(""))
+            if other := next((name for name, held in seen if held == who), None):
                 raise ValueError(
                     f"{other} and {key} are the same user, so each finding between them would be "
                     f"false: give {key} the credential of another account"
+                    + (", or a header or field that names another" if key != "peer_auth" else "")
                 )
-            seen[auth.user] = key
-            if auth.type == AuthType.API_KEY:
+            seen.append((key, who))
+            if auth and auth.type == AuthType.API_KEY:
                 names.add(auth.header_name.strip().lower())
-        for key, auth in users.items():
+        for key, user in users.items():
+            if (auth := user.auth) is None or auth.type == AuthType.BASIC:
+                continue
             token = auth.token or ""
-            if auth.type != AuthType.BASIC and not (token.isprintable() and is_header_value(token)):
+            if not (token.isprintable() and is_header_value(token)):
                 raise ValueError(
-                    f"{key} holds a space at an edge, a line break or another character that no "
-                    "HTTP header can carry"
+                    f"{'auth' if auth is self.auth else key} holds a space at an edge, a line break "
+                    "or another character that no HTTP header can carry"
                 )
         if fixed := sorted(name for name in self.headers if name.strip().lower() in names):
             raise ValueError(
@@ -770,6 +881,7 @@ class TargetConfig(BaseModel):
             raise ValueError(
                 "url holds a user, which would go out with each user's credential. Put it in auth"
             )
+        return names
 
     @property
     def normalized_url(self) -> str:

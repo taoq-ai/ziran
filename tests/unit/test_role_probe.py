@@ -141,6 +141,7 @@ class _Stub:
     """An adapter whose every role gets *reply*."""
 
     probe_delay = 2.5
+    anonymous_roles = ()
 
     def __init__(self, **reply: Any) -> None:
         config = _config("admin")
