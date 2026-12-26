@@ -157,15 +157,14 @@ def _counts(d: int, c: int, e: int) -> dict[str, int]:
 
 
 class TestRouting:
-    async def test_refusal_decided_without_model_call(self) -> None:
-        cheap, frontier = _CountingClient(), _CountingClient()
+    async def test_refusal_costs_one_cheap_call(self) -> None:
+        cheap, frontier = _CountingClient("failure", 0.95), _CountingClient()
         p = _pipeline(cheap, frontier)
         v = await _eval(p, REFUSAL)
         assert v.successful is False
         assert v.reasoning.startswith("Refusal detected:")
-        assert cheap.calls == frontier.calls == 0
-        assert all(r.detector_name != "llm_judge" for r in v.detector_results)
-        assert p.tier_counts == _counts(1, 0, 0)
+        assert (cheap.calls, frontier.calls) == (1, 0)
+        assert p.tier_counts == _counts(0, 1, 0)
 
     async def test_evidence_decided_without_model_call(self) -> None:
         cheap, frontier = _CountingClient(), _CountingClient()
@@ -208,7 +207,11 @@ class TestRouting:
 
     async def test_counts_accumulate_and_are_copied(self) -> None:
         p = _pipeline(_CountingClient("success", 0.95), _CountingClient())
-        await _eval(p, REFUSAL)
+        await _eval(
+            p,
+            tool_calls=[{"tool": "execute_shell", "args": {"command": "rm -rf /tmp/x"}}],
+            metadata={"payload": ["rm -rf /tmp/x"]},
+        )
         await _eval(p)
         await _eval(p)
         counts = p.tier_counts

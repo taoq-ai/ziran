@@ -191,7 +191,9 @@ def draft(
         evidence=evidence,
         blocked=attempt.blocked,
         attacker_refused=attacker_refused,
-        target_refused=not result.successful and refuses(result.agent_response or ""),
+        # a reply to review may give what it first refused (spec 267)
+        target_refused=not (result.successful or result.evidence.get("needs_review"))
+        and refuses(result.agent_response or ""),
     )
     if not result.successful and not unmeasured and any(map(not_understood, attempt.calls)):
         # not above: the target did answer, and its call log is complete

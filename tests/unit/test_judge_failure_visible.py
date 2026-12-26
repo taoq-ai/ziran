@@ -707,7 +707,8 @@ def test_a_reused_result_no_judge_decided_is_no_verdict(
     lib = AttackLibrary(custom_dirs=[Path("vectors")], load_builtin=False)
     monkeypatch.setattr("ziran.interfaces.cli.main.AttackLibrary", lambda **kw: lib)
     clients["gpt-4o"], clients["cheap"] = Judge(dead()), Judge(dead(), model="cheap")
-    for out, reused in (("first", 0), ("again", 1)):
+    # both models were asked about the refusal and failed, so that result is not reused (267)
+    for out, reused in (("first", 0), ("again", 1 if by == "nonce" else 0)):
         result, report = scan("--llm-model", "gpt-4o", "--incremental", out=out)
         assert report["metadata"]["scan_cache"]["cached"] == reused
         assert result.exit_code == 2, result.output
