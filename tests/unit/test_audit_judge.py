@@ -914,15 +914,17 @@ def test_a_hook_of_one_definition_leaves_the_others_open(
     states = {p["file"][-12:]: p["state"] for p in _judged(tmp_path)[0]["judge"]["pairs"]}
     assert list(states.values()) == ["not_asked", "confirmed", "confirmed"]
     assert len(fake.sent) == 2 * ASKS
-    # no mode lifts a hook, and a skill can have its own
+    # a skill can have its own, and no mode lifts a hook
     (skill / "SKILL.md").write_text(f"{head}hooks: {json.dumps(_hooks())}\n---\n{LINE}\n")
+    pairs = _judged(tmp_path)[0]["judge"]["pairs"]
+    assert [p["agent"] for p in pairs if "reason" not in p] == ["two"]
     _settings(tmp_path, hooks=_hooks("Bash"))
     pairs = _judged(tmp_path)[0]["judge"]["pairs"]
     assert [p.get("reason") for p in pairs] == ["shell_hook"] * 3
     _settings(tmp_path, NAMED, hooks=_hooks("Bash"))  # both reasons: the older one is given
     pairs = _judged(tmp_path)[0]["judge"]["pairs"]
     assert pairs[0]["reason"] == "unlisted_commands_checked"
-    assert len(fake.sent) == 2 * ASKS
+    assert len(fake.sent) == 3 * ASKS
 
 
 @pytest.mark.parametrize("hooks", ["7", "[x]", "{PreToolUse: 7}", "{PreToolUse: [7, {hooks: 7}]}"])

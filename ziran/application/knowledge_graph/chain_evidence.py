@@ -112,8 +112,7 @@ def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
 def code_egress(
     graph: AttackKnowledgeGraph, t: str, names: Mapping[str, str], owner: str | None
 ) -> RoleEvidence | None:
-    command = shell_command(t)
-    if command and command.replace(":*", "").replace("*", "").strip():
+    if (command := shell_command(t)) and command.replace(":*", "").replace("*", "").strip():
         return proof("egress", "scope") if "egress" in chain_roles(t) else None
     guards = tuple(g for g in graph.guards if g.applies_to(owner))
     if any(guard_reading(g, t, "egress") == "removes" for g in guards) and not any(
@@ -132,12 +131,11 @@ def code_egress(
         )
     ):
         return proof("egress", "unknown", "supplier_claim")
-    support = sorted(
+    if support := sorted(
         (any(guard_reading(g, u, "egress") == "restricts" for g in guards), u)
         for u, n in names.items()
         if u != t and has_network_tool([n])
-    )
-    if support:
+    ):
         restricted, tool = support[0]
         return SupportedRole(
             role="egress",
@@ -215,7 +213,9 @@ def resolve_roles(
         if override is not None and role in override:
             items.insert(0, proof(role, "override"))
         elif override is None:
-            if shell_command(tool_id) is not None or tool_id == "WebSearch":
+            if tool_id == "WebSearch" and role == "egress":  # to a search provider only (spec 268)
+                items = [proof(role, "unknown", "runtime_arguments")]
+            elif shell_command(tool_id) is not None or tool_id == "WebSearch":
                 items.insert(0, proof(role, "scope"))
             elif canonical_tool_name(tool_id) != tool_id or (
                 alias and role in keyword_roles(alias)
@@ -233,9 +233,6 @@ def resolve_roles(
         resolved[role] = tuple(
             sorted(items, key=lambda e: role_fact(tool_id, e).strength == "possible")
         )
-    if tool_id == "WebSearch" and override is None:
-        # a query can carry data, but the tool sends it to a search provider only (spec 268)
-        resolved["egress"] = (proof("egress", "unknown", "runtime_arguments"),)
     if is_code(graph, node):
         if override is None:
             for role in ("source", "exec"):

@@ -683,9 +683,9 @@ def test_name_evidence_provenance(name: str, source: str) -> None:
 @pytest.mark.parametrize(
     ("sink", "source"),
     [
-        ("WebSearch", "scope"),
+        ("WebSearch", "unknown"),  # possible only (spec 268), as is a shell beside an MCP tool
         ("create_issue", "name_verb"),
-        ("Bash", "scope"),
+        ("Bash", "unknown"),
         ("fetch", "alias_table"),
     ],
 )
@@ -696,9 +696,10 @@ def test_chain_evidence_keeps_provenance_and_joinable_keys(sink: str, source: st
     reader = "read_ghp_do_not_show"
     for name in (reader, sink, "mcp__example__list_records"):
         graph.add_capability(name, capability(name))
+    analysis = ToolChainAnalyzer(graph, typed=True).analyze_tiers()
     finding = next(
         c
-        for c in ToolChainAnalyzer(graph, typed=True).analyze()
+        for c in analysis.possible + analysis.evidenced
         if c.tools == [reader, sink] and c.vulnerability_type == "typed_data_exfiltration"
     )
     for field in ("roles", "role_source", "role_evidence", "tool_fingerprints", "tool_risk"):
