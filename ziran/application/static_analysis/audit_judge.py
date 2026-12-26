@@ -2,7 +2,8 @@
 
 Only ``ziran audit --judge-model`` runs this. The judge can add a finding and removes none: a
 typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
-when every answer is a yes that quotes a line of the record. Every other row stays as it is.
+when every answer is a yes that quotes the record. Every other row stays as it is. A pair is not
+asked about when the settings pre-approve only named commands of its shell (spec 264).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from ziran.application.hybrid.jobs import (
 from ziran.application.hybrid.mask import mask
 from ziran.application.hybrid.prompts import load
 from ziran.application.rate_limiting import status_code
+from ziran.domain.entities.claude_code import CHECKED_MODES, ClaudeCodeSkill
 from ziran.domain.entities.guard import Guard
 from ziran.domain.tool_aliases import open_shell
 from ziran.infrastructure.llm.base import (
@@ -70,6 +72,8 @@ class JudgedPair(BaseModel):
     sink: str
     judge_decides: bool  # its only way out is an open shell; any other row stands as it is
     state: PairState
+    #: why the pair was not asked about: the settings pre-approve only named commands of its shell
+    reason: Literal["unlisted_commands_checked"] | None = None
     answers: list[JudgeAnswer]
 
 
@@ -193,14 +197,30 @@ def _state(answers: list[JudgeAnswer]) -> PairState:
     return "refused" if "refused" in states else "failed" if "failed" in states else "unusable"
 
 
+def _held(
+    report: AnalysisReport, agent: ClaudeCodeAgent, chains: Sequence[DangerousChain]
+) -> set[Pair]:
+    """The open-shell pairs whose settings pre-approve only named commands: no answer raises one."""
+    # the allowed-tools of a skill are pre-approvals, so its open shell is not checked
+    mode = agent.permission_mode
+    if isinstance(agent, ClaudeCodeSkill) or (mode is not None and mode not in CHECKED_MODES):
+        return set()
+    return {p for p in _shells(chains) if p[1].partition("(")[0] in report.checked_shells}
+
+
 def undecided_agents(
     report: AnalysisReport,
 ) -> list[tuple[ClaudeCodeAgent, list[DangerousChain]]]:
-    """The agents and skills whose request asks about a pair that an answer can decide. No other
-    text is sent, so not that of an agent whose deciding pairs are all over a request's limit."""
-    return [
-        (a, chains) for a, chains in report.typed_agents if _shells(chains) & {*pairs_of(chains)}
-    ]
+    """The agents and skills whose request asks about a pair that an answer can decide, with the
+    chains it asks about. No other text is sent, so not that of an agent whose deciding pairs are
+    all over a request's limit."""
+    asked = []
+    for agent, chains in report.typed_agents:
+        held = _held(report, agent, chains)
+        left = [c for c in chains if (c.tools[0], c.tools[-1]) not in held]
+        if _shells(left) & {*pairs_of(left)}:
+            asked.append((agent, left))
+    return asked
 
 
 async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeReport:
@@ -218,7 +238,20 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
         model=client.config.model,
         prompt_version=prompt.version,
         prompt_sha256=prompt.sha256,
-        pairs=[],
+        pairs=[
+            JudgedPair(
+                agent=agent.name,
+                file=agent.file,
+                source=source,
+                sink=sink,
+                judge_decides=False,
+                state="not_asked",
+                reason="unlisted_commands_checked",
+                answers=[],
+            )
+            for agent, chains in report.typed_agents
+            for source, sink in sorted(_held(report, agent, chains))
+        ],
     )
     lines: dict[tuple[str, str | None, tuple[str, ...]], list[str]] = {}
     for unit, (agent, chains, _, _) in units.items():

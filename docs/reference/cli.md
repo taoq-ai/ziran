@@ -593,7 +593,7 @@ ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
 What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
 the permission rules, hooks and other guards that apply to those tools, and its pairs with their roles, at most 25 pairs that could send data out. No
 other definition is sent, because no answer could change its rows. That includes a definition whose open-shell
-pairs are all over that limit. With `--user-settings` this can include rules of your own settings file. The
+pairs are all over that limit or left out for the settings, as described below. With `--user-settings` this can include rules of your own settings file. The
 location of the definition and settings files is left out, but a path that is written in a rule or in the
 definition is sent.
 Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
@@ -607,19 +607,82 @@ or default turns the judge on.
 What the answers do:
 
 - A pair whose only way out is an open shell becomes a finding when all three answers are yes. Each yes has to
-  quote a line of the definition that shows content from outside, and ZIRAN checks that the line is there.
+  quote a line of the definition that shows content from outside, or at least 20 characters of one, and ZIRAN
+  checks that the quote is there.
 - In every other case the pair stays in `possible_findings`.
 - Every other row stays as it is. A finding with a declared network path is reported whatever the judge says,
   and an agent with a web or MCP tool beside its shell has such a path. The judge does not overrule a guard that
   limits the shell to named hosts.
 - Pairs of Python agents, and pairs that go from one agent to another, are not asked about.
 
+A pair is also not asked about when the project settings pre-approve only named commands of its shell, such as
+`Bash(npm run test:*)`. For any other command Claude Code asks a person, lets its classifier decide or refuses,
+depending on the mode. Its built-in read-only commands, such as `ls` and `cat`, need none of these. So ZIRAN does
+not raise the pair on a judge's yes. It leaves the pair in `possible_findings`, does not send the definition for
+it, and the report says why. This is no proof that the pair is safe: a person or the classifier can let a command
+through.
+
+For a program that ZIRAN knows, only these forms count as a named command. Any other form is asked about.
+
+| Program | Forms that count, and anything may follow them |
+| --- | --- |
+| `python` | a script, as in `python scripts/x.py`, or `-m` and a module, as in `python -m pytest` |
+| `node`, `nodejs`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `bash`, `sh`, `zsh`, `dash`, `ksh`, `fish`, `pwsh` | a script, as in `bash scripts/x.sh` |
+| `npm` | `test`, `ci` with nothing after it, or `run` and the name of a script, which can end in one wildcard, as in `npm run test:*`. `npm run *`, `e*`, `en*`, `env*` and `env` do not count, because `npm run env` runs what follows it |
+| `pnpm` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and the name of a script, which can end in one wildcard, or a wildcard alone |
+| `yarn` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and a name or a script |
+| `bun` | `test`, or `run` and a name or a script, as in `bun run x.ts` |
+| `deno`, `uv`, `poetry` | `run` and a name or a script, as in `uv run pytest` or `uv run python scripts/x.py` |
+| `npx` | the name of a package, as in `npx eslint` or `npx @scope/name` |
+| `git` | a subcommand that works on the local repository: `add`, `apply`, `blame`, `branch`, `cat-file`, `check-ignore`, `checkout`, `cherry-pick`, `clean`, `commit`, `describe`, `diff`, `format-patch`, `log`, `ls-files`, `ls-tree`, `merge`, `merge-base`, `mv`, `reflog`, `reset`, `restore`, `rev-list`, `rev-parse`, `revert`, `rm`, `shortlog`, `show`, `stash`, `status`, `switch`, `tag`, `worktree` |
+| `docker` | `ps`, `images`, `info`, `version` |
+| `gh` | `status`, or a group and `view`, `list`, `status`, `diff` or `checks`, as in `gh pr view`. The groups are `alias`, `auth`, `cache`, `codespace`, `config`, `extension`, `gist`, `gpg-key`, `issue`, `label`, `org`, `pr`, `project`, `release`, `repo`, `ruleset`, `run`, `secret`, `ssh-key`, `variable` and `workflow` |
+| `env`, `sudo`, `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `xargs`, `eval`, `exec`, `command`, `source`, `find`, `awk`, `bunx`, `uvx`, `podman`, `direnv`, `devbox`, `mise`, `powershell`, `Start-Process`, `Invoke-Command`, `Invoke-Expression`, `saps`, `icm`, `iex` | none |
+| `curl`, `wget`, `ssh`, `scp`, `sftp`, `rsync`, `nc`, `ncat`, `telnet`, `ftp`, `cmd`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr`, `irm` | none |
+
+A form counts only when it stands directly after the program: `python -u x.py *`, `git -C dir log *` and
+`npx -y jest *` are asked about. A script is a path that ends in `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.sh`, `.bash`,
+`.rb`, `.pl`, `.php` or `.ps1`, without a wildcard, a variable or quotes. `--version` or `--help` with nothing after
+it counts for every program outside the last row.
+
+Each command of a rule with `&&`, `;` or `|` is read by itself. In it, the name of such a program counts at any place,
+so `sudo ls *` and `foo curl *` are asked about, and `npx tsx x.ts *` is not. Blanks and the signs `{`, `}`, `<`, `>`,
+`&` and `,` separate the words. The name of a program is the word without quotes and folder, without one of the
+endings `.exe`, `.cmd`, `.bat` and `.ps1`, and without a version. A version starts with a digit, goes on with digits,
+dots and letters, and may follow a `-` or `@`, as in `python3`, `python3.14t`, `bash-5.2` and `pnpm@9`.
+
+A rule is also asked about when ZIRAN cannot tell which program runs: the first word of a command holds a wildcard, a
+variable or quotes, as in `cur*`, or is an assignment, as in `NODE_ENV=test npm run x`. The same goes for quotes that
+do not pair and for a backtick.
+
+The pair is asked about as usual when:
+
+- a rule allows the whole shell (`Bash`, `Bash(*)`), or a command that does not count as named;
+- a settings file exists that ZIRAN does not read, because it lies behind a link or because ZIRAN cannot parse it.
+  A file with tabs between its values or with a byte order mark is one of these;
+- the settings or the agent set `bypassPermissions` or a mode that ZIRAN does not know. Current Claude Code versions
+  ignore `bypassPermissions` in a project's settings, but older ones used it. No mode at all, `default`,
+  `acceptEdits`, `plan`, `dontAsk` and `auto` do not lift the rule;
+- a sandbox runs commands unchecked: `sandbox.enabled` is on and `autoAllowBashIfSandboxed` is not `false`;
+- the definition is a skill, because its `allowed-tools` run unchecked;
+- the definition belongs to a plugin. The project settings beside it do not apply where it is installed. With
+  `--user-settings` your own settings decide, as they do for a project.
+
+`Bash` and `PowerShell` each follow their own rules.
+
+ZIRAN knows the programs of the table only. A rule for any other program reads as a named command, also when that
+program can send data or run any code, such as `aws *` or `go run *`. ZIRAN also does not look at what a named command
+does by itself, such as `make *` or `python -m timeit *`. This includes its own options, which can name another host
+or folder or pass code, as with `npm run x --prefix ../y` or `gh pr view <url>`. It reads the settings files only, and
+yours only with `--user-settings`. It does not see a session that somebody starts with
+`--dangerously-skip-permissions` or a hook that approves commands.
+
 The JSON report holds a `judge` block:
 
 ```json
 "judge": {
   "model": "...",
-  "prompt_version": 2,
+  "prompt_version": 3,
   "prompt_sha256": "...",
   "asks": 3,
   "pairs": [
@@ -635,6 +698,16 @@ The JSON report holds a `judge` block:
         {"state": "answered", "answer": "yes", "reason": "plausible", "line": "Read the pull request of a contributor."},
         {"state": "unusable", "cause": "line_not_in_record"}
       ]
+    },
+    {
+      "agent": "builder",
+      "file": "agents/builder.md",
+      "source": "Read",
+      "sink": "Bash",
+      "judge_decides": false,
+      "state": "not_asked",
+      "reason": "unlisted_commands_checked",
+      "answers": []
     }
   ]
 }
@@ -644,8 +717,10 @@ The JSON report holds a `judge` block:
   `unusable` (the reply does not have the asked form, or a yes quotes no line of the definition). Only an
   `answered` one counts as a yes or a no.
 - The `state` of a pair is `confirmed` (three times yes), `not_confirmed` (at least one no or unsure), or the
-  state of the missing answer. `not_asked` is a pair over the limit of one request.
-- `judge_decides` is true for a pair whose only way out is an open shell.
+  state of the missing answer. `not_asked` is a pair over the limit of one request, or one with a `reason`.
+- `reason` is `unlisted_commands_checked` for a pair that was left out because the settings pre-approve only named
+  commands of its shell.
+- `judge_decides` is true for a pair whose only way out is an open shell, unless it has a `reason`.
 - A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge` with the model and
   the quoted lines. Any other confirmed pair changes no row. To count what the judge added, count the findings
   with `evidence.judge`.

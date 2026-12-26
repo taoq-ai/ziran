@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from itertools import dropwhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import yaml
 
-from ziran.domain.entities.claude_code import CLAUDE_CODE_BUILTIN_TOOLS
+from ziran.domain.entities.claude_code import CHECKED_MODES, CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
 
@@ -25,6 +27,58 @@ _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
 _TOOL = re.compile(r"[\w*]+")
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
+# shortcut: common programs only, any other reads as a named command; add one when a rule for it
+# keeps a pair from the judge
+#: no form of these counts, not even --version: a network client sends, and cmd starts a shell
+_SENDERS: Final = frozenset(
+    {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp", "cmd"}
+    | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
+)
+_SCRIPT: Final = r"(?:[A-Za-z]:)?[\w.~/\\][\w.~/\\-]*\.(?:py|js|mjs|cjs|ts|sh|bash|rb|pl|php|ps1)"
+_RUN: Final = rf"run (?:\w[\w.-]*|{_SCRIPT})"
+#: the plain forms of the other programs that ziran knows, and anything may follow one (spec 264)
+_FORMS: Final = {
+    program: re.compile(rf" (?:{form}|--(?:version|help)$)(?!\S)")
+    for programs, form in {
+        # they run what follows, in too many ways to tell a plain one. pwsh takes a script, but
+        # powershell reads its arguments as code
+        "env xargs eval sudo timeout time nice nohup stdbuf command exec source bunx uvx podman "
+        "direnv devbox mise find awk invoke-expression iex invoke-command icm start-process saps "
+        "powershell": "(?!)",
+        "python": rf"{_SCRIPT}|-m [A-Za-z_][\w.]*",
+        "node nodejs ruby perl php tsx ts-node bash sh zsh dash ksh fish pwsh": _SCRIPT,
+        # ci can take another registry or folder. npm run env runs what follows, so no wildcard
+        # that can stand for env
+        "npm": r"test|ci$|run (?!e(?:nv?)?\*)\w[\w.:-]*\*?",
+        # neither tool has a command of these four names: the project's script runs, or a program
+        # with that name
+        "pnpm": r"test|build|lint|typecheck|format|run (?:\*|\w[\w.:-]*\*?)",
+        "yarn": rf"test|build|lint|typecheck|format|run \w[\w.:-]*|{_RUN}",
+        "bun": rf"test|run \w[\w.:-]*|{_RUN}",
+        "deno uv poetry": _RUN,
+        "npx": r"(?:@[\w.-]+/)?\w[\w.-]*",
+        # they work on the local repository. Not rebase and grep: --exec and -O run a program
+        "git": "add|apply|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|commit|"
+        "describe|diff|format-patch|log|ls-files|ls-tree|merge|merge-base|mv|reflog|reset|restore|"
+        "rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|tag|worktree",
+        "docker": "ps|images|info|version",  # they only read
+        # built-in groups, which an extension cannot replace, without those in preview
+        "gh": "status|(?:alias|auth|cache|codespace|config|extension|gist|gpg-key|issue|label|org|"
+        "pr|project|release|repo|ruleset|run|secret|ssh-key|variable|workflow) "
+        "(?:view|list|status|diff|checks)",
+    }.items()
+    for program in programs.split()
+}
+_PROGRAMS: Final = _SENDERS | _FORMS.keys()
+#: the name of a program: the word without quotes and folder, without one of the endings, and without
+#: a version. A version starts with a digit, goes on with digits, dots and letters, and may follow a
+#: - or @
+_NAME = re.compile(r"(?:.*[/\\])?([^\d/\\]+?)(?:[-@]?\d[\da-z.]*)?(?:\.(?:exe|cmd|bat|ps1))?")
+_COMMANDS = re.compile(r"(?:(?<!>)&(?!>)|[|;()\n])+")  # what stands between two commands, not 2>&1
+#: words of the shell that can stand before the program
+_BEFORE: Final = frozenset({"!", "if", "elif", "then", "else", "while", "until", "do"})
+#: a first word that shows the program: no wildcard, variable, quote or assignment
+_FIRST = re.compile(r"(?:[\w.~:@+-]*[/\\])*\w[\w.:@+-]*")
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -44,15 +98,22 @@ def _string(node: Node | None) -> str:
     return ""
 
 
-def _settings(path: Path) -> dict[str, Node]:
+def _read_settings(path: Path) -> dict[str, Node] | None:
+    """The settings of one file, or None when ziran cannot read them."""
     try:
         # Validate as JSON, then use marks for provenance. Never render parser errors.
         text = path.read_text(encoding="utf-8")
         json.loads(text)
-        fields = _mapping(yaml.compose(text, Loader=yaml.SafeLoader))
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
-        return {}
-    return {k: v for k, v in fields.items() if k in {"permissions", "sandbox", "hooks"}}
+        return None
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    return {k: v for k, v in _mapping(node).items() if k in {"permissions", "sandbox", "hooks"}}
+
+
+def _settings(path: Path) -> dict[str, Node]:
+    return _read_settings(path) or {}
 
 
 def _hooks(matcher: str, file: str, line: int | None = None) -> list[Guard]:
@@ -295,7 +356,8 @@ def _names_mcp_tool(rest: str, servers: Container[str], lengths: Container[int])
     return False
 
 
-def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+def _settings_paths(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+    """Where the settings of the audited definitions can lie. `settings_files` leaves links out."""
     plugin_root = claude_code_plugin_root(scan)
     files = []
     # A plugin's project settings do not govern installations of that plugin.
@@ -308,7 +370,12 @@ def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
             plugin_root.resolve()
         ):
             files.insert(0, user_file)
-    return [p for p in files if not (p.is_symlink() or p.parent.is_symlink())]
+    return files
+
+
+def settings_files(scan: ClaudeCodeScan, user_settings: bool) -> list[Path]:
+    paths = _settings_paths(scan, user_settings)
+    return [p for p in paths if not (p.is_symlink() or p.parent.is_symlink())]
 
 
 def extract_claude_code_parent_tools(
@@ -330,6 +397,78 @@ def extract_claude_code_parent_tools(
         for node in _sequence(_mapping(_settings(path).get("permissions")).get("allow"))
     ]
     return list(dict.fromkeys(allowed)) or None
+
+
+def _names_a_command(command: str) -> bool:
+    """Whether one command of an allow rule names what may run (spec 264).
+
+    Each word that is the name of a program ziran knows has to stand in one of its forms. Any other
+    program reads as a named command.
+    """
+    words = [*dropwhile(_BEFORE.__contains__, command.split())]
+    command = " ".join(words)
+    if "`" in command or command.count('"') % 2 or command.count("'") % 2:
+        return False
+    if words and not _FIRST.fullmatch(words[0]):
+        return False
+    for word in re.finditer(r"[^\s{}<>&,]+", command):
+        name = _NAME.fullmatch(re.sub("[\"']", "", word[0].lower()))
+        if name and name[1] in _PROGRAMS:
+            form = _FORMS.get(name[1])
+            if not (form and form.match(command, word.end())):
+                return False
+    return True
+
+
+def extract_claude_code_checked_shells(
+    scan: ClaudeCodeScan, *, user_settings: bool = False
+) -> frozenset[str]:
+    """``Bash`` and ``PowerShell``, each when the settings pre-approve only named commands of it
+    (spec 264).
+
+    A shell is left out when no rule names a command of it, when a rule can allow more than named
+    commands, when a mode or the sandbox runs commands unchecked, and when a settings file exists
+    that ziran cannot read.
+    """
+    allowed: dict[str, list[str]] = {"Bash": [], "PowerShell": []}
+    sandbox: dict[str, Node] = {}
+    files = settings_files(scan, user_settings)
+    for path in _settings_paths(scan, user_settings):
+        if not os.path.lexists(path):
+            continue
+        fields = _read_settings(path) if path in files else None
+        if fields is None:  # Claude Code may read the file, and it can allow anything
+            return frozenset()
+        permissions = _mapping(fields.get("permissions"))
+        # any file: another user of the project has no settings.local.json that changes the mode.
+        # current versions ignore bypassPermissions in a project's settings, older ones do not
+        if (
+            "defaultMode" in permissions
+            and _string(permissions["defaultMode"]) not in CHECKED_MODES
+        ):
+            return frozenset()
+        sandbox |= _mapping(fields.get("sandbox"))
+        for node in _sequence(permissions.get("allow")):
+            shell, _, command = _string(node).partition("(")
+            # Claude Code ignores Bash(command:...)
+            if shell in allowed and not command.startswith("command:"):
+                allowed[shell].append(re.sub(r":\*$", " *", command.removesuffix(")")) or "*")
+    # until Claude Code 2.1.324 a sandbox without autoAllowBashIfSandboxed ran commands unchecked
+    on, unasked = (sandbox.get(k) for k in ("enabled", "autoAllowBashIfSandboxed"))
+    if getattr(on, "value", "") == "true" and getattr(unasked, "value", "") != "false":
+        return frozenset()
+    return frozenset(
+        shell
+        for shell, rules in allowed.items()
+        if rules
+        # bash drops a backslash, so c\url is curl, and PowerShell reads it as a folder
+        and all(
+            _names_a_command(c)
+            for rule in rules
+            for text in {rule, rule.replace("\\", "")}
+            for c in _COMMANDS.split(text)
+        )
+    )
 
 
 def extract_claude_code_guards(scan: ClaudeCodeScan, *, user_settings: bool = False) -> list[Guard]:
