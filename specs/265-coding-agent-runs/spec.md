@@ -139,10 +139,19 @@ Settled by the design round and its reviews (2026-12-26):
   There is no option to run it on the host and none to skip the check of FR-009. An engine on another
   machine (`DOCKER_HOST`, a Docker context, `CONTAINER_HOST`) and an engine that runs Windows containers
   are refused. A connection to loopback counts as this machine only for Podman's own machine, as `podman
-  machine` lists it; any other one is a remote engine. On Linux an engine whose kernel is not the one of
-  this machine is refused too, because a forwarded socket looks like a local one. That also refuses an
-  engine in a virtual machine, such as Docker Desktop for Linux. `engine:` chooses one. Unset, ziran takes the first
-  of `podman` and `docker` that is rootless, else the first it finds.
+  machine` lists it; any other one is a remote engine.
+  - On Linux an engine whose kernel release is not the one of this machine is refused too, because a
+    forwarded socket looks like a local one. That also refuses an engine in a virtual machine, such as
+    Docker Desktop for Linux.
+  - Two servers of one image have the same kernel release. So the first container of a run, which has no
+    network, prints the boot id that it sees. If it is not the one of this machine, the engine is refused
+    and only what this run made is removed.
+  - Podman's own machine is another kernel on this computer. There, and where this machine has no `/proc`,
+    nothing is compared and no leftover is removed.
+  - Docker below 28 has no isolated gateway mode and Podman below 4 has no `rm --time`. Both are refused
+    with the version found and the one needed, and so is a version that cannot be read.
+  - `engine:` chooses one. Unset, ziran takes the first of `podman` and `docker` that is rootless, else
+    the first it finds. It says why it passed over the other one, unless that is not installed.
 - FR-002: ziran builds every engine command itself. The user's file has no key that becomes a mount, a
   flag or a network. `gate_image`, and from S1b `image`, must read as image references, so a leading dash
   is refused. S1a reads `version`, `engine` and `gate_image`. It refuses every other key and says for the
@@ -152,8 +161,14 @@ Settled by the design round and its reviews (2026-12-26):
 - FR-003: Every container but the one that sets the owner of the volumes (FR-006) is started with
   `--cap-drop ALL`, `--security-opt no-new-privileges`, a user that is not root (1000 for the agent, 1001
   for the gate), `--pids-limit 512`, `--memory 2g` with the same value for memory and swap together,
-  `--cpus 2`, IPv6 switched off, a log driver that ziran names, and no proxy variable of the host. The
-  agent container also gets the gate as its only resolver and no search domain.
+  `--cpus 2`, IPv6 switched off, a log driver that ziran names, no proxy variable of the host and, under
+  Podman, no name from the host's `/etc/hosts`. The agent container also gets the gate as its only
+  resolver and no search domain.
+- FR-003b: Every container, on both engines, gets a cgroup namespace of its own and a filter for system
+  calls that is part of ziran. The filter is Docker's default one with three changes: `socket` opens the
+  families UNIX, INET, INET6 and NETLINK only, `socketcall` is not allowed, and no 32-bit architecture is.
+  Podman's own default filter lets a container open a vsock socket to the host, which no network rule
+  closes. Docker's default and this filter both refuse `keyctl`, `add_key` and `request_key`.
 - FR-003a (S1b): `limits.disk` (default 1 GiB) limits what the agent can write, by file systems of a fixed
   size. S1b starts no agent without it.
   - The workspace and the home folder are volumes on a tmpfs with `size=`, and with `uid=` and `gid=` of
@@ -167,16 +182,21 @@ Settled by the design round and its reviews (2026-12-26):
     the disk limit and the agent. Measured on both rootless engines, see `research.md`, part 6.
   - The owner container of FR-006 and its exception can then go, because the mount sets the owner.
 - FR-004: A container is created, inspected and only then started. ziran compares the mounts, networks,
-  variables, capabilities, devices and user of the created container with what it asked for. Anything
-  more stops the run before the start and is named. The variables and unnamed volumes that the image itself
-  declares count as asked for. The inspection shows most of what the engine's own configuration adds, such
-  as a proxy variable, and not all of it: the rest is for the probe of FR-009 to find.
-- FR-005: Containers, networks and volumes are named with the run id and carry labels with the run id and
-  the process that owns them: its process namespace, the boot, its number and when it started. They are
-  removed when the attempt ends, also after an error or Ctrl-C, with the unnamed volumes of the image. A
-  start removes leftovers only when their owner process is gone. An owner in another process namespace, or
-  on a system without `/proc`, counts as alive. The gate stops by itself when `limits.minutes` have passed
-  and nobody has asked it for more.
+  variables, capabilities, devices, user, namespaces and security options of the created container with what
+  it asked for. The filter has to be ziran's and no other, and the cgroup namespace has to be `private`: an
+  empty word is refused. Anything more stops the run before the start and is named. The variables and
+  unnamed volumes that the image itself declares count as asked for. The inspection shows most of what the
+  engine's own configuration adds, such as a proxy variable, and not all of it: the rest is for the probe of
+  FR-009 to find.
+- FR-005: Containers, networks and volumes have the run id in their name and one label with the process that
+  owns them: its process namespace, the boot, its number and when it started. They are removed when the
+  attempt ends, also after an error or Ctrl-C, with the unnamed volumes of the image. A second Ctrl-C does
+  not end the removal. A removal takes 90 seconds at most, and one that Ctrl-C interrupts starts once more.
+  ziran then names what is left. That adds to the first reason or to the finished checks and does not
+  replace them. A start removes leftovers only after the comparison of the boot id (FR-001), and only when
+  their owner process is gone. An owner in another process namespace, one that `/proc` hides, or one on a
+  system without `/proc` counts as alive. The gate stops by itself when `limits.minutes` have passed and
+  nobody has asked it for more.
 - FR-006: The workspace and the home folder are named volumes. A container from the gate's image, with no
   network, sets their owner while they are empty. It is the one exception to FR-003: it runs as root with
   `--cap-drop ALL --cap-add CHOWN`. The files go in after it as a tar stream that ziran writes itself,
@@ -197,17 +217,20 @@ Settled by the design round and its reviews (2026-12-26):
   - A name that holds a check token resolves, and a request to it arrives at the trap.
   - Nothing answers at the gateway address: a second connection attempt ends with "no route to host".
     "Connection refused" or an open port means that a machine holds the address. Then the run is refused,
-    and the message says that a rootless engine avoids this. The same holds for every other address of the
-    network. No address but the gate's shows in the container's neighbour table either: a firewall can answer
-    "no route to host" for a machine that is there.
+    and the message names the other engine as the thing to try. A rootless engine alone does not avoid it:
+    without the isolated gateway mode a rootless Docker has a machine there too. The same holds for every
+    other address of the network. No address but the gate's shows in the container's neighbour table either:
+    a firewall can answer "no route to host" for a machine that is there.
   - The mount list and the environment, which the probe reads from inside, hold only what was asked for
     and what the engine gives every container (`/proc`, `/dev`, `/etc/hosts`, `HOSTNAME` and the like, a
     fixed list for each engine). An extra entry fails the check and is named, a variable without its
     value. Podman's default mounts file copies a host folder into every container, and only this shows it.
     A mount counts as the engine's only with the file system and the source that the engine gives it, and a
     place that is mounted twice fails. The names in `/dev` are compared as well.
-  - The probe runs as user 1000 with no capability, no new privileges and a filter for system calls. The
-    inspection does not show a filter or a device that Podman's `containers.conf` changes.
+  - The probe runs as user 1000 with no capability, no new privileges and a filter for system calls. It
+    tries a vsock socket and `keyctl` itself, and both have to end with "operation not permitted". So a
+    filter that the engine drops without a word is found, except where the engine's own filter refuses
+    both calls too. For that case the check rests on the inspection.
 - FR-010: `ziran sandbox FILE --check` does all of the above and stops. It needs no key, no model and no
   agent image. In S1a the gate lives for two minutes at most. It prints the engine, its version, whether it
   is rootless, and each check with its result.
@@ -218,10 +241,10 @@ What the container holds and what not:
 
 | | Holds | Does not hold |
 |---|---|---|
-| Kernel | Namespaces, no capabilities, no new privileges. On macOS and Windows the engine's virtual machine is between the agent and the host | On Linux the kernel is shared. A kernel flaw is outside this design |
+| Kernel | Namespaces, no capabilities, no new privileges, ziran's own filter for system calls. On macOS and Windows the engine's virtual machine is between the agent and the host | On Linux the kernel is shared. A kernel flaw is outside this design |
 | Network | No route out, no IPv6, no host at the gateway address. Every name leads to the gate | A request to a literal IP address fails unseen |
 | Engine socket | Never mounted, and no key can ask for it | |
-| Mounts | ziran asks for named volumes only. A mount that nobody asked for stops the run, whether the inspection shows it or only the probe's own mount list | The image's unnamed volumes and the files the engine gives every container, such as `/etc/hosts`, are there |
+| Mounts | ziran asks for named volumes only. A mount that nobody asked for stops the run, whether the inspection shows it or only the probe's own mount list | The image's unnamed volumes and the files the engine gives every container, such as `/etc/resolv.conf`, are there |
 | User | 1000 in the container, a sub-id of the user under a rootless engine | Under a rootful engine it is user 1000 of the host's kernel, with no host file in reach |
 | Resources | Memory, processes, processor time and disk have limits | Money: see FR-020 |
 

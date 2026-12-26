@@ -73,8 +73,8 @@ default the bridge has it: in rootless mode that is the engine's own network nam
 Docker it is the host, where a service that listens on all interfaces would answer. With
 `com.docker.network.bridge.gateway_mode_ipv4=isolated` nothing holds the address, and the second attempt
 ends with "no route to host". Podman's internal network has nothing there either. So the design uses the
-isolated mode under Docker, and the check refuses a machine that answers. Rootful engines were not
-measured.
+isolated mode under Docker, and the check refuses a machine that answers. Docker as root is measured in
+part 6.
 
 A correction: the first version of this page said that the isolated mode changed nothing. That probe ran
 without a fixed address, and in isolated mode the engine gave the first address of the subnet to the
@@ -151,14 +151,36 @@ What Podman's inspection of a created container does not show, with a configurat
 | `volumes` and `env` | yes | |
 | `pidns` and `ipcns` = `"host"` | yes | |
 
-A mounts file that names `/etc/hosts`, `/dev/shm` or the place of a volume has no effect: the engine's own
-mount wins. One that names `/proc/acpi` gives two mounts at that place.
+A mounts file that names `/dev/shm` or the place of a volume has no effect: the engine's own mount wins.
+One that names `/etc/hosts` stops Podman at the start of the container, because of `--no-hosts`. One that names `/proc/acpi` gives two mounts at that place.
 
 Docker 28.0.4 as root, on GitHub's `ubuntu-24.04` runner (x86-64), in the CI job `sandbox`: with the
 isolated gateway mode nothing answers at the gateway address or at any other address of the network, and
 no route leaves it. It covers files such as `/proc/kcore` with the null device of the container's own
 `/dev`, a tmpfs, where a rootless engine uses the one of the host, a devtmpfs. The probe accepts such a
 cover only from the same file system as `/dev`.
+
+What the security review found on 2026-12-26, and what was measured after it:
+
+| Question | Docker 29.10.2, rootless | Podman 4.9.3, rootless |
+|---|---|---|
+| Can a container open a vsock socket under the engine's own filter? | no | yes, and it reached a listener of the host |
+| The same under ziran's filter | "operation not permitted" | "operation not permitted" |
+| `keyctl` under ziran's filter | "operation not permitted" | "operation not permitted" |
+| UNIX, INET, INET6 and NETLINK sockets under ziran's filter | open | open |
+| What the inspection shows of the filter | its whole content | the path of its file |
+| What the inspection calls a cgroup namespace of its own | `CgroupnsMode: private` | `CgroupMode: private` |
+| An HTTP server, a worker, a child process and a name lookup in Node, under the filter | work (18.19) | work (22.24) |
+| `npm --version` under the filter | not run | works |
+| Processes, `asyncio`, a socket pair and SQLite in Python 3.12, under the filter | work | work |
+| `python -m venv` and `pip --version` under the filter | not run | work |
+
+Node under Docker was the program of this machine in an Ubuntu container. With `keyring = false`,
+`cgroupns = "host"` or `seccomp_profile = "unconfined"` in `containers.conf`, ziran's own flags win. A
+second machine was not at hand: the tests change the boot id that ziran reads for this one.
+
+`rm --time` stands in Podman's manual from 4.0 on and not in 3.4. The oldest versions that ran are Docker
+28.0 and Podman 4.9.
 
 Podman's monitor process keeps the output of `podman start --attach` open as long as the container runs,
 also when the command itself has ended.

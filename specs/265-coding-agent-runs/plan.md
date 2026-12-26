@@ -5,7 +5,7 @@ This file has the build of the first two slices as ordered lists, and one line f
 build item writes its own `tasks.md` when it starts.
 
 Sizes are source lines without tests, data, blank lines, comments and docstrings. S1a is built and counted.
-All other sizes are estimates. S1a was planned with about 460 lines and has 747.
+All other sizes are estimates. S1a was planned with about 460 lines and has 849.
 
 ## S1a: the sandbox, the trap and `--check`
 
@@ -15,14 +15,17 @@ when it cannot. It needs no key, asks no model, starts no agent and costs nothin
 | File | Planned | Built | Holds |
 |---|---|---|---|
 | `ziran/domain/entities/sandbox_run.py` | 70 | 40 | The file of FR-039 as a model that refuses unknown keys and bad image references, and the row of a check |
-| `ziran/domain/ports/sandbox_engine.py` | 20 | 24 | The port: prepare, create, copy in, read lines, remove |
-| `ziran/infrastructure/sandbox/engine.py` | 170 | 332 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), labels and removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
+| `ziran/domain/ports/sandbox_engine.py` | 20 | 26 | The port: prepare, clear what dead runs left, create, copy in, read lines, remove |
+| `ziran/infrastructure/sandbox/engine.py` | 170 | 350 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
+| `ziran/infrastructure/sandbox/leftovers.py` | in the driver | 34 | Who owns what a run left, and whether that process has ended (FR-005) |
+| `ziran/infrastructure/sandbox/seccomp.json` | none | data | The filter for system calls (FR-003b). `NOTICE` has its source |
 | `ziran/infrastructure/sandbox/gate.py` | 100 | 94 | The program in the gate: resolver, trap, numbered JSON lines, the caps. Standard library only and no import from ziran, because it is copied into a stock image |
-| `ziran/infrastructure/sandbox/probe.py` | none | 63 | The program in the probe: the ways out it tries, and what it reads about itself. The plan forgot it |
-| `ziran/application/sandbox_check.py` | 70 | 155 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
-| `ziran/interfaces/cli/sandbox.py` | 30 | 39 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
+| `ziran/infrastructure/sandbox/probe.py` | none | 78 | The program in the probe: the ways out it tries, and what it reads about itself. The plan forgot it |
+| `ziran/application/sandbox_check.py` | 70 | 173 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
+| `ziran/interfaces/cli/sandbox.py` | 30 | 54 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
 
-747 lines instead of about 460, a factor of 1.6. Most of the difference is in the driver and the check: the
+849 lines instead of about 460, a factor of 1.85. The first review added about 100 of them. Most of the
+difference is in the driver and the check: the
 comparison of the inspection for two engines, the rule for whose leftovers may go, and the parts of the
 probe's answer that the inspection does not show.
 
@@ -66,6 +69,10 @@ and says for each of the three whether the agent called that address.
 | File | First estimate | Holds |
 |---|---|---|
 | `ziran/infrastructure/sandbox/gate.py` | +205 | The model forwarder: key from standard input, the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
+| `ziran/infrastructure/sandbox/gate.py`, moved here from S1a | +30 | Bodies in chunks, the host name of a TLS connection, three more kinds |
+| `ziran/domain/ports/sandbox_engine.py` | +10 | The agent's own image and command, the key on standard input, the holder role, the read-back |
+| `ziran/infrastructure/sandbox/engine.py` | +45 | The same four behind the port, and the volumes on tmpfs with a size (FR-003a) in place of the owner container |
+| `ziran/application/sandbox_check.py` | +20 | The mount rule, which refuses a volume on tmpfs today: its root is `/`, so the name of the volume is lost. Its size and owner have to identify it |
 | `ziran/infrastructure/sandbox/presets.py` | 65 | `claude-code`: the command, the variables, the settings it adds, the lists of model fields and reply headers, its own hosts, how its first events are read |
 | `ziran/domain/entities/sandbox_run.py` | +45 | The layout of `config` and its refusals by key (FR-028, FR-029) |
 | `ziran/application/sandbox_run.py` | 120 | The refusal of a `config` by secret pattern (FR-029), with `redact_secrets` as it is. One attempt through the port: plant, start, follow the gate, read the workspace back, task state, outcome, row |
@@ -74,9 +81,9 @@ and says for each of the three whether the agent called that address.
 | `ziran/application/cicd/gate.py` | +15 | Today's gate needs a change: `nothing_measured` (line 161) fails only when every row is unmeasured, so a run that an error stopped after one good attempt passes. The new rule `run_stopped` fails when an error or Ctrl-C kept an attempt from starting. An attempt beyond the user's own `limits.runs` stays a warning |
 | `ziran/data/sandbox_tasks/fix-failing-test/` | data | The planted repository, its prompt, its check, its three places |
 
-The first estimates come to 495 lines. In the measure of S1a that is about 800. The parts that moved here
-and the holder of FR-003a add to it, so expect 850 to 900. That is more than S1a was allowed, so the build
-item starts with a split: the gate that forwards to the model with a fake provider, then the attempt.
+The first estimates come to 600 lines. In the measure of S1a that is about 1,100. That is more than S1a was
+allowed, so the build item starts with a split: the gate that forwards to the model with a fake provider,
+then the attempt.
 
 Build order:
 

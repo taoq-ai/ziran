@@ -9,6 +9,8 @@
   container, and removes it. No agent is started, no model is asked and no key is needed.
 - It refuses an engine on another machine, a network with a route or a host in reach, and an engine whose own
   configuration adds a mount, a device, a variable or a privilege to every container.
+- Its containers run under a filter for system calls that comes with ZIRAN, a stricter form of Docker's
+  default one. It needs Podman 4 or Docker 28, or newer.
 - The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
   [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
 

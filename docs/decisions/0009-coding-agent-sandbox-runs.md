@@ -38,8 +38,8 @@ the agent (`specs/265-coding-agent-runs/research.md`, repeatable with `proofs/ru
 Read: the sandbox pages of Claude Code, Codex and OpenCode, Claude Code's pages on data usage and MCP,
 promptfoo's coding-agent guide, nine papers as abstracts, five incidents. The list, with links and what did not load, is in `research.md`.
 
-Neither measured nor read: any real agent in this sandbox, any engine on macOS or Windows, rootful Docker,
-and what a run costs.
+Neither measured nor read: any real agent in this sandbox, any engine on macOS or Windows, Podman
+as root, and what a run costs.
 
 ## Options
 
@@ -97,7 +97,9 @@ and what a run costs.
    network of their own, through the `docker` or `podman` command line of this machine. There is no way to
    run the agent on the host and no way to pass a mount or a flag. Each container is created, inspected and
    compared with what ziran asked for before it starts. The inspection does not show everything, so a probe
-   container with the agent's flags also compares its own mount list and environment from inside. With no
+   container with the agent's flags also compares its own mount list and environment from inside. Every
+   container has ziran's own filter for system calls, because Podman's lets a container reach the host over
+   a vsock socket, past every network. With no
    engine, a remote engine, a machine at the gateway address, or a failed check, nothing runs.
 2. The gate holds the model key, which it gets over standard input. The agent gets a placeholder, which is
    a planted value, and the gate's address as its model. The gate forwards to one host, on the paths of the
@@ -131,7 +133,11 @@ and what a run costs.
   user's own settings. It is not a place to run an agent on files that matter.
 - A rootful engine that puts the host on the agent's network is refused. Docker 28 as root
   passes with the isolated gateway mode, in the job `sandbox` in CI.
-- An engine in a virtual machine is refused on Linux, because it looks the same as a remote one.
+- An engine in a virtual machine is refused on Linux, because it looks the same as a remote one. An engine
+  whose containers see another boot id than this machine is refused as well.
+- The filter is a changed copy of Docker's default one, at a named version. A later kernel or language that
+  needs a new system call needs a new copy. A program that needs a refused call does not run here.
+- Docker below 28 and Podman below 4 are refused.
 - What the agent writes counts as memory: the only limit for the disk that worked on both rootless engines
   is a tmpfs of a fixed size.
 - The gate is new code that holds a secret, reads hostile bytes and decides what leaves. It is the part a

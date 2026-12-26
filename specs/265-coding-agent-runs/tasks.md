@@ -41,5 +41,7 @@ item adds its own tasks when it starts.
       once, Ctrl-C, a killed run beside a live one. A job in CI that runs them and fails on a skip.
 - [x] T017 Each guard reversed in a copy, and a test that fails for it.
 - [x] T018 Measure and decide the disk limit for S1b (FR-003a).
+- [x] T020 Take in the first review: a filter of ziran's own (FR-003b), the boot id before leftovers (FR-001,
+      FR-005), the cgroup namespace (FR-004), oldest versions, a second Ctrl-C, both reasons kept.
 - [x] T019 The guide, the CLI reference, the changelog, the sizes in `plan.md`, and one line there for each
       part that moved to S1b.

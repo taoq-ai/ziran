@@ -1126,7 +1126,7 @@ See [Hostile MCP Server](../guides/mcp-hostile-server.md).
 ### `ziran sandbox`
 
 Experimental. Say whether this machine can hold a sandboxed run of a coding agent. Starts no agent, asks
-no model and needs no key. Needs Podman or Docker on this machine.
+no model and needs no key. Needs Podman 4 or Docker 28, or newer, on this machine.
 
 ```
 ziran sandbox FILE --check

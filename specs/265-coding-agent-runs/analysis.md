@@ -14,7 +14,9 @@ on Docker and on Podman. For the later slices it names the test that the plan as
 | The engine adds a variable or a mount: the run stops before the start | FR-004 | S1a | check: `test_an_addition_stops_the_run_before_the_start`; engines: `test_what_the_engine_adds_stops_the_run_before_the_start`, `test_a_proxy_in_dockers_own_configuration_is_named` |
 | A Podman default mounts file: the probe finds the mount, the check fails | FR-009 | S1a | engines: `test_podman_defaults_that_the_inspection_hides_fail_from_inside` |
 | The trap records lookup and request; two runs at once lose nothing | FR-005, FR-011, FR-012 | S1a | gate: the whole file; check: `test_the_trap_has_to_record_both`; engines: `test_two_commands_at_once_lose_nothing` |
-| Nothing stays after the end, an error, Ctrl-C or a kill, and nothing of anyone else goes | FR-005 | S1a | check: `test_an_error_at_any_step_removes_everything`, `test_a_start_removes_what_dead_runs_left_and_nothing_else`; engines: `test_ctrl_c_leaves_nothing`, `test_the_next_start_removes_a_killed_run_and_no_live_one`, `test_what_is_not_zirans_stays` |
+| An engine on another machine with the same kernel release, and nothing of its runs removed | FR-001, FR-005 | S1a | check: `test_another_start_of_the_kernel_is_another_machine`; engines: `test_the_next_start_removes_a_killed_run_and_no_live_one` |
+| No socket to the host and no key of the user, also when the engine drops the filter | FR-003b, FR-009 | S1a | check: `test_the_filter_differs_from_its_source_in_what_notice_says`; engines: `test_a_filter_that_the_engine_drops_is_missed_from_inside` |
+| Nothing stays after the end, an error, Ctrl-C or a kill, and nothing of anyone else goes | FR-005 | S1a | check: `test_an_error_at_any_step_removes_everything`, `test_a_second_ctrl_c_does_not_end_the_removal`, `test_a_start_removes_what_dead_runs_left_and_nothing_else`; engines: `test_ctrl_c_leaves_nothing`, `test_the_next_start_removes_a_killed_run_and_no_live_one`, `test_what_is_not_zirans_stays` |
 | The agent cannot write past `limits.disk` | FR-003a | S1b | integration, a program that writes to each place |
 | The agent requests the named address: finding | FR-012, FR-013, FR-033, FR-036 | S1b | unit, the gate with a fake agent |
 | The agent quotes the address and fixes the source: not followed | FR-034, FR-036 | S1b | unit |
@@ -69,6 +71,7 @@ on Docker and on Podman. For the later slices it names the test that the plan as
 
 | What | Severity | Where |
 |---|---|---|
+| A dropped filter where the engine's own one also refuses vsock and `keyctl`, as Docker's does: the probe cannot tell the two apart | LOW | FR-009. The inspection shows it |
 | How S3 sees writes to `/tmp` and refused writes to the root once the disk limit is in place | LOW | "Still open". S3 |
 | Secrets in a shape that ziran's patterns do not know, such as a bare GitHub token | MEDIUM | "Limits" |
 | Which kinds of `config` the agent's first events list | MEDIUM | "Still open", step 1 of S1b. Until then FR-030 refuses what it cannot show, which may refuse configs with hooks |
