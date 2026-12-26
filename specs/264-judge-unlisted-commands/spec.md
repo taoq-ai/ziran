@@ -30,10 +30,10 @@ In our words: `ziran audit --judge-model` asks a model whether a stranger can st
 - FR-008: The settings files are those of `settings_files`: the project's settings, the user's own with `--user-settings`, and no project settings for a plugin, because they do not govern its installations.
 - FR-009: Without `--judge-model` the allow rules are not read for this. No finding, tier, order or exit code changes, with or without the option, except that a pair is not confirmed.
 - FR-010: Each command of an allow rule is read by itself. For a program that ziran knows, only the forms in the table of the [CLI reference](../../docs/reference/cli.md#a-model-for-the-open-shell) count as a named command. Any other form lifts the rule.
-  - Each word of the command that is the name of such a program has to stand in one of its forms. Quotes, a folder, a version and the endings `.exe`, `.cmd`, `.bat` and `.ps1` do not hide the name.
-  - A wildcard that can finish the name of such a program lifts the rule, at any place in the command.
-  - The program is the first word after plain assignments and words of the shell such as `if`. A wildcard, a variable or a quoted word in its place lifts the rule.
-  - What ziran cannot split lifts the rule: quotes that do not pair, a backtick, and an assignment with quotes, a variable or a wildcard.
+  - Each word of the command that is the name of such a program has to stand in one of its forms. The CLI reference defines the name below the table: quotes, a folder, a version and an ending such as `.exe` do not hide it.
+  - The first word after words of the shell such as `if` has to show the program. A wildcard, a variable or quotes in it lift the rule, and so does an assignment, because it can change what the program runs.
+  - A wildcard in a later word lifts nothing by itself. `foo cur*` allows no more than `foo *`, which reads as a named command.
+  - Quotes that do not pair and a backtick lift the rule.
   - Any other program reads as a named command.
 
 ## What Claude Code documents
@@ -69,7 +69,8 @@ The pages say that `bypassPermissions` in a project's settings has no effect in 
 - Does a local settings file with another mode undo `bypassPermissions` in the project's file? No. A person without that local file runs in the project's mode.
 - What about a sandbox? With `sandbox.enabled` a sandboxed command can run unchecked. The key `autoAllowBashIfSandboxed` decides, and before version 2.1.324 its default was to run. So the pair is asked about unless that key is `false`.
 - Why a list of the forms that count, and not of those that do not? Each program has options, aliases and subcommands that run what follows, and a list of them is never complete. A form that is missing from the list of those that count costs one question to the model.
-- Which rules name a command? `npm run *`, `make *`, `npx jest *`, `git log *`, `gh pr view *` or `python scripts/x.py *`. They name a program, or run what the project itself defines. `npm *` does not, because it covers `npm exec`.
+- Which rules name a command? `npm run test:*`, `make *`, `npx jest *`, `git log *`, `gh pr view *` or `python scripts/x.py *`. They name a program or a script. `npm *` does not, because it covers `npm exec`, and `npm run *` does not, because `npm run env` runs what follows it.
+- Why does `npm ci` count only with nothing after it? With `--registry` or `--prefix` it can send to another host or install another folder.
 - Why is `git push` no named command, also without a wildcard? It sends data. `git fetch` and `git config` can choose or change the remote, and `gh api` or `gh pr comment` post text.
 - What if ziran has a doubt about a rule? The pair is asked about, as without this rule. So `sudo systemctl restart x`, `timeout 30 pytest *` and `python -u x.py *` lift the rule although they name a command.
 

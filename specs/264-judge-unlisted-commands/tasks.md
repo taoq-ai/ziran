@@ -16,3 +16,5 @@
 - [x] T014 State the limits in the spec, the CLI reference and decision 0007.
 - [x] T015 List the forms that name a command instead of those that do not, and test every program of the table in the other forms.
 - [x] T016 Put the table into the CLI reference and link to it from the spec and decision 0007.
+- [x] T017 Define the name of a program once, and lift the rule for a wildcard or an assignment where the program stands.
+- [x] T018 Ask about `npm run *` and about `npm ci` with anything after it.

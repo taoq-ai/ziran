@@ -626,8 +626,8 @@ For a program that ZIRAN knows, only these forms count as a named command. Any o
 | --- | --- |
 | `python` | a script, as in `python scripts/x.py`, or `-m` and a module, as in `python -m pytest` |
 | `node`, `nodejs`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `bash`, `sh`, `zsh`, `dash`, `ksh`, `fish`, `pwsh` | a script, as in `bash scripts/x.sh` |
-| `npm` | `test`, `ci`, which installs what the lock file lists, or `run` and the name of a script, as in `npm run build`. `npm run *` counts too, because it runs what the project defines |
-| `pnpm` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` as for `npm` |
+| `npm` | `test`, `ci` with nothing after it, or `run` and the name of a script, which can end in a wildcard, as in `npm run test:*`. `npm run *` and `npm run e*` do not count, because `npm run env` runs what follows it |
+| `pnpm` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and the name of a script or a wildcard |
 | `yarn` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and a name or a script |
 | `bun` | `test`, or `run` and a name or a script, as in `bun run x.ts` |
 | `deno`, `uv`, `poetry` | `run` and a name or a script, as in `uv run pytest` or `uv run python scripts/x.py` |
@@ -644,10 +644,14 @@ A form counts only when it stands directly after the program: `python -u x.py *`
 it counts for every program outside the last row.
 
 Each command of a rule with `&&`, `;` or `|` is read by itself. In it, the name of such a program counts at any place,
-also with a folder, a version or an ending such as `.exe`. So `sudo ls *` and `foo curl *` are asked about, and
-`npx tsx x.ts *` is not. A rule is also asked about when ZIRAN cannot tell which program runs: a wildcard, a variable
-or a quoted word stands in its place, a wildcard could finish the name of a program in the table, as in `cur*`, an
-assignment before it holds quotes, a variable or a wildcard, quotes do not pair, or the rule holds a backtick.
+so `sudo ls *` and `foo curl *` are asked about, and `npx tsx x.ts *` is not. Blanks and the signs `{`, `}`, `<`, `>`,
+`&` and `,` separate the words. The name of a program is the word without quotes and folder, without one of the
+endings `.exe`, `.cmd`, `.bat` and `.ps1`, and without a version. A version starts with a digit, goes on with digits,
+dots and letters, and may follow a `-` or `@`, as in `python3`, `python3.14t`, `bash-5.2` and `pnpm@9`.
+
+A rule is also asked about when ZIRAN cannot tell which program runs: the first word of a command holds a wildcard, a
+variable or quotes, as in `cur*`, or is an assignment, as in `NODE_ENV=test npm run x`. The same goes for quotes that
+do not pair and for a backtick.
 
 The pair is asked about as usual when:
 
@@ -666,9 +670,10 @@ The pair is asked about as usual when:
 
 ZIRAN knows the programs of the table only. A rule for any other program reads as a named command, also when that
 program can send data or run any code, such as `aws *` or `go run *`. ZIRAN also does not look at what a named command
-does by itself, such as `make *` or `python -m timeit *`. It reads the settings files only, and yours only with
-`--user-settings`. It does not see a session that somebody starts with `--dangerously-skip-permissions` or a hook
-that approves commands.
+does by itself, such as `make *` or `python -m timeit *`. This includes its own options, which can name another host
+or folder or pass code, as with `npm run x --prefix ../y` or `gh pr view <url>`. It reads the settings files only, and
+yours only with `--user-settings`. It does not see a session that somebody starts with
+`--dangerously-skip-permissions` or a hook that approves commands.
 
 The JSON report holds a `judge` block:
 

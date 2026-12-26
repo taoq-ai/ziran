@@ -59,8 +59,8 @@ The third is chosen. ziran does not raise such a pair on a judge's yes. The pair
 the reason. For a program that ziran knows, only the forms in the table of the
 [CLI reference](../reference/cli.md#a-model-for-the-open-shell) count as a named command, and any other form is asked
 about. The table holds the forms that count and not those that do not, because a list of every way to run code is
-never complete. Network clients have no such form. `git` and `gh` have only those that work locally or read, because
-the others can send text.
+never complete. Network clients have no such form. `git` has only those that work on the local repository, and `gh`
+only those that read.
 
 The pair is also asked about with a rule for the whole shell, `bypassPermissions`, a mode that ziran does not know, a
 sandbox that runs commands unchecked, and a settings file that ziran cannot read.
@@ -72,6 +72,8 @@ Consequences:
 
 - A program that ziran does not know reads as a named command, also when it can send data or run any code. Such a
   rule keeps the pair from the judge. It costs the finding that a yes would add.
+- ziran does not look at what a named command does by itself. This includes its own options, which can name another
+  host or folder or pass code, as with `npm run x --prefix ../y` or `gh pr view <url>`.
 - That a command is not pre-approved is no proof of safety. The classifier can let it through, and a person can too.
   That is why the pair is still listed.
 - The rule reads the settings, not the session. A session that somebody starts without checks looks the same.
