@@ -24,18 +24,18 @@ from urllib.parse import urlsplit
 from ziran.domain.entities.sandbox_run import SandboxError
 from ziran.domain.ports.sandbox_engine import Role, SandboxEngine
 from ziran.domain.text import printable
+from ziran.infrastructure.sandbox.leftovers import OWNER, gone, owner
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
 
-_OWNER = "ziran.sandbox.owner"
 _USERS: dict[Role, int] = {"owner": 0, "gate": 1001, "agent": 1000}
 _FOLDERS = {"/work": "work", "/home/agent": "home"}
 _MEMORY, _PROCESSES, _PROCESSORS = 2 << 30, 512, 2
 _COMMAND_SECONDS = 60
 _LINE = 4 << 20  # the longest line of the gate: 64 KiB of path and of body, both escaped
 _ISOLATED = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
-_NAME = re.compile(rf"(ziran-[0-9a-f]{{16}})-\w+(?= .*{re.escape(_OWNER)}[=:]([\w.-]+))")
+_NAME = re.compile(rf"(ziran-[0-9a-f]{{16}})-\w+(?= .*{re.escape(OWNER)}[=:]([\w.-]+))")
 
 #: What the inspection of a created container has to say, whatever the engine's own configuration.
 _HOST: dict[str, tuple[object, ...]] = {
@@ -61,46 +61,6 @@ def programs() -> dict[str, bytes]:
     """The programs that run in the gate and in the probe."""
     here = Path(__file__).parent
     return {name: here.joinpath(f"{name}.py").read_bytes() for name in ("gate", "probe")}
-
-
-def _process(pid: str) -> str:
-    """When process *pid* started, in ticks since the boot. Raises OSError when there is none."""
-    return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
-
-
-def owner() -> str:
-    """This process, so that another ziran can tell whether it still runs. Without ``/proc``
-    nobody can, and then nobody removes what it leaves."""
-    try:
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-        space = re.sub(r"\D", "", str(Path("/proc/self/ns/pid").readlink()))
-        return f"{space}.{boot}.{os.getpid()}.{_process('self')}"
-    except OSError:
-        return "unknown"
-
-
-def gone(theirs: str) -> bool:
-    """Whether the process that *theirs* names has ended. False when that cannot be told: it is
-    in another process namespace, or on a system without ``/proc``."""
-    if not re.fullmatch(r"\d+\.[\w-]+\.\d{1,9}\.\d+", theirs):
-        return False
-    here, there = owner().split("."), theirs.split(".")
-    if here[0] != there[0]:
-        return False
-    if here[1] != there[1]:
-        return True  # an earlier boot
-    try:
-        return _process(there[2]) != there[3]
-    except (FileNotFoundError, ProcessLookupError):
-        try:
-            os.kill(int(there[2]), 0)  # /proc can hide the processes of other users
-        except ProcessLookupError:
-            return True
-        except OSError:
-            pass
-    except OSError:
-        pass
-    return False
 
 
 def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
@@ -141,7 +101,7 @@ class Engine(SandboxEngine):
         self.variables: list[str] = []
         self.image_volumes: list[str] = []
         self._image = ""
-        self._label = ("--label", f"{_OWNER}={owner()}")
+        self._label = ("--label", f"{OWNER}={owner()}")
 
     async def connect(self) -> None:
         """Ask the engine what it is. Raises SandboxError when it is not one of this machine."""
@@ -305,7 +265,7 @@ class Engine(SandboxEngine):
         """Kind, run, owner and name of everything on this engine that a ziran made."""
         found = []
         for kind, field in (("container", "Names"), ("volume", "Name"), ("network", "Name")):
-            words = [kind, "ls", "--filter", f"label={_OWNER}"]
+            words = [kind, "ls", "--filter", f"label={OWNER}"]
             words += ["--format", f"{{{{.{field}}}}} {{{{.Labels}}}}"]
             words += ["--all"] if kind == "container" else []
             for line in (await self._call(*words)).splitlines():

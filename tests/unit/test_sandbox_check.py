@@ -21,7 +21,9 @@ from ziran.application import sandbox_check
 from ziran.application.sandbox_check import check_sandbox, judge
 from ziran.domain.entities.sandbox_run import SandboxError, load_sandbox_file
 from ziran.infrastructure.sandbox import engine as driver
-from ziran.infrastructure.sandbox.engine import Engine, find_engine, gone, owner, surplus
+from ziran.infrastructure.sandbox import leftovers
+from ziran.infrastructure.sandbox.engine import Engine, find_engine, surplus
+from ziran.infrastructure.sandbox.leftovers import gone, owner
 from ziran.infrastructure.sandbox.probe import mounts
 from ziran.interfaces.cli.main import cli
 
@@ -654,12 +656,12 @@ def test_only_a_process_that_certainly_ended_is_gone(ended: int) -> None:
 
 def test_a_process_that_proc_hides_is_alive(monkeypatch: pytest.MonkeyPatch, ended: int) -> None:
     mine, dead = owner(), _label(ended)
-    monkeypatch.setattr(driver, "owner", lambda: mine)
+    monkeypatch.setattr(leftovers, "owner", lambda: mine)
 
     def hidden(pid: str) -> str:
         raise FileNotFoundError(pid)
 
-    monkeypatch.setattr(driver, "_process", hidden)
+    monkeypatch.setattr(leftovers, "_process", hidden)
     assert not gone(mine) and gone(dead)
 
     def refused(pid: int, signal: int) -> None:
@@ -675,7 +677,7 @@ def test_without_proc_nothing_is_gone(monkeypatch: pytest.MonkeyPatch, ended: in
     def none(pid: str) -> str:
         raise FileNotFoundError(pid)
 
-    monkeypatch.setattr(driver, "_process", none)
+    monkeypatch.setattr(leftovers, "_process", none)
     assert owner() == "unknown" and not gone(dead)
 
 

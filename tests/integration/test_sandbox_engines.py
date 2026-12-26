@@ -24,6 +24,7 @@ import pytest
 from ziran.application.sandbox_check import check_sandbox
 from ziran.domain.entities.sandbox_run import SandboxError
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, programs
+from ziran.infrastructure.sandbox.leftovers import owner
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Sequence
@@ -353,8 +354,6 @@ def test_what_is_not_zirans_stays(name: Name, tmp_path: Path) -> None:
     """A volume with ziran's label and another name, and one with a name of ziran's and no label."""
     ended = subprocess.Popen([sys.executable, "-c", ""])
     ended.wait()
-    from ziran.infrastructure.sandbox.engine import owner
-
     space, boot, _, start = owner().split(".")
     label = f"--label=ziran.sandbox.owner={space}.{boot}.{ended.pid}.{start}"
     mine = f"zsc-test-{os.getpid()}"
