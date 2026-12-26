@@ -71,7 +71,7 @@ The pages say that `bypassPermissions` in a project's settings has no effect in 
 - Why a list of the forms that count, and not of those that do not? Each program has options, aliases and subcommands that run what follows, and a list of them is never complete. A form that is missing from the list of those that count costs one question to the model.
 - Which rules name a command? `npm run *`, `make *`, `npx jest *`, `git log *`, `gh pr view *` or `python scripts/x.py *`. They name a program, or run what the project itself defines. `npm *` does not, because it covers `npm exec`.
 - Why is `git push` no named command, also without a wildcard? It sends data. `git fetch` and `git config` can choose or change the remote, and `gh api` or `gh pr comment` post text.
-- What if ziran has a doubt about a rule? The pair is asked about, as without this rule. So `sudo systemctl restart x`, `timeout 30 pytest *`, `docker ps *` and `python -u x.py *` lift the rule although they name a command.
+- What if ziran has a doubt about a rule? The pair is asked about, as without this rule. So `sudo systemctl restart x`, `timeout 30 pytest *` and `python -u x.py *` lift the rule although they name a command.
 
 ## Assumptions
 

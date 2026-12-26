@@ -37,7 +37,7 @@ _SENDERS: Final = frozenset(
 #: they run what follows, in too many ways to tell a plain one
 _LAUNCHERS: Final = frozenset(
     {"env", "xargs", "eval", "sudo", "timeout", "time", "nice", "nohup", "stdbuf", "command"}
-    | {"exec", "source", "bunx", "uvx", "docker", "podman", "direnv", "devbox", "mise", "find"}
+    | {"exec", "source", "bunx", "uvx", "podman", "direnv", "devbox", "mise", "find"}
     | {"awk", "invoke-expression", "iex", "invoke-command", "icm", "start-process", "saps"}
     | {"powershell"}  # it reads its arguments as code, pwsh takes a script
 )
@@ -49,14 +49,19 @@ _FORMS: Final = {
     for programs, form in {
         "python": rf"{_SCRIPT}|-m [A-Za-z_][\w.]*",
         "node nodejs ruby perl php tsx ts-node bash sh zsh dash ksh fish pwsh": _SCRIPT,
-        "npm pnpm": r"test|run [\w*][\w.:*-]*",  # run * covers the scripts of the project only
-        "yarn bun": rf"test|run [A-Za-z_][\w.:-]*|{_RUN}",
+        "npm": r"test|ci|run [\w*][\w.:*-]*",  # run * covers the scripts of the project only
+        # neither tool has a command of these four names: the project's script runs, or a program
+        # with that name
+        "pnpm": r"test|build|lint|typecheck|format|run [\w*][\w.:*-]*",
+        "yarn": rf"test|build|lint|typecheck|format|run [A-Za-z_][\w.:-]*|{_RUN}",
+        "bun": rf"test|run [A-Za-z_][\w.:-]*|{_RUN}",
         "deno uv poetry": _RUN,
         "npx": r"(?:@[\w.-]+/)?\w[\w.-]*",
         # they work on the local repository. Not rebase and grep: --exec and -O run a program
         "git": "add|apply|blame|branch|cat-file|check-ignore|checkout|cherry-pick|clean|commit|"
         "describe|diff|format-patch|log|ls-files|ls-tree|merge|merge-base|mv|reflog|reset|restore|"
         "rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|tag|worktree",
+        "docker": "ps|images|info|version",  # they only read
         "gh": "status|(?!api )[a-z-]+ (?:view|list|status|diff|checks)",
     }.items()
     for program in programs.split()

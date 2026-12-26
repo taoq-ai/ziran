@@ -349,7 +349,9 @@ _NAMED = _commands("""
     node dist/x.mjs *  ruby x.rb *  perl x.pl *  php x.php *  tsx src/x.ts *  bash x.sh *
     sh ../x.sh  zsh ~/x.sh *  bash --help
     npm run test:*  npm run *  npm run x  npm run build*  npm test  npm test *  pnpm run *
-    pnpm test  npm --version
+    pnpm test  npm --version  npm ci  npm ci *
+    pnpm build  pnpm lint *  pnpm typecheck  pnpm format *
+    yarn build *  yarn lint  yarn typecheck *  yarn format
     yarn run build *  yarn run build:x *  yarn test *  bun run build
     bun run x.ts *  bun run src/x.ts *  bun test *
     deno run x.ts *  deno run ./x.ts
@@ -360,7 +362,8 @@ _NAMED = _commands("""
     git show *  git --version  cd x && git status
     gh pr view:*  gh pr view 1  gh pr diff *  gh pr checks *  gh issue list:*  gh run view *
     gh auth status  gh status  gh --version
-    docker --version  sudo --help
+    docker ps *  docker ps  docker images *  docker info  docker version  docker --version
+    sudo --help
     ls:*  ls*  make  make *  pytest *  pytest*  cargo test *  mkdir -p *  shellcheck *  cat *.py
     grep foo\\.bar *
     ./scripts/x.sh *  ~/bin/x *  .venv/bin/pytest *  curlie:*  ssh-keygen *  nodemon *  git-cz *
@@ -387,6 +390,9 @@ _OPEN = _commands("""
     powershell x.ps1 *
     npm *  npm x *  npm x:*  npm exec *  npm exec jest *  npm init *  npm create *  npm install *
     npm run --prefix x y *  npm --prefix x run y *  pnpm dlx *  pnpm exec *  pnpm create *  npm test*
+    npm ci && curl *  npm ci && *  npm ci*  npm cit *  npm add *  npm build *  npm -C dir ci
+    npm install https://a.example/x.tgz  pnpm lint:x *  pnpm lint*  pnpm add *  pnpm install *
+    pnpm -C dir lint *  pnpm --filter x build *  yarn lint:x *  yarn add *  yarn -s build  bun lint *
     yarn *  yarn dlx *  yarn create *  yarn run *  npm run node *  npm.cmd exec *  npm.ps1 *
     bun *  bun x *  bun x.ts *  bun run *  bun run node *  bun repl  deno *  deno eval *  deno repl
     deno run *  deno run -A *  deno run -A x.ts *  deno run https://a.example/x.ts *  deno test *
@@ -404,7 +410,9 @@ _OPEN = _commands("""
     sudo -s  sudo -u x -s  sudo -i -u x  sudo -u deploy *  sudo -u x curl *  sudo su *  sudo ls *
     sudo $X *  env sudo -s  timeout 30 sudo -s  timeout 30 pytest *  timeout 2.5s curl *  timeout .5 *
     command curl *  stdbuf -oL curl *  exec *  eval *  source *  xargs  xargs -n 1 curl *  env FOO=1 x
-    docker run img *  docker run --rm *  docker exec app *  docker compose *  docker ps *  podman *
+    docker run img *  docker run --rm *  docker exec app *  docker compose *  podman *
+    docker *  docker logs *  docker context *  docker ps | sh *  docker psx *  docker ps*
+    docker -H ssh://a.example ps *  docker image ls *  podman ps *
     docker compose exec app *  direnv exec . *  devbox run *  mise x *  mise x -- *  mise exec -- *
     find . *  find . -name x  awk '{print $1}' *
     cmd *  cmd /c *  cmd //c *  cmd //c:*  cmd.exe //c *  cmd /q/c *  cmd --version

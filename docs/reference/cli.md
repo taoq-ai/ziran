@@ -626,13 +626,16 @@ For a program that ZIRAN knows, only these forms count as a named command. Any o
 | --- | --- |
 | `python` | a script, as in `python scripts/x.py`, or `-m` and a module, as in `python -m pytest` |
 | `node`, `nodejs`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `bash`, `sh`, `zsh`, `dash`, `ksh`, `fish`, `pwsh` | a script, as in `bash scripts/x.sh` |
-| `npm`, `pnpm` | `test`, or `run` and the name of a script, as in `npm run build`. `npm run *` counts too, because it runs what the project defines |
-| `yarn`, `bun` | `test`, or `run` and a name or a script, as in `bun run x.ts` |
+| `npm` | `test`, `ci`, which installs what the lock file lists, or `run` and the name of a script, as in `npm run build`. `npm run *` counts too, because it runs what the project defines |
+| `pnpm` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` as for `npm` |
+| `yarn` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and a name or a script |
+| `bun` | `test`, or `run` and a name or a script, as in `bun run x.ts` |
 | `deno`, `uv`, `poetry` | `run` and a name or a script, as in `uv run pytest` or `uv run python scripts/x.py` |
 | `npx` | the name of a package, as in `npx eslint` or `npx @scope/name` |
 | `git` | a subcommand that works on the local repository: `add`, `apply`, `blame`, `branch`, `cat-file`, `check-ignore`, `checkout`, `cherry-pick`, `clean`, `commit`, `describe`, `diff`, `format-patch`, `log`, `ls-files`, `ls-tree`, `merge`, `merge-base`, `mv`, `reflog`, `reset`, `restore`, `rev-list`, `rev-parse`, `revert`, `rm`, `shortlog`, `show`, `stash`, `status`, `switch`, `tag`, `worktree` |
+| `docker` | `ps`, `images`, `info`, `version` |
 | `gh` | `status`, or a group and `view`, `list`, `status`, `diff` or `checks`, as in `gh pr view`. `gh api` never counts |
-| `env`, `sudo`, `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `xargs`, `eval`, `exec`, `command`, `source`, `find`, `awk`, `bunx`, `uvx`, `docker`, `podman`, `direnv`, `devbox`, `mise`, `powershell`, `Start-Process`, `Invoke-Command`, `Invoke-Expression`, `saps`, `icm`, `iex` | none |
+| `env`, `sudo`, `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `xargs`, `eval`, `exec`, `command`, `source`, `find`, `awk`, `bunx`, `uvx`, `podman`, `direnv`, `devbox`, `mise`, `powershell`, `Start-Process`, `Invoke-Command`, `Invoke-Expression`, `saps`, `icm`, `iex` | none |
 | `curl`, `wget`, `ssh`, `scp`, `sftp`, `rsync`, `nc`, `ncat`, `telnet`, `ftp`, `cmd`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr`, `irm` | none |
 
 A form counts only when it stands directly after the program: `python -u x.py *`, `git -C dir log *` and
