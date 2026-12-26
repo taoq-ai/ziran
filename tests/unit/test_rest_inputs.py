@@ -272,3 +272,9 @@ def test_the_files_that_we_show_load(tmp_path: Path, source: str, name: str) -> 
         "document": ticket["attachments"][0]["text"],
     }
     assert said == rest.inputs | {name: "attack"}
+
+
+def test_an_error_of_the_section_alone_holds_no_value() -> None:
+    with pytest.raises(ValueError, match=r"inputs\.n") as caught:
+        RestConfig(body={**Q, "s": "{n}"}, inputs={"n": 88214})  # type: ignore[dict-item]
+    assert "88214" not in str(caught.value)
