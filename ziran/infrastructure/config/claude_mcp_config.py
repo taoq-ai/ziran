@@ -72,6 +72,8 @@ def load_claude_mcp_config(path: Path, *, expand_env: bool = True) -> list[Serve
         raise ClaudeConfigError(f"{path}: invalid JSON at line {exc.lineno}") from None
     except RecursionError:
         raise ClaudeConfigError(f"{path}: JSON is nested too deeply") from None
+    except ValueError:  # a number too long to convert
+        raise ClaudeConfigError(f"{path}: invalid JSON: a value cannot be read") from None
     if not isinstance(data, dict):
         raise ClaudeConfigError(f"{path}: expected a JSON object")
 

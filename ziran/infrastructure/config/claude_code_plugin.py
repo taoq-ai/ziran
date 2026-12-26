@@ -219,6 +219,9 @@ class _Scanner:
         except RecursionError:
             self.issue(file, "JSON is nested too deeply")
             return None
+        except ValueError:  # a number too long to convert
+            self.issue(file, "invalid JSON: a value cannot be read")
+            return None
         if not isinstance(data, dict):
             self.issue(file, "expected a JSON object")
             return None
@@ -288,6 +291,9 @@ class _Scanner:
             return None
         except RecursionError:
             self.issue(file, f"{prefix}frontmatter is nested too deeply", 2)
+            return None
+        except ValueError:  # an impossible date, a number too long; str(exc) can hold the value
+            self.issue(file, f"{prefix}invalid YAML frontmatter: a value cannot be read", 2)
             return None
         if data is None:
             data = {}

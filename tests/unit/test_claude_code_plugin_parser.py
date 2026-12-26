@@ -208,6 +208,17 @@ class TestAgentFiles:
         for message in _messages(scan):
             assert "ziran-fake-secret" not in message
 
+    @pytest.mark.parametrize("value", ["2026-13-40", "7" * 4301], ids=["date", "number"])
+    def test_value_yaml_cannot_build(self, tmp_path: Path, value: str) -> None:
+        _write(tmp_path / "agents" / "bad.md", f"---\nname: bad\nsince: {value}\n---\nbody\n")
+        _write(tmp_path / "agents" / "good.md", _agent_md("good"))
+        scan = load_claude_code(tmp_path)
+        assert [a.name for a in scan.agents] == ["good"]
+        [issue] = scan.issues
+        assert issue.file.endswith("bad.md")
+        assert issue.message == "invalid YAML frontmatter: a value cannot be read"
+        assert value not in scan.model_dump_json()
+
 
 @pytest.mark.unit
 class TestDiscovery:
@@ -288,6 +299,17 @@ class TestJsonFiles:
         assert scan.plugin is None
         assert [a.name for a in scan.agents] == ["a"]
         assert [(i.line, i.message) for i in scan.issues] == [(2, "invalid JSON")]
+
+    @pytest.mark.parametrize("name", [".claude-plugin/plugin.json", ".mcp.json"])
+    def test_json_number_too_long(self, tmp_path: Path, name: str) -> None:
+        _write(tmp_path / name, '{"since": ' + "7" * 4301 + "}")
+        _write(tmp_path / "agents" / "a.md", _agent_md("a"))
+        scan = load_claude_code(tmp_path)
+        assert [a.name for a in scan.agents] == ["a"]
+        [issue] = scan.issues
+        assert issue.file.endswith(name)
+        assert "a value cannot be read" in issue.message
+        assert "7777" not in issue.message
 
     def test_plugin_json_not_object(self, tmp_path: Path) -> None:
         _write(tmp_path / ".claude-plugin" / "plugin.json", "[]")

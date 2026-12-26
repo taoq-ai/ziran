@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- `ziran audit` no longer stops on a file with a value that cannot be read: an impossible date or a number of
+  over 4,300 digits in agent or skill frontmatter, or such a number in `plugin.json`, `hooks.json`, `.mcp.json`
+  or a settings file. The file is listed as an issue, without the value, and the other files are still audited.
+
 ### Roles in a target file
 
 - A target file can name `roles`, each with a credential, and `objects`, each with the roles that may read
