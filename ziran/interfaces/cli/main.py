@@ -236,7 +236,7 @@ _live_tools_option = click.option(
     "--attack-input",
     default=None,
     help="The input of the target file's rest.body that gets the attack; each other one holds its "
-    "harmless value from rest.inputs. Wins over rest.attack_input. Default: message.",
+    "harmless value from rest.inputs. Default: rest.attack_input, or message without one.",
 )
 @click.option(
     "--phases",

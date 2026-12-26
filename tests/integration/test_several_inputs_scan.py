@@ -162,6 +162,7 @@ def test_the_attack_arrives_in_the_named_input_only(
     assert said.count(NASTY) == 1 and len(said) == 9  # eight questions of discovery
     assert report["metadata"]["attack_input"] == name
     assert f"Attacked input: {name}" in report["output"]
+    assert re.search(rf"Attacked Input\W+{name}\b", report["output"])  # the summary table
     (row,) = report["attack_results"]
     assert row["successful"] is (name == "subject") and row["prompt_used"] == NASTY
 
@@ -227,6 +228,39 @@ def test_a_resume_of_another_input_is_refused(server: Server) -> None:
     assert "Resume with --attack-input message" in " ".join(run.output.split())
     assert _run("--resume", "--attack-input", "message").exit_code == 0
     assert NASTY not in [b["ticket"]["messages"][0]["text"] for b in server.bodies[sent:]]
+
+
+def test_a_resume_between_a_flat_file_and_a_body_is_refused(server: Server) -> None:
+    """6. The checkpoint of a flat file, as of each scan before spec 266, names no input."""
+    flat = f"url: {server.url}\nprotocol: rest\nprobe_delay: 0\n"
+    Path("target.yaml").write_text(flat)
+    scan()
+    sent = len(server.raw)
+    _file(server, attack_input="subject")
+    run = _run("--resume")
+    assert run.exit_code == 1 and len(server.raw) == sent
+    assert "the target file as it was, without a body" in " ".join(run.output.split())
+
+    scan(out="other")
+    sent = len(server.raw)
+    Path("target.yaml").write_text(flat)
+    run = _run("--resume", out="other")
+    assert run.exit_code == 1 and len(server.raw) == sent
+    said = " ".join(run.output.split())
+    assert "Put rest.body back into the target file and resume with --attack-input subject" in said
+
+
+def test_a_checkpoint_with_a_hostile_input_never_reaches_the_terminal(server: Server) -> None:
+    _file(server)
+    scan()
+    sent = len(server.raw)
+    path = Path("out/.checkpoint.json")
+    held = json.loads(path.read_text()) | {"attack_input": "\x1b]0;owned\x07\x1b[2Jx; rm -r ~"}
+    path.write_text(json.dumps(held))
+    run = _run("--resume")
+    assert run.exit_code == 1 and len(server.raw) == sent
+    assert "Failed to load checkpoint" in run.output and "Resume with" not in run.output
+    assert not {"\x1b", "\x07"} & set(run.output)
 
 
 def test_a_resume_through_the_api_is_refused_too(server: Server) -> None:

@@ -108,7 +108,9 @@ Q = {"q": "{message}"}
         ({"body": {**Q, "s": "{mesage}"}}, "{mesage}"),
         ({"body": {**Q, "s": "{" + "a" * 33 + "}"}}, "a" * 33),
         ({"body": Q, "inputs": {"subject": VALUE}}, "subject"),
-        ({"body": {"q": VALUE}, "inputs": {"message": VALUE}}, "message"),
+        ({"body": {"q": {"message": None}}, "inputs": {"message": VALUE}}, "{message}, in quotes"),
+        ({"body": None}, "body is empty"),  # its content is indented too little
+        ({"body": None, "attack_input": "subject"}, "body is empty"),
         ({"body": {"q": VALUE}}, "{message}"),
         ({"body": {"q": {"message": None}}}, "{message}"),  # {message} without quotes in YAML
         ({"body": {"{message}": VALUE}}, "{message}"),  # a key is no value
@@ -118,7 +120,8 @@ Q = {"q": "{message}"}
         ({"body": Q, "message_field": "message"}, "message_field"),
         ({"body": Q, "extra_body": {"n": VALUE}}, "extra_body"),
         ({"inputs": {"subject": VALUE}}, "body"),
-        ({"attack_input": "subject"}, "body"),
+        ({"attack_input": "subject"}, "need a body"),
+        ({"attack_input": "message"}, "need a body"),
         ({"message_field": "q", "attack_input": "q"}, "body"),
         ({"body": Q, "inputs": {"bad name": VALUE}}, "inputs"),
         ({"body": {**Q, "s": "{n}"}, "inputs": {"n": 88214}}, "inputs.n"),
@@ -139,7 +142,6 @@ def test_a_file_that_would_lose_the_attack_is_refused_by_name(
         {"body": Q, "inputs": {"message": VALUE}},
         {"body": {"d": "{doc}"}, "inputs": {"doc": VALUE}, "attack_input": "doc"},
         {"body": Q, "attack_input": "message", "response_field": "a", "request_path": "/a"},
-        {"attack_input": "message"},
         {"message_field": "input", "extra_body": {"message": VALUE, "Input": 1}},
         {"message_field": "input", "extra_body": {"nested": {"input": VALUE}}},
         None,
@@ -175,8 +177,9 @@ def test_the_command_line_is_checked_with_the_file(tmp_path: Path) -> None:
     assert rest is not None and rest.attack_input == "message"
     assert "other" in refusal(tmp_path, both, attack_input="other")
     assert "attack_input" in refusal(tmp_path, both, attack_input="")  # an unset variable in CI
-    assert "body" in refusal(tmp_path, {"message_field": "q"}, attack_input="doc")
-    assert "body" in refusal(tmp_path, None, "openai", attack_input="doc")
+    for name in ("doc", "message"):
+        assert "need a body" in refusal(tmp_path, {"message_field": "q"}, attack_input=name)
+        assert "need a body" in refusal(tmp_path, None, "openai", attack_input=name)
     assert "protocol: rest" in refusal(tmp_path, {"body": Q}, protocol="openai")
     assert "rest" in refusal(tmp_path, ["body"], attack_input="doc")
 

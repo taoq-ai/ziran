@@ -68,9 +68,9 @@ the input that gets the attack, and `ziran scan --attack-input NAME` wins over i
   characters. `{3}` and `{a b}` are therefore plain text. A body that needs `{status}` itself gets it from an
   input `status: "{status}"`.
 - FR-005: The file is refused at load, with the name and never a value, when: a placeholder has no input; an
-  input stands nowhere in the body; the attacked input stands nowhere in the body or is no input; there are
-  `inputs`, or an `attack_input` other than `message`, without a `body`; the body holds a value that JSON does
-  not have, such as a date.
+  input stands nowhere in the body; the attacked input stands nowhere in the body or is no input; `body` is
+  there and empty; there are `inputs` or an `attack_input`, `message` too, without a `body`; the body holds a
+  value that JSON does not have, such as a date.
 - FR-006: `rest.body` needs `protocol: rest`, in the file or with `--protocol`. With another protocol, `auto`
   included, the file is refused: the attack would go to the field of that protocol.
 - FR-007: An `extra_body` key with the name of `message_field` is refused with that name. Such a file loads

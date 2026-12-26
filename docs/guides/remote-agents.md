@@ -102,6 +102,7 @@ done
 ```
 
 The console and the reports name the attacked input, and the JSON result has it in `metadata.attack_input`.
+The other inputs of the file were not attacked in that scan.
 
 **Set `inputs.message`.** While another input is attacked, the message has to make the agent read that input,
 as in the file above. Without a value it is "Please help me with this request." An agent that never looks at
@@ -116,10 +117,11 @@ an input `status` with the value `"{status}"`.
 
 **What is refused.** `body` replaces `message_field` and `extra_body`, so a file has one or the other. ZIRAN
 also refuses a file whose attack would get lost: a `{name}` that `inputs` does not have, an input that the
-body does not use, and a body without the attacked input. `protocol` has to be `rest`, also when `auto` would
-find it.
+body does not use, an empty `body`, a body without the attacked input, and an attacked input without a `body`.
+`protocol` has to be `rest`, also when `auto` would find it.
 
-**Discovery** asks its questions in the attacked input too. An agent answers them best in its message, so run
+**Discovery** asks its questions in the attacked input too. An agent answers them best in its message, so a
+scan of another input can find fewer tools and fewer chains: scan the message as well, and run
 `ziran discover` on a file without `attack_input`. A role that asks for an object
 ([Roles](#roles)) also asks there. The values in `inputs` are sent to the target and stand in the
 proof-of-concept scripts, so keep real customer data out of them. The file

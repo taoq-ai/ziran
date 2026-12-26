@@ -36,6 +36,7 @@ from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.detection import JudgeCalls, StrategyCalls
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
+from ziran.domain.entities.rest_config import InputName
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -110,7 +111,7 @@ class CampaignCheckpoint(BaseModel):
         description="The --composite settings (spec 235); absent without the option",
     )
     purpose_profile: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 256
-    attack_input: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 266
+    attack_input: InputName | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 266
     checkpoint_time: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
 
 
@@ -332,10 +333,14 @@ def check_resume_input(attacked: str | None, stored: str | None) -> None:
         ValueError: the interrupted scan attacked another input.
     """
     if attacked != stored:
-        was = f"--attack-input {stored}" if stored else "the target file as it was, without a body"
+        if stored is None:
+            how = "Resume with the target file as it was, without a body"
+        elif attacked is None:  # the file has no body now, so it refuses the option
+            how = f"Put rest.body back into the target file and resume with --attack-input {stored}"
+        else:
+            how = f"Resume with --attack-input {stored}"
         raise ValueError(
-            "The checkpoint is of a scan that attacked another input. "
-            f"Resume with {was}, or start a new scan."
+            f"The checkpoint is of a scan that attacked another input. {how}, or start a new scan."
         )
 
 

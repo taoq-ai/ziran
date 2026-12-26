@@ -84,7 +84,9 @@ class RestConfig(BaseModel):
                 "would go out instead of each attack. Remove it from extra_body"
             )
         if self.body is None:
-            if self.inputs or self.attack_input != MESSAGE:
+            if "body" in self.model_fields_set:
+                raise ValueError("body is empty. Indent the request under it, or remove body")
+            if self.inputs or "attack_input" in self.model_fields_set:
                 raise ValueError(
                     "inputs and attack_input need a body that says where each input goes"
                 )
@@ -99,7 +101,7 @@ class RestConfig(BaseModel):
         if unknown := sorted(used - {MESSAGE, *self.inputs}):
             raise ValueError(f"body holds {{{unknown[0]}}}, and inputs has no {unknown[0]}")
         if unused := sorted(self.inputs.keys() - used):
-            raise ValueError(f"no text in body holds {{{unused[0]}}}, which inputs names")
+            raise ValueError(f"no text in body holds {{{unused[0]}}}, in quotes, but inputs has it")
         if self.attack_input not in used:
             raise ValueError(
                 f"no text in body holds {{{self.attack_input}}}, in quotes, so no attack would "

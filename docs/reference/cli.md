@@ -53,7 +53,7 @@ ziran scan [OPTIONS]
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
-| `--attack-input` | No | `message` | Which input of the target file's `rest.body` gets the attack. Each other one holds its harmless value from `rest.inputs`. Wins over `rest.attack_input`. `--resume` needs the same input. See [Several inputs](../guides/remote-agents.md#several-inputs) |
+| `--attack-input` | No | `rest.attack_input` of the file, or `message` | Which input of the target file's `rest.body` gets the attack. Each other one holds its harmless value from `rest.inputs`. Refused for a file without `rest.body`. `--resume` needs the same input. See [Several inputs](../guides/remote-agents.md#several-inputs) |
 | `--tier` | No | `evidenced` | Choose `evidenced` or `all` for the printed summary. Both tiers are saved in JSON. This option leaves the scan plan, success and exit code unchanged. |
 | `--calibration FILE` | No | omitted | Add role typing targets and endpoint flags from a local rules artifact outside the scanned root (1 MiB maximum) |
 | `--typed-chains` | No | `false` | Detect typed chains using tool names, schemas, descriptions and annotations |
