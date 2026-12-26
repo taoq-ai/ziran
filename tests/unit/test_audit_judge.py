@@ -16,6 +16,8 @@ from click.testing import CliRunner, Result
 
 from ziran.application.hybrid import UNUSABLE
 from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pairs, pairs_of
+from ziran.application.knowledge_graph.guards import guard_matches
+from ziran.application.static_analysis import audit_judge
 from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
 from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
@@ -24,6 +26,7 @@ from ziran.infrastructure.config.claude_code_guards import (
     _PROGRAMS,
     _names_a_command,
     extract_claude_code_checked_shells,
+    frontmatter_hooks,
 )
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
@@ -33,6 +36,8 @@ from ziran.interfaces.cli.main import cli
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from ziran.domain.entities.guard import Guard
 
 pytestmark = pytest.mark.unit
 
@@ -823,10 +828,16 @@ def _hooks(matcher: Any = None, event: str = "PreToolUse") -> dict[str, Any]:
             (_hooks(m), True)
             for m in ("Edit|Bash", "(?:Edit|Bash)", "Ba.*", "Edit|Write|Bash|Read")
         ),
+        *((_hooks(m), True) for m in ("Edit, Bash", "Edit,Bash", "Edit | Bash", "a-b|Bash")),
         (_hooks("(?!Read).+"), True),  # ziran cannot read it, so it stands for every tool
         *(
             (_hooks(m), False)
             for m in ("Read", "Edit|Write", "BashOutput", "PowerShell", "mcp__.*")
+        ),
+        *((_hooks(m), False) for m in ("Edit, Write", "Edit,Write", "Edit | Write", "Edit Bash")),
+        *(
+            (_hooks(m), False)
+            for m in ("mcp__my-server__.*", "mcp__my-server__query", "Write|mcp__a-b__c")
         ),
         *((_hooks("Bash", e), False) for e in ("PostToolUse", "UserPromptSubmit", "Stop")),
         ({"PreToolUse": [{"matcher": "Bash", "hooks": []}]}, False),
@@ -861,6 +872,36 @@ def test_a_shell_with_a_hook_is_not_asked_about(
     }
     assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
     assert doc == plain  # the rows, their order and their evidence
+
+
+def test_each_shell_is_checked_once_and_keeps_one_hook(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Crafted ``hooks`` in a definition cost no more than its two shells (CWE-770)."""
+    fake = judge(lambda _: YES)
+    names = [f"T{i}" for i in range(300)]
+    groups = [
+        group
+        for matcher in ("a|" * 300, "|".join(names), "*a" * 300, *(f"({n}" for n in names))
+        for group in _hooks(matcher)["PreToolUse"]
+    ]
+    assert frontmatter_hooks({"PreToolUse": groups[:3]}, "f", 1) == []
+    assert len(frontmatter_hooks({"PreToolUse": groups}, "f", 1)) == 2
+    sources = ", ".join(f"mcp__s{i}__read_mail" for i in range(20))
+    hooks = json.dumps({"PreToolUse": groups})
+    _agent(tmp_path, "many", f"{sources}, Bash, PowerShell\nhooks: {hooks}")
+    asked: list[str] = []
+
+    def matches(guard: Guard, tool: str) -> bool:
+        asked.append(tool)
+        return guard_matches(guard, tool)
+
+    monkeypatch.setattr(audit_judge, "guard_matches", matches)
+    doc, _ = _judged(tmp_path)
+    assert fake.sent == []
+    assert len(doc["judge"]["pairs"]) >= 40
+    # per reading of the definition: each shell, and the two hooks it kept at most
+    assert len(asked) <= 2 * 2 * 2
 
 
 def test_the_text_report_counts_each_reason_by_itself(

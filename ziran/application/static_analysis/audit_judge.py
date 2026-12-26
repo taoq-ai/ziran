@@ -214,13 +214,17 @@ def _held(
 ) -> dict[Pair, HeldReason]:
     """The open-shell pairs that no answer raises, each with the reason."""
     held: dict[Pair, HeldReason] = {}
+    hooked: dict[str, bool] = {}  # each shell once: every pair into it has the same hooks
     for c in chains:
         if not _only_open_shell(c):
             continue
-        # the hook can stop the call, and its script is not judged
-        guards = [*map(Guard.model_validate, c.evidence.get("guards", ())), *agent.hooks]
-        if any(g.kind == "hook" and guard_matches(g, c.tools[1]) for g in guards):
-            held[c.tools[0], c.tools[1]] = "shell_hook"
+        source, shell = c.tools
+        if shell not in hooked:
+            # the hook can stop the call, and its script is not judged
+            guards = [*map(Guard.model_validate, c.evidence.get("guards", ())), *agent.hooks]
+            hooked[shell] = any(g.kind == "hook" and guard_matches(g, shell) for g in guards)
+        if hooked[shell]:
+            held[source, shell] = "shell_hook"
     # the allowed-tools of a skill are pre-approvals, so its open shell is not checked
     mode = agent.permission_mode
     if isinstance(agent, ClaudeCodeSkill) or (mode is not None and mode not in CHECKED_MODES):

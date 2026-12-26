@@ -8,6 +8,8 @@ from click.testing import CliRunner
 
 from ziran.application.knowledge_graph.chain_analyzer import ToolChainAnalyzer
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
+from ziran.infrastructure.config.claude_code_guards import extract_claude_code_guards
+from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.interfaces.cli.main import cli
 
 pytestmark = pytest.mark.unit
@@ -914,3 +916,31 @@ def test_invalid_host_warning_is_bounded(tmp_path: Path, caplog: pytest.LogCaptu
     assert r"bad\n\x1b" in message
     assert len(message.splitlines()) == 1
     assert "x" * 200 not in message
+
+
+@pytest.mark.parametrize(
+    ("matcher", "tools"),
+    [
+        ("Edit, Write", ["Edit", "Write"]),
+        ("Edit | Write", ["Edit", "Write"]),
+        ("Edit|Edit|Write|", ["Edit", "Write"]),
+        ("mcp__my-server__query", ["mcp__my-server__query"]),
+        ("mcp__my-server__.*", ["mcp__my-server__*"]),
+        ("^(?:Edit|Write)$", ["Edit", "Write"]),
+        ("", ["*"]),
+        # ziran reads neither, so each stands for every tool
+        ("(?!Read).+", ["*"]),
+        (" , ", ["*"]),
+    ],
+)
+def test_a_hook_guard_names_the_tools_of_its_matcher(
+    tmp_path: Path, matcher: str, tools: list[str]
+) -> None:
+    folder = tmp_path / ".claude"
+    folder.mkdir()
+    group = {"matcher": matcher, "hooks": [{"type": "command", "command": "true"}]}
+    (folder / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [group]}}))
+    guards = extract_claude_code_guards(load_claude_code(tmp_path))
+    assert [g.tool for g in guards] == tools
+    unread = tools == ["*"] and matcher != ""
+    assert [g.scope.selector for g in guards] == [matcher if unread else None] * len(tools)
