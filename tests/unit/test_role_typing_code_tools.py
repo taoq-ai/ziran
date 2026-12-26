@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from tests.unit.test_chain_tiers import limited_allowlist
@@ -233,6 +236,21 @@ def test_a_table_row_of_another_source_hides_no_typed_pair() -> None:
     assert ("typed_data_exfiltration", ["get_customer", "requests"]) in pairs
 
 
+def test_a_row_of_the_user_proves_no_network_of_a_tool_named_as_code(tmp_path: Path) -> None:
+    rows = tmp_path / "rows.yaml"
+    row = {"source": "read_file", "target": "python_repl", "type": "data_exfiltration"}
+    row |= {"policy": "disclosure", "risk": "high", "category": "data_exfiltration"}
+    rows.write_text(json.dumps({"patterns": [row | {"description": "d", "remediation": "r"}]}))
+    graph = AttackKnowledgeGraph()
+    for name in ("read_file", "python_repl"):
+        graph.add_tool(name)
+    graph.add_co_resident_tools(list(graph.graph))
+    found = ToolChainAnalyzer(graph, custom_patterns_path=rows).analyze_tiers()
+    (chain,) = [c for c in found.possible if c.vulnerability_type == "data_exfiltration"]
+    assert chain.evidence["destination"]["source"] == "unknown"
+    assert chain.evidence["destination"]["strength"] == "possible"
+
+
 def test_what_lowers_a_way_out_still_does_for_a_tool_that_sends_by_itself() -> None:
     text = "Runs with no network access."
     limited, elsewhere = limited_allowlist("http_request"), limited_allowlist("WebFetch")
@@ -243,7 +261,8 @@ def test_what_lowers_a_way_out_still_does_for_a_tool_that_sends_by_itself() -> N
         assert _tier("http_request", *beside, guard=deny) is None
         # a list for the tool beside it says nothing about its own way out
         beside = (*beside, "WebFetch")
-        assert _tier("http_request", *beside, guard=elsewhere) == "evidenced"
+        for tool in ("http_request", "requests"):  # by its name, by its row in the table
+            assert _tier(tool, *beside, guard=elsewhere) == "evidenced"
         for tool, tier in (("http_request", "evidenced"), ("python_repl", "possible")):
             assert _tier(tool, *beside, source="get_customer", guard=elsewhere) == tier
 

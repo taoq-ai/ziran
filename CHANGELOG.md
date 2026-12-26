@@ -168,7 +168,8 @@
   "shell_hook"`. The hook can stop the call, and ZIRAN does not judge its script. Hooks of the settings, of a plugin
   and of the frontmatter of the agent or skill count. A matcher such as `Edit, Write` or `mcp__my-server__query` is
   read as a list of names, as Claude Code does, also where the audit lists the guards of the settings. Before, it
-  counted as every tool there.
+  counted as every tool there. Any other matcher is a regular expression that matches anywhere in a name, so
+  `Edit.*` is listed as `*Edit*` and also names `NotebookEdit`.
 - When the project settings pre-approve only named shell commands, ZIRAN does not raise the pair on a judge's yes:
   the pair is not sent, stays possible, and the report says why (`"reason": "unlisted_commands_checked"` in the
   JSON). For a program that ZIRAN knows, only the forms listed in the CLI reference count as a named command, and the

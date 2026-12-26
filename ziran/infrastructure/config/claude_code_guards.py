@@ -14,7 +14,7 @@ import yaml
 
 from ziran.domain.entities.claude_code import CHECKED_MODES, CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
-from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS, shell_command
+from ziran.domain.tool_aliases import CLIENT_ALIASES, KNOWN_CLIENT_TOOLS, open_shell
 
 if TYPE_CHECKING:
     from collections.abc import Container
@@ -26,9 +26,11 @@ if TYPE_CHECKING:
 
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
-_TOOL = re.compile(r"[\w*-]+")
+_GROUP = re.compile(r"(\^?)\((?:\?:)?([^()]*)\)(\$?)")
+#: a name with .* in it. In an open end such as __* the last character can be missing
+_PART = re.compile(r"(\^?)((?:[\w-]|\.\*)*?)(\$|[\w-]\*)?")
 _NAMES = re.compile(r"[A-Za-z0-9_\- ,|]+")
-_SHELLS: Final = {t for t in KNOWN_CLIENT_TOOLS if shell_command(t) is not None}
+_SHELLS: Final = {t for t in KNOWN_CLIENT_TOOLS | CLIENT_ALIASES.keys() if open_shell(t)}
 _LONGEST: Final = max(map(len, _SHELLS))
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
 # shortcut: common programs only, any other reads as a named command; add one when a rule for it
@@ -126,14 +128,20 @@ def _matched(matcher: str) -> dict[str, None]:
     names = re.split("[|,]", matcher) if _NAMES.fullmatch(matcher) else []
     if tools := [name for part in names if (name := part.strip())]:
         return dict.fromkeys(tools)
-    # Translate common matchers without running settings-provided regular expressions.
-    pattern = matcher.removeprefix("^").removesuffix("$")
-    if pattern.startswith("(?:"):
-        pattern = pattern.removeprefix("(?:").removesuffix(")")
-    if pattern.startswith("(") and pattern.endswith(")"):
-        pattern = pattern[1:-1]
-    parts = pattern.replace(".*", "*").split("|") if pattern else ["*"]
-    return dict.fromkeys(part if _TOOL.fullmatch(part) else "" for part in parts)
+    if matcher in ("", "*"):
+        return {"*": None}
+    # Translate common matchers without running settings-provided regular expressions. They are
+    # unanchored, and an anchor outside a group binds each of its parts.
+    group = _GROUP.fullmatch(matcher)
+    start, parts, end = group.groups() if group else ("", matcher, "")
+    found: dict[str, None] = {}
+    for part in parts.split("|"):
+        tool = ""
+        if (read := _PART.fullmatch(part)) and not (end and read[3]):
+            left, right = start or read[1], end or read[3] == "$"
+            tool = ("" if left else "*") + read[2].replace(".*", "*") + ("" if right else "*")
+        found[re.sub(r"\*+", "*", tool)] = None
+    return found
 
 
 def _hook(tool: str, matcher: str, file: str, line: int | None) -> Guard:
@@ -178,7 +186,7 @@ def frontmatter_hooks(events: object, file: str, line: int) -> list[Guard]:
             for shell in _SHELLS - found.keys():
                 if fnmatchcase(shell, tool or "*"):
                     found[shell] = _hook(tool, matcher, file, line)
-    return list(found.values())
+    return list(dict.fromkeys(found.values()))
 
 
 def _permission_scope(tool: str, spec: str) -> GuardScope:

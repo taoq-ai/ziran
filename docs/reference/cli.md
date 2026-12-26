@@ -631,8 +631,10 @@ is safe, because a hook can also let every call through.
   settings count with `--user-settings`.
 - The matcher has to name the shell (`Bash`, `Edit|Bash`, `Ba.*`) or every tool (`*`, an empty matcher or none). A
   matcher of letters, digits, `_`, `-`, blanks, commas and `|` only, such as `Edit, Write`, is a list of exact
-  names, as in Claude Code. Any other is a regular expression. ZIRAN reads the simple ones, each part as the whole
-  name of a tool. One that it cannot read, such as `(?!Read).+`, counts as every tool.
+  names, as in Claude Code. Any other is a regular expression. ZIRAN reads the simple ones, made of
+  names, `.*`, `|`, `^`, `$` and one group. As in Claude Code such a part matches anywhere in a name unless `^` or `$`
+  binds it, so `^Power` names `PowerShell` and `Edit.*` also names `NotebookEdit`. A part that ZIRAN cannot read,
+  such as `(?!Read).+`, counts as every tool.
 - A hook on another tool or on another event, such as `PostToolUse`, changes nothing.
 - `Bash` and `PowerShell` each follow their own hooks.
 - `disableAllHooks`, and the `async` and `if` of a hook, are not read. Such a hook still keeps the pair from the
