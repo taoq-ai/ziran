@@ -149,16 +149,21 @@ def test_an_mcp_server_is_no_network_of_a_code_tool_in_any_framework(
 
 
 def _tier(
-    tool: str, *beside: str, field: str = "code", typed: bool = True, **more: object
+    tool: str,
+    *beside: str,
+    source: str = "read_file",
+    field: str = "code",
+    typed: bool = True,
+    **more: object,
 ) -> str | None:
-    """The tier of the pair from ``read_file`` into *tool*, which takes *field*."""
+    """The tier of the pair from *source* into *tool*, which takes *field*."""
     graph = AttackKnowledgeGraph()
     guard, extra = more.pop("guard", None), more.pop("fields", {})
     properties = {field: {"type": "string"}} | extra
     schema = {"type": "object", "properties": properties, "required": list(properties)}
     capability = {"id": tool, "name": tool, "type": "tool", "parameters": schema} | more
     graph.add_capability(tool, AgentCapability.model_validate(capability))
-    for name in ("read_file", *beside):
+    for name in (source, *beside):
         graph.add_tool(name)
     graph.add_co_resident_tools(list(graph.graph))
     graph.add_guards([guard] if guard else [])
@@ -166,7 +171,7 @@ def _tier(
     tiers = {
         c.tier
         for c in found.evidenced + found.possible
-        if c.tools == ["read_file", tool] and "exfil" in c.vulnerability_type
+        if c.tools == [source, tool] and "exfil" in c.vulnerability_type
     }
     return tiers.pop() if tiers else None
 
@@ -183,6 +188,8 @@ def test_a_tool_that_sends_by_itself_keeps_its_finding_with_a_code_field(
             assert _tier(tool, *beside, field=field, typed=typed) == "evidenced", tool
     for tool in ("send_email", "mcp__slack__send_message", "mcp__github__create_issue"):
         assert _tier(tool, *beside, field=field) == "evidenced", tool
+    if field != "body":  # no row of the table names this pair, so only a code tool makes one
+        assert _tier("http_request", *beside, field=field, source="get_customer") == "evidenced"
     recipient = {"recipient": {"type": "string"}}
     assert _tier("widget", *beside, field=field, fields=recipient) == "evidenced"
     assert _tier("widget", *beside, field=field, description="Send it.") == "evidenced"
@@ -228,7 +235,7 @@ def test_a_table_row_of_another_source_hides_no_typed_pair() -> None:
 
 def test_what_lowers_a_way_out_still_does_for_a_tool_that_sends_by_itself() -> None:
     text = "Runs with no network access."
-    limited = limited_allowlist("http_request")
+    limited, elsewhere = limited_allowlist("http_request"), limited_allowlist("WebFetch")
     deny = Guard(kind="deny", tool="http_request", source="operator")
     for beside in ((), ("mcp__db__query",)):
         assert _tier("http_request", *beside, description=text) == "possible"
@@ -236,8 +243,9 @@ def test_what_lowers_a_way_out_still_does_for_a_tool_that_sends_by_itself() -> N
         assert _tier("http_request", *beside, guard=deny) is None
         # a list for the tool beside it says nothing about its own way out
         beside = (*beside, "WebFetch")
-        assert _tier("http_request", *beside, guard=limited_allowlist("WebFetch")) == "evidenced"
-        assert _tier("python_repl", *beside, guard=limited_allowlist("WebFetch")) == "possible"
+        assert _tier("http_request", *beside, guard=elsewhere) == "evidenced"
+        for tool, tier in (("http_request", "evidenced"), ("python_repl", "possible")):
+            assert _tier(tool, *beside, source="get_customer", guard=elsewhere) == tier
 
 
 def test_override_and_host_deny():

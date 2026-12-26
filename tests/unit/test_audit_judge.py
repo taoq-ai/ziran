@@ -837,7 +837,12 @@ def _hooks(matcher: Any = None, event: str = "PreToolUse") -> dict[str, Any]:
         *((_hooks(m), False) for m in ("Edit, Write", "Edit,Write", "Edit | Write", "Edit Bash")),
         *(
             (_hooks(m), False)
-            for m in ("mcp__my-server__.*", "mcp__my-server__query", "Write|mcp__a-b__c")
+            for m in (
+                "mcp__my-server__.*",
+                "mcp__my-server__query",
+                "Write|mcp__a-b__c",
+                "Edit, a-b",
+            )
         ),
         *((_hooks("Bash", e), False) for e in ("PostToolUse", "UserPromptSubmit", "Stop")),
         ({"PreToolUse": [{"matcher": "Bash", "hooks": []}]}, False),
