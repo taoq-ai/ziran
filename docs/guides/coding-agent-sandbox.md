@@ -83,6 +83,6 @@ podman network ls --filter label=ziran.sandbox.owner
 
 ## Limits
 
-- Tested with rootless Podman 4.9 and rootless Docker 29 on Linux. Engines that run as root, macOS and
-  Windows were not tried by hand. The check decides on each machine.
+- Tested on Linux with rootless Podman 4.9 and rootless Docker 29, and in CI with Docker 28 as root.
+  Podman as root, macOS and Windows were not tried. The check decides on each machine.
 - On Linux the containers share the kernel with your machine. A flaw in the kernel is outside this check.

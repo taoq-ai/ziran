@@ -5,7 +5,7 @@ This file has the build of the first two slices as ordered lists, and one line f
 build item writes its own `tasks.md` when it starts.
 
 Sizes are source lines without tests, data, blank lines, comments and docstrings. S1a is built and counted.
-All other sizes are estimates. S1a was planned with about 460 lines and has 741.
+All other sizes are estimates. S1a was planned with about 460 lines and has 747.
 
 ## S1a: the sandbox, the trap and `--check`
 
@@ -18,11 +18,11 @@ when it cannot. It needs no key, asks no model, starts no agent and costs nothin
 | `ziran/domain/ports/sandbox_engine.py` | 20 | 24 | The port: prepare, create, copy in, read lines, remove |
 | `ziran/infrastructure/sandbox/engine.py` | 170 | 332 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), labels and removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
 | `ziran/infrastructure/sandbox/gate.py` | 100 | 94 | The program in the gate: resolver, trap, numbered JSON lines, the caps. Standard library only and no import from ziran, because it is copied into a stock image |
-| `ziran/infrastructure/sandbox/probe.py` | none | 58 | The program in the probe: the ways out it tries, and what it reads about itself. The plan forgot it |
-| `ziran/application/sandbox_check.py` | 70 | 154 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
+| `ziran/infrastructure/sandbox/probe.py` | none | 63 | The program in the probe: the ways out it tries, and what it reads about itself. The plan forgot it |
+| `ziran/application/sandbox_check.py` | 70 | 155 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
 | `ziran/interfaces/cli/sandbox.py` | 30 | 39 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
 
-741 lines instead of about 460, a factor of 1.6. Most of the difference is in the driver and the check: the
+747 lines instead of about 460, a factor of 1.6. Most of the difference is in the driver and the check: the
 comparison of the inspection for two engines, the rule for whose leftovers may go, and the parts of the
 probe's answer that the inspection does not show.
 

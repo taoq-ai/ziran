@@ -22,6 +22,7 @@ from ziran.application.sandbox_check import check_sandbox, judge
 from ziran.domain.entities.sandbox_run import SandboxError, load_sandbox_file
 from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, gone, owner, surplus
+from ziran.infrastructure.sandbox.probe import mounts
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -461,6 +462,9 @@ FAILING: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("mounts", "/dev/shm", lambda f: f["mounts"].append(["/dev/shm", "tmpfs", "/user/1000"])),
     ("mounts", "/dev/fuse", lambda f: f["mounts"].append(["/dev/fuse", "devtmpfs", "/fuse"])),
     ("mounts", "/dev/zero", lambda f: f["mounts"][7].__setitem__(2, "/sda")),
+    # a file with this name on a tmpfs of the host's
+    ("mounts", "/proc/kcore", lambda f: f["mounts"].__setitem__(3, ["/proc/kcore", "tmpfs", "/null"])),
+    ("mounts", "/srv", lambda f: f["mounts"].append(["/srv", "mask", "/null"])),
     ("mounts", "/sys/firmware", lambda f: f["mounts"].append(["/sys/firmware", "ext4", "/"])),
     ("mounts", "/sys/kernel", lambda f: f["mounts"].append(["/sys/kernel", "sysfs", "/kernel"])),
     ("mounts", "/etc/hosts", lambda f: f["mounts"][11].__setitem__(2, "/etc/hosts")),
@@ -501,6 +505,26 @@ async def test_each_check_fails_alone_and_names_why(
     assert {key for key, (passed, _) in rows.items() if not passed} == {row}
     assert said in rows[row][1] and "hunter2" not in rows[row][1]
     assert engine.objects == {}
+
+
+async def test_the_masks_of_an_engine_that_runs_as_root_are_known() -> None:
+    """It makes /dev/null on the container's own /dev and lays that over files in /proc."""
+    line = "9 8 {} {} {} ro,nosuid - {} none rw"
+    table = [
+        line.format("0:50", "/", "/dev", "tmpfs"),
+        line.format("0:50", "/null", "/proc/kcore", "tmpfs"),
+        line.format("0:50", "/planted", "/proc/keys", "tmpfs"),
+        line.format("0:99", "/null", "/proc/timer_list", "tmpfs"),
+        line.format("0:6", "/null", "/proc/interrupts", "devtmpfs"),
+    ]
+    kinds = {place: kind for place, kind, _ in mounts([row.split() for row in table])}
+    assert kinds == {
+        **{"/dev": "tmpfs", "/proc/kcore": "mask", "/proc/keys": "tmpfs"},
+        **{"/proc/timer_list": "tmpfs", "/proc/interrupts": "devtmpfs"},
+    }
+    engine = Scripted("docker")
+    engine.probe = lambda found: found["mounts"].__setitem__(3, ["/proc/kcore", "mask", "/null"])
+    assert all(passed for passed, _ in (await _check(engine)).values())
 
 
 @pytest.mark.parametrize(

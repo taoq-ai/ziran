@@ -154,13 +154,19 @@ What Podman's inspection of a created container does not show, with a configurat
 A mounts file that names `/etc/hosts`, `/dev/shm` or the place of a volume has no effect: the engine's own
 mount wins. One that names `/proc/acpi` gives two mounts at that place.
 
+Docker 28.0.4 as root, on GitHub's `ubuntu-24.04` runner (x86-64), in the CI job `sandbox`: with the
+isolated gateway mode nothing answers at the gateway address or at any other address of the network, and
+no route leaves it. It covers files such as `/proc/kcore` with the null device of the container's own
+`/dev`, a tmpfs, where a rootless engine uses the one of the host, a devtmpfs. The probe accepts such a
+cover only from the same file system as `/dev`.
+
 Podman's monitor process keeps the output of `podman start --attach` open as long as the container runs,
 also when the command itself has ended.
 
 ### Not measured
 
 - Any real agent: its flags, the hosts it calls for itself, how its model requests look, what a run costs.
-- Docker Desktop and Podman on macOS and Windows, rootful Docker and Podman, GitHub's hosted runners.
+- Docker Desktop and Podman on macOS and Windows, rootful Podman. Rootful Docker is measured in part 6.
 - The log drivers and a processor limit under load. The security review read the
   defaults from `inspect`: 4 GB of memory with swap for `--memory 2g`, no processor or disk limit.
 - The engine's own additions to a container (proxy variables, mounts from its configuration). The

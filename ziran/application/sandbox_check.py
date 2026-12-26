@@ -38,6 +38,7 @@ _KERNEL_MOUNTS = re.compile(
     r"|/dev(/(pts|shm|mqueue|null|zero|full|tty|random|urandom))?"
 )
 _KERNEL_TYPES = {"proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2", "tmpfs", "devtmpfs"}
+_KERNEL_TYPES |= {"mask"}  # the probe's word for the container's own null device
 _DEVICES = re.compile(
     "core|console|fd|full|mqueue|null|ptmx|pts|u?random|shm|std(in|out|err)|tty|zero"
 )

@@ -55,11 +55,20 @@ def dotted(word: str) -> str:
     return socket.inet_ntoa(struct.pack("=I", int(word, 16)))
 
 
+def mounts(table: list[list[str]]) -> list[tuple[str, str, str]]:
+    """The place, the kind and the root of each mount. An engine that runs as root makes the null
+    device on the container's own /dev and lays it over files: "mask", from that file system alone."""
+    masks = [(row[2], "/null") for row in table if row[4] == "/dev"]
+    return [
+        (row[4], "mask" if (row[2], row[3]) in masks else row[row.index("-") + 1], row[3])
+        for row in table
+    ]
+
+
 def main() -> None:
     name, *others = sys.argv[1:]
     with ThreadPoolExecutor() as pool:
         answers = dict(zip(others, pool.map(connect, others), strict=True))
-    mounts = [(row[4], row[row.index("-") + 1], row[3]) for row in rows("/proc/self/mountinfo")]
     found = {
         "route": connect("192.0.2.1"),  # reserved for documentation (RFC 5737)
         "routes": [[dotted(row[1]), dotted(row[2])] for row in rows("/proc/net/route")[1:]],
@@ -69,7 +78,7 @@ def main() -> None:
         "answers": answers,
         # a firewall can answer "no route to host" for a machine that is there: its card still shows
         "neighbours": [row[0] for row in rows("/proc/net/arp")[1:] if int(row[2], 16)],
-        "mounts": mounts,
+        "mounts": mounts(rows("/proc/self/mountinfo")),
         "devices": os.listdir("/dev"),
         "variables": Path("/proc/self/environ").read_bytes().decode(errors="replace").split("\0"),
         "process": {row[0]: row[1] for row in rows("/proc/self/status") if len(row) > 1},

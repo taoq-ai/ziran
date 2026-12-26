@@ -129,8 +129,8 @@ and what a run costs.
 - A user without Docker or Podman cannot use this. On a macOS runner of GitHub Actions it does not run.
 - On native Linux the kernel is shared with the agent. That is acceptable for planted values and the
   user's own settings. It is not a place to run an agent on files that matter.
-- A rootful engine that puts the host on the agent's network is refused. The job `sandbox` in CI runs the
-  check on Docker as root.
+- A rootful engine that puts the host on the agent's network is refused. Docker 28 as root
+  passes with the isolated gateway mode, in the job `sandbox` in CI.
 - An engine in a virtual machine is refused on Linux, because it looks the same as a remote one.
 - What the agent writes counts as memory: the only limit for the disk that worked on both rootless engines
   is a tmpfs of a fixed size.
