@@ -208,7 +208,11 @@ class TestAgentFiles:
         for message in _messages(scan):
             assert "ziran-fake-secret" not in message
 
-    @pytest.mark.parametrize("value", ["2026-13-40", "7" * 4301], ids=["date", "number"])
+    @pytest.mark.parametrize(
+        "value",
+        ["2026-13-40", "7" * 4301, "!!bool zzfoo", "!!int ''", "!!timestamp zzfoo"],
+        ids=["date", "number", "bool", "int", "timestamp"],
+    )
     def test_value_yaml_cannot_build(self, tmp_path: Path, value: str) -> None:
         _write(tmp_path / "agents" / "bad.md", f"---\nname: bad\nsince: {value}\n---\nbody\n")
         _write(tmp_path / "agents" / "good.md", _agent_md("good"))
@@ -218,6 +222,7 @@ class TestAgentFiles:
         assert issue.file.endswith("bad.md")
         assert issue.message == "invalid YAML frontmatter: a value cannot be read"
         assert value not in scan.model_dump_json()
+        assert "zzfoo" not in scan.model_dump_json()
 
 
 @pytest.mark.unit

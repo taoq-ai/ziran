@@ -292,7 +292,9 @@ class _Scanner:
         except RecursionError:
             self.issue(file, f"{prefix}frontmatter is nested too deeply", 2)
             return None
-        except ValueError:  # an impossible date, a number too long; str(exc) can hold the value
+        except (
+            Exception
+        ):  # bad values and tags raise KeyError, IndexError etc.; str(exc) holds them
             self.issue(file, f"{prefix}invalid YAML frontmatter: a value cannot be read", 2)
             return None
         if data is None:

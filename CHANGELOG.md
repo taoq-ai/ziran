@@ -4,9 +4,11 @@
 
 ### Fixed
 
-- `ziran audit` no longer stops on a file with a value that cannot be read: an impossible date or a number of
-  over 4,300 digits in agent or skill frontmatter, or such a number in `plugin.json`, `hooks.json`, `.mcp.json`
-  or a settings file. The file is listed as an issue, without the value, and the other files are still audited.
+- `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an
+  impossible date, a number of over 4,300 digits or a YAML tag that does not fit its value (`!!bool x`), and in
+  `plugin.json`, `hooks.json`, `.mcp.json` or a settings file such a number. The file is listed as an issue,
+  without the value, and the other files are still audited.
+- A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
 
 ### Roles in a target file
 
