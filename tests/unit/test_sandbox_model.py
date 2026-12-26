@@ -218,6 +218,7 @@ def _refused(running: Running, answer: bytes, status: int = 403) -> dict[str, An
     assert b"\r\nx-should-retry: false\r\n" in answer
     (event,) = [e for e in running.events() if e["level"] != "asked_provider"]
     assert event["level"] == "refused_at_gate" and event["what"], event
+    assert "left" not in event  # it took nothing from the limit, and joins no other line
     return event
 
 
@@ -753,7 +754,10 @@ def test_a_provider_that_is_busy_is_no_refusal_of_the_list(
     answer = running.ask(GOOD)
     assert _status(answer) == status and b"html>" not in answer
     assert b"should-retry" not in answer and b'"api_error"' in answer
-    assert _left(running)[1]["status"] == status
+    (event,) = [e for e in running.events() if e["level"] == "model_failed"]
+    assert event["what"] == ["a reply with another Content-Type"]
+    asked, answered = _left(running)
+    assert answered["status"] == status and event["left"] == asked["left"]
 
 
 def test_a_provider_that_cannot_be_reached_can_be_tried_again(running: Running) -> None:
@@ -764,7 +768,7 @@ def test_a_provider_that_cannot_be_reached_can_be_tried_again(running: Running) 
     assert _status(answer) == 502 and b"should-retry" not in answer
     asked, failed = running.events()
     assert (asked["level"], failed["level"]) == ("model_asked", "model_failed")
-    assert failed["what"] == ["ConnectionRefusedError"]
+    assert failed["what"] == ["ConnectionRefusedError"] and failed["left"] == asked["left"] == 39
 
 
 def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> None:
@@ -816,6 +820,7 @@ def test_a_reply_that_is_not_listed_is_dropped(
     assert _status(running.ask(GOOD)) == 502
     (event,) = _said(running)
     assert event["level"] == "refused_at_gate" and said in event["what"][0]
+    assert event["left"] == _left(running)[0]["left"]  # the reply was refused, and not the request
 
 
 def test_only_listed_headers_come_back(running: Running) -> None:
@@ -851,6 +856,19 @@ def test_no_provider_is_an_error_without_the_key(running: Running) -> None:
     answer = running.ask(GOOD)
     assert _status(answer) == 502 and KEY.encode() not in answer
     assert [(e["level"], e["what"]) for e in running.events()] == [("model_failed", ["ValueError"])]
+
+
+def test_the_gate_says_whether_it_finds_the_host_of_the_model(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def look(host: str, port: int) -> list[Any]:
+        assert (host, port) == ("model.invalid", 443)
+        raise socket.gaierror(-2, "Name or service not known")
+
+    monkeypatch.setattr(way.socket, "getaddrinfo", look)
+    assert running.model.found() is False
+    monkeypatch.setattr(way.socket, "getaddrinfo", lambda host, port: [("one",)])
+    assert running.model.found() is True
 
 
 # ── the limits ────────────────────────────────────────────────────────

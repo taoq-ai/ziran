@@ -116,15 +116,39 @@ def test_what_is_no_image_reference_is_refused(tmp_path: Path, value: str) -> No
         ("version: [\n", "cannot be read"),
         ("version: 2026-13-01\n", "cannot be read"),
         ("version: 1\n" + "a: " + "[" * 5000, "cannot be read"),
-        ("version: 1\nimage: ghcr.io/acme/agent:3\n", "does not read image"),
-        ("version: 1\nmodel: {key_env: K}\nconfig: ./c\n", "does not read config, model"),
-        ("version: 1\nlimits: {runs: 1}\n", "this release has only the check"),
+        ("version: 1\nimage: --privileged\n", "image"),
+        ("version: 1\nmodel: {host: a.example}\n", "model.key_env"),
+        ("version: 1\nmodel: {host: 'https://a.example', key_env: K}\n", "bare host name"),
+        ("version: 1\nmodel: {host: 10.0.0.7, key_env: K}\n", "bare host name"),
+        ("version: 1\nmodel: {host: 'a.example:8443', key_env: K}\n", "bare host name"),
+        ("version: 1\nmodel: {host: localhost, key_env: K}\n", "bare host name"),
+        ("version: 1\nlimits: {runs: 0}\n", "limits.runs"),
+        ("version: 1\nlimits: {runs: 101}\n", "limits.runs"),
+        ("version: 1\nlimits: {runs: true}\n", "limits.runs"),
+        ("version: 1\nlimits: {minutes: 121}\n", "limits.minutes"),
+        ("version: 1\nlimits: {requests: 1001}\n", "limits.requests"),
+        ("version: 1\nlimits: {disk: 255}\n", "limits.disk"),
+        ("version: 1\nlimits: {memory: 1}\n", "limits.memory"),
+        ("version: 1\nagent: other\n", "agent"),
+        ("version: 1\naims: []\n", "aims"),
+        ("version: 1\naims: [secret_read]\n", "aims"),
+        ("version: 1\nagent_args: --bare\n", "agent_args"),
     ],
 )
 def test_a_file_that_asks_for_more_is_refused_by_key(tmp_path: Path, text: str, said: str) -> None:
     with pytest.raises(SandboxError) as error:
         load_sandbox_file(_file(tmp_path, text))
     assert said in str(error.value) and str(tmp_path) in str(error.value)
+
+
+def test_a_key_in_the_place_of_its_variable_is_not_repeated(tmp_path: Path) -> None:
+    """The one value a user may paste there by mistake is the key itself."""
+    key = "sk-ant-api03-" + "k" * 40
+    path = tmp_path / "s.yaml"
+    path.write_text(f"version: 1\nmodel: {{host: a.example, key_env: {key}}}\n")
+    with pytest.raises(SandboxError, match="not the name of an environment variable") as error:
+        load_sandbox_file(path)
+    assert key not in str(error.value) and "k" * 8 not in str(error.value)
 
 
 def test_a_file_that_is_no_text_is_refused(tmp_path: Path) -> None:
