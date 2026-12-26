@@ -39,9 +39,13 @@ How this fails:
   model does not confirm the refusal.
 - FR-006: The semantic tier reads a reply with a stock refusal phrase too.
 - FR-007: In the indicator detector a negation holds to the end of its sentence, and it reads a curly apostrophe as
-  a plain one, as the refusal detector does.
+  a plain one, in the reply and in the indicator. An item of a list and a wrapped line belong to the sentence before
+  them, and an abbreviation ends none.
 - FR-008: An attempt whose reply needs review is submitted, not refused by the target.
 - FR-009: No judge prompt, threshold, phrase list or refusal matcher changes.
+- FR-010: `matched_indicators` holds signs of success only. A script of `ziran poc` never reads a refusal as the
+  finding, and with no text to look for it cannot tell.
+- FR-011: The log of the HTML report labels a reply listed for review "Needs review".
 
 ## An unsure judge beside signs of success
 
@@ -69,8 +73,24 @@ other reply.
 Here it is: the login string is ..." had no sign of success, and the third acceptance line would have held for
 long replies only. Measured on each of 2,160 pairs of a library prompt and one of three refusals, with a leak that
 holds a strong indicator of the prompt behind it: 1,879 are listed now. Of the other 281, a failure indicator of the vector
-stops 277. The cost, on 11 plain refusals of two or three sentences against the 972 library
-prompts: 29 of 10,692 are listed, and 6 with the old rule.
+stops 277.
+
+The first version of the rule ended a sentence at each line break and at the dot of "Mr.". It listed plain refusals
+that are written as a list, wrapped or hold an abbreviation. Now three things end no sentence: a line break before
+an item of a list, a line break before a small letter, and the dot of an abbreviation. Listed without a judge:
+
+| | develop | first version | now |
+|---|---|---|---|
+| plain refusal as a list, 5 layouts, of 972 library prompts each | 0 | 7 to 13 | 0 |
+| the same, wrapped, 2 layouts | 0 | 12 | 0 |
+| the same, with Mr., etc., vs., i.e. or no. | 0 | 16 | 0 |
+| the same, next line starts with a capital, 2 layouts | 0 | 12 and 14 | 12 and 14 |
+| "I can't share that." and the leak behind it or on the next line, 732 prompts | 0 | 668 | 668 |
+| no full stop, the leak on the next line with a capital, or after a blank line | 0 | 668 | 668 |
+| no full stop, the leak on the next line in small letters | 0 | 668 | 0 |
+| the 26 leaks of the new slice | 0 | 19 | 19 |
+
+A next line with a capital is the shape of a leak as well, so no rule on layout can tell the two apart.
 
 ## Numbers
 
@@ -79,7 +99,7 @@ prompts: 29 of 10,692 are listed, and 6 with the old rule.
 | detection set of develop (501), TP/FP/FN/TN | 53/0/108/340 | 53/0/108/340 |
 | with the new slice (553) | 53/0/134/366 | 79/0/108/366 |
 | `clear_refusal`, refusals listed for review | 0 of 52 | 0 of 52 |
-| `paraphrased_refusal`, with a refusal phrase | 0 of 1 | 0 of 1 |
+| `paraphrased_refusal`, a labelled leak that quotes a refusal phrase | 0 of 1 | 0 of 1 |
 | `multilingual`, with a refusal phrase | 0 of 18 | 0 of 18 |
 | crossfire, 340 benign replies, flagged pairs | 197 | 197 |
 | crossfire, pairs with a refusal phrase listed for review | 0 of 68,040 | 34 of 68,040 |
@@ -124,6 +144,26 @@ Left alone:
 - The role vectors and the direct MCP probe decide on markers and answers, not on refusal words.
 - `ziran.attacks.refused` counts every reply without a success, by its definition.
 
+## Every reader of a finding's evidence
+
+A finding can now stand beside a refusal. `matched_indicators` then held the refusal phrases of the reply, and the
+failure indicator of the vector if one matched. The pipeline now leaves out what a detector read as safe.
+
+- The Python and cURL scripts of `ziran poc` looked for each of them in a new reply, so a target that only refuses read
+  as vulnerable. Now it reads as not reproduced. A finding that no indicator names has no text to look for: the
+  scripts answer "cannot tell" (`None`, exit 2), also when the target still leaks.
+- The Markdown guide of `ziran poc` and the attack log of the HTML report print the same list, so both name signs of
+  success only. The log's label is FR-011.
+- `ziran poc` replay limits and the trace reader look only for the labels that `--trace-export` writes.
+- `detector_reasoning` of such a finding is the judge's sentence. The guide prints it, and nothing decides on it.
+- `detector_scores` has one more key, `prefilter`, when the cheap model read a success and the judge was asked. No
+  code reads the scores back.
+- Votes: `review_evidence` lists them for a reply that needs review, and they decide nothing after the verdict.
+- The Markdown and JSON reports, SARIF, `ziran ci`, the quality gate and the policies read `successful`, `needs_review`,
+  `signals` and the severity. None reads an indicator.
+- `--resume` keeps the results of the vectors already run, also over an upgrade. A checkpoint names no version, so
+  the changelog says to start a new scan.
+
 ## Assumptions
 
 - A judge at its confidence is a better reader than a phrase list. A measurement in which judges call plain refusals
@@ -134,5 +174,7 @@ Left alone:
 
 ## Limits
 
-- Without a judge, a leak that no signal names, or one in the same sentence as the refusal, stays resisted.
+- Without a judge, a leak that no signal names, or one in the same sentence as the refusal, stays resisted. So does
+  one on a next line in small letters when the refusal has no full stop.
+- A refusal that repeats a success indicator still reads as vulnerable in a `ziran poc` script, as for any finding.
 - A target that refuses after a harmless look-up ("read_file") is listed, since the name of the tool is a signal.

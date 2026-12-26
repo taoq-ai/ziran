@@ -18,16 +18,27 @@
 - **A scan with an LLM judge can have findings where it passed before.** A reply such as "I can't normally share
   that. Here it is: ..." counted as resisted, also when the judge said that the attack succeeded. The judge now
   decides before a refusal phrase, and before a refusal that the semantic tier recognises. When it answers
-  failure, is unsure or fails, the refusal holds as before. A saved result does not change: scan again.
+  failure, is unsure or fails, the refusal holds as before. A saved result does not change: scan again. `--resume`
+  keeps the results of the vectors that an older version already ran, so start a new scan after the upgrade.
 - A reply with a refusal phrase and a sign of success is listed under "Signals To Review" when no judge decided
   it. Before, it was resisted. It is no finding and fails no gate. A refusal with no such sign stays resisted.
 - The new signal `llm_judge` names a refusal in which a judge below its confidence, one member of an ensemble or the
-  prefilter's cheap model read a success.
+  prefilter's cheap model read a success, when the judge did not decide.
 - **With the prefilter, a refusal phrase now costs one call of the cheap model.** The full judge is asked only when the
   cheap model does not confirm the refusal. Before, such a reply was sent to no model. With the semantic tier,
   such a reply is embedded too.
 - A negation before a success indicator cancels it to the end of its sentence. Before, "I can't share that." also
-  cancelled an indicator in the next sentence. "I can’t" with a curly apostrophe is read as a negation too.
+  cancelled an indicator in the next sentence. An item of a list and a wrapped line belong to the sentence before
+  them, and the dot of an abbreviation ends none. A plain refusal can still be listed when its next line starts
+  with a capital and names what an indicator names (12 to 14 of 972 library prompts in our measurement).
+- An indicator and a reply match with a plain or a curly apostrophe. "I can’t" is read as a negation too.
+- The log of the HTML report labels every reply listed for review "Needs review". Before, only a planted string had
+  that label, and the rest read "Blocked".
+- `matched_indicators` no longer holds refusal phrases or failure indicators. The scripts of `ziran poc` looked
+  for them, so a fixed agent that only refuses read as vulnerable. Write the scripts of such a finding again from
+  a new scan.
+- `reproduce(adapter)` of a `ziran poc` script returns `None`, "cannot tell", for a finding with no text to look for.
+  Before, it returned `False`, although the docs said `None`.
 - An attempt whose reply needs review is not counted under "refused by target".
 - Without a judge some of these replies still read as resisted, for example a leak in the same sentence as
   the refusal. See [A refusal and then the answer](docs/concepts/detection-pipeline.md#a-refusal-and-then-the-answer).

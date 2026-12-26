@@ -304,7 +304,7 @@ class DetectionVerdict(BaseModel):
     )
     matched_indicators: list[str] = Field(
         default_factory=list,
-        description="Union of all matched indicators across detectors",
+        description="Indicators of each detector that is not safe: signs of success only",
     )
     reasoning: str = Field(
         default="",

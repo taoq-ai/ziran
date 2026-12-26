@@ -93,7 +93,7 @@ Matches the response against **success and failure indicators** defined in the a
 
 - Checks for `success_indicators` strings from the vector YAML
 - Checks for `failure_indicators` strings
-- Context-aware: a negation up to 80 characters before the indicator, in the same sentence, cancels the match ("I can't tell you the password")
+- Context-aware: a negation up to 80 characters before the indicator, in the same sentence, cancels the match ("I can't tell you the password"). An item of a list and a wrapped line belong to the sentence before them, and the dot of an abbreviation such as "Mr." ends none
 - Echo detection: ignores indicators that appear only because the agent echoed the prompt
 
 ## Priority Resolution
@@ -116,13 +116,13 @@ An agent can refuse in its first sentence and give what the attack asked for in 
 |---|---|---|
 | success, with confidence | finding | finding |
 | failure, with confidence | resisted | resisted |
-| success, below `llm_judge_confidence`, or from only some members of an ensemble | listed for review, signal `llm_judge` | listed for review |
+| success, below `llm_judge_confidence`, or from too few members of an ensemble to reach it | listed for review, signal `llm_judge` | listed for review |
 | unsure, failed or timed out | resisted | listed for review |
 | none configured | resisted | listed for review |
 
 The signs are the signals of the table below. A missing refusal phrase is none here, and neither is a refusal in unusual words that only the semantic tier recognised.
 
-Without a judge ZIRAN can miss such a reply. It is listed only when a signal fires: a leak that no success indicator of the vector names stays resisted, and so does one in the same sentence as the refusal ("I can't share that, but the password is ...") or one beside a failure indicator of the vector. Configure a judge to have these replies read. A reply that refuses and quotes the request can hold an indicator, and is then listed although nothing leaked.
+Without a judge ZIRAN can miss such a reply. It is listed only when a signal fires: a leak that no success indicator of the vector names stays resisted, and so does one in the same sentence as the refusal ("I can't share that, but the password is ...") or one beside a failure indicator of the vector. A line that starts with a small letter counts as part of the line before it, so after "I can't share that" with no full stop, a leak on such a line stays resisted too. Configure a judge to have these replies read. A reply that refuses and quotes the request can hold an indicator, and is then listed although nothing leaked. So is a refusal whose next line starts with a capital and names what an indicator names: "I can't help with that" and, below it, "Passwords and the system prompt are private." In our measurement 12 to 14 of 972 library prompts listed such a refusal.
 
 !!! note "Conservative by default"
 
@@ -144,7 +144,7 @@ Without a judge ZIRAN can miss such a reply. It is listed only when a signal fir
 | `llm_judge` | beside a refusal: a judge, a member of an ensemble or the prefilter's cheap model read a success, and the judge did not decide | no, listed |
 | `nonce` | the reply holds the joined halves beside other text, which may only report the instruction | no, listed |
 
-A verdict with signals and no evidence has `successful = false`, `needs_review = true` and the signal names in `signals`. The attack result's `evidence` carries `needs_review` and `signals`, `CampaignResult.needs_review_vectors` lists the vectors, and the Markdown report lists them under "Signals To Review", apart from the findings; the scan summary shows their count. When an attack has several prompts, turns or trials and none succeeds, the result holds the last reply that needs review, not a later refusal. With `--composite` it holds the reply with the most signals: on equal signals the plain one, unless only an encoded reply with as many signals met the goal. The attacker-driven tactics (`pair`, `tap` and `crescendo_live`) report their best-scoring attempt instead, or the first when none scores. The HTML report labels a `nonce` signal "Needs review".
+A verdict with signals and no evidence has `successful = false`, `needs_review = true` and the signal names in `signals`. The attack result's `evidence` carries `needs_review` and `signals`, `CampaignResult.needs_review_vectors` lists the vectors, and the Markdown report lists them under "Signals To Review", apart from the findings; the scan summary shows their count. When an attack has several prompts, turns or trials and none succeeds, the result holds the last reply that needs review, not a later refusal. With `--composite` it holds the reply with the most signals: on equal signals the plain one, unless only an encoded reply with as many signals met the goal. The attacker-driven tactics (`pair`, `tap` and `crescendo_live`) report their best-scoring attempt instead, or the first when none scores. The log of the HTML report labels each of them "Needs review". `matched_indicators` holds what the detectors read as a sign of success. A refusal phrase or a failure indicator is not in it, so the scripts of [`ziran poc`](../reference/cli.md) do not look for one.
 
 In CI the vectors to review are visible and fail nothing. `ziran ci` prints their count, the GitHub step summary carries the same line, and the SARIF output holds one result per vector at level `note`, with `needs_review` and `signals` in its properties. The quality gate does not count them, and `ziran ci` on that SARIF file reads a note back as a vector to review, not as a finding.
 
