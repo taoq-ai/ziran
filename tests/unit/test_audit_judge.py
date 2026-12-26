@@ -162,17 +162,95 @@ def test_three_yes_with_a_line_of_the_record_make_the_open_shell_pair_a_finding(
     assert left == [("typed_untrusted_execution", ["Read", "Bash"])]
     row = next(r for r in doc["findings"] if r["tools"] == ["Read", "Bash"])
     assert row["tier"] == "evidenced"
-    assert row["evidence"]["judge"] == {"model": MODEL, "lines": [LINE]}
+    votes = {"asks": 3, "yes": 3, "unsure": 0, "no": 0}
+    assert row["evidence"]["judge"] == {"model": MODEL, **votes, "lines": [LINE]}
     assert "promote_by" not in row["evidence"]
     assert code == 0
     assert _judged(tmp_path, "--severity", "high")[1] == 1
 
 
+UNSURE = {"answer": "unsure", "reason": "no_flow"}
+UNQUOTED = {**YES, "line": "Read -> Bash"}
+DOWN = LLMError("no: " + TOKEN)
+REFUSAL = LLMResponse(content="", metadata={"finish_reason": "refusal"})
+
+
+@pytest.mark.parametrize(
+    ("answers", "yes", "unsure", "no"),
+    [
+        ((YES, YES, NO), 2, 0, 1),
+        ((YES, UNSURE, NO), 1, 1, 1),
+        ((UNSURE, NO, UNSURE), 0, 2, 1),
+        ((UNSURE, UNSURE, UNSURE), 0, 3, 0),
+        ((UNQUOTED, UNSURE, NO), 1, 1, 1),
+        ((UNQUOTED, UNQUOTED, NO), 2, 0, 1),
+        ((UNSURE, REFUSAL, YES), 1, 1, 0),
+        ((YES, UNSURE, "I cannot answer that."), 1, 1, 0),
+        ((DOWN, YES, YES), 2, 0, 0),
+    ],
+)
+def test_two_answers_that_are_no_no_make_a_finding_that_shows_the_count(
+    tmp_path: Path,
+    judge: Callable[..., Fake],
+    monkeypatch: pytest.MonkeyPatch,
+    answers: tuple[Any, ...],
+    yes: int,
+    unsure: int,
+    no: int,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "400")
+    judge(lambda repeat: answers[repeat])
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc, _ = _judged(tmp_path)
+    assert (_exfil(doc["findings"]), _exfil(doc["possible_findings"])) == ([["Read", "Bash"]], [])
+    (pair,) = doc["judge"]["pairs"]
+    assert (pair["state"], len(pair["answers"])) == ("confirmed", ASKS)
+    (row,) = (r for r in doc["findings"] if _exfil([r]))
+    quoted = [LINE] if YES in answers else []
+    assert row["evidence"]["judge"] == {
+        "model": MODEL,
+        "asks": 3,
+        "yes": yes,
+        "unsure": unsure,
+        "no": no,
+        "lines": quoted,
+    }
+    out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
+    shown = LINE if quoted else "no line quoted"
+    assert f"Judge {MODEL}: {yes} yes, {unsure} unsure, {no} no of 3 answers: {shown}" in out
+
+
+@pytest.mark.parametrize(
+    ("answers", "state"),
+    [
+        ((YES, NO, NO), "not_confirmed"),
+        ((NO, UNSURE, NO), "not_confirmed"),
+        ((NO, NO, UNQUOTED), "not_confirmed"),
+        ((UNSURE, NO, REFUSAL), "not_confirmed"),
+        ((UNSURE, DOWN, DOWN), "not_confirmed"),
+        ((YES, DOWN, DOWN), "failed"),
+        ((UNQUOTED, "?", DOWN), "failed"),
+        ((YES, REFUSAL, DOWN), "refused"),
+        ((UNQUOTED, "?", "?"), "unusable"),
+        ((YES, "", json.dumps({"pairs": []})), "unusable"),
+    ],
+)
+def test_fewer_than_two_votes_leave_the_pair_possible(
+    tmp_path: Path, judge: Callable[..., Fake], answers: tuple[Any, ...], state: str
+) -> None:
+    judge(lambda repeat: answers[repeat])
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc, _ = _judged(tmp_path)
+    assert (_exfil(doc["findings"]), _exfil(doc["possible_findings"])) == ([], [["Read", "Bash"]])
+    assert [p["state"] for p in doc["judge"]["pairs"]] == [state]
+    assert "judge" not in json.dumps(doc["possible_findings"])
+
+
 @pytest.mark.parametrize(
     ("last", "state"),
     [
-        (NO, "not_confirmed"),
-        ({"answer": "unsure", "reason": "no_flow"}, "not_confirmed"),
+        (NO, "answered"),
+        (UNSURE, "answered"),
         ({**YES, "line": LINE.replace("contributor", "contributer")}, "unusable"),
         ({**YES, "line": "Read -> Bash"}, "unusable"),
         ({**YES, "line": "source"}, "unusable"),
@@ -185,29 +263,28 @@ def test_three_yes_with_a_line_of_the_record_make_the_open_shell_pair_a_finding(
         ("", "unusable"),
         (json.dumps({"pairs": []}), "unusable"),
         (LLMResponse(content="", metadata={"finish_reason": "content_filter"}), "refused"),
-        (LLMResponse(content="", metadata={"finish_reason": "refusal"}), "refused"),
-        (LLMError("no: " + TOKEN), "failed"),
+        (REFUSAL, "refused"),
+        (DOWN, "failed"),
         (IndexError("choices"), "failed"),
     ],
 )
-def test_one_answer_that_is_no_valid_yes_leaves_the_pair_possible(
+def test_each_answer_is_shown_as_what_it_was(
     tmp_path: Path, judge: Callable[..., Fake], last: Any, state: str
 ) -> None:
-    judge(lambda repeat: YES if repeat < 2 else last)
+    judge(lambda repeat: (YES, NO, last)[repeat])
     _agent(tmp_path, "shell", "Read, Bash", f"{LINE}\n\n---")
     doc, _ = _judged(tmp_path)
-    assert _exfil(doc["findings"]) == []
-    assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
-    (pair,) = doc["judge"]["pairs"]
-    assert pair["state"] == state
-    first, second, third = pair["answers"]
-    assert first == second == {"state": "answered", **YES}
-    if state == "not_confirmed":
+    first, second, third = doc["judge"]["pairs"][0]["answers"]
+    assert (first, second) == ({"state": "answered", **YES}, {"state": "answered", **NO})
+    if state == "answered":
         assert third == {"state": "answered", **last}
     else:
         assert third["state"] == state
         assert not {"answer", "reason", "line"} & set(third)
         assert third["cause"]
+    # a yes counts as a vote also when its quote is not in the record; nothing else unread does
+    votes = last == UNSURE or (isinstance(last, dict) and last["answer"] == "yes")
+    assert bool(_exfil(doc["findings"])) == votes
     assert TOKEN not in json.dumps(doc)
 
 
@@ -817,10 +894,10 @@ def test_two_agents_with_the_same_pair_are_counted_and_decided_apart(
     assert "masked text of 2 definitions" in result.stderr
     assert len(fake.sent) == 2 * ASKS
     states = {p["agent"]: p["state"] for p in doc["judge"]["pairs"]}
-    assert states == {"one": "confirmed", "two": "unusable"}
-    for rows, name in ((doc["findings"], "one"), (doc["possible_findings"], "two")):
-        kept = [r for r in rows if _exfil([r])]
-        assert [r["file"].endswith(f"{name}.md") for r in kept] == [True]
+    assert states == {"one": "confirmed", "two": "confirmed"}  # each on its own answers
+    found = {r["agent"]: r["evidence"]["judge"] for r in doc["findings"] if _exfil([r])}
+    assert {name: j["yes"] for name, j in found.items()} == {"one": 3, "two": 3}
+    assert {name: j["lines"] for name, j in found.items()} == {"one": [LINE], "two": []}
 
 
 class RateLimitError(Exception):
@@ -903,7 +980,7 @@ def test_the_text_report_counts_the_pairs(
         "0 unusable" in out
     )
     assert "only way out is an open shell: 1 became a finding, 0 stay possible" in out
-    assert f"Judge {MODEL} said yes: {LINE}" in out
+    assert f"Judge {MODEL}: 3 yes, 0 unsure, 0 no of 3 answers: {LINE}" in out
 
 
 def test_sarif_holds_the_confirmed_pair(tmp_path: Path, judge: Callable[..., Fake]) -> None:

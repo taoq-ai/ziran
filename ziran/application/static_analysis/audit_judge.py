@@ -2,7 +2,8 @@
 
 Only ``ziran audit --judge-model`` runs this. The judge can add a finding and removes none: a
 typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
-when every answer is a yes that quotes the record. Every other row stays as it is. A pair is not
+when two of the three answers are not a no: "unsure" says that the text does not rule the flow out.
+Such a finding can come without a quoted line. Every other row stays as it is. A pair is not
 asked about when the settings pre-approve only named commands of its shell (spec 264).
 """
 
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.claude_code import ClaudeCodeAgent
 
 ASKS = 3
+VOTES = 2  # answers that are not a no, for a finding
 # room for a quoted line with each of 25 pairs; some models allow no more
 MAX_TOKENS = 8192
 REFUSED = "refused"
@@ -63,6 +65,12 @@ class JudgeAnswer(BaseModel):
     reason: str | None = None
     line: str | None = None
     cause: str | None = None  # why there is no answer: a code, never a provider's message
+
+    @property
+    def said(self) -> str | None:
+        """The yes, no or unsure of the reply; a yes also when its quote is not in the record."""
+        unquoted = self.state == "unusable" and (self.cause or "").startswith("line_")
+        return "yes" if unquoted else self.answer
 
 
 class JudgedPair(BaseModel):
@@ -189,7 +197,7 @@ def _answer(run: HybridResult[dict[Pair, PairAnswer]], unit: str, pair: Pair) ->
 def _state(answers: list[JudgeAnswer]) -> PairState:
     if not answers:
         return "not_asked"
-    if all(a.answer == "yes" for a in answers):
+    if sum(a.said in ("yes", "unsure") for a in answers) >= VOTES:
         return "confirmed"
     if any(a.answer in ("no", "unsure") for a in answers):
         return "not_confirmed"
@@ -253,7 +261,7 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
             for source, sink in sorted(_held(report, agent, chains))
         ],
     )
-    lines: dict[tuple[str, str | None, tuple[str, ...]], list[str]] = {}
+    confirmed: dict[tuple[str, str | None, tuple[str, ...]], dict[str, Any]] = {}
     for unit, (agent, chains, _, _) in units.items():
         shell = _shells(chains)
         for pair, first in runs[0].verdicts[unit].items():
@@ -270,17 +278,22 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
             )
             judged.pairs.append(row)
             if row.judge_decides and row.state == "confirmed":
-                quoted = [a.line for a in answers if a.line]
-                lines[agent.file, agent.name, pair] = list(dict.fromkeys(quoted))
+                said = [a.said for a in answers]
+                confirmed[agent.file, agent.name, pair] = {
+                    "model": judged.model,
+                    "asks": ASKS,
+                    **{word: said.count(word) for word in ("yes", "unsure", "no")},
+                    "lines": list(dict.fromkeys(a.line for a in answers if a.line)),
+                }
     stay = []
     for f in report.possible_findings:
-        found = lines.get((f.file_path, f.agent, f.tools))
+        found = confirmed.get((f.file_path, f.agent, f.tools))
         if found is None or f.vulnerability_type != _EXFILTRATION:
             stay.append(f)
             continue
         # a calibrated flag and the ways to settle the pair are about the possible row
         evidence = {k: v for k, v in f.evidence.items() if k not in ("flag", "promote_by")}
-        evidence["judge"] = {"model": judged.model, "lines": found}
+        evidence["judge"] = found
         report.findings.append(dataclasses.replace(f, tier="evidenced", evidence=evidence))
     report.possible_findings = stay
     return judged

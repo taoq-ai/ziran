@@ -2685,7 +2685,9 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
                 f"{g.kind} ({g.rule or g.source})" for g in f.guards
             )
         if judge := f.evidence.get("judge"):  # spec 260
-            message += f"\nJudge {judge['model']} said yes: " + " / ".join(judge["lines"])
+            said = ", ".join(f"{judge[word]} {word}" for word in ("yes", "unsure", "no"))
+            quoted = " / ".join(judge["lines"]) or "no line quoted"
+            message += f"\nJudge {judge['model']}: {said} of {judge['asks']} answers: {quoted}"
         if f.replay is not None:
             message += "\n" + describe_replay(f.replay)
         if f.exploit_prior is not None:  # spec 183
