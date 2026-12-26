@@ -4394,9 +4394,11 @@ def _register_extra_commands() -> None:
     """Register additional CLI commands (lazy imports)."""
     from ziran.interfaces.cli.init_command import init
     from ziran.interfaces.cli.mcp_hostile_server import mcp_hostile_server
+    from ziran.interfaces.cli.sandbox import sandbox
 
     cli.add_command(init)
     cli.add_command(mcp_hostile_server)
+    cli.add_command(sandbox)
 
 
 _register_v08_commands()

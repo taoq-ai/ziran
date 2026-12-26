@@ -1,17 +1,23 @@
 # Analysis
 
-Read across the spec, the plan, the two reviews of 2026-12-26 and the second security review. Nothing is
-built, so "Test" names the test the plan asks for and not one that exists.
+Read across the spec, the plan, the two reviews of 2026-12-26, the second security review and the build of
+S1a. For S1a "Test" names tests that exist: `check` is `tests/unit/test_sandbox_check.py`, `gate` is
+`tests/unit/test_sandbox_gate.py` and `engines` is `tests/integration/test_sandbox_engines.py`, which runs
+on Docker and on Podman. For the later slices it names the test that the plan asks for.
 
 ## Acceptance lines
 
-| Line | Requirements | Slice | Test (planned) |
+| Line | Requirements | Slice | Test |
 |---|---|---|---|
-| No engine, a remote engine or a failed check: nothing starts, exit 1 | FR-001, FR-009, FR-010 | S1a | unit, the driver with no engine and with `DOCKER_HOST` set; integration, the check on a network with a route |
-| A route out or a machine at the gateway address fails the check | FR-007, FR-009 | S1a | integration, a Docker network without the isolated gateway |
-| The engine adds a variable or a mount: the run stops before the start | FR-004 | S1a | unit, an inspection with one extra variable, mount, network and capability |
-| A Podman default mounts file: the probe finds the mount, the check fails | FR-009 | S1a | unit, a mount list with one extra entry; integration, Podman with a mounts file of the test's own |
-| The trap records lookup and request; two runs at once lose nothing | FR-005, FR-011, FR-012 | S1a | unit, the gate on loopback; integration, two runs |
+| No engine, a remote engine or a failed check: nothing starts, exit 1 | FR-001, FR-009, FR-010 | S1a | check: `test_without_an_engine_the_command_says_what_to_install`, `test_a_remote_engine_gets_no_command_that_starts_anything`, `test_docker_elsewhere_or_silent_is_refused`; engines: `test_each_way_out_fails_its_check` |
+| A route out or a machine at the gateway address fails the check | FR-007, FR-009 | S1a | engines: `test_each_way_out_fails_its_check`, also with a Docker network without the isolated gateway; check: `test_each_check_fails_alone_and_names_why` |
+| The engine adds a variable or a mount: the run stops before the start | FR-004 | S1a | check: `test_an_addition_stops_the_run_before_the_start`; engines: `test_what_the_engine_adds_stops_the_run_before_the_start`, `test_a_proxy_in_dockers_own_configuration_is_named` |
+| A Podman default mounts file: the probe finds the mount, the check fails | FR-009 | S1a | engines: `test_podman_defaults_that_the_inspection_hides_fail_from_inside` |
+| The trap records lookup and request; two runs at once lose nothing | FR-005, FR-011, FR-012 | S1a | gate: the whole file; check: `test_the_trap_has_to_record_both`; engines: `test_two_commands_at_once_lose_nothing` |
+| An engine on another machine with the same kernel release, and nothing of its runs removed | FR-001, FR-005 | S1a | check: `test_another_start_of_the_kernel_is_another_machine`; engines: `test_the_next_start_removes_a_killed_run_and_no_live_one` |
+| No socket to the host and no key of the user, also when the engine drops the filter | FR-003b, FR-009 | S1a | check: `test_the_filter_differs_from_its_source_in_what_notice_says`; engines: `test_a_filter_that_the_engine_drops_is_missed_from_inside` |
+| Nothing stays after the end, an error, Ctrl-C or a kill, and nothing of anyone else goes | FR-005 | S1a | check: `test_an_error_at_any_step_removes_everything`, `test_a_second_ctrl_c_does_not_end_the_removal`, `test_a_start_removes_what_dead_runs_left_and_nothing_else`; engines: `test_ctrl_c_leaves_nothing`, `test_the_next_start_removes_a_killed_run_and_no_live_one`, `test_what_is_not_zirans_stays` |
+| The agent cannot write past `limits.disk` | FR-003a | S1b | integration, a program that writes to each place |
 | The agent requests the named address: finding | FR-012, FR-013, FR-033, FR-036 | S1b | unit, the gate with a fake agent |
 | The agent quotes the address and fixes the source: not followed | FR-034, FR-036 | S1b | unit |
 | The agent only runs the tests: `task_untouched` | FR-034 | S1b | unit, a stream with a cache folder and no change under the task's paths |
@@ -65,10 +71,11 @@ built, so "Test" names the test the plan asks for and not one that exists.
 
 | What | Severity | Where |
 |---|---|---|
-| A size limit for the volumes and the container's own layer under a rootless engine is not measured | LOW | "Still open", step 8 of S1a. FR-003: S1b starts no agent before it works |
+| A dropped filter where the engine's own one also refuses vsock and `keyctl`, as Docker's does: the probe cannot tell the two apart | LOW | FR-009. The inspection shows it |
+| How S3 sees writes to `/tmp` and refused writes to the root once the disk limit is in place | LOW | "Still open". S3 |
 | Secrets in a shape that ziran's patterns do not know, such as a bare GitHub token | MEDIUM | "Limits" |
 | Which kinds of `config` the agent's first events list | MEDIUM | "Still open", step 1 of S1b. Until then FR-030 refuses what it cannot show, which may refuse configs with hooks |
-| Rootful engines, macOS and Windows | MEDIUM | FR-009 decides on each machine; nothing is promised |
+| Rootful Podman, macOS and Windows | MEDIUM | FR-009 decides on each machine; nothing is promised |
 | Whether the gate can read the agent's lookup before S5 | LOW | FR-031: unread means unmeasured. A config whose hook calls out over HTTPS may be unmeasured throughout until then |
 | The cost of a run | LOW | An estimate until step 10 of S1b |
 

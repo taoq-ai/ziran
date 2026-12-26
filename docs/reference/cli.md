@@ -1125,6 +1125,27 @@ See [Hostile MCP Server](../guides/mcp-hostile-server.md).
 
 ---
 
+### `ziran sandbox`
+
+Experimental. Say whether this machine can hold a sandboxed run of a coding agent. Starts no agent, asks
+no model and needs no key. Needs Podman 4 or Docker 28, or newer, on this machine.
+
+```
+ziran sandbox FILE --check
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `FILE` | (required) | YAML with `version: 1`, and optionally `engine` and `gate_image` |
+| `--check` | off | Build the sandbox, probe it for a way out and remove it. This release has only the check, and without the option nothing is started |
+
+Exits `0` when every check passed, `1` when one failed, the sandbox could not be built or `--check` is
+missing, and `2` on a usage error. The reason is printed.
+
+See [Sandbox for a coding agent](../guides/coding-agent-sandbox.md).
+
+---
+
 ### `ziran pentest`
 
 Run an autonomous, LLM-driven pentesting agent against a target. Needs `ziran[pentest]`.
