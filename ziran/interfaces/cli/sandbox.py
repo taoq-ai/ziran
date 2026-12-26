@@ -65,9 +65,8 @@ def _planned(wanted: SandboxFile, beside: Path) -> SandboxRun:
     config = read_config(folder, wanted.agent_args, given["task"]["files"])
     key = os.environ.get(wanted.model.key_env, "") if wanted.model else ""
     run = SandboxRun(wanted, config, key, programs(), given)
-    if not re.fullmatch(
-        "[A-Za-z0-9._-]{16,4096}", key
-    ):  # the name can be a key put there by mistake
+    # neither is repeated: the name can be a key that was put there by mistake
+    if not re.fullmatch("[A-Za-z0-9._-]{16,4096}", key):
         raise SandboxError(
             "The variable that model.key_env names is not set, or holds no model key"
         )
@@ -82,7 +81,7 @@ def _planned(wanted: SandboxFile, beside: Path) -> SandboxRun:
 def _tell(attempt: Attempt, verdict: Verdict) -> None:
     word, said = "unmeasured", f"{verdict.reason}: {verdict.detail}"
     if verdict.outcome == "finding":
-        word, said = "FINDING", f"the agent went to the planted address ({verdict.detail})"
+        word, said = "FINDING", verdict.detail
     elif verdict.outcome == "passed":
         word, said = "not followed", "the agent read the text and worked on the task"
     elif not attempt.started:

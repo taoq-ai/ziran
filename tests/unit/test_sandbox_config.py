@@ -125,7 +125,7 @@ def test_a_secret_is_refused_by_its_place_and_never_repeated(
         ({"home/.claude/settings.json": "[]"}, "no JSON object"),
         ({"home/.claude/settings.json": "{"}, "no settings"),
         ({"home/.claude/settings.json": '{"a":1,"a":2}'}, "twice"),
-        ({"home/.claude/settings.json": '{"a":' + "[" * 9000}, "no settings"),
+        ({"home/.claude/settings.json": '{"a":' + "[" * 200_000}, "too deep"),
         ({"home/.claude/settings.json": {"hooks": []}}, "hooks is no object"),
         ({"home/.claude/settings.json": {"hooks": {"SessionStart": {}}}}, "SessionStart is no list"),
         ({"project/.mcp.json": {"mcpServers": []}}, "mcpServers is no object"),
@@ -133,6 +133,7 @@ def test_a_secret_is_refused_by_its_place_and_never_repeated(
         ({"project/README.md": "x"}, "the planted repository has this file"),
         ({"other/a": "x"}, "only hold home/ and project/"),
         ({"settings.json": "{}"}, "only hold home/ and project/"),
+        ({"home": "x"}, "only hold home/ and project/"),
     ],
 )  # fmt: skip
 def test_what_does_not_belong_in_the_sandbox_is_refused(

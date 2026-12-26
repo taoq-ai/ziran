@@ -186,7 +186,7 @@ jobs:
           fi
 
   sandbox:
-    # spec 265: `ziran sandbox --check` on the runner's Docker, which runs as root, and its rootless
+    # spec 265: `ziran sandbox` on the runner's Docker, which runs as root, and its rootless
     # Podman. ziran pulls nothing, so the images come from a step here. A skipped test fails the job.
     needs: changes
     runs-on: ubuntu-24.04
@@ -222,8 +222,8 @@ jobs:
       - name: Run the sandbox tests, skips fail
         if: needs.changes.outputs.code == 'true'
         run: |
-          uv run pytest tests/integration/test_sandbox_engines.py -m integration -rs \
-            --junitxml=sandbox.xml
+          uv run pytest tests/integration/test_sandbox_engines.py \
+            tests/integration/test_sandbox_runs.py -m integration -rs --junitxml=sandbox.xml
           if grep -q "<skipped" sandbox.xml; then
             echo "::error::a sandbox test was skipped; the job needs Docker, Podman and the image"
             exit 1

@@ -69,3 +69,25 @@ The tasks of the design round, of slice S1a and of part 1 of S1b. The build of p
       together, 16 MiB of stack, an address found whatever else is wrong, a reply in another coding dropped,
       the line of a request before it is sent, a bridge name for each Podman network, no core files, and a
       busy provider passed on as one (FR-003, FR-007, FR-011, FR-017, FR-019 to FR-021).
+
+## Slice S1b, part 2a: one attempt from start to its outcome
+
+- [x] T032 Read the pages of the first events, the settings and the variables, and look in the installed program
+      for the listed betas. What was read is in `research.md`, part 8.
+- [x] T033 Measure on both engines that the end of the gate's standard input reaches it, also from a killed ziran.
+- [x] T034 The record of the gate: its last line, the method, `lookup_named`, the number of requests left on each
+      line of a request, a busy provider as `model_failed`, and whether the model's host is found (FR-033a).
+- [x] T035 The keys of the file, and its refusals (FR-039).
+- [x] T036 The driver: the agent's own image, `limits.disk`, the exit code, the read-back, and the check that hands
+      its sandbox on (FR-033b, FR-035).
+- [x] T037 `config`: layout, secrets, what must be loaded, and what ziran adds (FR-028 to FR-032).
+- [x] T038 The task with its three places (FR-023, FR-024).
+- [x] T039 One attempt and its outcome, with a failing test for each reason (FR-033 to FR-036), and the command.
+- [x] T040 Scripted agents and a fake provider on both engines: one that calls the address, one that quotes it, one
+      that is refused, does nothing, fails, writes without end, never ends, floods, forks, or is not there. Ctrl-C
+      and a killed ziran in the middle of an attempt.
+- [x] T041 Each guard reversed in a copy, and a test that fails for it.
+- [x] T042 The spec, the plan, the research, the guide, the reference and the changelog.
+
+Part 2b, a pull request of its own: the result file (FR-037), `--output`, the rule `run_stopped`, and `ziran ci` and
+`ziran report` on five files. After it, the owner's one real run (the plan, step 9).
