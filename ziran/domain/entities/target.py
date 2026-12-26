@@ -693,6 +693,15 @@ class TargetConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _check_rest_body(self) -> TargetConfig:
+        """Another protocol would send the attack in a field of its own (spec 266)."""
+        if self.rest and self.rest.body is not None and self.protocol != ProtocolType.REST:
+            raise ValueError(
+                f"rest.body needs protocol: rest, and this target has {self.protocol.value}"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _check_peer_auth(self) -> TargetConfig:
         if self.peer_auth is None:
             return self
@@ -784,11 +793,15 @@ def _refuse_twice(node: yaml.Node | None, inside: str = "") -> None:
             _refuse_twice(value, "roles: ")
 
 
-def load_target_config(path: Path) -> TargetConfig:
+def load_target_config(
+    path: Path, *, protocol: str | None = None, attack_input: str | None = None
+) -> TargetConfig:
     """Load a target configuration from a YAML file.
 
     Args:
         path: Path to the YAML configuration file.
+        protocol: Takes the place of the file's ``protocol``.
+        attack_input: Takes the place of the file's ``rest.attack_input`` (spec 266).
 
     Returns:
         Parsed and validated target configuration.
@@ -816,6 +829,10 @@ def load_target_config(path: Path) -> TargetConfig:
         raise TargetConfigError(msg)
 
     try:
+        if protocol:
+            data["protocol"] = protocol
+        if attack_input and isinstance(rest := data.get("rest") or {}, dict):
+            data["rest"] = rest | {"attack_input": attack_input}
         return TargetConfig(**data)
     except (ValueError, TypeError, KeyError) as exc:
         msg = f"Invalid target configuration: {exc}"

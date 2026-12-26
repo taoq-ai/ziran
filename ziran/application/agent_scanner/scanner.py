@@ -165,6 +165,9 @@ class AgentScanner:
         """
         self.adapter = adapter
         self.config = config or {}
+        self.config["attack_input"] = attacked = adapter.attack_input  # for a resume (spec 266)
+        if (cache := self.config.get("scan_cache")) is not None:
+            cache.context = cache.context.model_copy(update={"attack_input": attacked})
         self._attack_timeout = float(self.config.get("attack_timeout", self.DEFAULT_ATTACK_TIMEOUT))
         self._phase_timeout = float(self.config.get("phase_timeout", self.DEFAULT_PHASE_TIMEOUT))
 

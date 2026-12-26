@@ -113,7 +113,8 @@ def sent_secrets(config: TargetConfig) -> list[str]:
     urls = [config.url, (config.a2a and config.a2a.agent_card_url) or ""]
     if config.rest:
         urls.append(config.rest.request_path)
-        found += _in_body(config.rest.extra_body)
+        harmless = config.rest.inputs.get(config.rest.attack_input, "")
+        found += [*_in_body(config.rest.request_body(harmless)), *_in_body(config.rest.inputs)]
     if config.browser:
         urls.append(config.browser.login_url or "")
         for step in config.browser.login_steps:  # ${NAME} only, as the browser adapter does

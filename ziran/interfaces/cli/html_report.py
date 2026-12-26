@@ -357,11 +357,13 @@ def build_html_report(
     chains = result_data.get("dangerous_tool_chains", [])
     from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
 
+    attacked = metadata.get("attack_input")  # spec 266; absent without a rest.body
     possible_html += "".join(  # specs 256 and 182: labelled paths and the assumption ledger
         f'<div class="section"><h3>{title}</h3><ul>'
         + "".join(f"<li><code>{_esc(x)}</code></li>" for x in block)
         + "</ul></div>"
         for title, block in (
+            ("Attacked input", [str(attacked)] if attacked else []),
             ("Purpose profile: what the target says", profile_lines(recorded_profile(metadata))),
             ("Flow paths", flow_path_lines(chains + result_data.get("possible_tool_chains", []))),
             ("Chain assumptions", assumption_lines(result_data.get("chain_assumptions") or [])),

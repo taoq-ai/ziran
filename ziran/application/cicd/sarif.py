@@ -148,6 +148,8 @@ def generate_sarif(
                 + (f"data came back for attack {vector_id}" if returned else unproven)
             )
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
+        if attacked := result.metadata.get("attack_input"):  # spec 266
+            sarif_result["message"]["text"] += f" | Attacked input: {attacked}"
         if i in suppressed:
             sarif_result["suppressions"] = [{"kind": "external", "justification": suppressed[i]}]
         sarif_result["properties"] |= safe_stage_projection(ar)  # spec 186
@@ -286,13 +288,14 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    # specs 181, 205 and 209
+    # specs 181, 205, 209 and 266
     keys = (
         UNMEASURED_METADATA_KEY,
         WARNINGS_METADATA_KEY,
         "chain_analysis",
         "extensions",
         "trace_evidence",
+        "attack_input",
     )
     return {
         "schema": _GATE_SCHEMA,

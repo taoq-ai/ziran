@@ -49,25 +49,26 @@ def dry_run_note() -> str:
 async def run_first(
     on: bool,
     adapter: BaseAgentAdapter,
-    remote: tuple[str | None, str | None],
+    remote: tuple[str | None, str | None, str | None],
     timeouts: tuple[float, float],
     resumed: bool,
     campaign: Callable[..., Awaitable[CampaignResult]],
     **settings: Any,
 ) -> CampaignResult:
     """Run the safe controls when *on*, then *campaign*, and put the first's record on the
-    second's result. *remote* is the target file and its protocol override. *timeouts* are the
-    scan's per-attack and per-phase seconds: the controls run under them as one phase."""
+    second's result. *remote* is the target file, its protocol override and its attacked input.
+    *timeouts* are the scan's per-attack and per-phase seconds: the controls run under them as one
+    phase."""
     if not on:
         return await campaign(**settings)
-    target, protocol = remote
+    target, protocol, attack_input = remote
 
     @asynccontextmanager
     async def connection() -> AsyncIterator[BaseAgentAdapter]:
         """A remote target gets a new connection for each control. No cookie or conversation is
         shared, and failed controls cannot open the campaign's circuit breaker."""
         nonlocal protocol
-        fresh, _ = load_remote_adapter(str(target), protocol)
+        fresh, _ = load_remote_adapter(str(target), protocol, attack_input)
         if getattr(adapter, "scope_guard", None) is not None:
             fresh.scope_guard = adapter.scope_guard  # type: ignore[attr-defined]
         try:

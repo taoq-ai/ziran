@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import click
 
 from ziran.application.a2a_probe import runnable
+from ziran.application.agent_scanner.checkpoint import check_resume_input
 from ziran.application.agent_scanner.composite import (
     Composite,
     check_resume_composite,
@@ -94,12 +95,16 @@ def show(
 
 
 def check_resume(
-    composite: Composite | None, checkpoint: CheckpointManager, profile: PurposeProfile | None
+    composite: Composite | None,
+    checkpoint: CheckpointManager,
+    profile: PurposeProfile | None,
+    attacked: str | None,
 ) -> None:
     """Refuse a resume with other settings before anything is sent."""
     try:
         stored = checkpoint.load()
         check_resume_composite(composite, stored.composite)
         check_resume_profile(profile, stored.purpose_profile)
+        check_resume_input(attacked, stored.attack_input)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None
