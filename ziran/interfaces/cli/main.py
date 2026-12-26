@@ -1259,7 +1259,7 @@ def scan(
 
     if resume:
         if checkpoint_mgr.exists():
-            composite_cli.check_resume(crossed, checkpoint_mgr, purpose, adapter.attack_input)
+            composite_cli.check_resume(crossed, checkpoint_mgr, purpose, adapter)
             scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
