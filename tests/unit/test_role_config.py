@@ -365,7 +365,28 @@ REFUSED |= {
     ),
     "a key in the body": (
         _roles(GUEST, rest={"body": {"text": "{message}", "auth": [{"api_key": "tok-1"}]}}),
-        "rest.body holds a fixed text under a name such as api_key",
+        "rest.body holds a fixed value under a name such as api_key",
+    ),
+    "a card that is no URL": (
+        _roles(GUEST, protocol="a2a", a2a={"agent_card_url": "https://bob:tok-1@a\uff03b/c"}),
+        "a2a.agent_card_url is no URL that ziran can read",
+    ),
+    "a url that is no URL": (
+        _with(url="https://bob:tok-1@a\uff03b"),
+        "Value error, url is no URL that ziran can read",
+    ),
+    # a named role that names nobody
+    "a header without a value": (_roles(_named("")), "headers: X-User has no value"),
+    "a field without a value": (_roles({"extra_body": {"user": None}}), "body: user has no value"),
+    "a field of spaces": (_roles({"extra_body": {"user": " "}}), "extra_body: user has no value"),
+    "a nested field without a value": (
+        _roles({"extra_body": {"user": {"ids": [None, {"id": ""}]}}}),
+        "extra_body: user has no value",
+    ),
+    "a field with nothing in it": (_roles({"extra_body": {"user": {}}}), "user has no value"),
+    "an input without a value": (
+        _roles({"inputs": {"user": ""}}, **FORM),
+        "inputs: user has no value",
     ),
 }
 
@@ -436,6 +457,14 @@ ACCEPTED: dict[str, dict[str, Any]] = {
     "a header of the target for a gate": _roles(USER, headers={"X-Gate": "tok-gate"}),
     "a header on openai": _roles(_named(), protocol="openai"),
     "a key header that no role sends": _roles(USER | _named(name="X-Key"), auth=_KEY),
+    "1 and true": _roles({"extra_body": {"user": 1}}, {"extra_body": {"user": True}}),
+    "1 and 1.0": _roles({"extra_body": {"user": 1}}, {"extra_body": {"user": 1.0}}),
+    "0 and false": _roles({"extra_body": {"user": 0}}, {"extra_body": {"user": False}}),
+    "a date and two kinds of keys in the target's own field": _roles(
+        _named(), rest={"extra_body": {"since": datetime.date(2026, 1, 2), "m": {1: "a", "b": 2}}}
+    ),
+    "a part of a field without a value": _roles({"extra_body": {"user": {"id": 7, "nick": None}}}),
+    "a guest with an empty header": _roles(GUEST | _named("")),
 }
 
 
@@ -446,6 +475,63 @@ def test_what_a_file_may_say(tmp_path: Path, case: str) -> None:
     assert "tok-alice" not in shown and "tok-root" not in shown
     again = {name: RoleConfig(**role.model_dump()) for name, role in config.roles.items()}
     assert again == config.roles
+
+
+#: What stands in ``rest.body`` beside an anonymous role: a value of its own under a secret name.
+FIXED: dict[str, Any] = {
+    "a text": {"api_key": "tok-1"},
+    "a number": {"password": 48151623},
+    "a long number": {"api_key": 4815162342},
+    "a fraction": {"secret": 1.5},
+    "nested": {"login": {"password": 48151623}},
+    "in a list": {"tokens_for": [{"secret": [7123]}]},
+    "a token of digits": {"token": 48151623},
+    "min inside another word": {"admin_password": 48151623},
+    "min that starts another word": {"minecraft_token": 48151623},
+    "a text under a limit": {"max_tokens": "tok-1"},
+    "before an input": {"api_key": "tok-1:{who}"},
+    "after an input": {"cookie": "u={who}; s=tok-1"},
+    "between a scheme and an input": {"authorization": "Bearer tok-1 {who}"},
+    "a scheme alone": {"password": "token"},
+}
+NOT_FIXED: dict[str, Any] = {
+    "max_tokens": {"max_tokens": 4096},
+    "maxTokens": {"maxTokens": 128000},
+    "max_completion_tokens": {"max_completion_tokens": 1},
+    "max_token": {"max_token": 9},
+    "MAX_TOKENS": {"MAX_TOKENS": 9},
+    "token_limit": {"token_limit": 9},
+    "token_budget": {"token_budget": 9},
+    "tokens_per_minute": {"options": [{"tokens_per_minute": 9}]},
+    "a flag": {"cookie_consent": True, "secrets": [False]},
+    "null": {"token": None},
+    "an input": {"api_key": "{who}"},
+    "Bearer and an input": {"authorization": "Bearer {who}"},
+    "Basic and an input": {"authorization": "basic  {who}"},
+    "an empty text": {"token": ""},
+    "two inputs": {"token": "{who}{who}"},
+    "a number under another name": {"top_k": 40},
+}
+
+
+@pytest.mark.parametrize("case", [*FIXED, *NOT_FIXED])
+def test_what_of_the_body_goes_out_with_a_guest(tmp_path: Path, case: str) -> None:
+    held = (FIXED | NOT_FIXED)[case]
+    own = {"inputs": {"who": "nobody"}} if "{who}" in str(held) else {}
+    data = _roles(GUEST | own, rest={"body": {"text": "{message}"} | held} | own)
+    if case in NOT_FIXED:
+        assert _load(tmp_path, yaml.safe_dump(data)).as_role("user").auth is None
+        return
+    with pytest.raises(TargetConfigError, match="a fixed value under a name such as") as error:
+        _load(tmp_path, yaml.safe_dump(data))
+    assert "tok-1" not in str(error.value) and "4815" not in str(error.value)
+    _load(tmp_path, yaml.safe_dump(data | {"roles": GOOD["roles"]}))  # no guest: as before
+
+
+def test_the_same_field_in_another_order_is_one_user() -> None:
+    one, two = {"id": 7, "team": "a"}, {"team": "a", "id": 7}
+    with pytest.raises(ValueError, match="same user"):
+        TargetConfig(**_roles({"extra_body": {"user": one}}, {"extra_body": {"user": two}}))
 
 
 def test_a_field_is_laid_over_the_one_of_the_target() -> None:

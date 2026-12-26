@@ -13,6 +13,7 @@ import re
 import unicodedata
 from collections import Counter
 from enum import StrEnum
+from pprint import pformat
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -499,6 +500,21 @@ def _plain(text: str) -> str:
     return " ".join(_EMPHASIS.sub("", text).lower().split())
 
 
+def _says_nothing(value: Any) -> bool:
+    """Whether *value* is null or blank, or holds nothing else at any depth."""
+    if isinstance(value, dict | list):
+        return all(map(_says_nothing, value.values() if isinstance(value, dict) else value))
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _holds_user(key: str, url: str) -> bool:
+    """Whether *url* has a user part. The error of urlsplit would quote it."""
+    try:
+        return "@" in urlsplit(url).netloc
+    except ValueError:
+        raise ValueError(f"{key} is no URL that ziran can read") from None
+
+
 class RoleConfig(BaseModel):
     """A caller of the target (spec 262). It has a credential of its own, or sends the target's
     with a header or field that names the caller, or is ``anonymous`` and sends none."""
@@ -530,6 +546,13 @@ class RoleConfig(BaseModel):
             raise ValueError("anonymous: true and auth are two callers. Keep one")
         if len({name.lower() for name in self.headers}) < len(self.headers):
             raise ValueError("headers: a name stands twice, apart from case")
+        for key in () if self.anonymous else ("headers", "extra_body", "inputs"):
+            for name, value in getattr(self, key).items():
+                if _says_nothing(value):
+                    raise ValueError(
+                        f"{key}: {name} has no value, so the role would name nobody. Give it one, or "
+                        "remove it"
+                    )
         return self
 
 
@@ -746,7 +769,8 @@ class TargetConfig(BaseModel):
 
     def as_role(self, name: str) -> TargetConfig:
         """This target as the role *name* calls it. An anonymous role gets no header, field or
-        input of the target: nobody can tell there a key from another value."""
+        input of the target: nobody can tell there a key from another value. The copy still holds the
+        client certificate and ``peer_auth``, which the adapter removes before it sends."""
         role, rest = self.roles[name], self.rest
         own = {header.lower() for header in role.headers}
         kept = {} if role.anonymous else self.headers
@@ -812,14 +836,14 @@ class TargetConfig(BaseModel):
             card = (self.a2a and self.a2a.agent_card_url) or ""
             urls = {"url": self.url, "a2a.agent_card_url": card}
             for key, url in (urls | {"rest.request_path": rest.request_path}).items():
-                if "?" in url or "@" in urlsplit(url).netloc:
+                if "?" in url or _holds_user(key, url):
                     raise ValueError(
                         f"{key} holds a query or a user, which can be a key and would go out with "
                         f"roles.{name}. An anonymous role needs a URL without them"
                     )
             if rest.has_fixed_secret():
                 raise ValueError(
-                    "rest.body holds a fixed text under a name such as api_key, which would go out "
+                    "rest.body holds a fixed value under a name such as api_key, which would go out "
                     f"with roles.{name}. Make it an input, and give each role its value"
                 )
         elif role.inputs.get(attacked := rest.attack_input) not in (
@@ -853,7 +877,9 @@ class TargetConfig(BaseModel):
                 unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
                 raise ValueError(f"{shared} holds no value{unset}. Each user needs a credential")
             headers = {name.lower(): value for name, value in user.headers.items()}
-            who = (auth and auth.user, headers, user.rest and user.rest.request_body(""))
+            # as text with sorted keys: 1, 1.0 and true are equal in Python and not in JSON
+            body = pformat(user.rest and user.rest.request_body(""))
+            who = (auth and auth.user, headers, body)
             if other := next((name for name, held in seen if held == who), None):
                 raise ValueError(
                     f"{other} and {key} are the same user, so each finding between them would be "
@@ -877,7 +903,7 @@ class TargetConfig(BaseModel):
                 f"headers: {', '.join(fixed)} would go out with the credential of each user and "
                 "make them one user. Remove it, or keep one credential in the file"
             )
-        if "@" in urlsplit(self.url).netloc:
+        if _holds_user("url", self.url):
             raise ValueError(
                 "url holds a user, which would go out with each user's credential. Put it in auth"
             )

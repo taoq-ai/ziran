@@ -312,7 +312,9 @@ roles:
   the role has wins, the others stay. The names of headers are compared without case. Each has the checks
   of the key it is laid over: the role's REST section is checked again as a whole. A role with one of them
   and no `auth` sends the `auth` of the target. A target without `auth` is accepted there, for an agent
-  that trusts the header alone.
+  that trusts the header alone. A header, field or input that holds only `null` or blank texts is refused: an
+  agent that falls back to the rights of the service would give a false finding. An anonymous role may have
+  one, since it names nobody anyway.
 - FR-046: `extra_body` and `inputs` are parts of a REST request. A role that has one is refused when
   `protocol` is not `rest`, also with `auto`. `headers` go out on REST, OpenAI, MCP and A2A.
 - FR-047: `anonymous: true` is a role without a credential. A role with `anonymous` and `auth` is refused. So
@@ -323,11 +325,13 @@ roles:
   `rest.extra_body` and `rest.inputs`, and no client certificate or cookie: only what stands in the role
   itself. ziran cannot tell a key from another value there (`redirect_guard.py` has the same rule). What
   cannot be left out is refused: a query in `url`, `rest.request_path` or `a2a.agent_card_url`, a user in
-  the last, and a fixed text in `rest.body` under a name such as `api_key`. A number there is taken for a
-  limit, such as `max_tokens`. An input of `rest.body` that the role gives no value is refused as it is for
-  the target.
+  the last, and a fixed value in `rest.body` under a name such as `api_key`: a number, or what is left of a
+  text without its inputs and without `Bearer`, `Basic` or `Token` before one. `true`, `false` and `null` are
+  no secrets. Neither is a number whose own name has `tokens`, `limit` or `budget`, or `max` or `min` with no
+  letter beside it, so `max_tokens` loads and `admin_password` does not. An input of `rest.body` that the role
+  gives no value is refused as it is for the target.
 - FR-049: Two roles are one user when their credential, headers and body are all equal, as they go out. The
-  file is then refused. The input that gets the attacks does not tell two roles apart. So two roles with
+  file is then refused. `1`, `1.0` and `true` differ in JSON, so they name three users. The input that gets the attacks does not tell two roles apart. So two roles with
   one credential need another header or body, and there is at most one anonymous role without own fields.
 - FR-050: A role is refused when its value for the attacked input is not the target's: the attack takes
   its place, so the target would not know who asks. An anonymous role is left out of this rule, because it
@@ -444,8 +448,8 @@ a header, a body field or a nested field of `rest.body`. The tests read what the
 41. Scenarios 35, 36 and 39 on OpenAI, A2A with both bindings, MCP and `auto` with the header.
 42. The values of own fields are in no output, log or file of a scan, `ziran ci` and `ziran poc`, on every
     protocol.
-43. A resume after a role became anonymous, or got a login, is refused. One with another value in an own
-    field goes on.
+43. A resume after a role became anonymous, or stopped being anonymous, is refused. One with another value in
+    an own field goes on.
 44. `ziran ci` fails on a guest's finding. With `--trials 2` each trial has its own proof.
 45. Each row of FR-045 to FR-051 is a file that is refused, with a message that holds no value.
 
@@ -529,8 +533,8 @@ caller's identity is a body field or a header beside a shared credential.
   resume.
 - An own field that says nothing about the user, such as a request id, makes two roles out of one user. ziran
   cannot tell, and a finding between them is false.
-- ziran does not see a key in the path of `url` or in a fixed text of `rest.body` under a name that says
-  nothing. An anonymous role sends both.
+- ziran does not see a key in the path of `url`, or a key or a user id in a fixed value of `rest.body` under a
+  name that says nothing. An anonymous role sends them too, and a finding for it is then false.
 - An anonymous role has none of the target's `headers` and `rest.extra_body`, so one that the server demands,
   such as a version, has to stand in the role again. Without it the pair is unmeasured with the status.
 - A credential in `proxy` goes to the proxy with every role. The target does not get it.

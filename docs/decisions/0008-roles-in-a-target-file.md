@@ -315,7 +315,7 @@ Three more choices:
 - An anonymous role sends nothing of the target's `headers`, `rest.extra_body` and `rest.inputs`. The other way
   was to leave out only what has the name of a key. A key called `X-Custom` would go out then, and the finding
   "anyone may read this" would be false. The price is that a header the server demands has to be written
-  again in the role. A query in a URL is refused for the same reason, whatever its name. A fixed text of
+  again in the role. A query in a URL is refused for the same reason, whatever its name. A fixed value of
   `rest.body` is refused only under a name that says "secret", since the rest of the body cannot be left out.
 - Two roles are compared by what goes out, not by what the file says: credential, headers without case, and the
   body. A role that repeats a value of the target is the same user as one that leaves it out.

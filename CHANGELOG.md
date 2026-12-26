@@ -57,9 +57,10 @@
   user from a header or a body field. `extra_body` and `inputs` need `protocol: rest`.
 - A role with `anonymous: true` sends no credential: nothing of the target's `auth`, `headers`,
   `rest.extra_body` and `rest.inputs`, and no client certificate. Its pairs are `held` only when a public
-  object shows that the server answers it. A file is refused when a query in the URL, or a fixed text in
-  `rest.body` under a name such as `api_key`, would go out with it.
-- A resume is refused when a role became anonymous or got a login.
+  object shows that the server answers it. A file is refused when a query in the URL, or a fixed text or
+  number in `rest.body` under a name such as `api_key`, would go out with it. A number under a name such as
+  `max_tokens` is accepted. The other fixed values of `rest.body` go out with an anonymous role too.
+- A resume is refused when a role became anonymous or stopped being anonymous.
 - **For authors of an adapter:** `anonymous_roles` is an attribute of `BaseAgentAdapter` now, empty by default.
 - See [Roles](docs/guides/remote-agents.md#roles).
 

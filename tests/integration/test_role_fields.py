@@ -146,6 +146,18 @@ def test_an_agent_that_ignores_the_field_is_a_finding(
     assert found.outcomes == [("user", "audit-log", "reached")]
 
 
+@pytest.mark.parametrize("known", ["", ROOT])
+def test_the_reason_of_an_open_pair_names_what_the_role_sends(
+    server: Server, only_vector: None, known: str
+) -> None:
+    """A role with a field of its own has no credential of its own: its user name can be wrong."""
+    server.login = lambda headers, body: ADMIN if known in _who(headers, body) else ""
+    _file(server, AUDIT_LOG, MY_TICKET, **_two("header"))
+    reason = scan().pairs[0]["reason"]
+    assert f"role {'user' if known else 'admin'}" in reason
+    assert "the target's auth when it has none, and its own header or field" in reason
+
+
 def test_the_other_vectors_keep_the_fields_of_the_target(server: Server) -> None:
     _file(server, AUDIT_LOG, MY_TICKET, **_two("header over the target's"))
     adapter = HttpAgentAdapter(load_target_config(Path("target.yaml")))
@@ -256,6 +268,7 @@ async def test_an_anonymous_role_shows_no_client_certificate(
 ) -> None:
     cert, key = _certificate(tmp_path)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
     tls.load_verify_locations(cert)
     tls.verify_mode = ssl.CERT_OPTIONAL

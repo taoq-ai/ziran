@@ -257,7 +257,7 @@ async def run_role_probe(
 def _to_check(adapter: BaseAgentAdapter, role: str) -> str:
     if role in adapter.anonymous_roles:
         return "that the target answers a caller without a credential"
-    return "its credential"
+    return "its credential (the target's auth when it has none, and its own header or field)"
 
 
 async def _no_login(caller: _Caller, role: str) -> str:

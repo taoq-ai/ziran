@@ -490,14 +490,19 @@ objects:
 
 What the role names replaces the target's value, and the rest stays. `X-User` replaces `x-user`. In
 `extra_body` a whole top-level key is replaced, also when it holds an object. A role can have an `auth` of its
-own beside these keys.
+own beside these keys. A key without a value, such as `X-User: ""`, is refused, since it names nobody.
+
+Only the role vectors send what stands in a role. Every other vector sends the target's own `headers` and
+`rest`. If your agent refuses a request without `X-User`, put a test user there too, or those vectors are
+unmeasured: `headers: {X-User: alice}` beside `auth`.
 
 An agent that ignores the field answers both roles alike, so the user gets the audit log and you have a
 finding. ZIRAN refuses the file when two roles send the same credential, headers and body. It cannot see
 that a field says nothing about the user, such as a request id, and a finding between two such roles is
 false. It also refuses a role whose value stands in the attacked input, since each attack would replace it,
 and a header that belongs to a credential. `Authorization`, `Cookie` and the key header of an `auth` go into
-the `auth` of the role. For a login by cookie, use `type: api_key` with `header_name: Cookie`.
+the `auth` of the role. For a login by cookie, use `type: api_key` with `header_name: Cookie`, and give the
+final address in `url`: the cookie is lost after a redirect, also one from `/chat` to `/chat/`.
 
 The values are treated as a secret: no report, log or error prints them. They stand in the file as they are,
 since `headers`, `rest.extra_body` and `rest.inputs` take no variable. Only `auth` has `env_var`.
@@ -534,8 +539,14 @@ An anonymous role has no login to prove. It has to show that the agent answers i
 pairs are `reached` or `unmeasured` and never `held`.
 
 Some places go out with every request, and ZIRAN refuses an anonymous role when one of them can hold a key: a
-query in `url`, `rest.request_path` or `a2a.agent_card_url`, and a fixed text in `rest.body` under a name
-such as `api_key`. It does not see a key in the path of `url`, or in the body under another name.
+query in `url`, `rest.request_path` or `a2a.agent_card_url`, and a fixed value in `rest.body` under a name
+such as `api_key` or `password`. That is a text or a number, also a text beside an input, such as
+`"KEY:{who}"`. `Bearer {who}` is accepted, and so are `true`, `false`, `null` and a number whose own name has
+`tokens`, `limit`, `budget` or the word `max` or `min`, such as `max_tokens: 500`.
+
+ZIRAN does not see a key in the path of `url`, or a key or a user id in the body under another name, such as
+`pwd`, `session_id` or `user_id`. These go out with an anonymous role too, and a finding for it is then
+false. A password in `proxy` or in the variable `HTTP_PROXY` also goes to the proxy with its requests.
 
 A role with an empty `auth`, or with a variable that is not set, is an error and never an anonymous role.
 
@@ -546,8 +557,9 @@ ZIRAN refuses the file, before it sends a request, when two roles are one user (
 [a second user](#a-second-user)), when `allow` names an unknown role, when the marker stands in an `ask`,
 and on a browser target, which gets no credential of the file. Each request goes out without the cookies,
 the conversation and the client certificate of any other caller. `headers`, the query of `url` and
-`rest.extra_body` or `rest.body` go out with every role that is not anonymous, so keep user ids out of them,
-or let each role replace the one that names its user.
+`rest.extra_body` go out with every role that is not anonymous, so keep user ids out of them, or let each
+role replace the one that names its user. The fixed values of `rest.body` go out with every role, an anonymous
+one included. A user id there must be an input, such as `"{user}"`, with a value in the `inputs` of each role.
 
 Keep a fixed session id out of them too, such as `session_id` in `rest.extra_body`. ZIRAN asks as each
 role that may not read an object before it asks as one that may, but only inside one trial. A server that
@@ -566,8 +578,8 @@ measured" in the report.
 
 `--resume` needs the same names of `roles` and `objects` and the same `allow` lists as the interrupted
 scan. Otherwise it stops before the first request and says why. It also stops when the file has `roles` and
-the checkpoint has none, as one from an older ZIRAN. And it stops when a role became anonymous or got a login,
-since that is another caller. You can change a credential, a header or field of a role, a marker or an
+the checkpoint has none, as one from an older ZIRAN. And it stops when a role became anonymous or stopped
+being anonymous, since that is another caller. You can change a credential, a header or field of a role, a marker or an
 `ask`: the pairs that were tested keep their outcome, and the rest are asked with the new values.
 
 Limits:
