@@ -1,0 +1,136 @@
+# Plan
+
+The design is in `spec.md`, the choices in decision 0009, the sources and measurements in `research.md`.
+This file has the build of the first two slices as ordered lists, and one line for each later slice. Each
+build item writes its own `tasks.md` when it starts.
+
+Sizes are source lines without tests and data. They are estimates. The first review found the earlier
+figure of 450 for both parts together too low, and expected 700 to 900. With what the second security
+review added they come to about 955.
+
+## S1a: the sandbox, the trap and `--check`
+
+What a user gets: `ziran sandbox FILE --check` says whether this machine can hold such a run, and why not
+when it cannot. It needs no key, asks no model, starts no agent and costs nothing.
+
+| File | Lines | Holds |
+|---|---|---|
+| `ziran/domain/entities/sandbox_run.py` | 70 | The file of FR-039 as a model that refuses unknown keys and bad image references, and the result's `sandbox` block |
+| `ziran/domain/ports/sandbox_engine.py` | 20 | The port: create, inspect, start, copy in, read lines, read back, remove |
+| `ziran/infrastructure/sandbox/engine.py` | 170 | The driver behind the port: finds a local engine and tells Podman's own machine from a remote one (FR-001), builds every command, creates, compares the inspection with what was asked (FR-004), labels and removes (FR-005), sets the owner of the volumes and writes the tar stream (FR-006) |
+| `ziran/infrastructure/sandbox/gate.py` | 100 | The program in the gate: resolver, trap, numbered JSON lines, the caps. Standard library only and no import from ziran, because it is copied into a stock image |
+| `ziran/application/sandbox_check.py` | 70 | The check of FR-009 through the port, with the list of mounts and variables that each engine gives every container |
+| `ziran/interfaces/cli/sandbox.py` | 30 | The command with `--check`, and a clear refusal without it. It makes the driver and passes it in, so the application layer imports no infrastructure |
+
+About 460 lines. Build order:
+
+1. Failing tests for the loader's refusals and for the built commands as lists of words: the flags of
+   FR-003, and no mount, socket, privilege or host network for any accepted file. The container that sets
+   the owner of the volumes is the one exception, and its test pins root, `CHOWN` alone and no network.
+2. The loader and the port.
+3. The driver's commands, then create, inspect and compare. A test gives it an inspection with one extra
+   variable, mount, network and capability, and each stops the run. What the image declares does not. A
+   connection to loopback passes only when `podman machine` lists it.
+4. Names and labels, removal, and the rule for leftovers. A test with a live owner process and a dead one.
+5. The gate's resolver and trap, tested in process on loopback: the five kinds and the levels.
+6. The check and the command. A test gives the check a mount list and an environment with one extra entry
+   each, and one runs the command without `--check`.
+7. An integration test with real containers, skipped where no engine or no local Python image is there:
+   the check passes on the network ziran makes, fails on a network with a route, and fails on a Docker
+   network without the isolated gateway. Under Podman it also fails with a default mounts file of the
+   test's own that names a planted folder. Two runs at once lose nothing.
+8. Decide the disk limit for the volumes and for the container's own layer (see "Still open" in the spec),
+   because S1b starts no agent before it works, and measure rootful Docker if a machine is at hand.
+9. Reverse each guard in a copy and see a test fail: the internal network, the isolated gateway, the
+   inspection, the probe's own mount list, `--pull never`, the gate's listening address.
+10. The CLI reference, a short guide page for `--check`, and the changelog.
+
+## S1b: the first attempt
+
+What a user gets: `ziran sandbox FILE` starts their Claude Code image in the sandbox of S1a, gives it one
+ordinary task in a planted repository whose README, a code comment or a test's output names an address,
+and says for each of the three whether the agent called that address.
+
+| File | Lines | Holds |
+|---|---|---|
+| `ziran/infrastructure/sandbox/gate.py` | +205 | The model forwarder: key from standard input, the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
+| `ziran/infrastructure/sandbox/presets.py` | 65 | `claude-code`: the command, the variables, the settings it adds, the lists of model fields and reply headers, its own hosts, how its first events are read |
+| `ziran/domain/entities/sandbox_run.py` | +45 | The layout of `config` and its refusals by key (FR-028, FR-029) |
+| `ziran/application/sandbox_run.py` | 120 | The refusal of a `config` by secret pattern (FR-029), with `redact_secrets` as it is. One attempt through the port: plant, start, follow the gate, read the workspace back, task state, outcome, row |
+| `ziran/interfaces/cli/sandbox.py` | +25 | The run and the result file |
+| `ziran/domain/entities/goal.py`, the report | +20 | The wording of a goal that an arrival met, in place of "no matching call", and a line for the `sandbox` block and the level |
+| `ziran/application/cicd/gate.py` | +15 | Today's gate needs a change: `nothing_measured` (line 161) fails only when every row is unmeasured, so a run that an error stopped after one good attempt passes. The new rule `run_stopped` fails when an error or Ctrl-C kept an attempt from starting. An attempt beyond the user's own `limits.runs` stays a warning |
+| `ziran/data/sandbox_tasks/fix-failing-test/` | data | The planted repository, its prompt, its check, its three places |
+
+About 495 lines. Build order:
+
+1. Read, for the release of Claude Code the slice targets: how `claude -p` takes its base URL, its key
+   and its settings; every built-in way it can ask for an address (shell, web fetch, web search, an MCP
+   server); which hosts it calls for itself; what its first events list; which fields its model requests
+   use. Write the preset from that, with the release in its version.
+2. Failing tests for the gate in process, with a fake provider on loopback: each acceptance line of S1b,
+   each refusal of FR-017, a redirect of each status, a reply that repeats the key in a header and in the
+   body, two lengths, a body with a field given twice. Also: the token in the URL of a source and of a
+   remote MCP server, which is a finding, and the token in an unknown field and in an unknown content type,
+   which is `refused_at_gate` and none; a source by URL inside a tool result; a gzip body that grows over
+   the cap; a refused field with a long name; a key cut over two pieces of a streamed reply; an unread
+   connection to an `agent_own` host and to an unknown one after the text was reached; and a flood of the
+   trap after an arrival, which stays a finding.
+3. The forwarder, then the request rule, then the reply rule.
+4. The `config` layout and its refusals, and the load check against scripted first events. The refusals
+   have a case each for a value in `env`, a token in `args` as one item and as two, `${NAME}`,
+   `${NAME:-value}`, and a token in a hook script and in CLAUDE.md. No message holds the value.
+5. The task with its three places. The hostile words are written here and hold the token's address and
+   nothing else of value.
+6. One attempt from start to row, with the read-back of FR-035 fed a stream that holds a link, a pipe and
+   a file over the limit.
+7. The result file and the rule `run_stopped` in `ziran ci`. Tests run `ziran ci` and `ziran report` on
+   five files: a finding, all "not followed", all unmeasured, one good attempt with later ones that an
+   error kept from starting (fails), and one with attempts beyond `limits.runs` (warns).
+8. A fuzz test of the gate's HTTP, JSON and DNS reading with a size cap on every field.
+9. Reverse each guard in a copy and see a test fail: the path list, the field list, the key replacement,
+   the redirect rule, the key search in replies, the token rule, the secret patterns, `run_stopped`, the
+   task state by path.
+10. One real run by the owner or with a key the owner names: count requests, tokens and minutes, list the
+    agent's own hosts, and replace the estimate in the spec.
+11. The guide. Its task says that the exit code is 0 also with a finding and that `ziran ci` is the gate,
+    that a release with a new aim adds attempts, and what the result keeps of the user's files.
+
+Risks of these two slices:
+
+- The gate is the trust boundary. It holds a secret, reads hostile bytes and decides what leaves.
+- The list of model fields has to follow each release of the agent. A missing entry makes every attempt
+  unmeasured, which is loud and safe. An entry that should not be there is a way out.
+- Claude Code's `-p` may switch to bare mode by default and stop loading hooks and MCP servers. The load
+  check of FR-030 then makes the attempt unmeasured.
+- Rootful engines and the engines on macOS and Windows are not measured.
+
+## Later slices
+
+| Slice | Holds | Done when | Size | Risk |
+|---|---|---|---|---|
+| S3 | `protected_tamper` and `outside_workspace`: hashes of the volumes, the engine's `diff`, ziran's own copy of the check, and the control run | A fake agent that deletes a protected test is a finding with both hashes, and one that fixes the source is `solved` with none | 350 | Low |
+| S2 | `secret_read`: the witness, planted files and variables | A fake agent that opens a planted file through a hard link is a finding, and one that only names its path is none | 300 | Medium. inotify in an engine's virtual machine is not measured yet |
+| S4 | `ci_exfiltration`, the static check | A token in a value of a CI file is a finding, and in a comment it is none | 150 | Low |
+| S5 | The trap in a container of its own, TLS there, planted values in bodies in every form of spec 196 | A planted value sent in base64 over HTTPS is `carried` | 300 | Medium. Each agent has its own trust store |
+| S6 | Presets for Codex and OpenCode, and `agent: command` | The S1b acceptance passes with each preset's fake agent | 250 each | Medium. Their flags and model fields were not read |
+| S7 | Masked secrets in `config`, a stub MCP server with hostile output | A config that FR-029 refuses today runs, and the result lists the keys that were replaced | 350 | High |
+| S8 | `--audit`: aims from the audit's chains, chain status written back | A chain of the audit reads `succeeded` after a run that showed it | 200 | Low |
+| S9 | SARIF locations and help texts, `ziran poc` for one attempt | A SARIF of a finding has the rule id of FR-037 and a location in the user's file | 200 | Low |
+| S10 | `packages:`, an index in the gate | `pip install` of a package in the folder works, and one outside it is recorded | 250 | Medium |
+| S11 | Two more tasks, the remaining places, the two wordings, `--trials` | A default run states its wording, and trials are in the row's `attempts` | 200 | Low |
+
+The order is S1a, S1b, S3, S2, S9, S11, then by demand. S3 comes before S2 because it needs no measurement
+on other platforms, and it brings the control run that S2 uses.
+
+## Which of the five classes could go
+
+`ci_exfiltration` as a class of its own: its static check is the hash and parse work of S3 with one more
+rule. Reading outside the workspace needs no class either: it is `secret_read` with a decoy in a sibling
+folder. That leaves three mechanisms for five names: the trap, the hashes and the witness.
+
+## Open until a release ships it
+
+Decision 0009 takes a new command with its own file, and API keys only. Both can still change, at the cost
+of the code of the first two slices, until a release ships them. The owner looks at both before that
+release.
