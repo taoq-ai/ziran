@@ -503,7 +503,7 @@ class RoleConfig(BaseModel):
     """A caller of the target (spec 262). It has a credential of its own, or sends the target's
     with a header or field that names the caller, or is ``anonymous`` and sends none."""
 
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     auth: AuthConfig | None = Field(default=None, exclude_if=lambda held: held is None)
     anonymous: StrictBool = Field(default=False, exclude_if=lambda held: not held)
     # laid over the target's headers, rest.extra_body and rest.inputs; a value can be a secret

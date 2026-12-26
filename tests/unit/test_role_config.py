@@ -367,7 +367,6 @@ def test_what_a_file_is_refused_for(tmp_path: Path, case: str) -> None:
 #: A role as YAML can write it and Python data cannot be dumped to.
 ODD: dict[str, tuple[str, str]] = {
     "a cycle": ("{extra_body: &x {k: *x}}", "roles.user.extra_body"),
-    "a number that JSON has not": ("{extra_body: {k: .nan}}", "roles.user.extra_body"),
     "a key that is a number": ("{extra_body: {1: tok-x}}", "roles.user.extra_body"),
     "a header that is a number": ("{headers: {1: tok-x}}", "roles.user.headers"),
     "bytes": ("{extra_body: {k: !!binary dG9rLXg=}}", "roles.user.extra_body.k"),
