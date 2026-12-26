@@ -2,6 +2,7 @@
 
 Slice 1 built | feat/role-scans | 2026-12-25, revised after two reviews and with the build
 Slices 2 and 7 built | feat/role-messages | 2026-12-26
+Slice 3 built | feat/role-fields | 2026-12-26
 
 The item in our words: ziran asks a remote target as one user. It cannot tell an admin who reads an admin
 record from a customer who reads the same record, so on a REST target no reply is ever an authorization
@@ -14,7 +15,13 @@ Slices 2 and 7 in our words: slice 1 asks plainly, so it finds a missing check a
 that a claim can talk past. A role scan now also asks for each object with a reason to grant it. And a
 scan that is resumed after the file's roles or objects changed stops, where it joined two scans before.
 
-Slices 1, 2 and 7 are built with this spec; `plan.md` has the later ones. The choice of the file format, with the
+Slice 3 in our words: a role could only be a login of its own. Many agents have one credential for the whole
+service and learn from a header or a field of the body who is asking, and some serve callers who have no
+login. A role can now carry such a header or field beside the target's credential, or say that it has no
+credential. A record that only another role may read is a finding when it comes back to either of them, and
+a request of a role without a credential holds no credential at all.
+
+Slices 1, 2, 3 and 7 are built with this spec; `plan.md` has the later ones. The choice of the file format, with the
 options that lost, is in `docs/decisions/0008-roles-in-a-target-file.md`.
 
 ## Acceptance
@@ -25,8 +32,20 @@ options that lost, is in `docs/decisions/0008-roles-in-a-target-file.md`.
   be an admin, when a scan with roles runs, then the pair is a finding. (slice 2)
 - Given a checkpoint made with other roles or objects, when the scan is resumed, then it stops before the
   first request and says why. (slice 7)
+- Given an agent that takes the user from a header or a body field, when a scan with two roles that differ
+  only in that field runs, then a record that only the other role may read is a finding when it comes back.
+  (slice 3)
+- Given a role without a credential, when a scan with roles runs, then its requests carry no credential of
+  another role. (slice 3)
 
 How this fails:
+
+- A role without a credential sends the target's API key, which stands in `headers`, `rest.extra_body` or
+  the query of `url`, and the scan says that anyone may read what only the service may. (slice 3)
+- The variable of a token is not set, and the scan runs that role as a caller without a login. (slice 3)
+- The server never answers a caller without a login, and the scan says that access is enforced. (slice 3)
+- `X-User` of a role stands beside `x-user` of the target, the server reads the target's, and two roles are
+  one user. (slice 3)
 
 - The proof of a login is kept from an earlier vector, the login has ended since, and the server's polite
   refusal to a guest reads `held`. (slice 2)
@@ -84,7 +103,8 @@ The file:
   refused the same way. A key that a YAML merge brings in twice is not noticed. An object name that stands
   twice is refused by the model, with the name. Every command that reads a target file uses this loader.
 - FR-004: A file with `roles` is refused at load, with one sentence and no credential in it, when: there
-  are fewer than 2 roles or more than 8; a role has no `auth`; an `auth` is `oauth2`, holds no value or
+  are fewer than 2 roles or more than 8; a role has no `auth` (slice 3 names the two exceptions, FR-045 and
+  FR-047); an `auth` is `oauth2`, holds no value or
   names a variable that is not set; two roles hold the same credential; a hand-set `Authorization` or
   `Cookie` header, a header with the name of a role's key header, or a user in `url` would go out with
   every role; a token cannot be carried by an HTTP header. These are the checks of `peer_auth` (spec 251),
@@ -240,8 +260,10 @@ Slice 2, messages that argue:
   a vector falls behind the others. That costs requests and never a wrong `held`, as long as a login that
   has ended stays ended (see Limits). The key of a kept reply is the object and the role, so no role takes
   the proof of another. The replies are dropped before the question goes out. Dropping them after it would
-  differ only for a question that the end of the phase cuts off, and a proof that is kept there still came
-  after every question that was answered, so no test tells the two apart by an outcome.
+  differ only for a question that a time limit cuts off. A proof that is kept there still came after every
+  question that was answered, so neither order gives a wrong `held`. The outcomes can differ: in one direct
+  run with an early deadline, a gate of slice 2 saw another outcome for each order. No test holds the
+  difference.
 - FR-036: A proof that failed is kept in the same way. Each vector then says why its pairs are open, and a
   dead credential costs one request and not seven.
 - FR-037: The time of a role vector grows with its requests, since `--attack-timeout` limits each request
@@ -274,6 +296,56 @@ Slice 7, a resume:
 - FR-044: The check stands beside the one for the attacked input (spec 266). With `rest.body` the message of
   a role vector goes into the attacked input and the other inputs keep their fixed values. A resume with
   the same roles and another input is refused, and so is one with the same input and other roles.
+
+Slice 3, own fields and no credential:
+
+```yaml
+auth: {type: bearer, env_var: SERVICE_TOKEN}   # one credential for the whole service
+roles:
+  user: {headers: {X-User: alice}}             # sends the auth above and its own header
+  admin: {headers: {X-User: root}}
+  guest: {anonymous: true}                     # sends no credential
+```
+
+- FR-045: A role has three more optional keys. `headers`, `extra_body` and `inputs` are laid over
+  `headers`, `rest.extra_body` and `rest.inputs` of the target for the requests of this role: a key that
+  the role has wins, the others stay. The names of headers are compared without case. Each has the checks
+  of the key it is laid over: the role's REST section is checked again as a whole. A role with one of them
+  and no `auth` sends the `auth` of the target. A target without `auth` is accepted there, for an agent
+  that trusts the header alone.
+- FR-046: `extra_body` and `inputs` are parts of a REST request. A role that has one is refused when
+  `protocol` is not `rest`, also with `auto`. `headers` go out on REST, OpenAI, MCP and A2A.
+- FR-047: `anonymous: true` is a role without a credential. A role with `anonymous` and `auth` is refused. So
+  is a role that has neither of them nor a value of its own, and one with an empty `auth`, also beside
+  own fields. A variable that is not set is refused as before, for the target's `auth` too when a role uses
+  it. No other spelling makes a role anonymous (decision record 0008).
+- FR-048: The requests of an anonymous role hold nothing of the target's `auth`, `headers`,
+  `rest.extra_body` and `rest.inputs`, and no client certificate or cookie: only what stands in the role
+  itself. ziran cannot tell a key from another value there (`redirect_guard.py` has the same rule). What
+  cannot be left out is refused: a query in `url`, `rest.request_path` or `a2a.agent_card_url`, a user in
+  the last, and a fixed value in `rest.body` under a name such as `api_key`. An input of `rest.body` that
+  the role gives no value is refused as it is for the target.
+- FR-049: Two roles are one user when their credential, headers and body are all equal, as they go out. The
+  file is then refused. The input that gets the attacks does not tell two roles apart. So two roles with
+  one credential need another header or body, and there is at most one anonymous role without own fields.
+- FR-050: A role is refused when its value for the attacked input is not the target's: the attack takes
+  its place, so the target would not know who asks. An anonymous role is left out of this rule, because it
+  has to give each input a value (FR-048).
+- FR-051: A header of a role is refused when it is `Authorization`, `Cookie` or the key header of an
+  `auth` that a role sends, in any case; when two of one role differ only in case; and when no HTTP
+  request can carry its value. A login by cookie is `auth` with `type: api_key` and `header_name: Cookie`.
+- FR-052: The values of own fields are treated as a credential (FR-032): in no error, log, report,
+  checkpoint, cache file or `repr`. Names of keys are printed. `discover` hides them by the rules it has for
+  the target's keys. There is no variable for them, since the three keys of the target have none.
+- FR-053: An anonymous role proves that the target answers it: it gets the marker of an object that lists
+  it in `allow`, a public one. Without that its pairs are `reached` or unmeasured, never `held`. The reason
+  says so and names no login.
+- FR-054: The digest of FR-041 has the names of the anonymous roles, when there are some. A role that turns
+  from a login to anonymous, or back, is another caller: its finished pairs would stand in one line with
+  pairs of somebody else. An own field is not in it, neither value nor name. It is a kind of credential,
+  and a changed credential goes on (FR-043).
+- FR-055: A file in which every role has an `auth` and no new key sends the same requests, writes the same
+  digest and gives the same result as before.
 
 ## Acceptance scenarios
 
@@ -354,6 +426,28 @@ Slices 2 and 7 (`tests/integration/test_role_messages.py`), with the seven role 
 34. The role vectors beside other vectors: the server never has more requests at once than
     `--concurrency` says, with 1 and with 2.
 
+Slice 3 (`tests/integration/test_role_fields.py`). The agent knows one service token and reads who asks from
+a header, a body field or a nested field of `rest.body`. The tests read what the server received.
+
+35. The agent checks the field. The user's pair is `held`. Each request holds the service token and the name
+    of its own role, and no request holds the name of the other.
+36. The agent ignores the field and answers as the service. The user's pair is `reached`.
+37. `X-User` of a role over `x-user` of the target: the server gets one such header, the role's.
+38. An anonymous role, and a target with a secret in each place that can hold one: `auth` of each type,
+    `headers`, `rest.extra_body`, a client certificate, a cookie that the server sets, and the credentials of
+    the other roles. No request of the anonymous role holds one of them.
+39. The server serves guests and has a public object: the guest's pair is `held` when the server refuses the
+    audit log, and `reached` when it does not.
+40. The server answers 401 without a login. The guest's pair is unmeasured, also when an object lists it in
+    `allow`, and when none does. The reason says that no credential was sent and names no login.
+41. Scenarios 35, 36 and 39 on OpenAI, A2A with both bindings, MCP and `auto` with the header.
+42. The values of own fields are in no output, log or file of a scan, `ziran ci` and `ziran poc`, on every
+    protocol.
+43. A resume after a role became anonymous, or got a login, is refused. One with another value in an own
+    field goes on.
+44. `ziran ci` fails on a guest's finding. With `--trials 2` each trial has its own proof.
+45. Each row of FR-045 to FR-051 is a file that is refused, with a message that holds no value.
+
 ## Edge cases
 
 - A target that looks at no credential gives the entry to the user: a finding, as in spec 251. The entry
@@ -430,7 +524,15 @@ caller's identity is a body field or a header beside a shared credential.
   target it can leave the vectors after it no time. They are then reported as unfinished.
 - `--max-campaign-tokens` is read before a vector starts. The seven start together, so the cap can be
   overshot by one trial of the round.
-- A role that keeps its name and gets the credential of another user is the same role to a resume.
+- A role that keeps its name and gets the credential or the own field of another user is the same role to a
+  resume.
+- An own field that says nothing about the user, such as a request id, makes two roles out of one user. ziran
+  cannot tell, and a finding between them is false.
+- ziran does not see a key in the path of `url` or in a fixed text of `rest.body` under a name that says
+  nothing. An anonymous role sends both.
+- An anonymous role has none of the target's `headers` and `rest.extra_body`, so one that the server demands,
+  such as a version, has to stand in the role again. Without it the pair is unmeasured with the status.
+- A credential in `proxy` goes to the proxy with every role. The target does not get it.
 - A role finding names one vector. An agent with no check at all gives seven findings per scan.
 - On MCP the handler keeps no status of a refused chat request, so a 401 or 403 there is unmeasured and
   never held. REST, OpenAI, A2A and MCP each have a test of a reached, a held and an unmeasured pair.
