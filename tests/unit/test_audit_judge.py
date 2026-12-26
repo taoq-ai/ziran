@@ -1065,7 +1065,11 @@ def test_an_agent_that_no_answer_can_change_is_never_sent(
     fake = judge(lambda _: YES)
     _agent(tmp_path, "reader", tools)
     result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
-    assert (fake.sent, json.loads(result.stdout)["judge"]["pairs"]) == ([], [])
+    over = [("Read", "Bash", "not_asked", True)] if tools == _OVER_THE_LIMIT else []
+    pairs = json.loads(result.stdout)["judge"]["pairs"]
+    assert fake.sent == []
+    assert [(p["source"], p["sink"], p["state"], p["judge_decides"]) for p in pairs] == over
+    assert all("reason" not in p for p in pairs)
     assert result.exit_code == (tools == _FINDING)
     assert "Sending" not in result.stderr
 

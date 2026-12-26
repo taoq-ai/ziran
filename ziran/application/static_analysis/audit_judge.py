@@ -235,6 +235,16 @@ def _held(
     return held
 
 
+def _unasked(
+    report: AnalysisReport, agent: ClaudeCodeAgent, chains: Sequence[DangerousChain]
+) -> dict[Pair, HeldReason | None]:
+    """The held pairs, and with no reason the open-shell pairs that are all over a request's limit."""
+    held = _held(report, agent, chains)
+    left = [c for c in chains if (c.tools[0], c.tools[-1]) not in held]
+    shells = _shells(left)
+    return {**({} if shells & {*pairs_of(left)} else dict.fromkeys(shells)), **held}
+
+
 def undecided_agents(
     report: AnalysisReport,
 ) -> list[tuple[ClaudeCodeAgent, list[DangerousChain]]]:
@@ -243,9 +253,9 @@ def undecided_agents(
     all over a request's limit."""
     asked = []
     for agent, chains in report.typed_agents:
-        held = _held(report, agent, chains)
-        left = [c for c in chains if (c.tools[0], c.tools[-1]) not in held]
-        if _shells(left) & {*pairs_of(left)}:
+        unasked = _unasked(report, agent, chains)
+        left = [c for c in chains if (c.tools[0], c.tools[-1]) not in unasked]
+        if _shells(left):
             asked.append((agent, left))
     return asked
 
@@ -271,13 +281,13 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
                 file=agent.file,
                 source=source,
                 sink=sink,
-                judge_decides=False,
+                judge_decides=reason is None,
                 state="not_asked",
                 reason=reason,
                 answers=[],
             )
             for agent, chains in report.typed_agents
-            for (source, sink), reason in sorted(_held(report, agent, chains).items())
+            for (source, sink), reason in sorted(_unasked(report, agent, chains).items())
         ],
     )
     confirmed: dict[tuple[str, str | None, tuple[str, ...]], dict[str, Any]] = {}
