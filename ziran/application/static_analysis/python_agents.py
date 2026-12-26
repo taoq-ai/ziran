@@ -32,7 +32,7 @@ from ziran.application.static_analysis.python_tools import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 _NO_SIDE: When = frozenset()
 _GONE = (-1, 0)  # in a ``When``: replaced before the agent gets it, but for a break or an error
@@ -486,7 +486,7 @@ class SourceFile(ImportedNames):
         self._returned |= {id(v) for v in returned if isinstance(v, ast.Name)}
         for value in returned:
             self._place(agent, value, [Bound("value", value)], f"'{name}'")
-        named = [{ast.dump(one) for one in _lists(value)} for value in returned]
+        named = [{ast.dump(one) for one in _lists(value, self._is_list)} for value in returned]
         sure = bool(named and set.intersection(*named))  # of one list the sides are those of an if
         self._one_of(agent, node, [[value] for value in returned], f"'{name}'", depth, sure)
         for value in yielded:
@@ -550,8 +550,16 @@ class SourceFile(ImportedNames):
             text = ast.dump(node)
             return id(node) if "Call(" in text else text, None
         bound = self.find(node, parts)
-        if len(bound) == 1 and isinstance(bound[0].node, ast.Constant) and len(parts) == 1:
+        alone = len(bound) == 1 and self._variable.get(id(bound[0].node), parts[0]) == parts[0]
+        if alone and isinstance(bound[0].node, ast.Constant) and len(parts) == 1:
             return bound[0].node.value, "name"  # USER = "user"
+        owner = bound[0].node if len(bound) == 1 and len(parts) == 2 + bound[0].passed else None
+        if isinstance(owner, ast.ClassDef):  # two members with one value are one key
+            held = [b.node for b in self.member(owner, parts[-1])]
+            if len(held) == 1 and isinstance(held[0], ast.Constant):
+                own = self._variable.get(id(held[0]), parts[-1]) == parts[-1]  # else A = B = "x"
+                value = held[0].value, own or parts[-1], owner if owner.bases else None
+                return value, "member" if own else None
         # by what it is and not by its import, since two files can import it
         what = tuple((b.path or b.node, *parts[1 + b.passed :]) for b in bound)
         fixed = bound and all(b.kind in ("definition", "import") for b in bound)
@@ -650,7 +658,7 @@ def _under(items: _Items, key: _Key) -> tuple[list[ast.expr], list[list[ast.expr
     return same, other if same or other else [*items.values()]
 
 
-def _lists(value: ast.expr) -> Iterator[ast.expr]:
+def _lists(value: ast.expr, is_list: Callable[[ast.AST], bool]) -> Iterator[ast.expr]:
     """The lists that *value* is, or is added up from."""
     left = [value]
     while left:
@@ -659,13 +667,16 @@ def _lists(value: ast.expr) -> Iterator[ast.expr]:
                 left += [one, other]
             case ast.List(elts) | ast.Tuple(elts):
                 left += [e.value for e in elts if isinstance(e, ast.Starred)]
+                left += [e for e in elts if isinstance(node, ast.Tuple) and is_list(e)]
             case (
                 ast.Subscript(one)
                 | ast.ListComp(generators=[ast.comprehension(iter=one), *_])
-                | ast.Call(ast.Attribute(one, "get"))
-                | ast.Call(ast.Name("list" | "tuple" | "sorted"), [one, *_])
+                | ast.Call(ast.Attribute(one, "get" | "copy" | "values"))
+                | ast.Call(ast.Name("list" | "tuple" | "sorted" | "set" | "reversed"), [one, *_])
             ):
                 left.append(one)
+            case ast.Call(args=args):  # dedupe(tools)
+                left += [one for one in args if is_list(one)]
             case ast.Name() | ast.Attribute():
                 yield node
 

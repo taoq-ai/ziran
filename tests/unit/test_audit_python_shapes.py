@@ -304,6 +304,9 @@ SHAPES = {
     "two returns that share a helper": (
         "def make(client):\n    if WEB:\n        return [clock(client)]\n    return [read_note, share, clock(client)]\n"
         'Agent(name="Desk", tools=make(1))', "named"),
+    "two returns that share a helper of the file": (
+        "client = object()\ndef make():\n    if WEB:\n        return [clock(client), ping]\n"
+        '    return [read_note, share, clock(client)]\nAgent(name="Desk", tools=make())', "named"),
     "two returns of two keys": (
         'def make():\n    R = {"a": [now], "b": [read_note]}\n    if WEB:\n        return R["a"]\n'
         '    R["b"].append(share)\n    return R.get("b", [])\nAgent(name="Desk", tools=make())', "row"),
@@ -323,7 +326,32 @@ SHAPES = {
     "a sum in a function that sets a global": (
         "tools = [now]\ndef more():\n    global tools\n    tools = [read_note]\n    tools = tools + [share]\n"
         f"more()\n{DESK}", "row"),
+    "two members with one value": (
+        f'class K:\n    USER = "u"\n    DEFAULT = "u"\nR = {{}}\nR.setdefault(K.USER, []).append(read_note)\nR.setdefault(K.DEFAULT, []).append(share)\ntools = R[K.USER]\n{DESK}', "row"),
+    "two members of an enum with one value": (
+        f'class K(Enum):\n    USER = "u"\n    DEFAULT = "u"\nR = {{}}\nR.setdefault(K.USER, []).append(read_note)\nR.setdefault(K.DEFAULT, []).append(share)\ntools = R[K.USER]\n{DESK}', "row"),
+    "two members with one value, the last one counts": (
+        f'class K:\n    USER = "u"\n    DEFAULT = "u"\nR = {{K.USER: [read_note, share], K.DEFAULT: [now]}}\ntools = R[K.USER]\n{DESK}', "clean"),
+    "two names of a class for one value": (
+        f'class K:\n    USER = DEFAULT = "u"\nR = {{}}\nR.setdefault(K.USER, []).append(read_note)\nR.setdefault(K.DEFAULT, []).append(share)\ntools = R[K.USER]\n{DESK}', "named"),
+    "two keys of one unpacked text": (
+        f'READ, WRITE = "rw"\nR = {{READ: [read_note, share, now], WRITE: [now]}}\ntools = R[READ]\n{DESK}', "row"),
+    "a sum in the turn after the agent, then a return": (
+        f"def make():\n    {ONE}    for a in ARGS:\n        if a:\n            tools = tools + [share]\n"
+        f"            return None\n        {DESK}", "clean"),
     "a break outside a loop": (f"{ONE}tools.append(share)\n{DESK}if WEB:\n    break", "row"),
+    **{
+        f"a return of {form}": (
+            f"def make():\n    {start}    if WEB:\n        tools.append(now)\n        return {form}\n"
+            f'    tools.append(share)\n    return tools\nAgent(name="Desk", tools=make())', "row")
+        for form, start in {
+            "tools.copy()": ONE, "list(set(tools))": ONE, "list(reversed(tools))": ONE, "dedupe(tools)": ONE,
+            "tools, None": ONE,
+        }.items()
+    },
+    "a return of list(kit.values())": (
+        'def make():\n    kit = {"a": read_note}\n    if WEB:\n        kit["b"] = now\n        return list(kit.values())\n'
+        '    kit["c"] = share\n    return list(kit.values())\nAgent(name="Desk", tools=make())', "row"),
 }  # fmt: skip
 
 
@@ -376,9 +404,20 @@ def test_sums_are_read_in_full(tmp_path: Path) -> None:
             'Agent(name="Desk", tools=make())\n',
             "'tools' starts empty and is filled elsewhere",
         ),
+        (  # the call fills the first list, and the name gets another one
+            "def make():\n    tools = []\n    register(tools)\n    if WEB:\n        return tools\n"
+            "    tools = [now]\n    tools.append(other)\n    return tools\n"
+            'Agent(name="Desk", tools=make())\n',
+            "'tools' starts empty and is filled elsewhere",
+        ),
         (f"{ONE}for tools in [*tools, share]:\n    {DESK}", ""),  # one tool in each turn
     ],
-    ids=["another list of that name", "returned", "the variable of a loop"],
+    ids=[
+        "another list of that name",
+        "returned",
+        "returned, then another list",
+        "the variable of a loop",
+    ],
 )
 def test_an_agent_that_is_not_read_is_named(tmp_path: Path, body: str, why: str) -> None:
     found, gaps = _desk(_audit(_write(tmp_path, body))[1])

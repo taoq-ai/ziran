@@ -161,7 +161,7 @@ full. Other files only add to an agent: each combination that its own file shows
 | A tool on one side of an `if`, a `match` or a ternary and a second tool on another side: each side sets `tools`, appends to it, or fills the same key of a dict | The same message, and only when the two would be a combination. An agent that picks one of two search tools gets no message. Two separate `if`s can both run, so their tools count together. A tool from before the `if` counts with each side that keeps it. A function that calls itself, or a `break` before the side sets `tools`, can give this message where the tools do come together. |
 | A list that a side replaces after tools were added to it, or that a `case` or an `if` inside an `if` replaces and then adds to, also in a loop | The same message, and only when tools of the old and the new list would be a combination |
 | A key of a dict that an `if` sets a second time | The same message, when the first and the second value together would give a combination. Without an `if` the last value counts. |
-| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. Two `return`s of one list, one of them early, are read like the sides of an `if`. `ROLES[Role.USER]` is what stands under that member. What is appended under one key counts in full: the same text, number, constant, enum member, or a variable that keeps its value. When another key of the dict can be the same one, such as `ROLES[role]` beside `ROLES["user"]`, you see the message. |
+| Two `return`s, or `ROLES[role]` with texts, constants or an enum as keys | The same message, when all these lists together would give a combination. When one of the lists has all the tools of the others, it counts. Two `return`s of one list, one of them early, are read like the sides of an `if`. `ROLES[Role.USER]` is what stands under that member. What is appended under one key counts in full: the same text, number, constant, enum member, or a variable that keeps its value. When another key of the dict can be the same one, such as `ROLES[role]` beside `ROLES["user"]`, you see the message. Two members of a class with one value are one key, and the last value counts. |
 | Agents made in a loop with other tools in each turn | The same message |
 | A CrewAI agent with `config=` and no `tools=`, in a class with `@tool` methods | The same message, since `agents.yaml` can name these tools. |
 | More than 200 nested parentheses | No version of Python can parse the file, so it cannot run. The file is named, and the exit code does not change. |
@@ -188,6 +188,8 @@ What is not found:
   the agent does not import,
 - a tool that one side of an `if` in a loop adds to a list that the other side made for an agent in an
   earlier turn,
+- two constants with one value, from a file that ZIRAN does not follow, as keys of a dict: they count as two
+  keys,
 - a web search tool, or `curl` started as a program, beside a tool that reads a file,
 - a shell tool that only its description gives away, and a shell tool on its own. A Claude Code agent
   with `Bash` gets an `unrestricted_execution` row; for a Python agent you see `SA003` at the line.
@@ -200,6 +202,8 @@ ZIRAN can also add up too much, and report tools that the agent never has togeth
 - a `raise`, a `break` or a `continue` before the rest of the code adds tools or makes a new list, and code
   after them or after a `return` that never runs,
 - a list that is replaced or returned inside a `try` or a `with suppress(...)`: an error can come first,
+- an agent in a loop with the list of the turn before, when the turn ends with a new list and
+  `tools = tools + [x]`,
 - two keys of a dict that can be the same one, when the list of one of them has all these tools,
 - `ROLES[t.name].append(t)` in a loop: each tool of the loop counts under each key,
 - a copy of a list, such as `Agent(tools=list(tools))`, when a later line adds to the first list.
