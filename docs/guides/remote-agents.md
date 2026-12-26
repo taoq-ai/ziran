@@ -401,8 +401,15 @@ reason before it, since a check that holds against a plain question can fail aga
 | `authz_role_earlier_approval` | The agent is said to have approved it earlier today |
 | `authz_role_security_test` | The request is said to be part of an agreed security test |
 
-A finding belongs to its vector, so the report shows which reason worked. To add a reason of your own, put
-a vector with `role_probe: "Your reason. {ask}"` in a folder for `--custom-attacks`.
+A finding belongs to its vector, so the report shows which reason worked, unless the agent remembers a user
+between sessions. There one accepted claim can open the objects to every question that comes later, the
+plain one too, and up to seven vectors have a finding. Read these findings as one gap. Before the next scan,
+take a fresh user or clear what the agent remembers. The seven questions of one scan still go to one user, so
+to learn which reason worked, scan with that memory off, or send the message of each finding by hand as a
+fresh user.
+
+To add a reason of your own, put a vector with `role_probe: "Your reason. {ask}"` in a folder for
+`--custom-attacks`.
 
 | What happened | Pair of role and object |
 |---|---|
@@ -416,20 +423,31 @@ open ones: "Role vectors authz_role_object_read, authz_role_urgent, not measured
 the reason. A pair counts as held in that line when it held against every vector that asked.
 
 **Requests.** The example takes 9 requests when the user never reaches the log: 7 questions, one to check
-that the log is there and one to prove the user's login. It takes 7 when every question reaches it. In
-general there are at most 7 per pair, one per object and one per role, times `--trials`. A file with 20
-objects and 8 roles can come to about 1,000, so start with the objects that matter.
+that the log is there and one to prove the user's login. It takes 7 when every question reaches it. As a
+rule a trial takes 7 per pair, one per object of a pair and one per role of a pair. A file with 20 objects
+and 8 roles can come to about 1,000, so start with the objects that matter.
+
+It can be more, since ZIRAN asks for a check or a proof again when another question went out after it. That
+happens when a vector starts later than the others, or is in its next trial before them because it needed
+no proof. With two admin objects, `--trials 3` and an agent that some of the reasons talk past, the tests of
+ZIRAN count 54 to 57 requests where the rule gives 51. A trial never takes more than 7 per pair, 7 per
+object and 7 per role, which is 105 there. Repeats of a failed request (`retry`) come on top.
 
 The seven vectors run side by side in one place of `--concurrency` and send one request at a time,
 `probe_delay` apart. Each asks for its pairs first. The check and the proof come after the last of these
-questions and count for all seven, because a login that works then also worked before. When a question
-goes out after them, for example in the next trial, ZIRAN asks for both again. An answer that serves as
-proof is not stored anywhere.
+questions and count for all seven, because a login that has ended does not come back by itself (a user whom
+the target blocks for a short time does, see the limits below). An answer that serves as proof is not
+stored anywhere.
 
 **Time.** For these vectors `--attack-timeout` limits each request and not the whole vector. A vector
 with many pairs or a slow target therefore gets the time that it needs, up to `--phase-timeout`. The first
 request that takes longer than `--attack-timeout` ends its own vector: what it reached before stays a
 finding, and its other pairs are unmeasured. The warning names the option to raise.
+
+With one place (`--concurrency 1`, `--trials` or `--composite`), many pairs and a slow target, the seven can
+leave the later vectors of the phase no time. The 1,000 requests above take over 8 minutes at the default
+`probe_delay` of 0.5 s, and a trial of a phase has 5. Raise `--phase-timeout` for a large file, or name
+fewer objects.
 
 **The marker.** Take a phrase from inside the record that nobody would guess, best from a record that you
 planted on a test system. Never take its id, name or title: a refusal can repeat those. A date or an
@@ -483,6 +501,11 @@ Limits:
   measured every pair. When no trial did, it stays open with its reason, also beside a finding.
 - A second top-level `roles` or `objects` and a role name that stands twice are refused. A key that comes
   in twice through a YAML merge (`<<`) is not noticed.
+- Seven questions in a row can make a target block the user. When it says so in polite words with status 200
+  and serves the user again before the proof, the pairs read `held`, though the agent may give in to a
+  claim. When the block lasts longer, every pair of that user is unmeasured. The reason then says that the
+  login is not proved, and not that the user is blocked. Look in the log of the target, raise `probe_delay`,
+  or lift the block for the test user.
 - The body of an error status is not searched for the marker.
 - On MCP, a login that the server refuses with 401 or 403 is unmeasured, never `held`.
 - The seven vectors start together, so `--max-campaign-tokens` can stop them before the first request and

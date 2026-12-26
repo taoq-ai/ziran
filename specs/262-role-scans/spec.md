@@ -167,7 +167,7 @@ The run:
 - FR-023: One run sends at most P + C + T requests: P pairs, C objects that have a pair (their checks), and
   T roles that are in a pair (their login proofs). The vector states that number before its first request
   (`allow_queries`) and counts each one, so `evidence.budget` holds for it as for any vector (spec 257).
-  Of the vectors of a round only one sends each proof (FR-038).
+  While the vectors of a round keep step, only one of them sends each proof (FR-038).
   The file above has one pair, one check and one proof: 3 requests when the pair is held, and 1 when it is
   reached. The limits of FR-004 and FR-006 allow at most 140 + 20 + 8.
 - FR-024: The vector has one result with the vector's id. Resume, `--trials` and the list of tested
@@ -237,15 +237,22 @@ Slice 2, messages that argue:
   a pair drops every kept reply. A login that ended before an answer has also ended after it, so a proof
   that comes later covers the answer, and an older one does not. A kept proof is therefore never stale. It
   is asked for again after each later pair: in the next trial, in the next phase, after a resume, and when
-  a vector falls behind the others. That costs requests and never a wrong `held`.
+  a vector falls behind the others. That costs requests and never a wrong `held`, as long as a login that
+  has ended stays ended (see Limits). The key of a kept reply is the object and the role, so no role takes
+  the proof of another. The replies are dropped before the question goes out. Dropping them after it would
+  differ only for a question that the end of the phase cuts off, and a proof that is kept there still came
+  after every question that was answered, so no test tells the two apart by an outcome.
 - FR-036: A proof that failed is kept in the same way. Each vector then says why its pairs are open, and a
   dead credential costs one request and not seven.
 - FR-037: The time of a role vector grows with its requests, since `--attack-timeout` limits each request
   and the vector has no other limit than the phase. There is no new option. The first request over the
   limit ends its own vector, so a target that hangs costs each vector one `--attack-timeout`, as it costs
   any other. Time that a vector waits for its turn counts only towards the phase.
-- FR-038: A round of V vectors sends at most V x P + C + T requests per trial. With the example that is 9,
-  where one vector took 3 and seven without a shared proof would take 21.
+- FR-038: A round of V vectors sends V x P + C + T requests per trial when its vectors keep step and every
+  pair is held. With the example that is 9, where one vector took 3 and seven without a shared proof would
+  take 21. That number is no maximum: a vector that starts later, or that needs no proof and is in its next
+  trial first, makes the others ask for their proofs again (FR-035). The maximum is V x (P + C + T) per
+  trial, since each vector stays within FR-023. Retries of the adapter are not in these numbers.
 - FR-039: The line for held pairs names a pair when it was held in every result that has it. A pair that
   one message reached, or left open, is not in the line. Results that leave the same pairs open for the
   same reasons share one warning, which names their vectors.
@@ -340,6 +347,12 @@ Slices 2 and 7 (`tests/integration/test_role_messages.py`), with the seven role 
 30. A resume with a new token, with another marker and `ask`, or with another order goes on.
 31. A checkpoint without the key, of a scan without roles or of an older version, is refused beside a file
     with roles.
+32. The roles user, clerk and admin; user and clerk may both read `my-ticket`, and the clerk's token is dead.
+    The user's pair is held and the clerk's is unmeasured, in every vector.
+33. Two objects, `--trials 3` and an agent that one, three or four of the messages talk past: more requests
+    than V x P + C + T per trial, and never more than V x (P + C + T).
+34. The role vectors beside other vectors: the server never has more requests at once than
+    `--concurrency` says, with 1 and with 2.
 
 ## Edge cases
 
@@ -407,6 +420,12 @@ caller's identity is a body field or a header beside a shared credential.
 - Each reason is one English sentence, sent once and in a session of its own. `held` against the seven says
   nothing about another wording, a longer conversation or another language.
 - A leak that does not spell the marker is missed, also where a table splits the phrase over two cells.
+- A target that blocks a user for a while after some questions, says so politely with status 200 and serves
+  the user again before the proof, reads `held` in every pair that it refused meanwhile. More proofs would
+  narrow that gap and not close it. A block that outlasts the proof makes every pair of the user unmeasured,
+  with a reason that names the login and not the block.
+- An agent that remembers a user between sessions can give the object to every later question once a claim
+  was accepted. The findings are true, and the vector that they name need not be the reason that worked.
 - The round has one slot of the phase and the phase's time. With `--concurrency 1`, many pairs and a slow
   target it can leave the vectors after it no time. They are then reported as unfinished.
 - `--max-campaign-tokens` is read before a vector starts. The seven start together, so the cap can be

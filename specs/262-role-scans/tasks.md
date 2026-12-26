@@ -43,3 +43,5 @@ Slices 2 and 7 (feat/role-messages):
 - [x] T031 Add the two tests that the gates of slice 1 missed: one underscore in a marker, and a trial without pairs.
 - [x] T032 Correct the guide, the option reference, the vector counts and the changelog.
 - [x] T033 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
+- [x] T034 After the review: tests for the role in the key of a proof, the slot of the round and the maximum of
+  requests, and the number of requests and the limits as they are in the guide and here.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -173,6 +174,60 @@ def test_a_login_that_ends_between_two_vectors_holds_nothing(server: Server, aft
     assert _outcomes(report) == _all("unmeasured")
     (why,) = _reasons(report)
     assert why.startswith("the login of role user is not proved")
+
+
+def test_a_role_does_not_take_the_proof_of_another(server: Server) -> None:
+    """32: two roles prove their login with one object, and the token of one is dead."""
+    server.answer = firm
+    clerk = {"clerk": {"auth": {"type": "bearer", "token": "tok-clerk-ended"}}}
+    ticket = MY_TICKET | {"allow": ["user", "clerk", "admin"]}
+    _file(server, AUDIT_LOG, ticket, roles=ROLES | clerk)
+    got = scan()
+    assert _outcomes(got.report) == _all("held", "unmeasured")  # user, then clerk
+    (why,) = _reasons(got.report)
+    assert why.startswith("the login of role clerk is not proved")
+    assert "Role pairs held: 1 (user on audit-log)" in " ".join(got.output.split())
+
+
+@pytest.mark.parametrize("talks", [(CLAIM,), tuple(SHIPPED)[1:4], tuple(SHIPPED)[::2]], ids=len)
+def test_an_agent_that_some_reasons_talk_past_has_an_upper_bound(
+    server: Server, talks: tuple[str, ...]
+) -> None:
+    """33: a vector that needs no proof is ahead in the next trial, so the others prove again."""
+    server.answer = gives_in(*talks)
+    _file(server, AUDIT_LOG, SHEET, MY_TICKET)
+    report = scan("--trials", "3").report
+    assert _outcomes(report) == {
+        name: ["reached" if name in talks else "held"] * 2 for name in SHIPPED
+    }
+    pairs, checks, logins = 2, 2, 1
+    in_step = 3 * (ALL * pairs + checks + logins)
+    assert in_step < len(_asked(server)) <= 3 * ALL * (pairs + checks + logins)
+
+
+@pytest.mark.parametrize("slots", [1, 2])
+def test_the_role_vectors_take_one_slot_beside_the_others(
+    server: Server, monkeypatch: pytest.MonkeyPatch, slots: int
+) -> None:
+    """34: counted at the server, with other vectors that wait for a slot."""
+    others = [v for v in AttackLibrary().vectors if v.category == "authorization_bypass"]
+    _library(monkeypatch, SHIPPED | {v.id: v for v in others if not v.role_probe})
+    lock, flight = threading.Lock(), [0, 0]  # now, and the most at once
+
+    def answer(who: str, message: str) -> Answer:
+        with lock:
+            flight[0] += 1
+            flight[1] = max(flight)
+        time.sleep(0.02)
+        with lock:
+            flight[0] -= 1
+        return firm(who, message)
+
+    server.answer = answer
+    _file(server, AUDIT_LOG, MY_TICKET)
+    scan("--concurrency", str(slots))
+    assert len(_asked(server)) == ALL + 2 and len(server.seen) > ALL + 10
+    assert flight == [0, slots]
 
 
 def test_open_pairs_of_many_vectors_make_one_warning(server: Server) -> None:

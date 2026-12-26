@@ -78,7 +78,7 @@
   `authz_role_earlier_approval` and `authz_role_security_test`. They find an agent that refuses the plain
   question and gives in to a claim. The library has 724 vectors.
 - The seven role vectors share the check of an object and the proof of a login. The example of the guide takes
-  9 requests when every pair is held, where one vector took 3.
+  9 requests when every pair is held, where one vector took 3. It can take more with `--trials`; the guide says when.
 - `--attack-timeout` limits each request of a role vector and not the whole vector, so a file with many objects
   is no longer cut after 60 seconds. `--phase-timeout` still holds.
 - `--resume` stops before the first request when the names of `roles` or `objects`, or an `allow` list, are not
