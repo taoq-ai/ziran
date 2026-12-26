@@ -224,6 +224,13 @@ class TestAgentFiles:
         assert value not in scan.model_dump_json()
         assert "zzfoo" not in scan.model_dump_json()
 
+    def test_complex_key_is_not_written_out(self, tmp_path: Path) -> None:
+        # "=" lets a mapping pass as a key; its nested aliases must never be expanded (CWE-776).
+        text = "name: a\nx: &x [v, v]\ny: &y [*x, *x]\n? !!str {=: k, z: *y}\n: 1\n"
+        _write(tmp_path / "agents" / "a.md", f"---\n{text}---\nbody\n")
+        [agent] = load_claude_code(tmp_path).agents
+        assert set(agent.key_lines) == {"name", "x", "y"}
+
 
 @pytest.mark.unit
 class TestDiscovery:

@@ -301,7 +301,12 @@ class _Scanner:
             self.issue(file, f"{prefix}frontmatter must be a YAML mapping", 2)
             return None
         key_lines = (
-            {str(k.value): k.start_mark.line + 2 for k, _ in node.value}
+            # scalar keys only: str() of a complex key expands its aliases without bound
+            {
+                k.value: k.start_mark.line + 2
+                for k, _ in node.value
+                if isinstance(k, yaml.ScalarNode)
+            }
             if isinstance(node, yaml.MappingNode)
             else {}
         )

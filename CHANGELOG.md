@@ -6,8 +6,11 @@
 
 - `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an
   impossible date, a number of over 4,300 digits or a YAML tag that does not fit its value (`!!bool x`), and in
-  `plugin.json`, `hooks.json`, `.mcp.json` or a settings file such a number. The file is listed as an issue,
-  without the value, and the other files are still audited.
+  `plugin.json`, `hooks.json` or `.mcp.json` such a number. The file is listed as an issue, without the value,
+  and the other files are still audited. Such a number in a settings file no longer stops the audit either. It
+  is listed only when the project has MCP servers and a `.ziran/snapshots` folder; otherwise the audit passes
+  over the file.
+- A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
 - A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
 
 ### Roles in a target file
