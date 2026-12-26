@@ -94,6 +94,8 @@ SECRETS: list[tuple[str, Any, str]] = [
     ("project/.mcp.json", _server(url=f"https://a.invalid/?k={KEY}"), "s.url"),
     ("project/.mcp.json", _server(url="https://[a"), "s.url"),
     ("home/.claude/settings.json", {"apiToken": KEY}, "apiToken"),
+    ("home/.claude/settings.json", {"passphrase": KEY}, "passphrase"),
+    ("home/.claude/settings.json", {"url-sig": KEY}, "url-sig"),
     (
         "home/.claude/settings.json",
         {"hooks": {"Stop": [{"hooks": [{"command": f"x --token {KEY}"}]}]}},

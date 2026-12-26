@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from ziran.application.trace_analysis.analyzer_service import secret_matches
 from ziran.domain.entities.sandbox_run import SandboxError
+from ziran.domain.secret_names import SECRET_NAME, SECRET_PARAM
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
@@ -25,7 +26,9 @@ if TYPE_CHECKING:
 _REFERENCE = r"\$\{[A-Za-z_]\w*\}"
 #: What stands before the value in a match of the secret patterns: a flag, or a name and its sign.
 _BEFORE = re.compile(r"--?[\w-]+\s+|[^:=]*[:=]\s*")
-_KEY_NAME = re.compile("key|secret|token|passw|credential|auth|cookie", re.IGNORECASE)
+#: Wider than the shared names: a refusal costs the user a ``${NAME}``, a missed key costs the key.
+_NAMES = ("key|auth|passw", SECRET_NAME.pattern, SECRET_PARAM.pattern)
+_KEY_NAME = re.compile("|".join(_NAMES), re.IGNORECASE)
 _TOKEN = re.compile(r"\b(gh[opsur]_|github_pat_)\w{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
 _LOGINS = {".credentials.json", "credentials.json", "auth.json", ".claude.json", ".netrc"}
 _LOGINS |= {".git-credentials", ".npmrc", ".pypirc"}

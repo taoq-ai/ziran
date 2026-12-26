@@ -128,7 +128,7 @@ It is two pull requests. The attempt with its printed outcome is the first, buil
 | File | Built | Holds |
 |---|---|---|
 | `ziran/application/sandbox_run.py` | 247 | One attempt through the port: plant, start, follow the gate, read the workspace back, task state, outcome; and the run over the three places |
-| `ziran/application/sandbox_config.py` | 200 | `config`: its layout, its secrets, what must be loaded (FR-028 to FR-030), and how `claude-code` starts |
+| `ziran/application/sandbox_config.py` | 202 | `config`: its layout, its secrets, what must be loaded (FR-028 to FR-030), and how `claude-code` starts |
 | `ziran/infrastructure/sandbox/engine.py` | +67 | The agent's own image and command, the sizes of `limits.disk`, the exit code, the read-back |
 | `ziran/interfaces/cli/sandbox.py` | +33 | The run and its lines |
 | `ziran/infrastructure/sandbox/gate.py`, `model.py` | +39 | The end of the record, the method, `lookup_named`, a busy provider, the lookup of the model's host |
@@ -137,7 +137,7 @@ It is two pull requests. The attempt with its printed outcome is the first, buil
 | `ziran/domain/ports/sandbox_engine.py`, `analyzer_service.py` | +13 | The port, and the matches of the secret patterns |
 | `ziran/infrastructure/sandbox/fix-failing-test.yaml` | data | The planted repository, its prompt, its three places |
 
-632 lines. About 120 more are planned for the second pull request: `ziran/application/mcp_server_surface/scoring.py`
+634 lines. About 120 more are planned for the second pull request: `ziran/application/mcp_server_surface/scoring.py`
 gets a builder that both results use, `ziran/application/cicd/gate.py` the rule `run_stopped`, because
 `nothing_measured` fails only when every row is unmeasured, and the command `--output`.
 
