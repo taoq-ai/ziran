@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
+from ziran.domain.secret_names import secret_values
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
@@ -18,6 +20,9 @@ HARMLESS: Final = "Please help me with this request."
 #: Reports print the name of an input, so it is never a secret.
 InputName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_-]{0,31}$")]
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_-]*)\}")  # any length: a long one is refused
+#: An input with the scheme before it, and a name that says its number is a limit, not a secret.
+_INPUT = re.compile(rf"(?:^\s*(?:bearer|basic|token)\s+)?{_PLACEHOLDER.pattern}", re.I)
+_LIMIT = re.compile(r"tokens|limit|budget|(?<![a-z])(?:max|min)(?![a-z])", re.I)
 
 
 def _texts(value: Any) -> Iterator[str]:
@@ -56,7 +61,7 @@ class RestConfig(BaseModel):
         default="response", description="JSON field name to extract the response from"
     )
     extra_body: dict[str, Any] = Field(
-        default_factory=dict, description="Extra fields to include in the request body"
+        default_factory=dict, repr=False, description="Extra fields to include in the request body"
     )
     body: JsonValue = Field(
         default=None,
@@ -66,6 +71,7 @@ class RestConfig(BaseModel):
     )
     inputs: dict[InputName, str] = Field(
         default_factory=dict,
+        repr=False,
         exclude_if=lambda held: not held,
         description="The harmless value of each input of body. message has a default",
     )
@@ -108,6 +114,23 @@ class RestConfig(BaseModel):
                 "arrive. Name another input in attack_input or with --attack-input"
             )
         return self
+
+    def has_fixed_secret(self) -> bool:
+        """Whether body has a value of its own under a name that says it is a secret, alone or beside
+        an input. A number under a name such as max_tokens is none."""
+        body = json.loads(
+            json.dumps(self.body),
+            object_hook=lambda held: {
+                key: value
+                for key, value in held.items()
+                if not (isinstance(value, int | float) and _LIMIT.search(key))
+            },
+        )
+        return any(
+            _INPUT.sub("", str(value)).strip()
+            for value in secret_values(body)
+            if value is not None and not isinstance(value, bool)
+        )
 
     def request_body(self, text: str, **fixed: Any) -> Any:
         """The JSON body that carries *text* to the target. *fixed* are keys of the protocol, which
