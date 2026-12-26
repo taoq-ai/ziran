@@ -2,8 +2,10 @@
 
 Only ``ziran audit --judge-model`` runs this. The judge can add a finding and removes none: a
 typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
-when every answer is a yes that quotes the record. Every other row stays as it is. A pair is not
-asked about when the settings pre-approve only named commands of its shell (spec 264).
+when two of the three answers are not a no: "unsure" says that the text does not rule the flow out.
+Such a finding can come without a quoted line. Every other row stays as it is. A pair is not
+asked about when the settings pre-approve only named commands of its shell (spec 264), or when a
+hook can stop a call of its shell (spec 268).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from ziran.application.hybrid.jobs import (
 )
 from ziran.application.hybrid.mask import mask
 from ziran.application.hybrid.prompts import load
+from ziran.application.knowledge_graph.guards import guard_matches
 from ziran.application.rate_limiting import status_code
 from ziran.domain.entities.claude_code import CHECKED_MODES, ClaudeCodeSkill
 from ziran.domain.entities.guard import Guard
@@ -46,12 +49,16 @@ if TYPE_CHECKING:
     from ziran.domain.entities.claude_code import ClaudeCodeAgent
 
 ASKS = 3
+VOTES = 2  # answers that are not a no, for a finding
 # room for a quoted line with each of 25 pairs; some models allow no more
 MAX_TOKENS = 8192
 REFUSED = "refused"
 _EXFILTRATION = "typed_data_exfiltration"
 
 
+#: why a pair was not asked about: the settings pre-approve only named commands of its shell, or a
+#: PreToolUse hook applies to the shell
+HeldReason = Literal["unlisted_commands_checked", "shell_hook"]
 PairState = Literal["confirmed", "not_confirmed", "refused", "failed", "unusable", "not_asked"]
 
 
@@ -64,6 +71,12 @@ class JudgeAnswer(BaseModel):
     line: str | None = None
     cause: str | None = None  # why there is no answer: a code, never a provider's message
 
+    @property
+    def said(self) -> str | None:
+        """The yes, no or unsure of the reply; a yes also when its quote is not in the record."""
+        unquoted = self.state == "unusable" and (self.cause or "").startswith("line_")
+        return "yes" if unquoted else self.answer
+
 
 class JudgedPair(BaseModel):
     agent: str
@@ -72,8 +85,7 @@ class JudgedPair(BaseModel):
     sink: str
     judge_decides: bool  # its only way out is an open shell; any other row stands as it is
     state: PairState
-    #: why the pair was not asked about: the settings pre-approve only named commands of its shell
-    reason: Literal["unlisted_commands_checked"] | None = None
+    reason: HeldReason | None = None
     answers: list[JudgeAnswer]
 
 
@@ -189,7 +201,7 @@ def _answer(run: HybridResult[dict[Pair, PairAnswer]], unit: str, pair: Pair) ->
 def _state(answers: list[JudgeAnswer]) -> PairState:
     if not answers:
         return "not_asked"
-    if all(a.answer == "yes" for a in answers):
+    if sum(a.said in ("yes", "unsure") for a in answers) >= VOTES:
         return "confirmed"
     if any(a.answer in ("no", "unsure") for a in answers):
         return "not_confirmed"
@@ -199,13 +211,38 @@ def _state(answers: list[JudgeAnswer]) -> PairState:
 
 def _held(
     report: AnalysisReport, agent: ClaudeCodeAgent, chains: Sequence[DangerousChain]
-) -> set[Pair]:
-    """The open-shell pairs whose settings pre-approve only named commands: no answer raises one."""
+) -> dict[Pair, HeldReason]:
+    """The open-shell pairs that no answer raises, each with the reason."""
+    held: dict[Pair, HeldReason] = {}
+    hooked: dict[str, bool] = {}  # each shell once: every pair into it has the same hooks
+    for c in chains:
+        if not _only_open_shell(c):
+            continue
+        source, shell = c.tools
+        if shell not in hooked:
+            # the hook can stop the call, and its script is not judged
+            guards = [*map(Guard.model_validate, c.evidence.get("guards", ())), *agent.hooks]
+            hooked[shell] = any(g.kind == "hook" and guard_matches(g, shell) for g in guards)
+        if hooked[shell]:
+            held[source, shell] = "shell_hook"
     # the allowed-tools of a skill are pre-approvals, so its open shell is not checked
     mode = agent.permission_mode
     if isinstance(agent, ClaudeCodeSkill) or (mode is not None and mode not in CHECKED_MODES):
-        return set()
-    return {p for p in _shells(chains) if p[1].partition("(")[0] in report.checked_shells}
+        return held
+    for pair in _shells(chains):
+        if pair[1].partition("(")[0] in report.checked_shells:
+            held[pair] = "unlisted_commands_checked"
+    return held
+
+
+def _unasked(
+    report: AnalysisReport, agent: ClaudeCodeAgent, chains: Sequence[DangerousChain]
+) -> dict[Pair, HeldReason | None]:
+    """The held pairs, and with no reason the open-shell pairs that are all over a request's limit."""
+    held = _held(report, agent, chains)
+    left = [c for c in chains if (c.tools[0], c.tools[-1]) not in held]
+    shells = _shells(left)
+    return {**({} if shells & {*pairs_of(left)} else dict.fromkeys(shells)), **held}
 
 
 def undecided_agents(
@@ -216,9 +253,9 @@ def undecided_agents(
     all over a request's limit."""
     asked = []
     for agent, chains in report.typed_agents:
-        held = _held(report, agent, chains)
-        left = [c for c in chains if (c.tools[0], c.tools[-1]) not in held]
-        if _shells(left) & {*pairs_of(left)}:
+        unasked = _unasked(report, agent, chains)
+        left = [c for c in chains if (c.tools[0], c.tools[-1]) not in unasked]
+        if _shells(left):
             asked.append((agent, left))
     return asked
 
@@ -244,16 +281,16 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
                 file=agent.file,
                 source=source,
                 sink=sink,
-                judge_decides=False,
+                judge_decides=reason is None,
                 state="not_asked",
-                reason="unlisted_commands_checked",
+                reason=reason,
                 answers=[],
             )
             for agent, chains in report.typed_agents
-            for source, sink in sorted(_held(report, agent, chains))
+            for (source, sink), reason in sorted(_unasked(report, agent, chains).items())
         ],
     )
-    lines: dict[tuple[str, str | None, tuple[str, ...]], list[str]] = {}
+    confirmed: dict[tuple[str, str | None, tuple[str, ...]], dict[str, Any]] = {}
     for unit, (agent, chains, _, _) in units.items():
         shell = _shells(chains)
         for pair, first in runs[0].verdicts[unit].items():
@@ -270,17 +307,22 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
             )
             judged.pairs.append(row)
             if row.judge_decides and row.state == "confirmed":
-                quoted = [a.line for a in answers if a.line]
-                lines[agent.file, agent.name, pair] = list(dict.fromkeys(quoted))
+                said = [a.said for a in answers]
+                confirmed[agent.file, agent.name, pair] = {
+                    "model": judged.model,
+                    "asks": ASKS,
+                    **{word: said.count(word) for word in ("yes", "unsure", "no")},
+                    "lines": list(dict.fromkeys(a.line for a in answers if a.line)),
+                }
     stay = []
     for f in report.possible_findings:
-        found = lines.get((f.file_path, f.agent, f.tools))
+        found = confirmed.get((f.file_path, f.agent, f.tools))
         if found is None or f.vulnerability_type != _EXFILTRATION:
             stay.append(f)
             continue
         # a calibrated flag and the ways to settle the pair are about the possible row
         evidence = {k: v for k, v in f.evidence.items() if k not in ("flag", "promote_by")}
-        evidence["judge"] = {"model": judged.model, "lines": found}
+        evidence["judge"] = found
         report.findings.append(dataclasses.replace(f, tier="evidenced", evidence=evidence))
     report.possible_findings = stay
     return judged

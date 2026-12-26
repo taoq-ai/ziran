@@ -30,6 +30,7 @@ from ziran.application.knowledge_graph.chain_evidence import (
     Proofs,
     apply_facts,
     calibrated_proofs,
+    code_by_name,
     is_code,
     proof,
     reduce_facts,
@@ -541,6 +542,10 @@ class ToolChainAnalyzer:
             if not proofs:
                 return False
             _, [strongest] = reduce_facts([proofs])
+            if strongest.reason in ("runtime_arguments", "restricted_support") and not code_by_name(
+                self.graph, tgt
+            ):
+                strongest = catalogue_fact(tgt, sink)  # the row names a tool that sends by itself
             required = [(tgt, strongest)]
         else:
             required = [(tgt, catalogue_fact(tgt, sink))]
@@ -907,7 +912,12 @@ class ToolChainAnalyzer:
             roles = frozenset(proofs)
             if tool in rows["integrity"] and not roles & SINK_ROLES:
                 roles |= {"high_impact"}  # the row is catalogue evidence for its target
-            egress = proofs["egress"][0].source if "egress" in proofs else None
+            # a row proves the operation, not the network reach of a tool named as code (180)
+            row = tool in rows["disclosure"] and not code_by_name(self.graph, tool)
+            out = proofs["egress"][0] if "egress" in proofs else None
+            egress = (
+                None if out is None or (row and out.detail == "runtime_arguments") else out.source
+            )
             seed_roles = roles | {"source"} if tool in sources else roles
             seeds: tuple[LabelSeed, ...]
             if self._forced:
@@ -950,8 +960,7 @@ class ToolChainAnalyzer:
                 binding,
                 view.nodes[node]["ports"],
                 egress=egress,
-                # a row proves the operation, not a code tool's network reach (spec 180)
-                catalogue=tool in rows["disclosure"] and not is_code(self.graph, tool),
+                catalogue=row,
                 external=None if self._forced else config.external,
                 recorded_hosts=self.graph.graph.nodes.get(tool, {}).get("recorded_hosts", ()),
                 other_hosts=self.graph.graph.nodes.get(tool, {}).get("other_hosts", ()),
@@ -1228,7 +1237,10 @@ class ToolChainAnalyzer:
             # a row is evidence for the pairs it names only: a typed finding needs the tools'
             # own seeds and roles
             if a_node in self._row_seeded or (
-                ep.use is not None and ep.use.proof == "catalogue" and policy == "disclosure"
+                ep.use is not None
+                and ep.use.proof == "catalogue"
+                and policy == "disclosure"
+                and "egress" not in b_proofs
             ):
                 continue
             if policy == "integrity" and not set(b_proofs) & SINK_ROLES:

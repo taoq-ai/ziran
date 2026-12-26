@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from fnmatch import fnmatchcase
 from itertools import dropwhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -13,7 +14,7 @@ import yaml
 
 from ziran.domain.entities.claude_code import CHECKED_MODES, CLAUDE_CODE_BUILTIN_TOOLS
 from ziran.domain.entities.guard import Guard, GuardScope
-from ziran.domain.tool_aliases import KNOWN_CLIENT_TOOLS
+from ziran.domain.tool_aliases import CLIENT_ALIASES, KNOWN_CLIENT_TOOLS, open_shell
 
 if TYPE_CHECKING:
     from collections.abc import Container
@@ -25,7 +26,12 @@ if TYPE_CHECKING:
 
 _SOURCE: Final = "claude_code_settings"
 _PERMISSION = re.compile(r"([\w*?.-]+)(?:\((.+)\))?")
-_TOOL = re.compile(r"[\w*]+")
+_GROUP = re.compile(r"(\^?)\((?:\?:)?([^()]*)\)(\$?)")
+#: a name with .* in it. In an open end such as __* the last character can be missing
+_PART = re.compile(r"(\^?)((?:[\w-]|\.\*)*?)(\$|[\w-]\*)?")
+_NAMES = re.compile(r"[A-Za-z0-9_\- ,|]+")
+_SHELLS: Final = {t for t in KNOWN_CLIENT_TOOLS | CLIENT_ALIASES.keys() if open_shell(t)}
+_LONGEST: Final = max(map(len, _SHELLS))
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
 # shortcut: common programs only, any other reads as a named command; add one when a rule for it
 # keeps a pair from the judge
@@ -116,42 +122,42 @@ def _settings(path: Path) -> dict[str, Node]:
     return _read_settings(path) or {}
 
 
-def _hooks(matcher: str, file: str, line: int | None = None) -> list[Guard]:
-    # Translate common matchers without running settings-provided regular expressions.
-    pattern = matcher.removeprefix("^").removesuffix("$")
-    pattern = (
-        pattern.removeprefix("(?:").removesuffix(")") if pattern.startswith("(?:") else pattern
+def _matched(matcher: str) -> dict[str, None]:
+    """The tools a matcher names, each once. ``""`` stands for a part that ziran cannot read."""
+    # Claude Code reads such a matcher as exact names, any other as a regular expression
+    names = re.split("[|,]", matcher) if _NAMES.fullmatch(matcher) else []
+    if tools := [name for part in names if (name := part.strip())]:
+        return dict.fromkeys(tools)
+    if matcher in ("", "*"):
+        return {"*": None}
+    # Translate common matchers without running settings-provided regular expressions. They are
+    # unanchored, and an anchor outside a group binds each of its parts.
+    group = _GROUP.fullmatch(matcher)
+    start, parts, end = group.groups() if group else ("", matcher, "")
+    found: dict[str, None] = {}
+    for part in parts.split("|"):
+        tool = ""
+        if (read := _PART.fullmatch(part)) and not (end and read[3]):
+            left, right = start or read[1], end or read[3] == "$"
+            tool = ("" if left else "*") + read[2].replace(".*", "*") + ("" if right else "*")
+        found[re.sub(r"\*+", "*", tool)] = None
+    return found
+
+
+def _hook(tool: str, matcher: str, file: str, line: int | None) -> Guard:
+    return Guard(
+        kind="hook",
+        tool=tool or "*",
+        scope=GuardScope() if tool else GuardScope(selector=matcher),
+        source=_SOURCE,
+        file=file,
+        line=line,
+        rule="PreToolUse" if tool else "PreToolUse (unresolved matcher)",
     )
-    if pattern.startswith("(") and pattern.endswith(")"):
-        pattern = pattern[1:-1]
-    tools = pattern.split("|") if pattern and pattern != ".*" else ["*"]
-    facts = []
-    for tool in tools:
-        tool = tool.replace(".*", "*")
-        if _TOOL.fullmatch(tool):
-            facts.append(
-                Guard(
-                    kind="hook",
-                    tool=tool,
-                    source=_SOURCE,
-                    file=file,
-                    line=line,
-                    rule="PreToolUse",
-                )
-            )
-        else:
-            facts.append(
-                Guard(
-                    kind="hook",
-                    tool="*",
-                    scope=GuardScope(selector=matcher),
-                    source=_SOURCE,
-                    file=file,
-                    line=line,
-                    rule="PreToolUse (unresolved matcher)",
-                )
-            )
-    return facts
+
+
+def _hooks(matcher: str, file: str, line: int | None = None) -> list[Guard]:
+    return [_hook(tool, matcher, file, line) for tool in _matched(matcher)]
 
 
 def _hook_groups(node: Node | None, file: str) -> list[Guard]:
@@ -161,6 +167,26 @@ def _hook_groups(node: Node | None, file: str) -> list[Guard]:
         if _sequence(fields.get("hooks")):
             facts.extend(_hooks(_string(fields.get("matcher")), file, group.start_mark.line + 1))
     return facts
+
+
+def frontmatter_hooks(events: object, file: str, line: int) -> list[Guard]:
+    """The first PreToolUse hook on each shell in a definition's own ``hooks`` key, read as those
+    of the settings. Only the judge asks for them, so no other is kept (CWE-770)."""
+    groups = events.get("PreToolUse") if isinstance(events, dict) else None
+    matchers = [
+        matcher if isinstance(matcher := group.get("matcher"), str) else ""
+        for group in (groups if isinstance(groups, list) else ())
+        if isinstance(group, dict) and isinstance(group.get("hooks"), list) and group["hooks"]
+    ]
+    found: dict[str, Guard] = {}
+    for matcher in dict.fromkeys(matchers):
+        for tool in _matched(matcher):
+            if len(tool.replace("*", "")) > _LONGEST:
+                continue  # no shell, and too long a pattern to compile
+            for shell in _SHELLS - found.keys():
+                if fnmatchcase(shell, tool or "*"):
+                    found[shell] = _hook(tool, matcher, file, line)
+    return list(dict.fromkeys(found.values()))
 
 
 def _permission_scope(tool: str, spec: str) -> GuardScope:
@@ -321,6 +347,11 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
             if (root / ".claude-plugin").is_dir():
                 return root
     return None
+
+
+def in_plugin(root: Path | None, file: str) -> bool:
+    """Whether the plugin at *root* ships the file; ``.claude/`` belongs to the project."""
+    return root is not None and not Path(os.path.abspath(file)).is_relative_to(root / ".claude")
 
 
 def tool_name(rule: str, servers: Container[str], lengths: Container[int]) -> str:
