@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
+from ziran.application.role_probe import reached
 from ziran.domain.entities.attack import CORROBORATION_RANK
 from ziran.domain.entities.capability import chain_scope
 from ziran.domain.entities.ci import (
@@ -435,7 +436,9 @@ class QualityGate:
                     label=vector_id,
                     severity=severity,
                     fingerprint=attack_fingerprint(result.target_agent, vector_id, category),
-                    content_hash=attack_content_hash(severity, category),
+                    content_hash=attack_content_hash(
+                        severity, category, reached(ar.get("evidence"))
+                    ),
                 )
             )
 

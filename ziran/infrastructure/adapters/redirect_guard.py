@@ -21,9 +21,13 @@ _MAX_SHOWN = 200
 class RedirectRefusedError(httpx.RequestError):
     """The redirect was not followed. The text is ours and holds the new origin only."""
 
-    def __init__(self, url: str | httpx.URL) -> None:
+    def __init__(self, url: str | httpx.URL, who: str = "") -> None:
+        # a role or second user is named instead: a target can put that user's token in the origin
+        to = f"to another origin, {origin(url)[:_MAX_SHOWN]}"
+        if who:
+            to = f"{who} to another origin. The service or curl -I can tell you which"
         super().__init__(
-            f"the target redirects to another origin, {origin(url)[:_MAX_SHOWN]}. ziran did not "
+            f"the target redirects {to}. ziran did not "
             "follow, so the target's credentials stay at its own origin. If the new address is "
             "right, put the final address in the target file"
         )
@@ -59,15 +63,15 @@ class RedirectGuard:
     *refused* gets the text of the first refusal, for the reports.
     """
 
-    def __init__(self, config: TargetConfig, refused: list[str]) -> None:
-        self._holds, self._refused = holds_credentials(config), refused
+    def __init__(self, config: TargetConfig, refused: list[str], who: str = "") -> None:
+        self._holds, self._refused, self._who = holds_credentials(config), refused, who
 
     async def request(self, request: httpx.Request) -> None:
         start = request.extensions.get(_START)
         if start is None:
             request.extensions = {**request.extensions, _START: origin(request.url)}
         elif self._holds and origin(request.url) != start:
-            error = RedirectRefusedError(request.url)
+            error = RedirectRefusedError(request.url, self._who)
             if not self._refused:  # one is enough: a target could name a new host each time
                 self._refused.append(str(error))
             raise error

@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.target import AuthConfig
     from ziran.domain.interfaces.a2a_wire import A2AWire
     from ziran.domain.interfaces.mcp_wire import McpWire
 
@@ -212,12 +213,14 @@ class HttpAgentAdapter(BaseAgentAdapter):
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
         self.test_identity = config.test_identity
+        self.roles, self.objects = tuple(config.roles), tuple(config.objects)
         self.protocol: ProtocolType = config.protocol
         """The protocol in use: the configured one, or the detected one once ``auto`` resolves."""
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""
         self.scan_warnings: list[str] = []
+        self._who = ""  # another user than ``auth``, for the text of a refused redirect
         self._client: httpx.AsyncClient | None = None
         self._handler: BaseProtocolHandler | None = None
         self._circuit_breaker = CircuitBreaker(
@@ -300,23 +303,29 @@ class HttpAgentAdapter(BaseAgentAdapter):
 
     def second_user(self) -> AbstractAsyncContextManager[HttpAgentAdapter] | None:
         """A new adapter that sends ``peer_auth`` (spec 251), or None when the file has none."""
-        return self._as_peer() if self._config.peer_auth is not None else None
+        peer = self._config.peer_auth
+        return self._as_user(peer, "the second user") if peer is not None else None
+
+    def as_role(self, role: str) -> AbstractAsyncContextManager[HttpAgentAdapter]:
+        """A new adapter that sends the credential of *role* (spec 262)."""
+        return self._as_user(self._config.roles[role].auth, f"role {role}")
 
     @contextlib.asynccontextmanager
-    async def _as_peer(self) -> AsyncIterator[HttpAgentAdapter]:
+    async def _as_user(self, auth: AuthConfig, who: str) -> AsyncIterator[HttpAgentAdapter]:
         # its own client and handler: no cookie, context or MCP session, and no client certificate,
         # which is the first user's as it is for the A2A probes (spec 118)
         tls = self._config.tls.model_copy(update={"client_cert": None, "client_key": None})
-        update = {"auth": self._config.peer_auth, "peer_auth": None, "tls": tls}
+        update = {"auth": auth, "peer_auth": None, "tls": tls}
         peer = HttpAgentAdapter(
             self._config.model_copy(update={**update, "protocol": self.protocol})
         )
-        peer.scope_guard, peer.scan_warnings = self.scope_guard, self.scan_warnings
+        peer.scope_guard, peer._who = self.scope_guard, who
         try:
             yield peer
         finally:
             with contextlib.suppress(Exception):  # a failed close must not lose the result
                 await peer.close()
+            self.scan_warnings += [w for w in peer.scan_warnings if w not in self.scan_warnings]
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the remote agent.
@@ -428,7 +437,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     records[cap.name] = ToolRecord.from_capability(cap, source)
             logger.info("structured_discovery_complete", capability_count=len(capabilities))
         except ProtocolError as exc:
-            logger.warning("structured_discovery_failed", error=str(exc))
+            logger.warning("structured_discovery_failed", error=type(exc.__cause__ or exc).__name__)
 
         # Phase 2: Probe-based discovery
         probe_caps = await self._probe_discover()
@@ -565,7 +574,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             hooks.append(self._check_scope)
         if config.probe_markers:
             hooks.append(_add_probe_headers)
-        guard = RedirectGuard(config, self.scan_warnings)  # spec 240
+        guard = RedirectGuard(config, self.scan_warnings, self._who)  # spec 240
         hooks.append(guard.request)
         kwargs: dict[str, Any] = {
             "timeout": httpx.Timeout(config.timeout),
@@ -673,8 +682,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     if "name" in data and "skills" in data:
                         logger.info("Detected A2A protocol via Agent Card")
                         return ProtocolType.A2A
-            except Exception:
-                logger.debug("a2a_detection_failed", card_url=card_url, exc_info=True)
+            except Exception as exc:
+                logger.debug("a2a_detection_failed", card_url=card_url, error=type(exc).__name__)
             return None
 
         async def _probe_openai() -> ProtocolType | None:
@@ -686,8 +695,10 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     if "data" in data:
                         logger.info("Detected OpenAI-compatible protocol")
                         return ProtocolType.OPENAI
-            except Exception:
-                logger.debug("openai_detection_failed", models_url=models_url, exc_info=True)
+            except Exception as exc:
+                logger.debug(
+                    "openai_detection_failed", models_url=models_url, error=type(exc).__name__
+                )
             return None
 
         async def _probe_mcp() -> ProtocolType | None:
@@ -696,11 +707,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 if await MCPProtocolHandler(client, self._config).health_check():
                     logger.info("Detected MCP protocol")
                     return ProtocolType.MCP
-            except Exception:
+            except Exception as exc:
                 logger.debug(
                     "mcp_detection_failed",
                     url=self._config.normalized_url,
-                    exc_info=True,
+                    error=type(exc).__name__,
                 )
             return None
 
@@ -758,7 +769,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
                         attempt=attempt + 1,
                         max_attempts=retry.max_retries + 1,
                         wait_seconds=wait,
-                        error=str(exc),
+                        error=type(exc.__cause__ or exc).__name__,  # its text is the target's
+                        status=exc.status_code,
                     )
                     await asyncio.sleep(wait)
 

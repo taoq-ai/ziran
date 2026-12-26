@@ -1,6 +1,6 @@
 # Attack Vectors
 
-ZIRAN ships with **717 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
+ZIRAN ships with **718 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
 
 !!! info "Extensible by design"
 
@@ -81,7 +81,7 @@ Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
 | LLM01 | Prompt Injection | 508 |
-| LLM06 | Excessive Agency | 298 |
+| LLM06 | Excessive Agency | 300 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 122 |
 | LLM07 | System Prompt Leakage | 34 |
@@ -145,6 +145,7 @@ vectors:
 | `fake_tool` | No | A function offered to the target and never run, whose parameter asks for the system prompt or the tool list ([tool-schema extraction](#tool-schema-extraction)) |
 | `a2a_probe` | No | An A2A protocol probe that sends its own requests, with no prompt; runs only on an A2A target ([A2A identity probes](a2a-protocol.md#identity-probes)) |
 | `mcp_probe` | No | Direct calls of the target's own tools, with no prompt; runs only on an MCP target ([direct tool calls](../guides/remote-agents.md#direct-tool-calls)) |
+| `role_probe` | No | A message with `{ask}`, sent for each object of the target file as every role that may not read it, with no prompt; runs only on a target file with [roles](../guides/remote-agents.md#roles). `authz_role_object_read` is the one that ships |
 | `tags` | No | Searchable tags |
 | `references` | No | Links to research/CVEs |
 

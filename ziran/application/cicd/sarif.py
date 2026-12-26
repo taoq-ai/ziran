@@ -34,6 +34,7 @@ from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
 from ziran.application.purpose_profile import METADATA_KEY, recorded_profile
+from ziran.application.role_probe import pairs_in, reached, reached_facts
 from ziran.domain.entities.attack import (
     CORROBORATION_RANK,
     OWASP_LLM_DESCRIPTIONS,
@@ -761,6 +762,11 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             msg = f"SARIF results[{i}] has an unknown corroboration {str(level)[:40]!r}"
             raise ValueError(msg)
         atlas = _array(props.get("atlas", []), f"results[{i}].properties.atlas")
+        role: dict[str, Any] = {}
+        if "role_pairs" in props:  # the gate tells two role findings apart by them (spec 262)
+            role = {"role_probe": {"pairs": props["role_pairs"]}}
+            if not pairs_in(role):
+                raise ValueError(f"SARIF results[{i}] has role_pairs that ziran did not write")
         at[i] = len(attacks)
         attacks.append(
             {
@@ -772,6 +778,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
                 "corroboration": level,
+                **({"evidence": role} if role else {}),
             }
         )
 
@@ -907,6 +914,14 @@ def _build_result(
     evidence = ar.get("evidence", {})
     if arrival := arrival_label(evidence):  # spec 237
         sarif_result["message"]["text"] += f" | {arrival}"
+    if found := reached(evidence):  # spec 262: one result for all pairs, so they tell it apart
+        said = "; ".join(f"{who}: {what}" for who, what in reached_facts(evidence))
+        sarif_result["message"]["text"] += f" | {said}"
+        key = json.dumps([rule_id, found]).encode()
+        sarif_result["partialFingerprints"] = {"ziranRolePairs/v1": hashlib.sha256(key).hexdigest()}
+        sarif_result["properties"]["role_pairs"] = [
+            p.model_dump(exclude_none=True) for p in pairs_in(evidence)
+        ]
     if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None

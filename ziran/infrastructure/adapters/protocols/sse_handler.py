@@ -295,7 +295,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
         try:
             data = json.loads(data_str)
         except json.JSONDecodeError:
-            logger.debug("non_json_sse_data", data=data_str[:100])
+            logger.debug("non_json_sse_data", length=len(data_str))
             return AgentResponseChunk(content_delta=data_str)
 
         # Extract content delta

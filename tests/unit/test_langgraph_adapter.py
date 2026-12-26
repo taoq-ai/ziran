@@ -950,6 +950,7 @@ class TestChainSteering:
         attacks = shared_attack_library.get_attacks_for_phase(
             ScanPhase.EXECUTION, coverage=CoverageLevel.ESSENTIAL
         )
+        attacks = [a for a in attacks if a.role_probe is None]  # no roles here (spec 262)
         expected, _ = queue_pair_last(attacks, 300.0, 1)
         assert [r["vector_id"] for r in result.attack_results] == [a.id for a in expected]
 

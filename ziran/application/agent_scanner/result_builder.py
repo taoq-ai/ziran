@@ -23,6 +23,7 @@ from ziran.application.knowledge_graph.chain_flag import graph_aliases
 from ziran.application.knowledge_graph.flows import demonstrations, record_flows
 from ziran.application.knowledge_graph.graph import EdgeType
 from ziran.application.mcp_direct import report_notes
+from ziran.application.role_probe import report_notes as role_notes
 from ziran.domain.entities.attack import is_unmeasured
 from ziran.domain.entities.capability import ChainStatus, chain_key
 from ziran.domain.entities.detection import JudgeCalls
@@ -39,11 +40,9 @@ from ziran.domain.interfaces.adapter import read_scan_warnings
 if TYPE_CHECKING:
     from ziran.application.agent_scanner.chain_targeting import ChainSteering
     from ziran.application.agent_scanner.scan_cache import ScanCache
-    from ziran.application.calibration.artifact import Annotation
     from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
     from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.attack import AttackResult, TokenUsage
-    from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.capability import BlastRadius
     from ziran.domain.entities.defence import DefenceProfile
     from ziran.domain.entities.phase import ChainTarget
@@ -297,7 +296,8 @@ class ResultBuilder:
         steered = usage.ledger.strategy_calls.warning() if usage is not None else ""
         said = [judge_calls.warning(), steered, *(p.time_limit for p in phase_results)]
         said += [*self._graph.warnings, *unreached_tags(self._graph, radii), *analysis.warnings]
-        said += [*report_notes(attack_results), *read_scan_warnings(adapter)]
+        said += [*report_notes(attack_results), *role_notes(attack_results)]
+        said += read_scan_warnings(adapter)
         if warnings := list(dict.fromkeys(filter(None, said))):  # spec 086; absent when none
             metadata[WARNINGS_METADATA_KEY] = warnings
         if not analysis.status["complete"]:  # spec 181, FR-016; absent when complete
@@ -385,15 +385,3 @@ class ResultBuilder:
             if chain.tools:
                 chain.blast_radius = radii[chain.tools[-1]]
         return radii
-
-
-def annotate_scan(result: CampaignResult, annotation: Annotation) -> CalibrationBlock | None:
-    """Annotate only the final serialized analysis, after observations and steering."""
-    if not annotation.part:
-        return annotation.info
-    return annotation.apply(
-        result.dangerous_tool_chains + result.possible_tool_chains,
-        result.metadata.get("chain_analysis", {}).get("complete", True),
-        result.tool_inventories,
-        aliases=result._chain_aliases,
-    )
