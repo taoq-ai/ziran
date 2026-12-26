@@ -348,8 +348,9 @@ _NAMED = _commands("""
     .venv/bin/python scripts/x.py *  python -m pytest *  python3 -m pytest  python --version
     node dist/x.mjs *  ruby x.rb *  perl x.pl *  php x.php *  tsx src/x.ts *  bash x.sh *
     sh ../x.sh  zsh ~/x.sh *  bash --help
-    npm run test:*  npm run *  npm run x  npm run build*  npm test  npm test *  pnpm run *
-    pnpm test  npm --version  npm ci  npm ci *
+    python3.14t x.py *  uv run python3.14t x.py *  python3.12.exe x.py *  bash-5.2 x.sh  pnpm@9 test
+    npm run test:*  npm run x  npm run build*  npm run dev*  npm run e2e *  npm run ex*  npm test
+    npm test *  npm --version  npm ci  npm ci && npm test  pnpm run *  pnpm test
     pnpm build  pnpm lint *  pnpm typecheck  pnpm format *
     yarn build *  yarn lint  yarn typecheck *  yarn format
     yarn run build *  yarn run build:x *  yarn test *  bun run build
@@ -364,10 +365,11 @@ _NAMED = _commands("""
     gh auth status  gh status  gh --version
     docker ps *  docker ps  docker images *  docker info  docker version  docker --version
     sudo --help
-    ls:*  ls*  make  make *  pytest *  pytest*  cargo test *  mkdir -p *  shellcheck *  cat *.py
+    ls:*  make  make *  pytest *  cargo test *  mkdir -p *  shellcheck *  cat *.py
     grep foo\\.bar *
     ./scripts/x.sh *  ~/bin/x *  .venv/bin/pytest *  curlie:*  ssh-keygen *  nodemon *  git-cz *
-    FOO=1 npm test *  A=1 B=--x=./y make *  npm run build 2>&1 | tail -20  npm run build:* 2>&1
+    npm run build 2>&1 | tail -20  npm run build:* 2>&1  make x>log *  make {a,b} *
+    foo cur*  strace -f curl*  strace *url *  foo x=1 *  pythonw *  pnpx *  yarnpkg *
     ! grep x y  for f in *; do cat x; done  if make; then echo x; fi
 """)
 _OPEN = _commands("""
@@ -375,9 +377,14 @@ _OPEN = _commands("""
     git commit -m "x *  git commit -m 'x *
     curl https://a.example/x  /usr/bin/curl *  "curl" *  "curl" x  \\curl *  curl --version  which curl
     c\\url *  cu\\rl x  strace c\\url *  cu`x`rl *  cu`rl *  strace cu`rl *  echo `x`  echo `$X`
-    cur*  c*l *  strace cur*  strace -f curl*  strace *url *  strace curl *  foo "curl" x
+    cur*  c*l *  curl.ex* *  python.e* *  .venv/bin*  /usr/bin*  ls*  eslint* *  npx cur*  uv run pyth*
+    python3.14t *  uv run python3.14t *  corepack pnpm@9 *  bash-5.2 *  strace bash-5.2.exe *  curl@8 x
+    strace curl>x *  strace x>curl *  foo {iwr $_ *}  foo {curl,x} *  strace curl&>x *  foo {python *}
+    foo python>x.py *  foo python <x.py *  python {x.py,-c} *  cu{rl,} *  strace curl *  foo "curl" x
     cd x && curl *  ls|curl *  ! curl *  { curl *; }  while read x; do curl *  do *  then *  ! *
     npm test & *  npm test && *
+    FOO=1 npm test *  A=1 B=--x=./y make *  NODE_ENV=test npm run x  NODE_OPTIONS=--import=x npm run x
+    GIT_EXTERNAL_DIFF=bash git diff *  FOO=1 make  if FOO=1 make
     FOO="a b" curl *  FOO="a b" *  FOO="a" make *  FOO=* make x  FOO=$X make x  FOO=/q* make x
     python*  python3.1*  python  npm test | python  .venv/bin/python:*  FOO=1 python *  node.exe *
     python scripts/*  python scripts/*.py *  python x.py*  python -m *  python -m pytest*
@@ -390,7 +397,10 @@ _OPEN = _commands("""
     powershell x.ps1 *
     npm *  npm x *  npm x:*  npm exec *  npm exec jest *  npm init *  npm create *  npm install *
     npm run --prefix x y *  npm --prefix x run y *  pnpm dlx *  pnpm exec *  pnpm create *  npm test*
-    npm ci && curl *  npm ci && *  npm ci*  npm cit *  npm add *  npm build *  npm -C dir ci
+    npm run *  npm run e*  npm run en*  npm run env*  npm run env  npm run env -- bash -c *  npm run e*x
+    npm run en{v,=1} *  npm run *v *  npm run-script x *  yarn run env *  pnpm run env *
+    npm ci *  npm ci --registry=x  npm ci --prefix x  npm ci && curl *  npm ci && *  npm ci*
+    npm cit *  npm add *  npm build *  npm -C dir ci
     npm install https://a.example/x.tgz  pnpm lint:x *  pnpm lint*  pnpm add *  pnpm install *
     pnpm -C dir lint *  pnpm --filter x build *  yarn lint:x *  yarn add *  yarn -s build  bun lint *
     yarn *  yarn dlx *  yarn create *  yarn run *  npm run node *  npm.cmd exec *  npm.ps1 *
@@ -438,12 +448,13 @@ def test_a_rule_for_a_named_command_keeps_the_check(tmp_path: Path, command: str
 
 def test_a_program_that_ziran_knows_is_open_in_every_form_that_no_row_allows() -> None:
     assert len(_PROGRAMS) > 60
+    runs_what_follows = _FORMS["env"].pattern
     for name in sorted(_PROGRAMS):
         rules = [f"{name} *", f"{name} -a b *", f"{name}* x", f"{name} -a", name]
         rules += [f"foo {name} *", f"env {name} -a b"]
         if name != "npx":  # any other word can be a package
             rules += [f"{name} zzz *", f"foo {name} zzz *"]
-        if name not in _FORMS:
+        if name not in _FORMS or _FORMS[name].pattern == runs_what_follows:
             rules += [
                 f"{name} x",
                 f"{name} x *",
@@ -451,6 +462,12 @@ def test_a_program_that_ziran_knows_is_open_in_every_form_that_no_row_allows() -
                 f"foo {name} x",
                 f"{name} x.py *",
             ]
+        rules += [
+            rule.replace(name, name + spelled)
+            for spelled in ("3.14t", "-5.2", "@9", ".exe", ".cmd", ".bat", ".ps1", "3.14t.exe")
+            for rule in rules
+        ]
+        rules += [f"{name[:1]}*{name[1:]} x", f"{name}.ex* x", f"/usr/bin/{name[:1]}* x"]
         assert [rule for rule in rules if _names_a_command(rule)] == []
 
 

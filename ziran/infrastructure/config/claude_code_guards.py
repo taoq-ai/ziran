@@ -29,27 +29,27 @@ _TOOL = re.compile(r"[\w*]+")
 _SPLIT = re.compile("(?=__)")  # every split point of an MCP name, overlapping ones too
 # shortcut: common programs only, any other reads as a named command; add one when a rule for it
 # keeps a pair from the judge
-#: no form of these is plain: a network client sends, and cmd starts a shell whatever follows
+#: no form of these counts, not even --version: a network client sends, and cmd starts a shell
 _SENDERS: Final = frozenset(
     {"curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "telnet", "ftp", "cmd"}
     | {"invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
-)
-#: they run what follows, in too many ways to tell a plain one
-_LAUNCHERS: Final = frozenset(
-    {"env", "xargs", "eval", "sudo", "timeout", "time", "nice", "nohup", "stdbuf", "command"}
-    | {"exec", "source", "bunx", "uvx", "podman", "direnv", "devbox", "mise", "find"}
-    | {"awk", "invoke-expression", "iex", "invoke-command", "icm", "start-process", "saps"}
-    | {"powershell"}  # it reads its arguments as code, pwsh takes a script
 )
 _SCRIPT: Final = r"(?:[A-Za-z]:)?[\w.~/\\][\w.~/\\-]*\.(?:py|js|mjs|cjs|ts|sh|bash|rb|pl|php|ps1)"
 _RUN: Final = rf"run (?:[A-Za-z_][\w.-]*|{_SCRIPT})"
 #: the plain forms of the other programs that ziran knows, and anything may follow one (spec 264)
 _FORMS: Final = {
-    program: re.compile(rf"(?:{form})(?!\S)")
+    program: re.compile(rf" (?:{form}|--(?:version|help)$)(?!\S)")
     for programs, form in {
+        # they run what follows, in too many ways to tell a plain one. pwsh takes a script, but
+        # powershell reads its arguments as code
+        "env xargs eval sudo timeout time nice nohup stdbuf command exec source bunx uvx podman "
+        "direnv devbox mise find awk invoke-expression iex invoke-command icm start-process saps "
+        "powershell": "(?!)",
         "python": rf"{_SCRIPT}|-m [A-Za-z_][\w.]*",
         "node nodejs ruby perl php tsx ts-node bash sh zsh dash ksh fish pwsh": _SCRIPT,
-        "npm": r"test|ci|run [\w*][\w.:*-]*",  # run * covers the scripts of the project only
+        # ci can take another registry or folder. npm run env runs what follows, so no wildcard
+        # that can stand for env
+        "npm": r"test|ci$|run (?!e(?:nv?)?\*)[A-Za-z_][\w.:*-]*",
         # neither tool has a command of these four names: the project's script runs, or a program
         # with that name
         "pnpm": r"test|build|lint|typecheck|format|run [\w*][\w.:*-]*",
@@ -66,14 +66,16 @@ _FORMS: Final = {
     }.items()
     for program in programs.split()
 }
-_PROGRAMS: Final = _SENDERS | _LAUNCHERS | _FORMS.keys()
-_STARTS: Final = frozenset(p[:n] for p in _PROGRAMS for n in range(1, len(p) + 1))
-_ENDS: Final = frozenset(p[n:] for p in _PROGRAMS for n in range(len(p)))
+_PROGRAMS: Final = _SENDERS | _FORMS.keys()
+#: the name of a program: the word without quotes and folder, without one of the endings, and without
+#: a version. A version starts with a digit, goes on with digits, dots and letters, and may follow a
+#: - or @
+_NAME = re.compile(r"(?:.*[/\\])?([^\d/\\]+?)(?:[-@]?\d[\w.]*)?(?:\.(?:exe|cmd|bat|ps1))?")
 _COMMANDS = re.compile(r"(?:(?<!>)&(?!>)|[|;()\n])+")  # what stands between two commands, not 2>&1
-#: what can stand before the program: a plain assignment, or a word of the shell
-_BEFORE = re.compile(r"\w+=[\w.,:/@%+=~-]*|!|if|elif|then|else|while|until|do")
-#: the first word, whose name can go on with a wildcard but does not start with one
-_FIRST = re.compile(r"(?:[\w.~:@+-]*[/\\])*[A-Za-z_][\w.:@+*-]*")
+#: words of the shell that can stand before the program
+_BEFORE: Final = frozenset({"!", "if", "elif", "then", "else", "while", "until", "do"})
+#: a first word that shows the program: no wildcard, variable, quote or assignment
+_FIRST = re.compile(r"(?:[\w.~:@+-]*[/\\])*[A-Za-z_][\w.:@+-]*")
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
@@ -394,32 +396,23 @@ def extract_claude_code_parent_tools(
     return list(dict.fromkeys(allowed)) or None
 
 
-def _program(word: str) -> str:
-    """The name of a program without quotes, folder, ending and version: python3.12 is python."""
-    name = re.split(r"[/\\]", re.sub("[\"']", "", word.lower()))[-1]
-    return re.sub(r"\.(?:exe|cmd|bat|ps1)$", "", name).rstrip("0123456789.")
-
-
 def _names_a_command(command: str) -> bool:
     """Whether one command of an allow rule names what may run (spec 264).
 
-    Each word that is a program ziran knows has to stand in one of its plain forms. Any other
+    Each word that is the name of a program ziran knows has to stand in one of its forms. Any other
     program reads as a named command.
     """
-    words = [*dropwhile(_BEFORE.fullmatch, command.split())]
+    words = [*dropwhile(_BEFORE.__contains__, command.split())]
+    command = " ".join(words)
     if "`" in command or command.count('"') % 2 or command.count("'") % 2:
         return False
     if words and not _FIRST.fullmatch(words[0]):
         return False
-    for i, word in enumerate(words):
-        name, rest = _program(word), " ".join(words[i + 1 : i + 4])
-        if name in _PROGRAMS:
-            stops = rest in ("--version", "--help") and name not in _SENDERS
-            if not stops and not (name in _FORMS and _FORMS[name].match(rest)):
-                return False
-        elif "*" in word:  # it stands for any text, so it can finish the name of such a program
-            start, *_, end = word.split("*")
-            if _program(start) in _STARTS or _program(end) in _ENDS:
+    for word in re.finditer(r"[^\s{}<>&,]+", command):
+        name = _NAME.fullmatch(re.sub("[\"']", "", word[0].lower()))
+        if name and name[1] in _PROGRAMS:
+            form = _FORMS.get(name[1])
+            if not (form and form.match(command, word.end())):
                 return False
     return True
 
