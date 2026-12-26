@@ -362,7 +362,8 @@ _NAMED = _commands("""
     git log:*  git log * main  git add:*  git commit:*  git diff:*  git status  git status *
     git show *  git --version  cd x && git status
     gh pr view:*  gh pr view 1  gh pr diff *  gh pr checks *  gh issue list:*  gh run view *
-    gh auth status  gh status  gh --version
+    gh auth status  gh status  gh --version  gh repo view *  gh secret list  gh workflow list *
+    pnpm run build*  pnpm run test:*  python3_lint *  python_lint *  7z *  2to3 *
     docker ps *  docker ps  docker images *  docker info  docker version  docker --version
     sudo --help
     ls:*  make  make *  pytest *  cargo test *  mkdir -p *  shellcheck *  cat *.py
@@ -379,6 +380,7 @@ _OPEN = _commands("""
     c\\url *  cu\\rl x  strace c\\url *  cu`x`rl *  cu`rl *  strace cu`rl *  echo `x`  echo `$X`
     cur*  c*l *  curl.ex* *  python.e* *  .venv/bin*  /usr/bin*  ls*  eslint* *  npx cur*  uv run pyth*
     python3.14t *  uv run python3.14t *  corepack pnpm@9 *  bash-5.2 *  strace bash-5.2.exe *  curl@8 x
+    foo {curl} *  strace curl<x *  elif *  else *  while *  until *
     strace curl>x *  strace x>curl *  foo {iwr $_ *}  foo {curl,x} *  strace curl&>x *  foo {python *}
     foo python>x.py *  foo python <x.py *  python {x.py,-c} *  cu{rl,} *  strace curl *  foo "curl" x
     cd x && curl *  ls|curl *  ! curl *  { curl *; }  while read x; do curl *  do *  then *  ! *
@@ -398,6 +400,7 @@ _OPEN = _commands("""
     npm *  npm x *  npm x:*  npm exec *  npm exec jest *  npm init *  npm create *  npm install *
     npm run --prefix x y *  npm --prefix x run y *  pnpm dlx *  pnpm exec *  pnpm create *  npm test*
     npm run *  npm run e*  npm run en*  npm run env*  npm run env  npm run env -- bash -c *  npm run e*x
+    npm run b*ld *  npm run b*l*  pnpm run b*ld *  pnpm run *x  pnpm run -r *
     npm run en{v,=1} *  npm run *v *  npm run-script x *  yarn run env *  pnpm run env *
     npm ci *  npm ci --registry=x  npm ci --prefix x  npm ci && curl *  npm ci && *  npm ci*
     npm cit *  npm add *  npm build *  npm -C dir ci
@@ -416,7 +419,8 @@ _OPEN = _commands("""
     git lfs *  git publish *  git rebase *  git grep *  git -C x status *  git -c a=b log *
     git * main  git log*  cd x && git push *
     gh *  gh*  gh api *  gh api repos/a/b  gh api view *  gh pr *  gh pr comment *  gh pr create
-    gh issue edit *  gh gist *  gh -R a/b pr view *  gh * view  gh status*  gh pr list*
+    gh issue edit *  gh gist *  gh -R a/b pr view *  gh * view  gh -- list *  gh --hostname view *
+    gh foo list *  gh copilot list *  gh skill list *  gh repo autolink list *  gh status*  gh pr list*
     sudo -s  sudo -u x -s  sudo -i -u x  sudo -u deploy *  sudo -u x curl *  sudo su *  sudo ls *
     sudo $X *  env sudo -s  timeout 30 sudo -s  timeout 30 pytest *  timeout 2.5s curl *  timeout .5 *
     command curl *  stdbuf -oL curl *  exec *  eval *  source *  xargs  xargs -n 1 curl *  env FOO=1 x

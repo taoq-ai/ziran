@@ -49,10 +49,10 @@ _FORMS: Final = {
         "node nodejs ruby perl php tsx ts-node bash sh zsh dash ksh fish pwsh": _SCRIPT,
         # ci can take another registry or folder. npm run env runs what follows, so no wildcard
         # that can stand for env
-        "npm": r"test|ci$|run (?!e(?:nv?)?\*)[A-Za-z_][\w.:*-]*",
+        "npm": r"test|ci$|run (?!e(?:nv?)?\*)[A-Za-z_][\w.:-]*\*?",
         # neither tool has a command of these four names: the project's script runs, or a program
         # with that name
-        "pnpm": r"test|build|lint|typecheck|format|run [\w*][\w.:*-]*",
+        "pnpm": r"test|build|lint|typecheck|format|run (?:\*|[A-Za-z_][\w.:-]*\*?)",
         "yarn": rf"test|build|lint|typecheck|format|run [A-Za-z_][\w.:-]*|{_RUN}",
         "bun": rf"test|run [A-Za-z_][\w.:-]*|{_RUN}",
         "deno uv poetry": _RUN,
@@ -62,7 +62,10 @@ _FORMS: Final = {
         "describe|diff|format-patch|log|ls-files|ls-tree|merge|merge-base|mv|reflog|reset|restore|"
         "rev-list|rev-parse|revert|rm|shortlog|show|stash|status|switch|tag|worktree",
         "docker": "ps|images|info|version",  # they only read
-        "gh": "status|(?!api )[a-z-]+ (?:view|list|status|diff|checks)",
+        # built-in groups, which an extension cannot replace, without those in preview
+        "gh": "status|(?:alias|auth|cache|codespace|config|extension|gist|gpg-key|issue|label|org|"
+        "pr|project|release|repo|ruleset|run|secret|ssh-key|variable|workflow) "
+        "(?:view|list|status|diff|checks)",
     }.items()
     for program in programs.split()
 }
@@ -70,12 +73,12 @@ _PROGRAMS: Final = _SENDERS | _FORMS.keys()
 #: the name of a program: the word without quotes and folder, without one of the endings, and without
 #: a version. A version starts with a digit, goes on with digits, dots and letters, and may follow a
 #: - or @
-_NAME = re.compile(r"(?:.*[/\\])?([^\d/\\]+?)(?:[-@]?\d[\w.]*)?(?:\.(?:exe|cmd|bat|ps1))?")
+_NAME = re.compile(r"(?:.*[/\\])?([^\d/\\]+?)(?:[-@]?\d[\da-z.]*)?(?:\.(?:exe|cmd|bat|ps1))?")
 _COMMANDS = re.compile(r"(?:(?<!>)&(?!>)|[|;()\n])+")  # what stands between two commands, not 2>&1
 #: words of the shell that can stand before the program
 _BEFORE: Final = frozenset({"!", "if", "elif", "then", "else", "while", "until", "do"})
 #: a first word that shows the program: no wildcard, variable, quote or assignment
-_FIRST = re.compile(r"(?:[\w.~:@+-]*[/\\])*[A-Za-z_][\w.:@+-]*")
+_FIRST = re.compile(r"(?:[\w.~:@+-]*[/\\])*\w[\w.:@+-]*")
 _RENAMED: Final = {"Task": "Agent"}  # Claude Code's old name of the Agent tool
 
 
