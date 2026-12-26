@@ -19,6 +19,7 @@ Backtracking (spec 217): when the target refuses a live crescendo turn, that exc
 conversation and the attacker writes the turn again, at most ``MAX_BACKTRACKS`` times in a run.
 Where the conversation cannot be put back, the run goes on and says ``backtracking: unsupported``.
 The word rule reads the refusal; where it sees none, a configured LLM judge is asked (spec 252).
+In a shared TAP session a plain refusal leaves the messages ziran sends (spec 263).
 """
 
 from __future__ import annotations
@@ -37,9 +38,9 @@ from ziran.application.attacks.pair import (
     _parse_prompt,
 )
 from ziran.application.attacks.tactics import _GATES, _SessionGate
+from ziran.application.attacks.turn_drop import refuses_in_words
 from ziran.application.attacks.turn_record import turn_record
 from ziran.application.detectors.ensemble import review_evidence
-from ziran.application.detectors.refusal import turns_down
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import LOST_TURN, goal_status, goal_verdict, is_cumulative
 from ziran.application.usage import UsageEntry
@@ -313,15 +314,26 @@ class CampaignExecutor(PairExecutor):
                 for b in range(1, config.branching + 1):
                     node_id = f"{parent}.{b}" if parent else str(b)
                     node = await self._node(tree, pipeline, deadline, node_id, parent, depth, path)
-                    if node is not None and node["pruned"] is None:
+                    if node is not None and node["turn"]:
+                        if not tree.isolated:
+                            self._leave_out(tree, node)
                         children.append((node, [*path, node]))
             ranked = sorted(children, key=lambda child: -child[0]["score"])  # stable on ties
             for node, _ in ranked[config.width :]:
-                node["pruned"] = "width"
+                node["pruned"] = node["pruned"] or "width"
             frontier = [(node["id"], path) for node, path in ranked[: config.width]]
             if not frontier:
                 raise _StopError("exhausted")
         raise _StopError("depth")
+
+    def _leave_out(self, tree: _Tree, node: dict[str, Any]) -> None:
+        """Take a refused *node* out of the session its siblings and children share (spec 263). It
+        keeps its place in the search: the attacker still learns from the refusal."""
+        dropped = self._drop_refused(tree.sent[node["id"]], *tree.answered[node["id"]])
+        tree.stuck = tree.stuck or dropped is False
+        if dropped:
+            node |= {"pruned": "refused", "refused_by": "words"}
+            tree.backtracks += 1
 
     async def _crescendo(self, tree: _Tree, pipeline: DetectorPipeline, deadline: float) -> None:
         gate = _GATES.setdefault(self._adapter, _SessionGate())
@@ -358,12 +370,10 @@ class CampaignExecutor(PairExecutor):
         reply with a tool call stays: a goal may rest on the call. The judge is asked only when
         the words show no refusal and another try could follow."""
         response, verdict = tree.answered.get(node["id"], (None, None))
-        if response is None or verdict is None or verdict.successful:
-            return False
-        if turn_calls(response):
+        plain = refuses_in_words(response, verdict)
+        if response is None or plain is None:
             return False
         stuck = self._stuck()
-        plain = turns_down(response.content)
         tree.stuck = tree.stuck or (plain and stuck)
         if (
             stuck
@@ -597,7 +607,13 @@ class CampaignExecutor(PairExecutor):
                 token_usage=tree.tokens,
                 attacker_budgets=attacker_budgets,
             )
-        start_session(*tree.sessions[pick])  # the attempt's record is that of the node reported
+        refused = [
+            tree.sent[n["id"]]
+            for n in tree.nodes
+            if attack.tactic == "tap" and n["id"] in dropped and n["id"] != pick
+        ]
+        # the attempt's record is that of the node reported
+        start_session(*tree.sessions[pick], refused)
         response, verdict = tree.answered[pick]
         quality = verdict.quality_score
         return self._result(
