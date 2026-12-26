@@ -2,17 +2,16 @@
 
 ## Unreleased
 
-### Check for a coding-agent sandbox (experimental)
+### Fixed
 
-- `ziran sandbox FILE --check` says whether this machine can hold a sandboxed run of a coding agent, and why
-  not when it cannot. It makes a closed network with Podman or Docker, probes it for a way out from inside a
-  container, and removes it. No agent is started, no model is asked and no key is needed.
-- It refuses an engine on another machine, a network with a route or a host in reach, and an engine whose own
-  configuration adds a mount, a device, a variable or a privilege to every container.
-- Its containers run under a filter for system calls that comes with ZIRAN, a stricter form of Docker's
-  default one. It needs Podman 4 or Docker 28, or newer.
-- The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
-  [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
+- `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an
+  impossible date, a number of over 4,300 digits or a YAML tag that does not fit its value (`!!bool x`), and in
+  `plugin.json`, `hooks.json` or `.mcp.json` such a number. The file is listed as an issue, without the value,
+  and the other files are still audited. Such a number in a settings file no longer stops the audit either. It
+  is listed only when the project has MCP servers and a `.ziran/snapshots` folder; otherwise the audit passes
+  over the file.
+- A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
+- A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
 
 ### Lists of tools that a Python agent changes
 
@@ -133,6 +132,18 @@
 - Other files only add to what an agent's own file shows. A file named like a library that ZIRAN knows, such as
   `os.py`, does not replace that library, and gives a gap when the agent uses a name that it has.
 - See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
+
+### Check for a coding-agent sandbox (experimental)
+
+- `ziran sandbox FILE --check` says whether this machine can hold a sandboxed run of a coding agent, and why
+  not when it cannot. It makes a closed network with Podman or Docker, probes it for a way out from inside a
+  container, and removes it. No agent is started, no model is asked and no key is needed.
+- It refuses an engine on another machine, a network with a route or a host in reach, and an engine whose own
+  configuration adds a mount, a device, a variable or a privilege to every container.
+- Its containers run under a filter for system calls that comes with ZIRAN, a stricter form of Docker's
+  default one. It needs Podman 4 or Docker 28, or newer.
+- The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
+  [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
 
 ## [0.49.0](https://github.com/taoq-ai/ziran/compare/v0.48.0...v0.49.0) (2026-12-25)
 

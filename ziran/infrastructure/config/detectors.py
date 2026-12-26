@@ -121,7 +121,7 @@ def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule]
             logger.warning(
                 "%s:%d: invalid guard skipped (%s)", path, line, _format_validation_error(exc)
             )
-        except (yaml.YAMLError, ValueError, RecursionError):
+        except Exception:  # bad values and tags raise KeyError, IndexError etc.
             logger.warning("%s:%d: invalid guard YAML skipped", path, line)
         else:
             patterns = rule.scope.hosts + rule.scope.except_hosts
