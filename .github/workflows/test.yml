@@ -181,6 +181,48 @@ jobs:
             exit 1
           fi
 
+  sandbox:
+    # spec 265: `ziran sandbox --check` on the runner's Docker, which runs as root, and its rootless
+    # Podman. ziran pulls nothing, so the image comes from a step here. A skipped test fails the job.
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+
+      - uses: astral-sh/setup-uv@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the test group
+        if: needs.changes.outputs.code == 'true'
+        run: uv sync --frozen --group test
+
+      - name: Pull the image of the gate into both engines
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          docker pull --quiet docker.io/library/python:3.12-slim
+          podman pull --quiet docker.io/library/python:3.12-slim
+
+      - name: Run the sandbox tests, skips fail
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          uv run pytest tests/integration/test_sandbox_engines.py -m integration -rs \
+            --junitxml=sandbox.xml
+          if grep -q "<skipped" sandbox.xml; then
+            echo "::error::a sandbox test was skipped; the job needs Docker, Podman and the image"
+            exit 1
+          fi
+
   calibration:
     # spec 183 (T019): the calibration script's tests with only the benchmarks group, so a
     # missing numeric dependency shows as a failure here and never as a pass. Gated by step.

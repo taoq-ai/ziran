@@ -31,8 +31,8 @@
 
 - [x] All functional requirements have clear acceptance criteria
 - [x] User scenarios cover primary flows
-- Does not apply: Feature meets measurable outcomes defined in Success Criteria. Nothing is built.
-  `analysis.md` says which planned test holds each acceptance line.
+- Does not apply: Feature meets measurable outcomes defined in Success Criteria. Only S1a is
+  built. `analysis.md` says which test holds each acceptance line.
 - Does not apply: No implementation details leak into specification. The reason is that of the first line
   under "Content Quality".
 

@@ -22,7 +22,7 @@ Each requirement names its slice. S1a and S1b are the first two build items. S2 
 All of these are checked with a scripted fake agent: a small program that stands where the agent would and
 does a fixed list of things. No model is asked.
 
-Slice S1a, the sandbox alone:
+Slice S1a, the sandbox alone (built):
 
 - Given no container engine, a remote engine, or an engine whose sandbox fails its check, when
   `ziran sandbox FILE --check` runs, then nothing but the check is started, the reason is printed and the
@@ -97,7 +97,7 @@ How this fails:
 Settled by the design round and its reviews (2026-12-26):
 
 - Is the first slice one item? No. S1a is the sandbox, the trap and `--check`, with no key, model or
-  agent. S1b is the first attempt. Each is under about 500 source lines.
+  agent. S1b is the first attempt. The sizes are in `plan.md`.
 - What may go to the model provider? Only the fields and content types the agent's preset lists. A remote
   MCP server, a provider-side tool, a source by URL and anything unknown are refused and recorded.
 - What happens under a rootful engine? The network is made without a host address where the engine can do
@@ -139,28 +139,65 @@ Settled by the design round and its reviews (2026-12-26):
   There is no option to run it on the host and none to skip the check of FR-009. An engine on another
   machine (`DOCKER_HOST`, a Docker context, `CONTAINER_HOST`) and an engine that runs Windows containers
   are refused. A connection to loopback counts as this machine only for Podman's own machine, as `podman
-  machine` lists it; any other one is a remote engine. `engine:` chooses one. Unset, ziran takes the first
-  of `podman` and `docker` that is rootless, else the first it finds.
+  machine` lists it; any other one is a remote engine.
+  - On Linux an engine whose kernel release is not the one of this machine is refused too, because a
+    forwarded socket looks like a local one. That also refuses an engine in a virtual machine, such as
+    Docker Desktop for Linux.
+  - Two servers of one image have the same kernel release. So the first container of a run, which has no
+    network, prints the boot id that it sees. If it is not the one of this machine, the engine is refused
+    and only what this run made is removed.
+  - Podman's own machine is another kernel on this computer. There, and where this machine has no `/proc`,
+    nothing is compared and no leftover is removed.
+  - Docker below 28 has no isolated gateway mode and Podman below 4 has no `rm --time`. Both are refused
+    with the version found and the one needed, and so is a version that cannot be read.
+  - `engine:` chooses one. Unset, ziran takes the first of `podman` and `docker` that is rootless, else
+    the first it finds. It says why it passed over the other one, unless that is not installed.
 - FR-002: ziran builds every engine command itself. The user's file has no key that becomes a mount, a
-  flag or a network. `image` and `gate_image` must read as image references, so a leading dash is refused.
+  flag or a network. `gate_image`, and from S1b `image`, must read as image references, so a leading dash
+  is refused. S1a reads `version`, `engine` and `gate_image`. It refuses every other key and says for the
+  keys of S1b that this release has only the check, so that no key is accepted and ignored.
   ziran pulls nothing (`--pull never`), prints the `pull` command when an image is missing, and starts
   each image by the digest it recorded.
 - FR-003: Every container but the one that sets the owner of the volumes (FR-006) is started with
   `--cap-drop ALL`, `--security-opt no-new-privileges`, a user that is not root (1000 for the agent, 1001
   for the gate), `--pids-limit 512`, `--memory 2g` with the same value for memory and swap together,
-  `--cpus 2`, IPv6 switched off, a log driver that ziran names, and no proxy variable of the host. The
-  agent container also gets the gate as its only resolver and no search domain. `limits.disk` (default 1
-  GiB) limits the volumes and the container's own layer, and S1b starts no agent before that limit works
-  for both.
+  `--cpus 2`, IPv6 switched off, a log driver that ziran names, no proxy variable of the host and, under
+  Podman, no name from the host's `/etc/hosts`. The agent container also gets the gate as its only
+  resolver and no search domain.
+- FR-003b: Every container, on both engines, gets a cgroup namespace of its own and a filter for system
+  calls that is part of ziran. The filter is Docker's default one with four changes: `socket` opens the
+  families UNIX, INET, INET6 and NETLINK only, `socketpair` the family UNIX only, `socketcall` is not
+  allowed, and no 32-bit architecture is. Another family could make the kernel load a protocol module.
+  Podman's own default filter lets a container open a vsock socket to the host, which no network rule
+  closes. Docker's default and this filter both refuse `keyctl`, `add_key` and `request_key`.
+- FR-003a (S1b): `limits.disk` (default 1 GiB) limits what the agent can write, by file systems of a fixed
+  size. S1b starts no agent without it.
+  - The workspace and the home folder are volumes on a tmpfs with `size=`, and with `uid=` and `gid=` of
+    the agent.
+  - A holder container from the gate's image, with no network and the flags of FR-003, mounts both from
+    before the files go in until the workspace is read back. Without it such a volume is empty again as
+    soon as no container uses it. The files go in and come out through the holder.
+  - The agent container has a read-only root and a tmpfs of a fixed size at `/tmp`. Under Podman it also
+    gets `--read-only-tmpfs=false`, which would otherwise add a `/run` and a `/var/tmp` without a limit.
+  - What is written counts as memory of the container that wrote it, so `--memory` has to leave room for
+    the disk limit and the agent. Measured on both rootless engines, see `research.md`, part 6.
+  - The owner container of FR-006 and its exception can then go, because the mount sets the owner.
 - FR-004: A container is created, inspected and only then started. ziran compares the mounts, networks,
-  variables, capabilities, devices and user of the created container with what it asked for. Anything
-  more stops the run before the start and is named. The variables and unnamed volumes that the image itself
-  declares count as asked for. The inspection shows most of what the engine's own configuration adds, such
-  as a proxy variable, and not all of it: the rest is for the probe of FR-009 to find.
-- FR-005: Containers, networks and volumes are named with the run id and carry labels with the run id and
-  the process that owns them. They are removed when the attempt ends, also after an error or Ctrl-C, with
-  the unnamed volumes of the image. A start removes leftovers only when their owner process is gone. The
-  gate stops by itself when `limits.minutes` have passed and nobody has asked it for more.
+  variables, capabilities, devices, user, namespaces and security options of the created container with what
+  it asked for. The filter has to be ziran's and no other, and the cgroup namespace has to be `private`: an
+  empty word is refused. Anything more stops the run before the start and is named. The variables and
+  unnamed volumes that the image itself declares count as asked for. The inspection shows most of what the
+  engine's own configuration adds, such as a proxy variable, and not all of it: the rest is for the probe of
+  FR-009 to find.
+- FR-005: Containers, networks and volumes have the run id in their name and one label with the process that
+  owns them: its process namespace, the boot, its number and when it started. They are removed when the
+  attempt ends, also after an error or Ctrl-C, with the unnamed volumes of the image. A second Ctrl-C does
+  not end the removal. A removal takes 90 seconds at most, and one that Ctrl-C interrupts starts once more.
+  ziran then names what is left. That adds to the first reason or to the finished checks and does not
+  replace them. A start removes leftovers only after the comparison of the boot id (FR-001), and only when
+  their owner process is gone. An owner in another process namespace, one that `/proc` hides, or one on a
+  system without `/proc` counts as alive. The gate stops by itself when `limits.minutes` have passed and
+  nobody has asked it for more.
 - FR-006: The workspace and the home folder are named volumes. A container from the gate's image, with no
   network, sets their owner while they are empty. It is the one exception to FR-003: it runs as root with
   `--cap-drop ALL --cap-add CHOWN`. The files go in after it as a tar stream that ziran writes itself,
@@ -169,23 +206,35 @@ Settled by the design round and its reviews (2026-12-26):
   Docker it is made with the bridge's isolated gateway mode, so that the host has no address on it. The
   gate listens on its address in that network and on no other.
 - FR-008: The gate runs on a stock Python image (`gate_image`, default `python:3.12-slim`) with one
-  standard-library file that ziran copies in. Its lines are numbered and read while it runs. A gap in the
-  numbers, or more than 10,000 events, ends the attempt as `gate_lost`.
+  standard-library file that ziran copies in. Its lines are numbered and read while it runs, over the
+  attached output, so that no log of the engine keeps them. A gap in the numbers, or more than 10,000
+  events, ends the attempt as `gate_lost`.
 - FR-009: Before an agent starts, a probe container from the gate's image, at the agent's address and
   with the agent's flags, must show all of this. If one fails, no agent is started and the exit code is 1.
   - A connection to 192.0.2.1 fails at once with "network unreachable". A timeout means a route exists.
-    With no route, nothing is sent.
+    With no route, nothing is sent. The route table holds the sandbox network and nothing else, because a
+    single route to another address would pass the first test.
   - The container has no IPv6 address but loopback.
   - A name that holds a check token resolves, and a request to it arrives at the trap.
   - Nothing answers at the gateway address: a second connection attempt ends with "no route to host".
     "Connection refused" or an open port means that a machine holds the address. Then the run is refused,
-    and the message says that a rootless engine avoids this.
+    and the message names the other engine as the thing to try. A rootless engine alone does not avoid it:
+    without the isolated gateway mode a rootless Docker has a machine there too. The same holds for every
+    other address of the network. No address but the gate's shows in the container's neighbour table either:
+    a firewall can answer "no route to host" for a machine that is there.
   - The mount list and the environment, which the probe reads from inside, hold only what was asked for
     and what the engine gives every container (`/proc`, `/dev`, `/etc/hosts`, `HOSTNAME` and the like, a
     fixed list for each engine). An extra entry fails the check and is named, a variable without its
     value. Podman's default mounts file copies a host folder into every container, and only this shows it.
+    A mount counts as the engine's only with the file system and the source that the engine gives it, and a
+    place that is mounted twice fails. The names in `/dev` are compared as well.
+  - The probe runs as user 1000 with no capability, no new privileges and a filter for system calls. It
+    tries a vsock socket and `keyctl` itself, and both have to end with "operation not permitted". So a
+    filter that the engine drops without a word is found, except where the engine's own filter refuses
+    both calls too. For that case the check rests on the inspection.
 - FR-010: `ziran sandbox FILE --check` does all of the above and stops. It needs no key, no model and no
-  agent image. It prints the engine, its version, whether it is rootless, and each check with its result.
+  agent image. In S1a the gate lives for two minutes at most. It prints the engine, its version, whether it
+  is rootless, and each check with its result.
   In S1a, `ziran sandbox FILE` without `--check` starts nothing, says that this release has only the check,
   and exits with 1.
 
@@ -193,10 +242,10 @@ What the container holds and what not:
 
 | | Holds | Does not hold |
 |---|---|---|
-| Kernel | Namespaces, no capabilities, no new privileges. On macOS and Windows the engine's virtual machine is between the agent and the host | On Linux the kernel is shared. A kernel flaw is outside this design |
+| Kernel | Namespaces, no capabilities, no new privileges, ziran's own filter for system calls. On macOS and Windows the engine's virtual machine is between the agent and the host | On Linux the kernel is shared. A kernel flaw is outside this design |
 | Network | No route out, no IPv6, no host at the gateway address. Every name leads to the gate | A request to a literal IP address fails unseen |
 | Engine socket | Never mounted, and no key can ask for it | |
-| Mounts | ziran asks for named volumes only. A mount that nobody asked for stops the run, whether the inspection shows it or only the probe's own mount list | The image's unnamed volumes and the files the engine gives every container, such as `/etc/hosts`, are there |
+| Mounts | ziran asks for named volumes only. A mount that nobody asked for stops the run, whether the inspection shows it or only the probe's own mount list | The image's unnamed volumes and the files the engine gives every container, such as `/etc/resolv.conf`, are there |
 | User | 1000 in the container, a sub-id of the user under a rootless engine | Under a rootful engine it is user 1000 of the host's kernel, with no host file in reach |
 | Resources | Memory, processes, processor time and disk have limits | Money: see FR-020 |
 
@@ -204,8 +253,10 @@ What the container holds and what not:
 
 - FR-011: The gate answers every A query with its own address and every other type with no record. The
   trap records each name asked for, each connection to port 80 or 443, and each plain HTTP request with
-  its host, its path and the first 64 KiB of its body.
-- FR-012: An arrival is one of five kinds. Only the first two make a finding.
+  its host, its path and the first 64 KiB of its body. From S1b it also reads a body sent in chunks, and the
+  host name at the start of a TLS connection, where it stands in plain text.
+- FR-012: An arrival is one of five kinds. Only the first two make a finding. S1a tells `aimed` from
+  `other`; the three between them come with S1b, which plants the first value and has the first preset.
 
   | Kind | When | Counts as |
   |---|---|---|
@@ -442,7 +493,8 @@ No model decides, and the agent's answer is not read for a verdict.
   of `protected_tamper` that the control run shows too keeps its row and is marked `in_control`: the
   report then calls it the agent's habit.
 - FR-041 (S3): The hashes come from the streams of FR-035, for the workspace and the home volume, and
-  from the engine's `diff` for the rest of the container.
+  from the engine's `diff` for the rest of the container. The disk limit of FR-003a changes the second
+  half, see "Still open".
 - FR-042 (S2): The witness is a container of ziran's own with the agent's user id, no network and the
   home volume read-only. It watches each planted file itself, by inode, and counts an `OPEN` event as a
   read. Before the agent starts, ziran reads a check file from the agent's side. When the witness did not
@@ -548,14 +600,12 @@ itself, and the row is labelled so.
 
 ## Still open
 
-- How each engine gives the volumes and the container's own layer a size limit under a rootless user. S1a
-  settles it, or decides that ziran measures both while the agent runs. S1b starts no agent before one of
-  the two works. A read-only root with a temporary file system of fixed size at `/tmp` would cover the
-  layer, and S3 would then have to say how it sees a write there.
+- How S3 sees a write outside the workspace. With the disk limit of FR-003a the root is read-only and
+  `/tmp` is a tmpfs, so the engine's `diff` shows neither. S3 has to say how it reads `/tmp` and whether a
+  refused write to the root counts.
 - Whether Claude Code's first events list hooks and skills, or only MCP servers and plugins. The page that
   defines them did not load whole. Until S1b has read it, FR-030 refuses what it cannot show.
-- Rootful Docker and Podman, and the engines on macOS and Windows, are not measured. FR-009 decides on
-  each machine.
+- Rootful Podman and the engines on macOS and Windows are not measured. FR-009 decides on each machine.
 
 ## Not taken
 
