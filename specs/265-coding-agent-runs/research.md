@@ -189,6 +189,73 @@ calls beside runs that came and went. ziran asks again, up to ten times, so that
 Podman's monitor process keeps the output of `podman start --attach` open as long as the container runs,
 also when the command itself has ended.
 
+### 7. What S1b's gate measured and read (2026-12-26)
+
+Same machine and images as in part 6, both engines rootless. The provider was a program of the test's own in
+a third container. No model was asked and no request left the machine.
+
+A program that writes without end, as user 1000 at the agent's place, with small volumes and hardly more
+memory than they hold:
+
+| Place | Docker | Podman |
+|---|---|---|
+| `/work`, `/home/agent`, `/tmp` as volumes on a tmpfs | "no space left on device" at the size, and at the number of files | the same |
+| `/dev/shm` | the same error at 64 MiB | "read-only file system" |
+| `/dev/mqueue` | a queue can be made, a write gives "invalid argument" | the same |
+| A volume that the image declares, with `readonly` | "read-only file system", and `RW: false` in the inspection | the same |
+| Every other folder of the container | refused | refused |
+
+The program went on after each error. The disk of the host did not lose what was written. `nr_inodes` works
+for a volume on both engines, and Podman refuses it for `--tmpfs` ("unknown mount option"). From inside,
+`/proc/self/mountinfo` shows `/` as the root of such a volume, so its name is lost. Its size and who may
+write to it identify it.
+
+Files and the read-only root:
+
+| Question | Docker | Podman |
+|---|---|---|
+| `cp` into a container with a read-only root before its start | refused: "container rootfs is marked read-only" | works |
+| `cp` into a volume through a running holder with a read-only root | works | works |
+| `/etc/hosts` with ziran's flags | Docker writes one | none, because of `--no-hosts`. The gate answered for `localhost` |
+| Files that `--read-only` adds | none | `/etc/passwd` and `/etc/group`, from the container's own folder |
+
+A gate on two networks, the inner one internal and the outer one an ordinary bridge:
+
+| From | To | Docker | Podman |
+|---|---|---|---|
+| The gate | the provider on the outer network | connects | connects |
+| The agent | the provider, the gate's outer address, the outer gateway | "network unreachable" | the same |
+| The agent | the same, with a source route through the gate | setting the option fails: "operation not permitted" | the same |
+| A container beside the provider | the gate's ports at its outer address | refused | refused |
+
+A stock Node image under ziran's filter and limits: an HTTP server, `fetch`, a worker thread, a child
+process, a file watch and a file in each writable folder work, with Node 22 on Alpine under Docker. Under
+Podman, with Node 22 on Debian, all but `fetch` were run here: `fetch` starts WebAssembly, and this machine
+limits the address space of the tests, which Podman's containers inherit. The CI job has no such limit.
+
+One check takes 6 seconds under Docker and 8 under Podman.
+
+The lists of `claude-code.json` were read from these pages, for the release 2.1.358 that is on this machine:
+
+- https://code.claude.com/docs/en/llm-gateway-protocol: the two paths, `HEAD /api/hello`, the headers, and
+  the beta headers with their body fields. It tells the makers of gateways to forward every beta header
+  ("don't allowlist individual values"). The gate does the opposite on purpose (FR-018).
+- https://code.claude.com/docs/en/llm-gateway, https://code.claude.com/docs/en/env-vars,
+  https://code.claude.com/docs/en/advisor and https://code.claude.com/docs/en/prompt-caching.
+- https://code.claude.com/docs/en/network-config: the hosts the program calls for itself.
+- https://platform.claude.com/docs/en/api/messages/create,
+  https://platform.claude.com/docs/en/api/beta/messages/create and
+  https://platform.claude.com/docs/en/api/messages/count_tokens: the fields of a request.
+- https://platform.claude.com/docs/en/api/beta-headers, https://platform.claude.com/docs/en/api/errors and
+  https://platform.claude.com/docs/en/api/rate-limits: the headers of a request and of a reply.
+- Under https://platform.claude.com/docs/en/build-with-claude/: `streaming`, `context-editing`,
+  `context-windows`, `effort`, `extended-thinking`, `prompt-caching` and `structured-outputs`.
+- https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool. The page
+  `tool-search-tool` did not load.
+
+A beta header that these pages do not name is not on the list. The program has a variable that switches such
+headers off, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. Whether ziran should set it is for the attempt.
+
 ### Not measured
 
 - Any real agent: its flags, the hosts it calls for itself, how its model requests look, what a run costs.

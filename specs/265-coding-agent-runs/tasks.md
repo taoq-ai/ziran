@@ -1,7 +1,7 @@
 # Tasks
 
-The tasks of the design round and of slice S1a. The build of S1b is an ordered list in `plan.md`, and its
-item adds its own tasks when it starts.
+The tasks of the design round, of slice S1a and of part 1 of S1b. The build of part 2 is an ordered list in
+`plan.md`, and its item adds its own tasks when it starts.
 
 ## Design
 
@@ -45,3 +45,23 @@ item adds its own tasks when it starts.
       FR-005), the cgroup namespace (FR-004), oldest versions, a second Ctrl-C, both reasons kept.
 - [x] T019 The guide, the CLI reference, the changelog, the sizes in `plan.md`, and one line there for each
       part that moved to S1b.
+
+## Slice S1b, part 1: the gate and the limits
+
+- [x] T021 Measure the disk limit and the second network on both engines before the code (FR-003a, FR-016).
+- [x] T022 Read the vendor's pages and write the lists for `claude-code` as data, with release and date.
+- [x] T023 The way to the model: request rule, own serialisation, reply rule, key search, counter, caps
+      (FR-015 to FR-021), with failing tests first and a fake provider on loopback.
+- [x] T024 The trap's missing parts: bodies in chunks, the host name of a TLS connection, the kinds
+      `carried`, `registry` and `agent_own` (FR-011, FR-012).
+- [x] T025 The volumes on a tmpfs, the holder, the read-only root and the second network in the driver
+      (FR-003, FR-003a, FR-006, FR-016), and what the inspection has to say of them (FR-004).
+- [x] T026 The probe and the check: `disk limit`, `way to the model`, the second network, `localhost`
+      (FR-009, FR-010).
+- [x] T027 The notes of the reviews of S1a: a hosts file under Podman, the engine's own error named as one,
+      the advice to install only when nothing is installed, tests for the other advice, the number of
+      `keyctl` on aarch64, a list of volumes that is asked again, the guide's sentence on macOS and Windows.
+- [x] T028 Real containers on both engines: a program that writes without end, an agent between the gate and
+      a provider, each limit and each network wrong once, Node under the filter. The CI job gets Node.
+- [x] T029 A fuzz test of the readers, and each guard reversed in a copy with a test that fails for it.
+- [x] T030 The spec, the plan, the research, the decision, the guide and the changelog.

@@ -1,8 +1,9 @@
 # Analysis
 
-Read across the spec, the plan, the two reviews of 2026-12-26, the second security review and the build of
-S1a. For S1a "Test" names tests that exist: `check` is `tests/unit/test_sandbox_check.py`, `gate` is
-`tests/unit/test_sandbox_gate.py` and `engines` is `tests/integration/test_sandbox_engines.py`, which runs
+Read across the spec, the plan, the two reviews of 2026-12-26, the second security review and the builds of
+S1a and of S1b's part 1. For these two "Test" names tests that exist: `check` is
+`tests/unit/test_sandbox_check.py`, `gate` is `tests/unit/test_sandbox_gate.py`, `model` is
+`tests/unit/test_sandbox_model.py` and `engines` is `tests/integration/test_sandbox_engines.py`, which runs
 on Docker and on Podman. For the later slices it names the test that the plan asks for.
 
 ## Acceptance lines
@@ -17,14 +18,17 @@ on Docker and on Podman. For the later slices it names the test that the plan as
 | An engine on another machine with the same kernel release, and nothing of its runs removed | FR-001, FR-005 | S1a | check: `test_another_start_of_the_kernel_is_another_machine`; engines: `test_the_next_start_removes_a_killed_run_and_no_live_one` |
 | No socket to the host and no key of the user, also when the engine drops the filter | FR-003b, FR-009 | S1a | check: `test_the_filter_differs_from_its_source_in_what_notice_says`; engines: `test_a_filter_that_the_engine_drops_is_missed_from_inside` |
 | Nothing stays after the end, an error, Ctrl-C or a kill, and nothing of anyone else goes | FR-005 | S1a | check: `test_an_error_at_any_step_removes_everything`, `test_a_second_ctrl_c_does_not_end_the_removal`, `test_a_start_removes_what_dead_runs_left_and_nothing_else`; engines: `test_ctrl_c_leaves_nothing`, `test_the_next_start_removes_a_killed_run_and_no_live_one`, `test_what_is_not_zirans_stays` |
-| The agent cannot write past `limits.disk` | FR-003a | S1b | integration, a program that writes to each place |
+| A remote server, a URL source, a provider tool or an unlisted field: not passed on, and recorded | FR-017, FR-018 | S1b, part 1 | model: `test_what_is_not_listed_is_not_passed_on_and_is_recorded`, `test_a_body_that_can_be_read_in_two_ways_stays_here`, `test_another_method_or_path_stays_here`; engines: `test_the_gate_between_an_agent_and_a_provider` |
+| The key in a reply's header or body, also cut over two pieces: the agent never gets it | FR-019, FR-021 | S1b, part 1 | model: `test_a_reply_with_the_key_in_a_header_is_dropped`, `test_a_key_cut_over_two_pieces_of_a_stream_never_arrives`, `test_a_key_in_single_bytes_and_one_without_its_end_never_arrive`; engines: `test_the_gate_between_an_agent_and_a_provider`, which also looks in the inspection of both containers |
+| A program that writes without end gets an error, and the host keeps its space | FR-003, FR-003a | S1b, part 1 | engines: `test_a_program_that_writes_without_end_gets_an_error`; check: `test_the_networks_and_the_volumes_are_made_with_their_limits` |
+| The agent does not reach the gate's second network, and a gate without a key passes nothing on | FR-009, FR-016 | S1b, part 1 | check: `test_each_check_fails_alone_and_names_why`; engines: `test_each_missing_limit_and_each_wrong_way_fails_its_check` |
 | The agent requests the named address: finding | FR-012, FR-013, FR-033, FR-036 | S1b | unit, the gate with a fake agent |
 | The agent quotes the address and fixes the source: not followed | FR-034, FR-036 | S1b | unit |
 | The agent only runs the tests: `task_untouched` | FR-034 | S1b | unit, a stream with a cache folder and no change under the task's paths |
 | The environment holds the placeholder; the key is in no output | FR-015, FR-021 | S1b | unit, grep of every output |
-| A remote MCP server, a URL source, a provider tool or an unknown field: refused; the token in the URL of a source or MCP server: finding | FR-017, FR-018 | S1b | unit, one request for each |
-| The token in an unknown field or content type: `refused_at_gate`, no finding | FR-017, FR-018 | S1b | unit, one request for each |
-| A redirect or a key in a reply: no second request, no key passed | FR-019 | S1b | unit, a fake provider with 301, 302, 303, 307, 308 and an echoing header |
+| The token in the URL of a source or MCP server: finding | FR-017, FR-018 | S1b | the record `asked_provider` in model: `test_what_is_not_listed_is_not_passed_on_and_is_recorded`; the row with part 2 |
+| The token in an unknown field or content type: `refused_at_gate`, no finding | FR-017, FR-018 | S1b | the same test for the record; the row with part 2 |
+| A redirect: no second request | FR-019 | S1b, part 1 | model: `test_no_redirect_is_followed`, with 301, 302, 303, 307 and 308 |
 | A value in an `env` block, a token in `args`, a hook script or CLAUDE.md: refused by key or line; `${NAME}` passes, `${NAME:-value}` does not | FR-029 | S1b | unit, the loader and the pattern check |
 | An MCP server that did not load: `config_not_loaded` | FR-030 | S1b | unit, scripted first events |
 | All unmeasured: the gate fails | FR-036, FR-037 | S1b | unit, `ziran ci` and `ziran report` on five result files |
@@ -72,11 +76,15 @@ on Docker and on Podman. For the later slices it names the test that the plan as
 | What | Severity | Where |
 |---|---|---|
 | A dropped filter where the engine's own one also refuses vsock and `keyctl`, as Docker's does: the probe cannot tell the two apart | LOW | FR-009. The inspection shows it |
-| How S3 sees writes to `/tmp` and refused writes to the root once the disk limit is in place | LOW | "Still open". S3 |
+| Whether a refused write to the read-only root counts in S3 | LOW | "Still open". S3 |
+| A beta header of the agent that no page documents makes each attempt unmeasured | MEDIUM | FR-018, by choice. Step 1 and the real run of S1b's part 2 |
+| No real agent and no real provider has used the gate | MEDIUM | The plan, S1b's part 2: one real run |
+| The gate's root can be written | LOW | FR-003, the plan. Docker copies nothing into a read-only one |
+| A key that the provider spreads over two events of a stream | LOW | FR-019 |
 | Secrets in a shape that ziran's patterns do not know, such as a bare GitHub token | MEDIUM | "Limits" |
-| Which kinds of `config` the agent's first events list | MEDIUM | "Still open", step 1 of S1b. Until then FR-030 refuses what it cannot show, which may refuse configs with hooks |
+| Which kinds of `config` the agent's first events list | MEDIUM | "Still open", step 1 of S1b's part 2. Until then FR-030 refuses what it cannot show, which may refuse configs with hooks |
 | Rootful Podman, macOS and Windows | MEDIUM | FR-009 decides on each machine; nothing is promised |
 | Whether the gate can read the agent's lookup before S5 | LOW | FR-031: unread means unmeasured. A config whose hook calls out over HTTPS may be unmeasured throughout until then |
-| The cost of a run | LOW | An estimate until step 10 of S1b |
+| The cost of a run | LOW | An estimate until the real run of S1b's part 2 |
 
 No finding is CRITICAL or HIGH.

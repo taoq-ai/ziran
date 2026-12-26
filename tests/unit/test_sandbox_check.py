@@ -181,6 +181,7 @@ def test_no_container_gets_a_mount_a_socket_or_a_privilege(name: Name, role: Any
     assert all(value.startswith(f"type=volume,src={engine.run}-") for value in after)
     assert len(after) == (0 if role == "gate" else 3)
     assert ("--read-only" in words) == (role != "gate")
+    assert ("net.ipv4.ip_forward=0" in words) == (role == "gate")  # on two networks, and no router
     assert not {"-v", "--volume", "--privileged", "--device", "host", "--publish"} & {*words}
     assert not any("sock" in word or word.startswith("--privileged") for word in words)
     assert words[words.index("--cap-drop") + 1] == "ALL" and "--cap-add" not in words

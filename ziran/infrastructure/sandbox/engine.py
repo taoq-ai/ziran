@@ -265,6 +265,7 @@ class Engine(SandboxEngine):
             for network, address in (("net", self.addresses[0]), ("out", self.outside[0])):
                 words += ["--network", form.format(f"{self.run}-{network}", address)]
             words += ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0", "--interactive"]
+            words += ["--sysctl", "net.ipv4.ip_forward=0"]  # it is on two networks and no router
         else:
             words += ["--read-only", *(["--read-only-tmpfs=false"] * (self.name == "podman"))]
             for path, volume in self.volumes.items():
