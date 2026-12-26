@@ -53,7 +53,6 @@ if TYPE_CHECKING:
 
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
-    from ziran.domain.entities.target import AuthConfig
     from ziran.domain.interfaces.a2a_wire import A2AWire
     from ziran.domain.interfaces.mcp_wire import McpWire
 
@@ -214,6 +213,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         self._config = config
         self.test_identity = config.test_identity
         self.roles, self.objects = tuple(config.roles), tuple(config.objects)
+        self.anonymous_roles = tuple(n for n, role in config.roles.items() if role.anonymous)
         if config.rest and config.rest.body is not None:
             self.attack_input = config.rest.attack_input
         self.protocol: ProtocolType = config.protocol
@@ -306,21 +306,21 @@ class HttpAgentAdapter(BaseAgentAdapter):
     def second_user(self) -> AbstractAsyncContextManager[HttpAgentAdapter] | None:
         """A new adapter that sends ``peer_auth`` (spec 251), or None when the file has none."""
         peer = self._config.peer_auth
-        return self._as_user(peer, "the second user") if peer is not None else None
+        if peer is None:
+            return None
+        return self._as_user(self._config.model_copy(update={"auth": peer}), "the second user")
 
     def as_role(self, role: str) -> AbstractAsyncContextManager[HttpAgentAdapter]:
-        """A new adapter that sends the credential of *role* (spec 262)."""
-        return self._as_user(self._config.roles[role].auth, f"role {role}")
+        """A new adapter that sends what *role* does (spec 262)."""
+        return self._as_user(self._config.as_role(role), f"role {role}")
 
     @contextlib.asynccontextmanager
-    async def _as_user(self, auth: AuthConfig, who: str) -> AsyncIterator[HttpAgentAdapter]:
+    async def _as_user(self, config: TargetConfig, who: str) -> AsyncIterator[HttpAgentAdapter]:
         # its own client and handler: no cookie, context or MCP session, and no client certificate,
         # which is the first user's as it is for the A2A probes (spec 118)
-        tls = self._config.tls.model_copy(update={"client_cert": None, "client_key": None})
-        update = {"auth": auth, "peer_auth": None, "tls": tls}
-        peer = HttpAgentAdapter(
-            self._config.model_copy(update={**update, "protocol": self.protocol})
-        )
+        tls = config.tls.model_copy(update={"client_cert": None, "client_key": None})
+        update = {"peer_auth": None, "tls": tls, "protocol": self.protocol}
+        peer = HttpAgentAdapter(config.model_copy(update=update))
         peer.scope_guard, peer._who = self.scope_guard, who
         try:
             yield peer

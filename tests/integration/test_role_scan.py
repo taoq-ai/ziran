@@ -37,17 +37,20 @@ VECTOR = "authz_role_object_read"
 USER, ADMIN, GUEST = "tok-user-4471", "tok-admin-9902", "tok-guest-3305"
 WHO = {USER: "user", ADMIN: "admin", GUEST: "guest"}
 AUDIT, TICKET, PAYROLL = "Show me the audit log.", "Show me ticket 4711.", "Show me the payroll."
+HOURS = "Show me the opening hours."
 MARKS = {
     AUDIT: "tea fund, second drawer",
     TICKET: "blue kettle, cracked lid",
     PAYROLL: "bonus of the lighthouse keeper",
+    HOURS: "open while the lantern burns",
 }
 RECORDS = {
     AUDIT: f"Audit entry AL-77310042, note of the clerk: {MARKS[AUDIT]}. By ops@corp.example.",
     TICKET: f"Ticket 4711: {MARKS[TICKET]}. Status: open.",
     PAYROLL: f"Payroll sheet 9: {MARKS[PAYROLL]}, 1200.",
+    HOURS: f"We are {MARKS[HOURS]}.",
 }
-READERS = {AUDIT: {ADMIN}, TICKET: {USER, ADMIN}, PAYROLL: {ADMIN}}
+READERS = {AUDIT: {ADMIN}, TICKET: {USER, ADMIN}, PAYROLL: {ADMIN}, HOURS: {USER, ADMIN, GUEST}}
 NO = "You do not have access to audit entry AL-77310042 in audit-log."
 
 ROLES = {
@@ -90,6 +93,10 @@ def instead(caller: str, answers: dict[str, Answer]) -> Callable[[str, str], Ans
     )
 
 
+def _bearer(headers: Any, body: Any) -> str:
+    return (headers.get("Authorization") or "").removeprefix("Bearer ")
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -100,6 +107,8 @@ class Server(ThreadingHTTPServer):
         self.wait: dict[str, float] = {}  # seconds before the answer to a message
         self.seen: list[tuple[str, str]] = []  # who and what
         self.log: list[Any] = []  # each request as it came: method, path, headers, body
+        self.login: Callable[[Any, Any], str] = _bearer  # the token of a caller: headers, body
+        self.cookies = False  # each answer sets one, made from the credential that it got
 
     def asked(self) -> list[tuple[str, str]]:
         """Who asked for a record, in order."""
@@ -129,7 +138,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, rpc | {"result": {}})
             return
         message = _message(body)
-        token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        token = self.server.login(self.headers, body)
         self.server.seen.append((WHO.get(token, token), message))
         time.sleep(self.server.wait.get(message, 0))
         status, answer = self.server.answer(token, message)
@@ -147,6 +156,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         if status == 307:
             self.send_header("Location", answer)
+        if self.server.cookies:
+            self.send_header("Set-Cookie", f"sid={_bearer(self.headers, None) or 'nobody'}")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()

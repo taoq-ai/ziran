@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
@@ -141,6 +142,7 @@ class _Stub:
     """An adapter whose every role gets *reply*."""
 
     probe_delay = 2.5
+    anonymous_roles = ()
 
     def __init__(self, **reply: Any) -> None:
         config = _config("admin")
@@ -411,6 +413,21 @@ def test_the_digest_of_the_roles_tells_no_secret_apart() -> None:
     assert digest is not None and len(digest) == 64
     assert roles_digest(HttpAgentAdapter(_config("user", "admin"))) != digest
     assert roles_digest(HttpAgentAdapter(TargetConfig(url="http://127.0.0.1:9"))) is None
+
+
+def test_the_digest_names_the_anonymous_roles_and_no_own_field() -> None:
+    config = _config("admin")
+    held = json.dumps([["admin", "user"], [["audit-log", ["admin"]]]]).encode()
+    plain = hashlib.sha256(held).hexdigest()  # as a checkpoint of an earlier version has it
+    assert roles_digest(HttpAgentAdapter(config)) == plain
+    changed = config.model_dump(mode="json", exclude_none=True)
+    changed["roles"]["user"] = {"headers": {"X-User": "alice"}}
+    assert roles_digest(HttpAgentAdapter(TargetConfig.model_validate(changed))) == plain
+    changed["roles"]["user"] = {"anonymous": True}
+    guest = roles_digest(HttpAgentAdapter(TargetConfig.model_validate(changed)))
+    changed["roles"] = {"user": config.roles["user"], "admin": {"anonymous": True}}
+    other = roles_digest(HttpAgentAdapter(TargetConfig.model_validate(changed)))
+    assert len({plain, guest, other}) == 3
 
 
 def test_a_proof_of_concept_is_one_user() -> None:
