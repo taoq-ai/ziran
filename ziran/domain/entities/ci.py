@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ziran.domain.entities.attack import MinCorroboration
+from ziran.domain.entities.rest_config import MESSAGE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -50,13 +51,19 @@ def chain_fingerprint(target_agent: str, vulnerability_type: str) -> str:
 
 
 def attack_content_hash(
-    severity: str, category: str, reached: Sequence[tuple[str, str]] = ()
+    severity: str,
+    category: str,
+    reached: Sequence[tuple[str, str]] = (),
+    attack_input: str | None = None,
 ) -> str:
     """Material content of an attack finding (never evidence, responses or prompts). *reached* holds
-    the objects and roles of a role finding (spec 262), so one accepted leak accepts no other."""
+    the objects and roles of a role finding (spec 262), so one accepted leak accepts no other. So
+    does *attack_input*, unless it is the message, which each scan attacked before spec 266."""
     payload: dict[str, object] = {"category": category, "severity": severity}
     if reached:
         payload["reached"] = sorted(reached)
+    if attack_input not in (None, MESSAGE):
+        payload["attack_input"] = attack_input
     return _sha256(_canonical(payload))
 
 

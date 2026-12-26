@@ -244,6 +244,8 @@ class BaseAgentAdapter(ABC):
     roles: Sequence[str] = ()
     """The roles of the target file (spec 262). An adapter that sets them has :meth:`as_role`."""
     objects: Sequence[RoleObject] = ()
+    attack_input: str | None = None
+    """Which of several inputs of a request gets the text of ``invoke`` (spec 266); None for one."""
 
     def as_role(self, role: str) -> AbstractAsyncContextManager[BaseAgentAdapter]:
         """The target as the caller *role*, as :meth:`second_user` is another user."""

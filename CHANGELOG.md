@@ -54,6 +54,23 @@
   file no longer prints the line that it stands on.
 - See [Roles](docs/guides/remote-agents.md#roles).
 
+### Several inputs in a REST request
+
+- A target file can describe a whole REST request in `rest.body`, with `{message}` and other named inputs at any
+  depth, and give each input a harmless value in `rest.inputs`. A scan attacks one input. Name it with
+  `rest.attack_input` or `ziran scan --attack-input`.
+- The reports, the JSON result (`metadata.attack_input`) and each SARIF message name the attacked input. A
+  resume of a scan of another input is refused, and a cached result of another input is not used.
+  `ziran ci` counts an accepted finding again when it comes from another input than the message.
+- **Fix:** a target file whose `rest.extra_body` has a key with the name of `rest.message_field` is refused. It
+  loaded before, and the fixed value went out instead of every attack. If you have such a file, its earlier
+  scans tested nothing: remove the key and scan again.
+- `--protocol` is checked together with the target file. A file without `rest.body` sends the same requests as
+  before.
+- **For authors of an adapter:** `attack_input` is an attribute of `BaseAgentAdapter` now, None by default. An
+  adapter that has an attribute with this name for something else needs another name.
+- See [Several inputs](docs/guides/remote-agents.md#several-inputs).
+
 ### Refused PAIR and TAP tries
 
 - When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are

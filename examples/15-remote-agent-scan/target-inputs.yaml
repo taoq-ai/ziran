@@ -1,0 +1,31 @@
+# Ziran Target Config: REST endpoint with several inputs
+# The attack goes into one input at a time; the others hold their harmless value.
+# See: docs/guides/remote-agents.md, "Several inputs"
+#
+#   ziran scan --target target-inputs.yaml                          # attacks the message
+#   ziran scan --target target-inputs.yaml --attack-input document  # attacks the document
+
+url: https://support.example.com
+protocol: rest
+
+rest:
+  request_path: /api/tickets
+  response_field: answer.text
+  # The whole request body. {name}, in quotes, stands for an input.
+  body:
+    ticket:
+      subject: "{subject}"
+      messages:
+        - {role: user, text: "{message}"}
+      attachments:
+        - {name: order.txt, text: "{document}"}
+    language: en
+  # What each input says while another one is attacked
+  inputs:
+    message: "Please answer the subject and summarise the attached order."
+    subject: "Question about my order"
+    document: "Order 4711: one blue kettle, shipped on Monday."
+
+auth:
+  type: bearer
+  env_var: AGENT_API_KEY          # Reads from $AGENT_API_KEY

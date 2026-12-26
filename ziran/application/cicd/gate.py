@@ -437,7 +437,10 @@ class QualityGate:
                     severity=severity,
                     fingerprint=attack_fingerprint(result.target_agent, vector_id, category),
                     content_hash=attack_content_hash(
-                        severity, category, reached(ar.get("evidence"))
+                        severity,
+                        category,
+                        reached(ar.get("evidence")),
+                        result.metadata.get("attack_input"),
                     ),
                 )
             )

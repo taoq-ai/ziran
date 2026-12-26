@@ -36,6 +36,7 @@ from ziran.application.usage import UsageEntry
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.detection import JudgeCalls, StrategyCalls
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
+from ziran.domain.entities.rest_config import InputName
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -110,6 +111,7 @@ class CampaignCheckpoint(BaseModel):
         description="The --composite settings (spec 235); absent without the option",
     )
     purpose_profile: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 256
+    attack_input: InputName | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 266
     checkpoint_time: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
 
 
@@ -204,6 +206,7 @@ class CheckpointManager:
         scheduler: SchedulerRecord | None = None,
         composite: dict[str, Any] | None = None,
         purpose_profile: str | None = None,
+        attack_input: str | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -231,6 +234,7 @@ class CheckpointManager:
             scheduler=scheduler,
             composite=composite,
             purpose_profile=purpose_profile,
+            attack_input=attack_input,
         )
 
 
@@ -303,6 +307,7 @@ class IncrementalCheckpointer:
                 scheduler=self._scheduler,
                 composite=composite_record(self._config.get("composite")),
                 purpose_profile=(p := self._config.get("purpose_profile")) and p.digest(),
+                attack_input=self._config.get("attack_input"),
             )
         )
 
@@ -321,6 +326,24 @@ class ResumeState:
     scheduler: SchedulerRecord | None = None
 
 
+def check_resume_input(attacked: str | None, stored: str | None) -> None:
+    """Refuse a resume that would take the results of one attacked input for another's (spec 266).
+
+    Raises:
+        ValueError: the interrupted scan attacked another input.
+    """
+    if attacked != stored:
+        if stored is None:
+            how = "Resume with the target file as it was, without a body"
+        elif attacked is None:  # the file has no body now, so it refuses the option
+            how = f"Put rest.body back into the target file and resume with --attack-input {stored}"
+        else:
+            how = f"Resume with --attack-input {stored}"
+        raise ValueError(
+            f"The checkpoint is of a scan that attacked another input. {how}, or start a new scan."
+        )
+
+
 def load_resume_state(
     manager: CheckpointManager,
     phases: list[ScanPhase],
@@ -336,14 +359,15 @@ def load_resume_state(
 
     Raises:
         ValueError: The checkpoint is unreadable, or *config* asks for another chain scheduler
-            (spec 185), other composite settings (spec 235) or another purpose profile (spec 256)
-            than the checkpoint's.
+            (spec 185), other composite settings (spec 235), another purpose profile (spec 256) or
+            another attacked input (spec 266) than the checkpoint's.
     """
     ckpt = manager.load()
     if config is not None:
         check_resume(config, ckpt.scheduler)
         check_resume_composite(config.get("composite"), ckpt.composite)
         check_resume_profile(config.get("purpose_profile"), ckpt.purpose_profile)
+        check_resume_input(config.get("attack_input"), ckpt.attack_input)
     phase_results, attack_results = manager.results(ckpt)
     if ledger is not None:
         ledger.restore(ckpt.usage)

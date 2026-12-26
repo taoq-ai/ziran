@@ -34,7 +34,7 @@ def literal(text: str) -> str:
     return _UNDRAWN.sub(lambda m: ascii(m[0])[1:-1], repr(text))
 
 
-def loads(body: dict[str, Any]) -> str:
+def loads(body: Any) -> str:
     return f"json.loads({json.dumps(body)!r})"
 
 

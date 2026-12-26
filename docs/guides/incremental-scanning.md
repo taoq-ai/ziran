@@ -64,8 +64,8 @@ A result is reused only when all of these are unchanged:
 
 - the attack vector itself (every field of the vector, including prompts, indicators, severity and
   tags);
-- the bytes of the `--target` YAML or the `--agent-path` file, plus `--protocol` and
-  `--framework`;
+- the bytes of the `--target` YAML or the `--agent-path` file, plus `--protocol`,
+  `--framework` and the attacked input (`--attack-input`);
 - the discovered capabilities (id, name, type, description, parameters, dangerous), in any order;
 - the detector settings: disabled detectors, match types, refusal languages, every threshold in
   `.ziran/detectors.yaml` (ensemble, prefilter and semantic included), the judge model and the

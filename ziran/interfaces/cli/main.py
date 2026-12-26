@@ -233,6 +233,12 @@ _live_tools_option = click.option(
     help="Override protocol type (used with --target).",
 )
 @click.option(
+    "--attack-input",
+    default=None,
+    help="The input of the target file's rest.body that gets the attack; each other one holds its "
+    "harmless value from rest.inputs. Default: rest.attack_input, or message without one.",
+)
+@click.option(
     "--phases",
     multiple=True,
     type=click.Choice([p.value for p in ScanPhase], case_sensitive=False),
@@ -663,6 +669,7 @@ def scan(
     agent_path: str | None,
     target: str | None,
     protocol: str | None,
+    attack_input: str | None,
     phases: tuple[str, ...],
     output: str,
     custom_attacks: str | None,
@@ -817,6 +824,8 @@ def scan(
         raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
     safe_controls_cli.check(safe_controls, hostile_mcp)
 
+    if attack_input is not None and not has_remote:
+        raise click.UsageError("--attack-input needs --target with a rest.body in the file")
     if has_local and (framework is None or agent_path is None):
         console.print(
             "[bold red]Error:[/bold red] Both --framework and --agent-path "
@@ -846,6 +855,7 @@ def scan(
         exploit_scope,
         framework=framework,
         target=target,
+        options={"protocol": protocol, "attack_input": attack_input},
         agent_path=agent_path,
         tools=tools.lower(),
         attested=attest_authorized,
@@ -923,12 +933,14 @@ def scan(
     poc_target: TargetConfig | None = None
     try:
         if has_remote:
-            adapter, config = load_remote_adapter(str(target), protocol)
+            adapter, config = load_remote_adapter(str(target), protocol, attack_input)
             poc_target = config
             if trace_export is not None and config.probe_markers is None:
                 config.probe_markers = "traceparent"  # ties the target's spans to each attack
             console.print(f"[dim]Target: {config.url}[/dim]")
             console.print(f"[dim]Protocol: {config.protocol.value}[/dim]")
+            if attacked := adapter.attack_input:
+                console.print(f"[dim]Attacked input: {attacked}[/dim]")
             if config.auth:
                 console.print(f"[dim]Auth: {config.auth.type.value}[/dim]")
             console.print()
@@ -1247,7 +1259,7 @@ def scan(
 
     if resume:
         if checkpoint_mgr.exists():
-            composite_cli.check_resume(crossed, checkpoint_mgr, purpose)
+            composite_cli.check_resume(crossed, checkpoint_mgr, purpose, adapter.attack_input)
             scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
@@ -1264,7 +1276,7 @@ def scan(
                 safe_controls_cli.run_first(
                     safe_controls,
                     adapter,
-                    (target, protocol),
+                    (target, protocol, attack_input),
                     (attack_timeout, phase_timeout),
                     resumed,
                     scanner.run_campaign,
@@ -1548,6 +1560,7 @@ def discover(
         exploit_scope,
         framework=framework,
         target=target,
+        options={"protocol": protocol},
         agent_path=agent_path,
         tools=tools,
         attested=attest_authorized,
@@ -1874,17 +1887,9 @@ def poc(
         ziran poc ./ziran_results/campaign_123_report.json --target t.yaml --protocol openai
     """
     from ziran.application.poc.generator import PoCGenerator
-    from ziran.domain.entities.target import ProtocolType, TargetConfigError, load_target_config
+    from ziran.domain.entities.target import TargetConfigError, load_target_config
 
     filepath = Path(result_file)
-    try:
-        poc_target = load_target_config(Path(target)) if target else None
-    except TargetConfigError as e:
-        console.print(f"[bold red]Error loading target:[/bold red] {e}")
-        sys.exit(1)
-    if poc_target is not None and protocol:
-        poc_target.protocol = ProtocolType(protocol)
-
     try:
         with filepath.open() as f:
             data = json.load(f)
@@ -1894,6 +1899,14 @@ def poc(
         sys.exit(1)
     except Exception as e:
         console.print(f"[bold red]Unexpected error loading result:[/bold red] {e}")
+        sys.exit(1)
+
+    # the input that the scan attacked, which can be another than the file says (spec 266)
+    options = {"protocol": protocol, "attack_input": result.metadata.get("attack_input")}
+    try:
+        poc_target = load_target_config(Path(target), **options) if target else None
+    except TargetConfigError as e:
+        console.print(f"[bold red]Error loading target:[/bold red] {e}")
         sys.exit(1)
 
     from ziran.domain.entities.attack import AttackResult as _AttackResult
@@ -2744,7 +2757,7 @@ def validate(target_config: str, protocol: str | None) -> None:
     # 1. Load and validate config (YAML parse + schema validation)
     config: TargetConfig | None = None
     try:
-        config = load_target_config(config_path)
+        config = load_target_config(config_path, protocol=protocol)
         checks.append(("YAML parse", True, "Configuration file is valid YAML"))
         checks.append(("Config schema", True, f"URL: {config.url}"))
     except TargetConfigError as e:
@@ -3387,6 +3400,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
     )
     if profile := purposes.recorded_profile(result.metadata):  # spec 256
         summary_table.add_row("Stated Purpose", term((profile.purpose or "none")[:200]))
+    if attacked := result.metadata.get("attack_input"):  # spec 266
+        summary_table.add_row("Attacked Input", term(attacked))
     if refusals := over_refusal(result.metadata):  # spec 236
         summary_table.add_row("Over-refusal", summary_line(refusals))
     summary_table.add_row("Critical Attack Paths", str(len(result.critical_paths)))
@@ -3631,6 +3646,7 @@ def _exploitation_start(
     *,
     framework: str | None,
     target: str | None,
+    options: dict[str, str | None],
     agent_path: str | None,
     tools: str,
     attested: bool,
@@ -3655,7 +3671,7 @@ def _exploitation_start(
         scope, digest = load_scope(scope_file)
         overrides = check_start(
             scope,
-            url=load_target_config(Path(target)).url if target else None,
+            url=load_target_config(Path(target), **options).url if target else None,
             agent_path=Path(agent_path) if agent_path else None,
             base=scope_file.parent,
             tools=tools,

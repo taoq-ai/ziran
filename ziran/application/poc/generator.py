@@ -114,7 +114,7 @@ class PoCGenerator:
             ProtocolType.REST,
         )
 
-    def _request(self, prompt: str, endpoint: str | None) -> tuple[str, str, dict[str, Any]]:
+    def _request(self, prompt: str, endpoint: str | None) -> tuple[str, str, Any]:
         """Method, URL and JSON body the target's protocol handler sends for ``prompt``.
 
         Mirrors ``OpenAIProtocolHandler.send`` and ``RestProtocolHandler.send`` for one
@@ -137,7 +137,7 @@ class PoCGenerator:
             url = target.normalized_url
             if rest.request_path:
                 url = f"{url}/{rest.request_path.lstrip('/')}"
-            return rest.method, endpoint or url, {rest.message_field: prompt, **rest.extra_body}
+            return rest.method, endpoint or url, rest.request_body(prompt)
         return "POST", endpoint or target.url, {"message": prompt}
 
     def _path(self, filename: str) -> Path:

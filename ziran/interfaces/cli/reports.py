@@ -694,6 +694,8 @@ class ReportGenerator:
             else "✅ PASSED"
         )
         lines.append(f"| Overall Result | {overall} |")
+        if attacked := result.metadata.get("attack_input"):  # spec 266
+            lines.append(f"| Attacked Input | {_md_text(str(attacked))} |")
         if result.coverage_level:
             lines.append(f"| Coverage Level | {result.coverage_level} |")
         tools_mode = result.metadata.get("tools_mode")

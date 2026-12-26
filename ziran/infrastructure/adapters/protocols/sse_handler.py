@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
-from ziran.domain.entities.target import DEFAULT_TARGET_MODEL
+from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, RestConfig
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -95,7 +95,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
             return f"{base}/v1/chat/completions"
         return base
 
-    def _build_request_body(self, message: str) -> dict[str, Any]:
+    def _build_request_body(self, message: str) -> Any:
         """Build the request body for the streaming request."""
         if self._openai_mode:
             self._conversation.append({"role": "user", "content": message})
@@ -104,13 +104,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
                 "messages": list(self._conversation),
                 "stream": True,
             }
-        # Generic SSE: send message in configurable field
-        rest = self._config.rest
-        field = rest.message_field if rest else "message"
-        body: dict[str, Any] = {field: message, "stream": True}
-        if rest and rest.extra_body:
-            body.update(rest.extra_body)
-        return body
+        return (self._config.rest or RestConfig()).request_body(message, stream=True)
 
     # ── BaseProtocolHandler Implementation ───────────────────────
 

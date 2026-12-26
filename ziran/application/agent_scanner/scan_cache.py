@@ -86,6 +86,8 @@ class CacheContext(BaseModel):
     memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
     # --composite: its encodings and hint (spec 235); absent without it, so old keys stay
     composite: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
+    # the attacked input of a rest.body (spec 266), which the scanner sets; absent without one
+    attack_input: str | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class CacheEntry(BaseModel):

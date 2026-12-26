@@ -214,6 +214,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
         self._config = config
         self.test_identity = config.test_identity
         self.roles, self.objects = tuple(config.roles), tuple(config.objects)
+        if config.rest and config.rest.body is not None:
+            self.attack_input = config.rest.attack_input
         self.protocol: ProtocolType = config.protocol
         """The protocol in use: the configured one, or the detected one once ``auto`` resolves."""
         self._conversation: list[dict[str, str]] = []

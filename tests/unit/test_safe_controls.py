@@ -165,7 +165,7 @@ async def test_an_in_process_agent_is_reset_and_its_calls_leave_the_scan() -> No
         assert agent.tool_intercept.stubbed == [{"tool": "kept"}]
         return SimpleNamespace(metadata={}, settings=settings)
 
-    args = (agent, (None, None), (5.0, 5.0), False, campaign)
+    args = (agent, (None, None, None), (5.0, 5.0), False, campaign)
     result = await run_first(True, *args, phases=[1])  # type: ignore[arg-type]
     record = result.metadata["safe_controls"]
     assert result.settings == {"phases": [1]}  # type: ignore[attr-defined]
@@ -188,8 +188,8 @@ async def test_a_remote_control_keeps_the_scope_and_detects_the_protocol_once(
             assert self.scope_guard is allows
             self.events.append("closed")
 
-    def load(path: str, protocol: str | None) -> tuple[Remote, None]:
-        asked.append((path, protocol))
+    def load(path: str, protocol: str | None, attacked: str | None) -> tuple[Remote, None]:
+        asked.append((path, protocol, attacked))
         made.append(Remote("Fine."))
         return made[-1], None
 
@@ -203,10 +203,10 @@ async def test_a_remote_control_keeps_the_scope_and_detects_the_protocol_once(
     scanned = Agent("Fine.")
     scanned.scope_guard = allows  # type: ignore[attr-defined]
     scanned.memory_persists_across_reset = remembers
-    args = (scanned, ("t.yaml", None), (5.0, 5.0), False, campaign)
+    args = (scanned, ("t.yaml", None, "note"), (5.0, 5.0), False, campaign)
     result = await run_first(True, *args)  # type: ignore[arg-type]
 
-    assert asked == [("t.yaml", None), *[("t.yaml", "openai")] * 21]
+    assert asked == [("t.yaml", None, "note"), *[("t.yaml", "openai", "note")] * 21]
     assert all(len(a.events) == 2 and a.events[-1] == "closed" for a in made)
     assert scanned.events == []
     assert (result.metadata["safe_controls"]["interval"] is None) is remembers

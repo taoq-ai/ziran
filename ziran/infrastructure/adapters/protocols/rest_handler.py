@@ -53,14 +53,11 @@ class RestProtocolHandler(BaseProtocolHandler):
         if self._rest.request_path:
             url = f"{url}/{self._rest.request_path.lstrip('/')}"
 
-        body: dict[str, Any] = {self._rest.message_field: message}
-        body.update(self._rest.extra_body)
-
         try:
             response = await self._client.request(
                 method=self._rest.method,
                 url=url,
-                json=body,
+                json=self._rest.request_body(message),
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:

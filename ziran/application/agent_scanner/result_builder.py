@@ -242,6 +242,8 @@ class ResultBuilder:
             "tools_mode": adapter.tools_mode if adapter is not None else "live",  # spec 143
             **scheduling,
         }
+        if adapter is not None and adapter.attack_input:  # spec 266; absent without a rest.body
+            metadata["attack_input"] = adapter.attack_input
         if priors.snapshots:  # spec 183: local JSON only, never SARIF
             complete = bool(analysis.status["complete"])
             metadata["prior_snapshots"] = priors.dump(
