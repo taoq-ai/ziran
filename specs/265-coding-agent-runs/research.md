@@ -127,7 +127,9 @@ prefix.
 - A size limit for a volume, a processor limit and the log drivers. The security review read the
   defaults from `inspect`: 4 GB of memory with swap for `--memory 2g`, no processor or disk limit.
 - The engine's own additions to a container (proxy variables, mounts from its configuration). The
-  security review measured them. This design answers with the inspection before the start.
+  security review measured them. This design answers with the inspection before the start. The second
+  security review found one that the inspection does not show, a folder from Podman's default mounts file.
+  The started container lists it in `/proc/self/mountinfo`, so the probe reads that list too.
 - What Docker's resolver does with a name on an internal network when no `--dns` is given.
 - fanotify, eBPF and tracing: they need privileges the design does not want.
 

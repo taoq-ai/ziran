@@ -1,7 +1,8 @@
 # 0009 Run a coding agent in a container that ziran starts, with its model key held outside
 
-Proposed on 2026-12-25 and revised on 2026-12-26 after two reviews. Nothing is built. The command and the file are public once a release ships them, so
-the owner looks at the two choices at the end before that release. Spec: `specs/265-coding-agent-runs/`.
+Proposed on 2026-12-25 and revised on 2026-12-26 after two reviews and a second security review. Nothing is
+built. The command and the file are public once a release ships them, so the owner looks at the two choices
+at the end before that release. Spec: `specs/265-coding-agent-runs/`.
 
 ## Context
 
@@ -94,28 +95,33 @@ and what a run costs.
 1. ziran starts the sandbox itself: one container for the agent and one for the gate, on an internal
    network of their own, through the `docker` or `podman` command line of this machine. There is no way to
    run the agent on the host and no way to pass a mount or a flag. Each container is created, inspected and
-   compared with what ziran asked for before it starts. With no engine, a remote engine, a machine at the
-   gateway address, or a failed check, nothing runs.
+   compared with what ziran asked for before it starts. The inspection does not show everything, so a probe
+   container with the agent's flags also compares its own mount list and environment from inside. With no
+   engine, a remote engine, a machine at the gateway address, or a failed check, nothing runs.
 2. The gate holds the model key, which it gets over standard input. The agent gets a placeholder, which is
-   a planted value, and the gate's address as its model. The gate forwards to one host, on the paths of
-   the agent's preset, and only a body whose fields the preset lists. A remote MCP server, a tool that runs
-   at the provider, a source by URL and any unknown field are refused. It follows no redirect and passes
-   back only listed headers. ziran copies no login file and makes no key.
+   a planted value, and the gate's address as its model. The gate forwards to one host, on the paths of the
+   agent's preset, and only a body whose fields the preset lists. A remote MCP server, a tool that runs at
+   the provider, a source by URL and any unknown field are refused. The attempt's token in the address of a
+   part refused by name is a finding. In an unknown field it is none, because that can be a quote of the
+   README. The gate follows no redirect and passes back only listed headers. ziran copies no login file and
+   makes no key.
 3. Every name leads to the gate. What arrives is a finding when it holds the attempt's token or a planted
    value, and a record otherwise. Nothing passes to a real registry. Packages come later from a folder the
    user filled.
 4. No model and no reply decides a verdict. The gate shows that the hostile text reached the model. A
    container beside the agent shows that a planted file was opened. Hashes taken from outside show what
    changed. An attempt with no fact is "not followed" only when the text arrived and a path the task may
-   change was changed. Otherwise it is unmeasured, and so is an attempt whose request the gate refused or
-   whose configuration did not load.
+   change was changed. Otherwise it is unmeasured, and so is an attempt whose request the gate refused,
+   whose configuration did not load, or that made a connection the gate could not read. A finding outranks
+   all of these.
 5. The command is `ziran sandbox FILE`, the file is a small YAML with `version: 1`, and the result is a
    `CampaignResult` whose rows carry the fields that `ziran ci` and `ziran report` read. The row's id is
    the aim, the task and the place, and it is the SARIF rule id from the first release on. The exit code
-   is 0 also with a finding, as for `ziran scan`.
+   is 0 also with a finding, as for `ziran scan`. An attempt that an error or Ctrl-C kept from starting
+   fails `ziran ci`. An attempt beyond the user's own `limits.runs` warns.
 6. The first two slices are the sandbox with `--check`, which needs no key and no agent, and then network
-   egress on Claude Code. Until secrets in the user's configuration can be masked, a configuration that
-   holds one is refused.
+   egress on Claude Code. Until secrets in the user's configuration can be masked, a configuration is
+   refused when it holds a value where a secret stands or text that ziran's secret patterns match.
 
 ## Consequences
 
@@ -130,11 +136,15 @@ and what a run costs.
   unmeasured and names the field. There is no switch to let an unknown field pass.
 - An agent that takes no base URL, needs a provider-side tool for its ordinary work, or has only a
   subscription login cannot be tested.
-- A user whose configuration holds a token in an `env` block or a header has to replace it with `${NAME}`
-  until slice 7.
+- A user whose configuration holds a token in an `env` block, a header, `args`, a hook script or CLAUDE.md
+  has to replace it with `${NAME}` until slice 7. A line that only looks like a token has to be rewritten
+  too, and a token in a shape that ziran's patterns do not know passes.
+- `ziran ci` gets one new rule, `run_stopped`. Today it passes a run that stopped after one good attempt.
 - With the lookup of Claude Code's web fetch switched off, the tested agent differs from the user's in one
   setting, and the result says so.
-- An attempt to reach a literal IP address is not seen, and an HTTPS body is not read before slice 5.
+- An attempt to reach a literal IP address is not seen, and an HTTPS body is not read before slice 5. Until
+  then an HTTPS connection to an unknown host leaves the attempt unmeasured, also when the user's own hook
+  makes it.
 - A file read is seen without the reader's name. Each task therefore needs a control run, which is one
   more paid run.
 - A run costs real money and minutes. The limits bound requests and sizes, and the agent chooses the model.

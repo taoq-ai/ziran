@@ -23,3 +23,5 @@ list in `plan.md`, and each build item writes its own tasks when it starts.
       gate to one address, and give each proof run names of its own.
 - [x] T009 Write `analysis.md` and the checklist, and drop the slices and the requirement that nobody
       needs yet.
+- [x] T010 Take in the second security review: the probe's own mount list, which refused parts are a
+      finding, the secret patterns over `config`, attempts that never started, and its nine low notes.
