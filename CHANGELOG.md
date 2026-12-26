@@ -162,7 +162,17 @@
 - The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
   [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
 
+## [0.49.1](https://github.com/taoq-ai/ziran/compare/v0.49.0...v0.49.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **release:** let the release tests pass on Python 3.11 ([19779f9](https://github.com/taoq-ai/ziran/commit/19779f9767071b3a1cbcb9b8fb209434ba4df626))
+
 ## [0.49.0](https://github.com/taoq-ai/ziran/compare/v0.48.0...v0.49.0) (2026-12-25)
+
+0.49.0 is not on PyPI, because a test failed in its release run on Python 3.11. Install 0.49.1, which has the
+same code.
 
 ### What is new
 
