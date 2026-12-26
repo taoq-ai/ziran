@@ -22,6 +22,8 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
+import yaml
+
 from ziran.domain import canary
 from ziran.domain.entities.sandbox_run import SandboxError
 from ziran.domain.ports.sandbox_engine import Role, SandboxEngine
@@ -67,6 +69,13 @@ def programs() -> dict[str, dict[str, bytes]]:
     found = {k: {n: here.with_name(n).read_bytes() for n in v} for k, v in files.items()}
     found["gate"]["canary.py"] = Path(canary.__file__).read_bytes()
     return found
+
+
+def data() -> dict[str, Any]:
+    """The task that an attempt gives the agent, and the list of what the agent's model may get."""
+    here = Path(__file__)
+    task = yaml.safe_load(here.with_name("fix-failing-test.yaml").read_text())
+    return {"task": task, "agent": json.loads(here.with_name("claude-code.json").read_text())}
 
 
 def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
@@ -373,10 +382,12 @@ class Engine(SandboxEngine):
         words = ("container", "inspect", "--format", "{{json .State}}", f"{self.run}-{role}")
         for _ in range(50):  # the output ends a moment before the container does
             state = json.loads(await self._call(*words))
+            if state["Status"] == "created":  # the start failed, and only Docker has a code for it
+                return 127
             if state["Status"] == "exited":
                 return int(state["ExitCode"])
             await asyncio.sleep(0.1)
-        raise SandboxError(f"the program did not end, or never started: {state['Status']}")
+        raise SandboxError(f"The {role} is {state['Status']} after its output ended")
 
     async def copy_out(self, role: Role, folder: str, most: int) -> bytes:
         words = ["cp", f"{self.run}-{role}:{folder}", "-"]

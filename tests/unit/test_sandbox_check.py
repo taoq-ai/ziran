@@ -1429,10 +1429,10 @@ def test_a_remote_engine_gets_no_command_that_starts_anything(
     assert [line.split()[0] for line in log.read_text().splitlines()] == ["context"]
 
 
-def test_without_check_nothing_is_asked(bin_dir: Path, tmp_path: Path) -> None:
+def test_a_run_without_an_image_asks_no_engine(bin_dir: Path, tmp_path: Path) -> None:
     log = _program(bin_dir, "docker", _docker())
     code, output = _run(_file(tmp_path, "version: 1\n"))
-    assert code == 1 and "only the check" in output and "--check" in output
+    assert code == 1 and "image and model" in output and "--check" in output
     assert not log.exists()
 
 

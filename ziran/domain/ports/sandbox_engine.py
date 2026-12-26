@@ -61,7 +61,7 @@ class SandboxEngine(ABC):
 
     @abstractmethod
     async def exit_code(self, role: Role) -> int:
-        """How the program of a container ended. Raises SandboxError when it never started."""
+        """How the program of a container ended, once its output has: 127 when it could not start."""
 
     @abstractmethod
     async def copy_out(self, role: Role, folder: str, most: int) -> bytes:

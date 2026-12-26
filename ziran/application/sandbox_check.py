@@ -32,7 +32,7 @@ _HOLD = (
 _NO_WAY = "ENETUNREACH"  # what the kernel says to an address without a route
 _SHARED = 64 << 20  # Docker gives every container a /dev/shm of this size, also a read-only one
 _ARRIVALS = ("name_resolved", "request_arrived")
-_ENGINE = ("Error: ", "Error response from daemon: ")  # Podman and Docker, when a start fails
+ENGINE_ERRORS = ("Error: ", "Error response from daemon: ")  # Podman and Docker, when a start fails
 
 #: What Docker and Podman mount in every container: file systems of the kernel, and masks over them.
 _KERNEL_MOUNTS = re.compile(
@@ -130,12 +130,12 @@ async def next_event(lines: AsyncGenerator[str, None], what: str, seconds: int) 
                 with suppress(ValueError):  # a warning of the engine, or why the program failed
                     if isinstance(value := json.loads(line), dict):
                         return value
-                if not said.startswith(_ENGINE):  # its first words have the reason
+                if not said.startswith(ENGINE_ERRORS):  # its first words have the reason
                     said = line
     except TimeoutError:
         said = f"it was silent for {seconds} seconds"
     advice = "The gate image needs python3, version 3.11 or newer"
-    if said.startswith(_ENGINE) and "python3" not in said:
+    if said.startswith(ENGINE_ERRORS) and "python3" not in said:
         advice = "This is the container engine's own error"
     elif "silent" in said or "Errno" in said:  # python3 is there, and something else is wrong
         advice = "Run it again. When it stays, the engine or this machine is short of something"
