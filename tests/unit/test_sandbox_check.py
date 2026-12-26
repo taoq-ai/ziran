@@ -26,7 +26,7 @@ from click.testing import CliRunner
 
 from ziran.application import sandbox_check
 from ziran.application.sandbox_check import check_sandbox, judge
-from ziran.domain.entities.sandbox_run import SandboxError, load_sandbox_file
+from ziran.domain.entities.sandbox_run import SandboxError, SandboxFile, load_sandbox_file
 from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox import leftovers, model, probe
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, surplus
@@ -167,14 +167,15 @@ def _engine(name: Name) -> Engine:
     engine.addresses = [f"10.213.7.{i}" for i in (2, 3, 1, 4, 5, 6)]
     engine.outside = ["10.213.8.2", "10.213.8.1"]
     engine.variables = ["HOME=/home/agent", *IMAGE["Config"]["Env"]]
-    engine._image = IMAGE["Id"]
+    image = {"id": IMAGE["Id"], "variables": engine.variables, "volumes": []}
+    engine._images = {"gate": image, "agent": {**image, "id": "sha256:agent"}}
     return engine
 
 
 @pytest.mark.parametrize("name", ENGINES)
 def test_the_agents_container_is_created_with_these_words(name: Name) -> None:
     engine = _engine(name)
-    engine.image_volumes = ["/data", "/work"]
+    engine._images["gate"]["volumes"] = ["/data", "/work"]
     run = engine.run
     assert engine.words("agent", ["-I", "x"]) == [
         *("create", "--name", f"{run}-agent", "--label", f"ziran.sandbox.owner={owner()}"),
@@ -195,6 +196,20 @@ def test_the_agents_container_is_created_with_these_words(name: Name) -> None:
         *("--mount", "type=volume,dst=/data,readonly"),
         *(IMAGE["Id"], "-I", "x"),
     ]
+
+
+@pytest.mark.parametrize("name", ENGINES)
+def test_the_agents_own_image_starts_its_program_with_nothing_else_changed(name: Name) -> None:
+    engine = _engine(name)
+    engine._images["agent"]["volumes"] = ["/cache"]
+    probe = engine.words("agent", ["-I", "x"])
+    words = engine.words("agent", ["claude", "-p", "x"], {"A": "1", "B": "two words"})
+    assert [word for word in words if word not in probe] == [
+        *("claude", "--workdir", "/work", "A=1", "B=two words"),
+        *("type=volume,dst=/cache,readonly", "sha256:agent", "-p"),
+    ]
+    assert words[words.index("--entrypoint") + 1] == "claude" and words[-2:] == ["-p", "x"]
+    assert "--interactive" not in words
 
 
 @pytest.mark.parametrize("name", ENGINES)
@@ -241,7 +256,17 @@ async def test_the_networks_and_the_volumes_are_made_with_their_limits(name: Nam
         own = f"--opt=o=size={size},nr_inodes=100000,uid=1000,gid=1000"
         assert words[2:5] == ("--opt=type=tmpfs", "--opt=device=tmpfs", own)
     # all of it full still leaves the programs the 2 GiB of the spec
-    assert driver._MEMORY - sum(sizes.values()) == 2 << 30
+    assert engine._memory - sum(sizes.values()) == 2 << 30
+
+
+async def test_the_users_disk_limit_is_shared_out_and_added_to_the_memory() -> None:
+    engine = Scripted("docker")
+    await engine.prepare("python", "agent:1", 512 << 20)
+    assert [*engine.sizes.values()] == [256 << 20, 128 << 20, 128 << 20]
+    assert [words[2] for words in engine.calls if words[0] == "image"] == ["python", "agent:1"]
+    words = engine.words("holder", [])
+    for flag in ("--memory", "--memory-swap"):
+        assert words[words.index(flag) + 1] == str((2 << 30) + (512 << 20))
 
 
 @pytest.mark.parametrize(
@@ -431,6 +456,7 @@ def test_what_the_image_declares_is_no_addition() -> None:
     asked: dict[str, Any] = {
         **{"volumes": engine.volumes, "networks": {f"{engine.run}-net"}, "read_only": True},
         **{"variables": engine.variables, "user": "1000:1000", "image_volumes": ["/data"]},
+        "memory": 3 << 30,
         "filters": {found["HostConfig"]["SecurityOpt"][1]: "the filter of ziran"},
     }
     assert surplus(found, asked) == []
@@ -578,7 +604,7 @@ class Scripted(Engine):
 
 async def _check(engine: Engine) -> dict[str, tuple[bool, str]]:
     files = {"gate": {"gate.py": b"g", "model.py": b"m"}, "probe": {"probe.py": b"p"}}
-    rows = await check_sandbox(engine, files, "python:3.12-slim")
+    rows = await check_sandbox(engine, files, SandboxFile(version=1))
     return {row.name: (row.passed, row.detail) for row in rows}
 
 
@@ -855,7 +881,7 @@ async def test_an_error_at_any_step_removes_everything(name: Name) -> None:
         words for words in whole.calls if words[1] not in ("ls", "rm") and words[0] != "network"
     ]
     # the image, three volumes, each container made and looked at, and what is copied in
-    assert len(steps) == 1 + 3 + 6 + (5 if name == "podman" else 2)
+    assert len(steps) == 1 + 3 + 6 + (4 if name == "podman" else 1)
     for step in steps:
         engine, seen, at = Scripted(name), count(), steps.index(step)
 
@@ -897,9 +923,19 @@ async def test_a_silent_program_ends_the_check(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(sandbox_check, "_START_SECONDS", 0)
     engine = Silent("docker")
-    with pytest.raises(SandboxError, match="it was silent for 0 seconds"):
+    with pytest.raises(SandboxError, match=r"silent for 0 seconds\. Run it again"):
         await _check(engine)
     assert engine.objects == {}
+
+
+async def test_a_program_that_python_ran_is_not_told_to_get_python() -> None:
+    class Failing(Scripted):
+        async def lines(self, which: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
+            yield "OSError: [Errno 98] Address in use"
+
+    with pytest.raises(SandboxError, match=r"Address in use\. Run it again") as error:
+        await _check(Failing("docker"))
+    assert "3.11" not in str(error.value)
 
 
 async def test_the_last_words_of_a_program_that_failed_are_shown() -> None:

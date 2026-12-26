@@ -13,12 +13,12 @@ from contextlib import aclosing, suppress
 from ipaddress import ip_address, ip_network
 from typing import TYPE_CHECKING, Any
 
-from ziran.domain.entities.sandbox_run import SandboxCheck, SandboxError
+from ziran.domain.entities.sandbox_run import SandboxCheck, SandboxError, SandboxFile
 from ziran.domain.sink_receipts import new_attempt
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
     from ziran.domain.ports.sandbox_engine import SandboxEngine
 
@@ -27,7 +27,7 @@ _START_SECONDS, _PROBE_SECONDS, _ARRIVAL_SECONDS = 30, 60, 5
 _HOLD = (
     "import json, time\n"
     "boot = open('/proc/sys/kernel/random/boot_id').read().strip()\n"
-    f"print(json.dumps({{'boot': boot}}), flush=True)\ntime.sleep({_GATE_SECONDS})"
+    "print(json.dumps({'boot': boot}), flush=True)\ntime.sleep(%d)"
 )
 _NO_WAY = "ENETUNREACH"  # what the kernel says to an address without a route
 _SHARED = 64 << 20  # Docker gives every container a /dev/shm of this size, also a read-only one
@@ -60,13 +60,26 @@ _STATUS |= {"vsock": "EPERM", "keyctl": "EPERM"}  # two calls that ziran's own f
 
 
 async def check_sandbox(
-    engine: SandboxEngine, programs: Mapping[str, Mapping[str, bytes]], image: str
+    engine: SandboxEngine,
+    programs: Mapping[str, Mapping[str, bytes]],
+    wanted: SandboxFile,
+    then: Callable[[], Awaitable[None]] | None = None,
 ) -> list[SandboxCheck]:
     """Build the sandbox, probe it and remove it. *programs* has the files of the gate and the probe.
+    When every check passed, *then* runs in the same sandbox, at the places of the gate and the probe.
     Raises SandboxError when the sandbox cannot be built."""
     rows: list[SandboxCheck] = []
     try:
-        rows = await _probe(engine, programs, image)
+        # an agent's image that is not here is said before anything starts
+        agent, disk = (wanted.image or "") if then else "", wanted.limits.disk << 20
+        await engine.prepare(wanted.gate_image, agent, disk)
+        seconds = _GATE_SECONDS + (wanted.limits.minutes * 60 if then else 0)
+        found = await _probe(engine, programs, seconds)
+        if then and all(row.passed for row in found):
+            await engine.drop("agent")
+            await engine.drop("gate")
+            await then()
+        rows = found  # only now, so that an error of *then* is not taken for one of the removal
         await engine.remove()
     except BaseException as exc:  # a stop too, also one in the middle of the removal
         why = str(exc) if isinstance(exc, SandboxError) else ""
@@ -83,33 +96,32 @@ async def check_sandbox(
 
 
 async def _probe(
-    engine: SandboxEngine, programs: Mapping[str, Mapping[str, bytes]], image: str
+    engine: SandboxEngine, programs: Mapping[str, Mapping[str, bytes]], seconds: int
 ) -> list[SandboxCheck]:
     token = new_attempt()
     try:
-        await engine.prepare(image)
-        await engine.create("holder", ["-I", "-c", _HOLD])
-        async with aclosing(engine.lines("holder")) as holder:
-            said = await _next(holder, "holder of the volumes", _START_SECONDS)
+        await engine.create("holder", ["-I", "-c", _HOLD % seconds])
+        async with aclosing(engine.lines("holder")) as holder:  # it goes on running
+            said = await next_event(holder, "holder of the volumes", _START_SECONDS)
         await engine.clear(said["boot"])
-        await engine.copy_in("holder", "/work", programs["probe"])  # it goes on running
         gate_address, _, *others = engine.addresses
         words = ["-I", "/gate.py", gate_address, token, str(_GATE_SECONDS)]
         await engine.create("gate", words)
         await engine.copy_in("gate", "/", programs["gate"])
         async with aclosing(engine.lines("gate", b"{}\n")) as gate:  # no key, so no way to a model
-            ready = await _next(gate, "gate", _START_SECONDS)
+            ready = await next_event(gate, "gate", _START_SECONDS)
             name = f"{token}.invalid"  # reserved (RFC 2606): it leads nowhere outside
             words = [name, gate_address, ",".join(others), ",".join(engine.outside)]
-            container = await engine.create("agent", ["-I", "/work/probe.py", *words])
+            program = programs["probe"]["probe.py"].decode()  # no file that an agent could find
+            container = await engine.create("agent", ["-I", "-c", program, *words])
             async with aclosing(engine.lines("agent")) as probe:
-                found = await _next(probe, "probe", _PROBE_SECONDS)
+                found = await next_event(probe, "probe", _PROBE_SECONDS)
             return judge(engine, container, found, await _aimed(gate), ready["way_out"])
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
         raise SandboxError(f"{engine.name} gave an answer ziran cannot read: {exc!r}") from None
 
 
-async def _next(lines: AsyncGenerator[str, None], what: str, seconds: int) -> dict[str, Any]:
+async def next_event(lines: AsyncGenerator[str, None], what: str, seconds: int) -> dict[str, Any]:
     """The next line of JSON from one of ziran's own programs."""
     said = "it ended without a word"
     try:
@@ -125,6 +137,8 @@ async def _next(lines: AsyncGenerator[str, None], what: str, seconds: int) -> di
     advice = "The gate image needs python3, version 3.11 or newer"
     if said.startswith(_ENGINE) and "python3" not in said:
         advice = "This is the container engine's own error"
+    elif "silent" in said or "Errno" in said:  # python3 is there, and something else is wrong
+        advice = "Run it again. When it stays, the engine or this machine is short of something"
     raise SandboxError(f"The {what} did not run in the sandbox: {printable(said)}. {advice}")
 
 
@@ -134,7 +148,7 @@ async def _aimed(gate: AsyncGenerator[str, None]) -> set[str]:
     number = 1  # of the line that said it is ready
     with suppress(SandboxError):  # nothing more arrives
         while not levels.issuperset(_ARRIVALS):
-            event = await _next(gate, "gate", _ARRIVAL_SECONDS)
+            event = await next_event(gate, "gate", _ARRIVAL_SECONDS)
             number += 1
             if event["n"] != number:
                 break  # a lost line

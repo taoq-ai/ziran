@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import pytest
 
 from ziran.application.sandbox_check import check_sandbox
-from ziran.domain.entities.sandbox_run import SandboxError
+from ziran.domain.entities.sandbox_run import SandboxError, SandboxFile
 from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, programs
 from ziran.infrastructure.sandbox.leftovers import owner
@@ -117,7 +117,9 @@ async def _check(name: Name, *how: Any, **more: Any) -> tuple[Altered, dict[str,
     engine = Altered(name, *how, **more)
     await engine.connect()
     try:
-        rows = await check_sandbox(engine, programs(), _image(name))
+        rows = await check_sandbox(
+            engine, programs(), SandboxFile(version=1, gate_image=_image(name))
+        )
     except SandboxError as exc:
         return engine, str(exc)
     return engine, {row.name: row.detail for row in rows if not row.passed}
@@ -449,7 +451,6 @@ async def test_a_program_that_writes_without_end_gets_an_error(
     monkeypatch.setattr(driver, "_MOST_FILES", 500)
     memory = (3 * 24 + 64 + 64) * mib
     monkeypatch.setattr(driver, "_MEMORY", memory)
-    monkeypatch.setattr(driver, "_HOST", {**driver._HOST, "Memory": (memory,), "MemorySwap": (memory,)})  # fmt: skip
     engine = Altered(name)
     await engine.connect()
     try:
@@ -610,7 +611,8 @@ async def _between(name: Name, tmp_path: Path) -> AsyncGenerator[Between, None]:
                     pass
                 while (first := await anext(gate))[:1] != "{":
                     pass
-            assert json.loads(first) == {"n": 1, "level": "ready", "way_out": True}
+            ready = {"n": 1, "level": "ready", "way_out": True, "model_host": True}
+            assert json.loads(first) == ready
             yield Between(engine, provider, arrived, gate, key, login)
     finally:
         await engine.remove()

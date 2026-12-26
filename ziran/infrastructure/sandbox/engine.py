@@ -18,7 +18,7 @@ import shutil
 import sys
 import tarfile
 from ipaddress import ip_address, ip_network
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
@@ -55,7 +55,6 @@ _HOST: dict[str, tuple[object, ...]] = {
     "UsernsMode": ("",),
     **dict.fromkeys(("Devices", "DeviceRequests", "VolumesFrom", "GroupAdd"), (None, [])),
     "PortBindings": (None, {}),
-    **dict.fromkeys(("Memory", "MemorySwap"), (_MEMORY,)),
     "PidsLimit": (_PROCESSES,),
     "NanoCpus": (_PROCESSORS * 10**9,),
 }
@@ -104,7 +103,9 @@ def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
         more.append(f"the user {config['User']}")
     return more + [
         f"{key} {json.dumps(host.get(key))}"
-        for key, allowed in _HOST.items()
+        for key, allowed in (
+            _HOST | dict.fromkeys(("Memory", "MemorySwap"), (asked["memory"],))
+        ).items()
         if host.get(key) not in allowed
     ]
 
@@ -121,7 +122,9 @@ class Engine(SandboxEngine):
         self.variables: list[str] = []
         self.image_volumes: list[str] = []
         self.passed_over: list[str] = []  # why another engine was not taken
-        self._image = ""
+        self._images: dict[str, dict[str, Any]] = {}  # of the gate and of the agent
+        self._memory = _MEMORY
+        self._given: asyncio.StreamWriter | None = None  # the standard input of the gate
         self._machine = False  # Podman's own, around its containers
         self._until = math.inf
         self._label = ("--label", f"{OWNER}={owner()}")
@@ -194,7 +197,8 @@ class Engine(SandboxEngine):
             pass  # no address that can be read, so nothing shows that it is this computer
         raise self._remote(address or "no connection of that name")
 
-    async def prepare(self, image: str) -> None:
+    async def _inspect(self, image: str) -> dict[str, Any]:
+        """The digest, the variables and the unnamed volumes of an image."""
         try:
             found = json.loads(await self._call("image", "inspect", image))[0]
         except SandboxError as exc:
@@ -204,12 +208,20 @@ class Engine(SandboxEngine):
                 f"The image {image} is not on this machine, and ziran pulls nothing. "
                 f"Run: {self.name} pull {image}"
             ) from None
-        self._image = found["Id"]
-        self.variables = ["HOME=/home/agent", *(found["Config"].get("Env") or [])]
-        self.image_volumes = [*(found["Config"].get("Volumes") or {})]
-        for place in self.image_volumes:
+        volumes = [*(found["Config"].get("Volumes") or {})]
+        for place in volumes:
             if not re.fullmatch(r"/[\w./-]+", place, re.ASCII):  # a comma would add to the mount
                 raise SandboxError(f"The image {image} has a volume at {printable(place)}")
+        variables = ["HOME=/home/agent", *(found["Config"].get("Env") or [])]
+        return {"id": found["Id"], "variables": variables, "volumes": volumes}
+
+    async def prepare(self, image: str, agent: str = "", disk: int = 1 << 30) -> None:
+        self._images = {name: await self._inspect(name) for name in (image, agent) if name}
+        self._images = {"gate": self._images[image], "agent": self._images[agent or image]}
+        self.variables = self._images["gate"]["variables"]
+        self.image_volumes = self._images["gate"]["volumes"]
+        self.sizes = {path: size * disk >> 30 for path, size in self.sizes.items()}
+        self._memory = _MEMORY - (1 << 30) + disk
         inner = ["-o", _ISOLATED] if self.name == "docker" else ["--disable-dns"]
         self.addresses = await self._network("net", "--internal", *inner)
         self.outside = (await self._network("out"))[0:3:2]
@@ -249,16 +261,23 @@ class Engine(SandboxEngine):
         elif here and not self._machine:
             raise self._remote("its containers see another start of the kernel than this machine")
 
-    def words(self, role: Role, arguments: Sequence[str]) -> list[str]:
+    def words(
+        self, role: Role, arguments: Sequence[str], variables: Mapping[str, str] | None = None
+    ) -> list[str]:
         """The command that creates the container of *role*."""
+        image = self._images["gate" if variables is None else "agent"]
+        program, *arguments = ["python3", *arguments] if variables is None else arguments
         words = ["create", "--name", f"{self.run}-{role}", *self._label, "--pull", "never"]
         words += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
         words += ["--security-opt", f"seccomp={_FILTER}", "--cgroupns", "private"]
         words += ["--user", f"{_USERS[role]}:{_USERS[role]}", "--pids-limit", str(_PROCESSES)]
         words += ["--ulimit", "core=0"]  # a crash writes no memory, and no key, to the host's disk
-        words += ["--memory", str(_MEMORY), "--memory-swap", str(_MEMORY)]
+        words += ["--memory", str(self._memory), "--memory-swap", str(self._memory)]
         words += ["--cpus", str(_PROCESSORS), "--log-driver", "none", "--no-healthcheck"]
-        words += ["--env", "HOME=/home/agent", "--entrypoint", "python3"]
+        words += ["--env", "HOME=/home/agent", "--entrypoint", program]
+        if variables is not None:
+            words += ["--workdir", "/work"]
+            words += [word for k, v in variables.items() for word in ("--env", f"{k}={v}")]
         if self.name == "podman":
             # it passes on the proxy variables of the host and the names in its hosts file
             words += ["--http-proxy=false", "--no-hosts"]
@@ -279,22 +298,26 @@ class Engine(SandboxEngine):
             words += ["--read-only", *(["--read-only-tmpfs=false"] * (self.name == "podman"))]
             for path, volume in self.volumes.items():
                 words += ["--mount", f"type=volume,src={volume},dst={path}"]
-        for path in self.image_volumes:  # on the disk of the host, where nothing limits them
+        for path in image["volumes"]:  # on the disk of the host, where nothing limits them
             if role == "gate" or path not in self.volumes:
                 words += ["--mount", f"type=volume,dst={path},readonly"]
-        return [*words, self._image, *arguments]
+        return [*words, image["id"], *arguments]
 
-    async def create(self, role: Role, arguments: Sequence[str]) -> str:
-        await self._call(*self.words(role, arguments))
+    async def create(
+        self, role: Role, arguments: Sequence[str], variables: Mapping[str, str] | None = None
+    ) -> str:
+        await self._call(*self.words(role, arguments, variables))
+        image = self._images["gate" if variables is None else "agent"]
         rules = json.dumps(json.loads(_FILTER.read_bytes()), separators=(",", ":"))
         networks = {"holder": ["none"], "gate": [f"{self.run}-net", f"{self.run}-out"]}
         asked = {
             # Podman says where it read the filter, Docker what it read
             "filters": {f"seccomp={own}": "the filter of ziran" for own in (_FILTER, rules)},
             "volumes": {} if role == "gate" else self.volumes,
-            "image_volumes": self.image_volumes,
+            "image_volumes": image["volumes"],
             "networks": {*networks.get(role, [f"{self.run}-net"])},
-            "variables": self.variables,
+            "variables": [*image["variables"], *(f"{k}={v}" for k, v in (variables or {}).items())],
+            "memory": self._memory,
             "read_only": role != "gate",  # Docker copies nothing into a read-only root
             "user": f"{_USERS[role]}:{_USERS[role]}",
         }
@@ -311,11 +334,15 @@ class Engine(SandboxEngine):
 
     async def copy_in(self, role: Role, folder: str, files: Mapping[str, bytes]) -> None:
         stream = io.BytesIO()
+        # a folder that the engine makes for a file is root's, and nothing in it could be replaced
+        folders = {str(up): None for name in files for up in [*PurePosixPath(name).parents][-2::-1]}
         with tarfile.open(fileobj=stream, mode="w") as archive:
-            for name, content in files.items():
+            for name, content in {**folders, **files}.items():
                 entry = tarfile.TarInfo(name)
-                entry.size, entry.uid, entry.gid = len(content), _USERS[role], _USERS[role]
-                archive.addfile(entry, io.BytesIO(content))
+                entry.type = tarfile.DIRTYPE if content is None else tarfile.REGTYPE
+                entry.size, entry.mode = len(content or b""), 0o755  # a hook is a program
+                entry.uid = entry.gid = _USERS[role]
+                archive.addfile(entry, io.BytesIO(content or b""))
         await self._call("cp", "-", f"{self.run}-{role}:{folder}", data=stream.getvalue())
 
     async def lines(self, role: Role, given: bytes = b"") -> AsyncGenerator[str, None]:
@@ -326,10 +353,50 @@ class Engine(SandboxEngine):
         try:
             if process.stdin:
                 process.stdin.write(given)  # an engine that ended says why in its output
-            async for line in process.stdout:
+                self._given = process.stdin
+            while True:
+                try:
+                    line = await process.stdout.readline()
+                except ValueError:  # over the limit, and dropped: the gate's numbers show a gap
+                    continue
+                if not line:
+                    return
                 yield line.decode(errors="replace").rstrip()
         finally:
             await self._stop(process)
+
+    def finish(self) -> None:
+        if self._given:
+            self._given.close()
+
+    async def exit_code(self, role: Role) -> int:
+        words = ("container", "inspect", "--format", "{{json .State}}", f"{self.run}-{role}")
+        for _ in range(50):  # the output ends a moment before the container does
+            state = json.loads(await self._call(*words))
+            if state["Status"] == "exited":
+                return int(state["ExitCode"])
+            await asyncio.sleep(0.1)
+        raise SandboxError(f"the program did not end, or never started: {state['Status']}")
+
+    async def copy_out(self, role: Role, folder: str, most: int) -> bytes:
+        words = ["cp", f"{self.run}-{role}:{folder}", "-"]
+        process = await self._start(words, stderr=asyncio.subprocess.DEVNULL)
+        assert process.stdout is not None
+        try:
+            async with asyncio.timeout(_COMMAND_SECONDS):
+                await process.stdout.readexactly(most + 1)
+        except asyncio.IncompleteReadError as exc:  # it ended before that
+            if await process.wait() == 0:
+                return exc.partial
+        except TimeoutError:
+            pass
+        finally:
+            await self._stop(process)
+        raise SandboxError(f"{folder} could not be read, or is over {most >> 20} MiB")
+
+    async def drop(self, role: Role) -> None:
+        if left := await self._remove([("container", "", "", f"{self.run}-{role}")]):
+            raise SandboxError(f"The {role} could not be removed. Remove it with: {left[0]}")
 
     async def remove(self) -> None:
         self._until = asyncio.get_running_loop().time() + _REMOVE_SECONDS
