@@ -9,8 +9,9 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from ziran.application.static_analysis.python_imports import Folder, ImportedNames
 from ziran.application.static_analysis.python_names import _dotted
@@ -36,8 +37,8 @@ if TYPE_CHECKING:
 
 _NO_SIDE: When = frozenset()
 _GONE = (-1, 0)  # in a ``When``: replaced before the agent gets it, but for a break or an error
-# of a dict: what it is, and what kind; a "name" stands for a text, None can be anything
-_Key = tuple[object, Literal["text", "name", "member"] | None]
+# of a dict: what it is, and its kind. Two of one kind are apart, but a "name" or None can be any key
+_Key = tuple[object, object]
 _Items = dict[_Key, list[ast.expr]]
 _MAX_DEPTH = 20  # a list in a variable in a call in a variable ...
 _MAKES_AGENT = re.compile(
@@ -131,6 +132,7 @@ class SourceFile(ImportedNames):
         self._made: dict[int, PythonTool] = {}
         self._taken: set[object] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
+        self._members = cache(_members)
         self._returned: set[int] = set()  # the values that a function returns
         self._own = _NO_SIDE  # the sides that this call is on
         self._when = _NO_SIDE  # and those that lead to the value that is read
@@ -538,7 +540,7 @@ class SourceFile(ImportedNames):
         if other:
             name = (self.names(holder)[1] or ["the value"])[-1]
             choices = [same, *other] if same else [*other, *([value] for value in default)]
-            own = 1 if same and self._key(key)[1] == "member" else None  # another is no Enum
+            own = 1 if same and isinstance(self._key(key)[0], tuple) else None  # a member
             self._one_of(agent, holder, choices, f"'{name}'", depth, False, own)
 
     def _key(self, node: ast.expr) -> _Key:
@@ -547,23 +549,19 @@ class SourceFile(ImportedNames):
             return node.value, "text"
         base, parts = self.names(node)
         if base:
-            text = ast.dump(node)
-            return id(node) if "Call(" in text else text, None
+            return id(node) if "Call(" in (text := ast.dump(node)) else text, None
         bound = self.find(node, parts)
         alone = len(bound) == 1 and self._variable.get(id(bound[0].node), parts[0]) == parts[0]
         if alone and isinstance(bound[0].node, ast.Constant) and len(parts) == 1:
             return bound[0].node.value, "name"  # USER = "user"
-        owner = bound[0].node if len(bound) == 1 and len(parts) == 2 + bound[0].passed else None
-        if isinstance(owner, ast.ClassDef):  # two members with one value are one key
-            held = [b.node for b in self.member(owner, parts[-1])]
-            if len(held) == 1 and isinstance(held[0], ast.Constant):
-                own = self._variable.get(id(held[0]), parts[-1]) == parts[-1]  # else A = B = "x"
-                value = held[0].value, own or parts[-1], owner if owner.bases else None
-                return value, "member" if own else None
         # by what it is and not by its import, since two files can import it
         what = tuple((b.path or b.node, *parts[1 + b.passed :]) for b in bound)
+        if len(bound) == 1 < len(what[0]) and isinstance(owner := bound[0].node, ast.ClassDef):
+            name = ".".join(map(str, what[0][1:]))
+            once = len(self.member(owner, name)) == 1 and not self.is_patched(owner, name)
+            return (once and self._members(owner).get(name)) or (what, "name")
         fixed = bound and all(b.kind in ("definition", "import") for b in bound)
-        return (what, "member") if fixed else ((*parts, what), None)
+        return (what, "import") if fixed else ((*parts, what), None)
 
     def _items(self, agent: PythonAgent, holder: ast.expr, here: bool = True) -> _Items:
         """The values of a dict or a list by key. Empty if unsure."""
@@ -651,11 +649,28 @@ class SourceFile(ImportedNames):
 def _under(items: _Items, key: _Key) -> tuple[list[ast.expr], list[list[ast.expr]]]:
     """What stands under *key*, and what stands under each other key that can be the same."""
     same = [v for k, values in items.items() if k[0] == key[0] for v in values]
-    apart = ("text", "member") if same else ("text",)  # two of one kind here are two keys
-    other = [
-        v for k, v in items.items() if k[0] != key[0] and (k[1] != key[1] or k[1] not in apart)
-    ]
+    sure = key[1] not in ("name", None) and (same or key[1] == "text")
+    other = [v for k, v in items.items() if k[0] != key[0] and not (sure and k[1] == key[1])]
     return same, other if same or other else [*items.values()]
+
+
+def _members(owner: ast.ClassDef) -> dict[str, _Key]:
+    """The members of a class as keys, without those that can have the value of another one."""
+    found: dict[str, ast.AST] = {}
+    for one in owner.body:
+        match one:
+            case ast.Assign([ast.Name(name)], value) | ast.AnnAssign(ast.Name(name), _, value):
+                found[name] = value or one
+            case ast.FunctionDef(name) if owner.bases and re.match("__(new|init|eq)__|_gen", name):
+                return {}
+    bases = [_dotted(base)[1][-1:] for base in owner.bases]
+    texts = {k: v.value for k, v in found.items() if isinstance(v, ast.Constant)}
+    autos = {k: k for k, v in found.items() if "auto" in _dotted(getattr(v, "func", owner))[1]}
+    texts = texts or {k: k.lower() for k in autos if bases == [["StrEnum"]]}
+    if texts and bases in ([], [["str"], ["Enum"]], [["StrEnum"]]):  # equal to a text
+        return {k: (str(v) if bases else v, "text") for k, v in texts.items()}
+    kind = "text" if bases == [["Enum"]] else owner  # an Enum is equal to no text
+    return {k: ((owner, v), kind) for k, v in (texts or autos).items()}
 
 
 def _lists(value: ast.expr, is_list: Callable[[ast.AST], bool]) -> Iterator[ast.expr]:

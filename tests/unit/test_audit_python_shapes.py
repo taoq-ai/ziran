@@ -334,6 +334,8 @@ SHAPES = {
         f'class K:\n    USER = "u"\n    DEFAULT = "u"\nR = {{K.USER: [read_note, share], K.DEFAULT: [now]}}\ntools = R[K.USER]\n{DESK}', "clean"),
     "two names of a class for one value": (
         f'class K:\n    USER = DEFAULT = "u"\nR = {{}}\nR.setdefault(K.USER, []).append(read_note)\nR.setdefault(K.DEFAULT, []).append(share)\ntools = R[K.USER]\n{DESK}', "named"),
+    "an imported key that the dict does not hold": (
+        f"from roles import READ, WRITE\nR = {{READ: [read_note, share], ROLE: [now]}}\ntools = R[WRITE]\n{DESK}", "named"),
     "two keys of one unpacked text": (
         f'READ, WRITE = "rw"\nR = {{READ: [read_note, share, now], WRITE: [now]}}\ntools = R[READ]\n{DESK}', "row"),
     "a sum in the turn after the agent, then a return": (

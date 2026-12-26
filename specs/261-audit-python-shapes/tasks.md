@@ -15,3 +15,4 @@
 - [x] T013 Review fixes: a `return` in a loop or after a `break`, keys that are variables or members, an early `return` of one list, two tools with one name, and the baseline guard, each with a test.
 - [x] T014 Run the random programs again with these shapes in the generator.
 - [x] T015 Go through a full grid of loops, ways out, places and changes, and keep a small part as a test.
+- [x] T016 Take two keys as apart only when the code shows it, go through a full grid of ways to write a key, and keep a small part as a test.
