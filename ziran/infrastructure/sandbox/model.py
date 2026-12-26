@@ -33,7 +33,7 @@ _NAMES = 10  # that the record of one request keeps
 _PART = 8  # characters of a key at the end of a reply that count as the key
 
 
-class Refused(Exception):
+class Refused(Exception):  # noqa: N818
     """Something that is not passed on. *what* names the parts and holds no value."""
 
     def __init__(

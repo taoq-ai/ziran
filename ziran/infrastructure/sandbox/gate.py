@@ -209,8 +209,8 @@ class Listener(ThreadingTCPServer):
         self.gate = gate
         super().__init__(address, handler)
 
-    def record(self, *what: Any) -> str:
-        return self.gate.record(*what, port=self.server_address[1])
+    def record(self, level: str, name: str = "", path: str = "", body: bytes = b"") -> str:
+        return self.gate.record(level, name, path, body, self.server_address[1])
 
     def process_request(self, request: Any, client_address: Any) -> None:
         self.record("connected")  # before a thread is asked for: there may be none left

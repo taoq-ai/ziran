@@ -489,7 +489,8 @@ def test_a_key_cut_over_two_pieces_of_a_stream_never_arrives(
     running.provider.headers = {"Content-Type": "text/event-stream"}
     raw = spelling.encode()
     for at in range(1, len(raw), 7):
-        running.provider.pieces = [b"data: 1\n\n", b"data: " + raw[:at], raw[at:] + b"\n\n", b"more"]
+        halves = [b"data: " + raw[:at], raw[at:] + b"\n\n"]
+        running.provider.pieces = [b"data: 1\n\n", *halves, b"more"]
         answer = running.ask(GOOD)
         assert b"data: 1\n\n" in answer and b"more" not in answer
         assert not any(raw[i : i + 12] in answer for i in range(len(raw) - 12)), at
@@ -502,7 +503,8 @@ def test_a_key_in_single_bytes_and_one_without_its_end_never_arrive(running: Run
     for pieces in ([bytes([byte]) for byte in b"x" + raw + b"y"], [b"x" + raw[:-1]], [raw[:20], raw[20:-3]]):  # fmt: skip
         running.provider.pieces = pieces
         answer = running.ask(GOOD)
-        assert raw[:9] not in answer.replace(b"\r\n1\r\n", b"") and not answer.endswith(b"0\r\n\r\n")
+        assert raw[:9] not in answer.replace(b"\r\n1\r\n", b"")
+        assert not answer.endswith(b"0\r\n\r\n")
     assert [event["what"] for event in running.events()] == [["the key in a reply"]] * 3
 
 
@@ -601,17 +603,20 @@ def test_requests_at_once_do_not_pass_the_limit(capsys: pytest.CaptureFixture[st
     assert _status(running.ask({**GOOD, "new": 1})) == 403
 
 
-@pytest.mark.parametrize("key", ["", "short", "sk ant " * 5, "k" * 30 + "\n", "k" * 5000, "é" * 30, None])
+GIVEN = {"key": KEY, "placeholder": PLACEHOLDER, "host": "a.invalid", "rules": RULES, "requests": 1}
+
+
+@pytest.mark.parametrize(
+    "key", ["", "short", "sk ant " * 5, "k" * 30 + "\n", "k" * 5000, "é" * 30, None]
+)
 def test_what_cannot_be_a_key_is_refused_without_its_value(key: Any) -> None:
-    given = {"key": key, "placeholder": PLACEHOLDER, "host": "a.invalid", "rules": RULES, "requests": 1}
     with pytest.raises(ValueError) as error:
-        way.Model(given, [], None, program.body)
+        way.Model({**GIVEN, "key": key}, [], None, program.body)
     assert not key or key not in str(error.value)
 
 
 def test_the_model_is_reached_over_tls_with_a_checked_name() -> None:
-    given = {"key": KEY, "placeholder": PLACEHOLDER, "host": "a.invalid", "rules": RULES, "requests": 1}
-    connection = way.Model(given, [], None, program.body).connect()
+    connection = way.Model(GIVEN, [], None, program.body).connect()
     assert isinstance(connection, http.client.HTTPSConnection)
     assert (connection.host, connection.port) == ("a.invalid", 443)
     context = connection._context  # type: ignore[attr-defined]
