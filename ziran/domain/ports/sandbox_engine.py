@@ -24,13 +24,9 @@ class SandboxEngine(ABC):
     image_volumes: Sequence[str]  # where the gate's image declares unnamed volumes
 
     @abstractmethod
-    async def has_image(self, image: str) -> bool:
-        """Whether *image* is on this machine. Nothing is pulled."""
-
-    @abstractmethod
     async def prepare(self, image: str) -> None:
         """Remove what dead runs left, then make the network and the volumes. Every container
-        starts from *image*, by the digest it has now."""
+        starts from *image*, by the digest it has now. Nothing is pulled."""
 
     @abstractmethod
     async def create(self, role: Role, arguments: Sequence[str]) -> str:

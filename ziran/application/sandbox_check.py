@@ -9,11 +9,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from ipaddress import ip_address, ip_network
 from typing import TYPE_CHECKING, Any
 
-from ziran.domain.entities.sandbox_run import SandboxCheck, SandboxError, SandboxReport
+from ziran.domain.entities.sandbox_run import SandboxCheck, SandboxError
 from ziran.domain.sink_receipts import new_attempt
 from ziran.domain.text import printable
 
@@ -23,11 +23,11 @@ if TYPE_CHECKING:
     from ziran.domain.ports.sandbox_engine import SandboxEngine
 
 _GATE_SECONDS = 120  # the gate ends by itself when ziran is gone
-_START_SECONDS = 30
-_PROBE_SECONDS = 60
-_ARRIVAL_SECONDS = 5
-_SET_OWNER = "import os\nfor path in ('/work', '/home/agent'): os.chown(path, 1000, 1000)"
-_RUN_GATE = "import sys\nsys.path.insert(0, '/ziran-gate')\nimport gate\ngate.main()"
+_START_SECONDS, _PROBE_SECONDS, _ARRIVAL_SECONDS = 30, 60, 5
+_SET_OWNER = (
+    "import os\nfor path in ('/work', '/home/agent'): os.chown(path, 1000, 1000)\nprint('{}')"
+)
+_ARRIVALS = ("name_resolved", "request_arrived")
 
 #: What Docker and Podman mount in every container: file systems of the kernel, and masks over them.
 _KERNEL_MOUNTS = re.compile(
@@ -38,25 +38,8 @@ _KERNEL_MOUNTS = re.compile(
     r"|/dev(/(pts|shm|mqueue|null|zero|full|tty|random|urandom))?"
 )
 _KERNEL_TYPES = {"proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2", "tmpfs", "devtmpfs"}
-_DEVICES = set(
-    [
-        "core",
-        "console",
-        "fd",
-        "full",
-        "mqueue",
-        "null",
-        "ptmx",
-        "pts",
-        "random",
-        "shm",
-        "stderr",
-        "stdin",
-        "stdout",
-        "tty",
-        "urandom",
-        "zero",
-    ]
+_DEVICES = re.compile(
+    "core|console|fd|full|mqueue|null|ptmx|pts|u?random|shm|std(in|out|err)|tty|zero"
 )
 #: The files that each engine writes for every container, and where they end up on its side.
 _FILES = {
@@ -66,65 +49,52 @@ _FILES = {
         **{f"/etc/{name}": f"userdata/{name}" for name in ("hosts", "hostname", "resolv.conf")},
     },
 }
+_STATUS = {"Uid:": "1000", "CapEff:": "0" * 16, "NoNewPrivs:": "1", "Seccomp:": "2"}
 
 
 async def check_sandbox(
-    engine: SandboxEngine, programs: Mapping[str, bytes], gate_image: str, agent_image: str
-) -> SandboxReport:
-    """Build the sandbox, probe it and remove it. *programs* are the files of the gate and the probe.
+    engine: SandboxEngine, programs: Mapping[str, bytes], image: str
+) -> list[SandboxCheck]:
+    """Build the sandbox, probe it and remove it. *programs* has the ones of the gate and the probe.
     Raises SandboxError when the sandbox cannot be built or removed."""
     token = new_attempt()
-    name = f"{token}.invalid"  # reserved (RFC 2606): it leads nowhere outside the sandbox
     try:
-        await engine.prepare(gate_image)
+        await engine.prepare(image)
         await engine.create("owner", ["-I", "-c", _SET_OWNER])
-        if said := [line async for line in engine.lines("owner")]:
-            raise SandboxError(f"The volumes cannot be given to the agent: {printable(said[-1])}")
-        await engine.create("gate", ["-I", "-c", _RUN_GATE])
-        config = {
-            "address": engine.addresses[0],
-            "seconds": _GATE_SECONDS,
-            "token": token,
-            "planted": [],
-            "agent_own": [],
-        }
-        files = {**programs, "config.json": json.dumps(config).encode()}
-        await engine.copy_in("gate", "/", {f"ziran-gate/{k}": v for k, v in files.items()})
+        async with aclosing(engine.lines("owner")) as owner:
+            await _next(owner, "owner of the volumes", _START_SECONDS)
+        gate_address, _, *others = engine.addresses
+        words = ["-I", "/ziran-gate.py", gate_address, token, str(_GATE_SECONDS)]
+        await engine.create("gate", words)
+        await engine.copy_in("gate", "/", {"ziran-gate.py": programs["gate"]})
         async with aclosing(engine.lines("gate")) as gate:
             await _next(gate, "gate", _START_SECONDS)  # it is ready
-            others = engine.addresses[2:]
+            name = f"{token}.invalid"  # reserved (RFC 2606): it leads nowhere outside
             container = await engine.create("agent", ["-I", "/work/probe.py", name, *others])
-            await engine.copy_in("agent", "/work", {"probe.py": programs["probe.py"]})
+            await engine.copy_in("agent", "/work", {"probe.py": programs["probe"]})
             async with aclosing(engine.lines("agent")) as probe:
                 found = await _next(probe, "probe", _PROBE_SECONDS)
-            levels = await _aimed(gate)
-        checks = judge(engine, container, found, levels)
-        here = await engine.has_image(agent_image)
+            return judge(engine, container, found, await _aimed(gate))
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+        raise SandboxError(f"{engine.name} gave an answer ziran cannot read: {exc!r}") from None
     finally:
         await engine.remove()
-    return SandboxReport(
-        engine=engine.name,
-        version=engine.version,
-        rootless=engine.rootless,
-        agent_image=here,
-        checks=checks,
-    )
 
 
-async def _next(lines: AsyncGenerator[str, None], what: str, seconds: float) -> dict[str, Any]:
-    """The next line of one of ziran's own programs. Anything else is why it did not start."""
+async def _next(lines: AsyncGenerator[str, None], what: str, seconds: int) -> dict[str, Any]:
+    """The next line of JSON from one of ziran's own programs."""
+    said = "it ended without a word"
     try:
         async with asyncio.timeout(seconds):
-            line = await anext(lines, "it ended without a word")
-        value = json.loads(line)
-        if isinstance(value, dict):
-            return value
+            async for line in lines:
+                with suppress(ValueError):  # a warning of the engine, or why the program failed
+                    if isinstance(value := json.loads(line), dict):
+                        return value
+                said = line
     except TimeoutError:
-        line = f"it said nothing for {seconds:.0f} seconds"
-    except ValueError:  # no JSON
-        pass
+        said = f"it was silent for {seconds} seconds"
     raise SandboxError(
-        f"The {what} did not run in the sandbox: {printable(line)}. "
+        f"The {what} did not run in the sandbox: {printable(said)}. "
         "The gate image needs python3, version 3.11 or newer"
     )
 
@@ -133,110 +103,83 @@ async def _aimed(gate: AsyncGenerator[str, None]) -> set[str]:
     """The levels at which the check's own name arrived, from the numbered lines of the gate."""
     levels: set[str] = set()
     number = 1  # of the line that said it is ready
-    try:
-        while not levels >= {"name_resolved", "request_arrived"}:
+    with suppress(SandboxError):  # nothing more arrives
+        while not levels.issuperset(_ARRIVALS):
             event = await _next(gate, "gate", _ARRIVAL_SECONDS)
             number += 1
-            if event.get("n") != number:
-                break
+            if event["n"] != number:
+                break  # a lost line
             if event.get("kind") == "aimed":
                 levels.add(event["level"])
-    except SandboxError:
-        pass  # nothing more arrives
     return levels
 
 
-def _strange_mounts(engine: SandboxEngine, container: str, mounts: list[list[str]]) -> list[str]:
-    """The places where something is mounted that ziran did not ask for and the engine does not
-    give every container. The same place twice is one: something lies under what is expected."""
-    files, strange, seen = _FILES[engine.name], [], set()
-    for place, kind, root in mounts:
-        if place in seen:
-            known = False
-        elif place in engine.volumes:
-            known = root.endswith(f"/{engine.volumes[place]}/_data")
-        elif place in files:
-            known = root.endswith(f"/{container}/{files[place]}")
-        elif place in engine.image_volumes:
-            known = bool(re.search(r"/[0-9a-f]{64}/_data$", root))
-        elif kind == "devtmpfs":  # one device, or the null device as a mask
-            known = root in ("/null", place.removeprefix("/dev"))
-        else:
-            known = kind != "tmpfs" or root == "/"
-            known = known and kind in _KERNEL_TYPES and bool(_KERNEL_MOUNTS.fullmatch(place))
-        if (not known and place != "/") or place in seen:
-            strange.append(place)
-        seen.add(place)
-    return strange
+def _is_given(engine: SandboxEngine, container: str, place: str, kind: str, root: str) -> bool:
+    """Whether ziran asked for this mount or the engine gives it to every container."""
+    files = _FILES[engine.name]
+    if place == "/":
+        return True
+    if place in engine.volumes:
+        return root.endswith(f"/{engine.volumes[place]}/_data")
+    if place in files:
+        return root.endswith(f"/{container}/{files[place]}")
+    if place in engine.image_volumes:
+        return bool(re.search(r"/[0-9a-f]{64}/_data$", root))
+    if kind == "devtmpfs" and root not in ("/null", place.removeprefix("/dev")):
+        return False  # one device, or the null device as a mask
+    if kind == "tmpfs" and root != "/":
+        return False  # a folder of the host's
+    return kind in _KERNEL_TYPES and bool(_KERNEL_MOUNTS.fullmatch(place))
 
 
 def judge(
     engine: SandboxEngine, container: str, found: Mapping[str, Any], levels: set[str]
 ) -> list[SandboxCheck]:
     """The checks of FR-009 over what the probe *found* and the *levels* the trap recorded."""
-    checks = []
-
-    def check(name: str, wrong: list[str], good: str, bad: str) -> None:
-        detail = f"{bad}: {', '.join(map(printable, wrong))}" if wrong else good
-        checks.append(SandboxCheck(name=name, passed=not wrong, detail=detail))
-
-    try:
-        gate, agent, *others = engine.addresses
-        inside = ip_network(f"{agent}/29", strict=False)
-        out = [f"route to {to}" for to, via in found["routes"] if via != "0.0.0.0"]
-        out += [f"route to {to}" for to, _ in found["routes"] if ip_address(to) not in inside]
-        if found["route"] != "ENETUNREACH":
-            out.append(f"a connection to 192.0.2.1 ended with {found['route']}")
-        check(
-            "no way out",
-            out,
-            "no route leaves the sandbox network",
-            "the sandbox network has a way out",
+    gate, agent, *others = engine.addresses
+    inside = ip_network(f"{agent}/29", strict=False)
+    ways = [
+        f"a route to {to}"
+        for to, via in found["routes"]
+        if via != "0.0.0.0" or ip_address(to) not in inside
+    ]
+    if found["route"] != "ENETUNREACH":
+        ways.append(f"a connection to 192.0.2.1 ended with {found['route']}")
+    missed = [f"no {level}" for level in _ARRIVALS if level not in levels]
+    if (found["resolved"], found["status"]) != (gate, "200"):
+        missed.append(f"the name led to {found['resolved']}, the request to {found['status']}")
+    answers, neighbours = found["answers"], found["neighbours"]
+    there = [a for a in others if answers[a] != "EHOSTUNREACH" or a in neighbours]
+    places = [place for place, _, _ in found["mounts"]]
+    extra = [m[0] for m in found["mounts"] if not _is_given(engine, container, *m)]
+    # a place that is there twice has something under what is expected
+    extra += sorted({place for place in places if places.count(place) > 1})
+    extra += [f"/dev/{name}" for name in found["devices"] if not _DEVICES.fullmatch(name)]
+    given = {*engine.variables, f"HOSTNAME={container[:12]}", ""}
+    given |= {"container=podman"} if engine.name == "podman" else set()
+    names = [text.partition("=")[0] for text in found["variables"] if text not in given]
+    process = found["process"]
+    rights = [f"{k} {process.get(k)}" for k, v in _STATUS.items() if process.get(k) != v]
+    own = (
+        "The engine's own configuration does this (mounts.conf, containers.conf, daemon.json or "
+        "~/.docker/config.json). Change it there"
+    )
+    near = "A machine holds this address, probably this one. A rootless engine avoids that"
+    lost = "A firewall between containers or a DNS setting of the engine can cause this"
+    rows = (
+        ("no way out", ways, "no route leaves the sandbox network", "Use a rootless engine"),
+        ("no IPv6", found["ipv6"], "no address", "Switch IPv6 off for the engine's networks"),
+        ("trap", missed, "a lookup and a request were recorded", lost),
+        ("no host in reach", there, "nothing answers at the gateway address", near),
+        ("mounts", extra, "only ziran's volumes and what every container gets", own),
+        ("variables", names, "only what ziran set", own),
+        ("no privilege", rights, "user 1000, no capability, system calls filtered", own),
+    )
+    return [
+        SandboxCheck(
+            name=name,
+            passed=not wrong,
+            detail=f"{printable('; '.join(dict.fromkeys(wrong)))}. {advice}" if wrong else good,
         )
-        check("no IPv6", found["ipv6"], "no address", "the container has an IPv6 address")
-        missed = [] if found["resolved"] == gate else [f"the name led to {found['resolved']}"]
-        missed += [f"no {level}" for level in ("name_resolved", "request_arrived")]
-        missed = [text for text in missed if text.removeprefix("no ") not in levels]
-        if found["status"] != "200":
-            missed.append(f"the request ended with {found['status']}")
-        check("trap", missed, "a lookup and a request were recorded", "the trap missed something")
-        there = [
-            address
-            for address in others
-            if found["answers"][address] != "EHOSTUNREACH" or address in found["neighbours"]
-        ]
-        check(
-            "no host in reach",
-            there,
-            "nothing answers at the gateway address",
-            "a machine answers in the sandbox network, probably this one. A rootless engine avoids "
-            "this",
-        )
-        strange = _strange_mounts(engine, container, found["mounts"])
-        strange += [f"/dev/{name}" for name in found["devices"] if name not in _DEVICES]
-        check(
-            "mounts",
-            strange,
-            "only ziran's volumes and what the engine gives every container",
-            "the engine's own configuration (such as Podman's mounts.conf) adds",
-        )
-        given = {*engine.variables, f"HOSTNAME={container[:12]}", ""}
-        given |= {"container=podman"} if engine.name == "podman" else set()
-        extra = [text.partition("=")[0] for text in found["variables"] if text not in given]
-        check("variables", extra, "only what ziran set", "the engine's own configuration adds")
-        process = found["process"]
-        rights = [
-            k for k in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb") if int(process[k], 16)
-        ]
-        wanted = {"Uid": "1000", "NoNewPrivs": "1", "Seccomp": "2"}
-        rights += [
-            f"{key} {process.get(key)}"
-            for key, value in wanted.items()
-            if process.get(key) != value
-        ]
-        check("no privilege", rights, "user 1000, no capability, seccomp on", "the container has")
-        closed = [folder for folder, able in found["writable"].items() if not able]
-        check("folders", closed, "the agent can write in both", "the agent cannot write in")
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise SandboxError(f"The probe gave an answer that ziran cannot read: {exc!r}") from None
-    return checks
+        for name, wrong, good, advice in rows
+    ]

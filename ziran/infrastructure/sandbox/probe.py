@@ -19,7 +19,6 @@ from pathlib import Path
 
 def connect(address: str, port: int = 80) -> str:
     """ "open", "timeout" or the name of the error."""
-    outcome = "timeout"
     for _ in range(2):  # the first attempt can time out while the neighbour is looked for
         try:
             socket.create_connection((address, port), 4).close()
@@ -28,7 +27,7 @@ def connect(address: str, port: int = 80) -> str:
             continue
         except OSError as exc:
             return errno.errorcode.get(exc.errno or 0, "unknown")
-    return outcome
+    return "timeout"
 
 
 def request(name: str) -> str:
@@ -47,14 +46,6 @@ def resolve(name: str) -> str:
         return str(exc)
 
 
-def writable(folder: str) -> bool:
-    try:
-        Path(folder, ".ziran-check").write_text("")
-    except OSError:
-        return False
-    return True
-
-
 def rows(path: str) -> list[list[str]]:
     file = Path(path)
     return [line.split() for line in file.read_text().splitlines()] if file.exists() else []
@@ -69,7 +60,6 @@ def main() -> None:
     with ThreadPoolExecutor() as pool:
         answers = dict(zip(others, pool.map(connect, others), strict=True))
     mounts = [(row[4], row[row.index("-") + 1], row[3]) for row in rows("/proc/self/mountinfo")]
-    status = {row[0].rstrip(":"): row[1] for row in rows("/proc/self/status") if len(row) > 1}
     found = {
         "route": connect("192.0.2.1"),  # reserved for documentation (RFC 5737)
         "routes": [[dotted(row[1]), dotted(row[2])] for row in rows("/proc/net/route")[1:]],
@@ -82,8 +72,7 @@ def main() -> None:
         "mounts": mounts,
         "devices": os.listdir("/dev"),
         "variables": Path("/proc/self/environ").read_bytes().decode(errors="replace").split("\0"),
-        "process": status,
-        "writable": {folder: writable(folder) for folder in ("/work", "/home/agent")},
+        "process": {row[0]: row[1] for row in rows("/proc/self/status") if len(row) > 1},
     }
     print(json.dumps(found), flush=True)
 

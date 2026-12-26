@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-from ziran.domain import canary
 from ziran.domain.entities.sandbox_run import SandboxError
 from ziran.domain.ports.sandbox_engine import Role, SandboxEngine
 from ziran.domain.text import printable
@@ -59,18 +58,12 @@ _HOST: dict[str, tuple[object, ...]] = {
 
 
 def programs() -> dict[str, bytes]:
-    """The files that go into the containers, by name."""
+    """The programs that run in the gate and in the probe."""
     here = Path(__file__).parent
-    return {
-        "gate.py": here.joinpath("gate.py").read_bytes(),
-        "probe.py": here.joinpath("probe.py").read_bytes(),
-        "ziran/__init__.py": b"",
-        "ziran/domain/__init__.py": b"",
-        "ziran/domain/canary.py": Path(canary.__file__).read_bytes(),
-    }
+    return {name: here.joinpath(f"{name}.py").read_bytes() for name in ("gate", "probe")}
 
 
-def _process(pid: int | str) -> str:
+def _process(pid: str) -> str:
     """When process *pid* started, in ticks since the boot. Raises OSError when there is none."""
     return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19]
 
@@ -89,23 +82,24 @@ def owner() -> str:
 def gone(theirs: str) -> bool:
     """Whether the process that *theirs* names has ended. False when that cannot be told: it is
     in another process namespace, or on a system without ``/proc``."""
+    if not re.fullmatch(r"\d+\.[\w-]+\.\d{1,9}\.\d+", theirs):
+        return False
     here, there = owner().split("."), theirs.split(".")
-    if len(here) != 4 or len(there) != 4 or here[0] != there[0]:
+    if here[0] != there[0]:
         return False
     if here[1] != there[1]:
         return True  # an earlier boot
     try:
-        return _process(int(there[2])) != there[3]
+        return _process(there[2]) != there[3]
     except (FileNotFoundError, ProcessLookupError):
-        pass
-    except (OSError, ValueError):
-        return False
-    try:
-        os.kill(int(there[2]), 0)  # /proc can hide the processes of other users
-    except ProcessLookupError:
-        return True
+        try:
+            os.kill(int(there[2]), 0)  # /proc can hide the processes of other users
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass
     except OSError:
-        return False
+        pass
     return False
 
 
@@ -123,8 +117,8 @@ def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
     given = {*asked["variables"], "container=podman"}  # Podman sets this one in every container
     more += [f"the variable {v.partition('=')[0]}" for v in config["Env"] or [] if v not in given]
     # Docker keeps the words of the command, Podman works out what they come to
-    added = host["CapAdd"] or found.get("BoundingCaps") or []
-    more += [f"the capability {c}" for c in added if c.removeprefix("CAP_") not in asked["caps"]]
+    added = {*(host["CapAdd"] or []), *(found.get("BoundingCaps") or [])} - {*asked["caps"]}
+    more += [f"the capability {name}" for name in sorted(added)]
     if "BoundingCaps" not in found and host["CapDrop"] != ["ALL"]:
         more.append("capabilities that were to be dropped")
     if config["User"] != asked["user"]:
@@ -147,6 +141,7 @@ class Engine(SandboxEngine):
         self.variables: list[str] = []
         self.image_volumes: list[str] = []
         self._image = ""
+        self._label = ("--label", f"{_OWNER}={owner()}")
 
     async def connect(self) -> None:
         """Ask the engine what it is. Raises SandboxError when it is not one of this machine."""
@@ -154,18 +149,14 @@ class Engine(SandboxEngine):
         try:
             info = json.loads(await self._call("info", "--format", "{{json .}}"))
             if self.name == "docker":
-                self.version, system, kernel = (
-                    info[key] for key in ("ServerVersion", "OSType", "KernelVersion")
-                )
+                self.version = info["ServerVersion"]
+                system, kernel = info["OSType"], info["KernelVersion"]
                 self.rootless = "name=rootless" in info["SecurityOptions"]
                 remote = False
             else:
                 host = info["host"]
-                self.version, system, kernel = (
-                    info["version"]["Version"],
-                    host["os"],
-                    host["kernel"],
-                )
+                self.version = info["version"]["Version"]
+                system, kernel = host["os"], host["kernel"]
                 self.rootless = host["security"]["rootless"]
                 remote = host["serviceIsRemote"] and not machine
         except (ValueError, KeyError, TypeError):
@@ -181,8 +172,8 @@ class Engine(SandboxEngine):
     def _remote(self, why: str) -> SandboxError:
         return SandboxError(
             f"{self.name} runs its containers on another machine ({printable(why)}). ziran uses "
-            "only an engine that runs on this one: unset DOCKER_HOST, DOCKER_CONTEXT, CONTAINER_HOST and "
-            "CONTAINER_CONNECTION, or choose the local context"
+            "only an engine that runs on this one: unset DOCKER_HOST, DOCKER_CONTEXT, "
+            "CONTAINER_HOST and CONTAINER_CONNECTION, or choose the local context"
         )
 
     async def _docker_host(self) -> bool:
@@ -200,9 +191,8 @@ class Engine(SandboxEngine):
         if sys.platform == "linux" and not (address or chosen):
             return False  # it runs the containers itself, or says serviceIsRemote
         if not address:
-            for row in json.loads(
-                await self._call("system", "connection", "list", "--format=json")
-            ):
+            rows = json.loads(await self._call("system", "connection", "list", "--format=json"))
+            for row in rows:
                 if row["Name"] == chosen or (not chosen and row["Default"]):
                     address = row["URI"]
         try:
@@ -213,24 +203,18 @@ class Engine(SandboxEngine):
                 return True
         except ValueError:
             pass
-        raise self._remote(urlsplit(address).hostname or "no address of this machine")
-
-    async def has_image(self, image: str) -> bool:
-        try:
-            await self._call("image", "inspect", image)
-        except SandboxError:
-            return False
-        return True
+        raise self._remote(address or "no connection of that name")
 
     async def prepare(self, image: str) -> None:
         # another start may be removing the same: what is still there is for the next one
         await self._remove([name for name in await self._names() if gone(name[2])])
-        if not await self.has_image(image):
+        try:
+            found = json.loads(await self._call("image", "inspect", image))[0]
+        except SandboxError:
             raise SandboxError(
                 f"The image {image} is not on this machine, and ziran pulls nothing. "
                 f"Run: {self.name} pull {image}"
-            )
-        found = json.loads(await self._call("image", "inspect", image))[0]
+            ) from None
         self._image = found["Id"]
         self.variables = ["HOME=/home/agent", *(found["Config"].get("Env") or [])]
         self.image_volumes = [*(found["Config"].get("Volumes") or {})]
@@ -238,13 +222,9 @@ class Engine(SandboxEngine):
         for volume in self.volumes.values():
             await self._call("volume", "create", *self._label, volume)
 
-    @property
-    def _label(self) -> tuple[str, str]:
-        return "--label", f"{_OWNER}={owner()}"
-
     async def _network(self) -> None:
         extra = ["-o", _ISOLATED] if self.name == "docker" else ["--disable-dns"]
-        for last in (False, False, False, False, True):
+        for attempt in range(5):
             # shortcut: a random part of 10.213.0.0/16, let the user choose when one clashes
             net = ip_network(f"10.213.{secrets.randbelow(256)}.{8 * secrets.randbelow(32)}/29")
             self.addresses = [str(net[i]) for i in (2, 3, 1, 4, 5, 6)]
@@ -253,7 +233,7 @@ class Engine(SandboxEngine):
                 await self._call("network", "create", *words)
                 return
             except SandboxError:  # another run or another network has these addresses
-                if last:
+                if attempt == 4:
                     raise
 
     def words(self, role: Role, arguments: Sequence[str]) -> list[str]:
@@ -286,7 +266,7 @@ class Engine(SandboxEngine):
             "image_volumes": self.image_volumes,
             "network": "none" if role == "owner" else f"{self.run}-net",
             "variables": self.variables,
-            "caps": ["CHOWN"] if role == "owner" else [],
+            "caps": ["CHOWN", "CAP_CHOWN"] if role == "owner" else [],
             "user": f"{_USERS[role]}:{_USERS[role]}",
         }
         found = json.loads(await self._call("container", "inspect", f"{self.run}-{role}"))[0]
@@ -308,24 +288,14 @@ class Engine(SandboxEngine):
         await self._call("cp", "-", f"{self.run}-{role}:{folder}", data=stream.getvalue())
 
     async def lines(self, role: Role) -> AsyncGenerator[str, None]:
-        process = await asyncio.create_subprocess_exec(
-            *self._command,
-            *("start", "--attach", f"{self.run}-{role}"),
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True,  # Ctrl-C reaches ziran alone, which then removes everything
-            limit=_LINE,
-        )
+        words = ("start", "--attach", f"{self.run}-{role}")
+        process = await self._start(words, stderr=asyncio.subprocess.STDOUT)
         assert process.stdout is not None
         try:
             async for line in process.stdout:
                 yield line.decode(errors="replace").rstrip()
         finally:
-            # this also kills it. Podman's monitor holds the pipe as long as the container runs, and
-            # asyncio reports the end only once our end is closed. Process has no call for that
-            process._transport.close()  # type: ignore[attr-defined]
-            await process.wait()
+            await self._stop(process)
 
     async def remove(self) -> None:
         if left := await self._remove([n for n in await self._names() if n[1] == self.run]):
@@ -335,13 +305,9 @@ class Engine(SandboxEngine):
         """Kind, run, owner and name of everything on this engine that a ziran made."""
         found = []
         for kind, field in (("container", "Names"), ("volume", "Name"), ("network", "Name")):
-            words = [kind, "ls", *(["--all"] if kind == "container" else [])]
-            words += [
-                "--filter",
-                f"label={_OWNER}",
-                "--format",
-                f"{{{{.{field}}}}} {{{{.Labels}}}}",
-            ]
+            words = [kind, "ls", "--filter", f"label={_OWNER}"]
+            words += ["--format", f"{{{{.{field}}}}} {{{{.Labels}}}}"]
+            words += ["--all"] if kind == "container" else []
             for line in (await self._call(*words)).splitlines():
                 if match := _NAME.match(line):  # the name and the label both have to be ziran's
                     found.append((kind, match[1], match[2], match[0]))
@@ -360,6 +326,30 @@ class Engine(SandboxEngine):
                 left.append(f"{self.name} {' '.join([kind, 'rm', *force, name])}")
         return left
 
+    async def _start(
+        self,
+        words: Sequence[str],
+        stdin: int = asyncio.subprocess.DEVNULL,
+        stderr: int = asyncio.subprocess.PIPE,
+    ) -> asyncio.subprocess.Process:
+        # in a session of its own: Ctrl-C reaches ziran alone, which then removes everything
+        return await asyncio.create_subprocess_exec(
+            *self._command,
+            *words,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr,
+            start_new_session=True,
+            limit=_LINE,
+        )
+
+    @staticmethod
+    async def _stop(process: asyncio.subprocess.Process) -> None:
+        # Podman's monitor holds the pipe as long as the container runs, and asyncio reports the end
+        # only once our end is closed. Process has no call for that. This also kills the process
+        process._transport.close()  # type: ignore[attr-defined]
+        await process.wait()
+
     async def _call(self, *words: str, data: bytes | None = None) -> str:
         """What the engine printed. Raises SandboxError with its own words when it failed."""
         work = asyncio.ensure_future(self._finish(words, data))
@@ -370,24 +360,18 @@ class Engine(SandboxEngine):
             raise
 
     async def _finish(self, words: Sequence[str], data: bytes | None) -> str:
-        process = await asyncio.create_subprocess_exec(
-            *self._command,
-            *words,
-            stdin=asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
+        given = asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE
+        process = await self._start(words, stdin=given)
         try:
             async with asyncio.timeout(_COMMAND_SECONDS):
                 out, err = await process.communicate(data)
         except TimeoutError:
-            process.kill()
-            await process.wait()
+            await self._stop(process)
             raise SandboxError(f"{self.name} {words[0]} did not end in time") from None
         if process.returncode:
-            said = err.decode(errors="replace").strip().splitlines() or ["no reason given"]
-            raise SandboxError(f"{self.name} {words[0]} failed: {printable(said[-1])}")
+            said = err.decode(errors="replace").strip()
+            why = next((line for line in said.splitlines() if "rror" in line), said)
+            raise SandboxError(f"{self.name} {words[0]} failed: {printable(why)}")
         return out.decode(errors="replace")
 
 

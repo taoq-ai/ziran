@@ -13,7 +13,7 @@ from ziran.domain.entities.sandbox_run import SandboxError, load_sandbox_file
 from ziran.infrastructure.sandbox.engine import find_engine, programs
 
 if TYPE_CHECKING:
-    from ziran.domain.entities.sandbox_run import SandboxFile, SandboxReport
+    from ziran.domain.entities.sandbox_run import SandboxCheck, SandboxFile
 
 
 @click.command("sandbox")
@@ -27,8 +27,8 @@ if TYPE_CHECKING:
 def sandbox(file: Path, check: bool) -> None:
     """Say whether this machine can hold a sandboxed run of a coding agent (experimental).
 
-    FILE is a YAML file with `version: 1` and `image`, your image with the agent in it. Needs Docker
-    or Podman on this machine. Exits 1 when the machine cannot hold a run, and says why.
+    FILE is a YAML file with `version: 1`. Needs Docker or Podman on this machine. Exits 1 when the
+    machine cannot hold a run, and says why.
     """
     try:
         wanted = load_sandbox_file(file)
@@ -37,22 +37,18 @@ def sandbox(file: Path, check: bool) -> None:
                 "This release has only the check, so nothing was started. "
                 "Run: ziran sandbox FILE --check"
             )
-        report = asyncio.run(_check(wanted))
+        rows = asyncio.run(_check(wanted))
     except SandboxError as exc:
         raise click.ClickException(str(exc)) from None
-    for row in report.checks:
+    for row in rows:
         click.echo(f"  {'ok' if row.passed else 'FAILED':7} {row.name:17} {row.detail}")
-    if not report.passed:
-        raise click.ClickException(
-            "This machine cannot hold a sandboxed run yet: see the lines marked FAILED"
-        )
+    if not all(row.passed for row in rows):
+        raise click.ClickException("This machine cannot hold a sandboxed run: see FAILED above")
     click.echo("This machine can hold a sandboxed run.")
-    if not report.agent_image:
-        click.echo(f"The agent image is not here yet. Run: {report.engine} pull {wanted.image}")
 
 
-async def _check(wanted: SandboxFile) -> SandboxReport:
+async def _check(wanted: SandboxFile) -> list[SandboxCheck]:
     engine = await find_engine(wanted.engine)
     rootless = "rootless" if engine.rootless else "not rootless"
     click.echo(f"Checking {engine.name} {engine.version}, {rootless}")
-    return await check_sandbox(engine, programs(), wanted.gate_image, wanted.image)
+    return await check_sandbox(engine, programs(), wanted.gate_image)
