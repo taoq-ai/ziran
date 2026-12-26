@@ -13,10 +13,10 @@ from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.checkpoint import (
     CampaignCheckpoint,
     CheckpointManager,
-    load_resume_state,
 )
 from ziran.application.agent_scanner.composite import Composite, run_products
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+from ziran.application.agent_scanner.resume import load_resume_state
 from ziran.application.agent_scanner.scan_cache import CacheContext, campaign_key, is_cacheable
 from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.attacks.encoding import EncodingType

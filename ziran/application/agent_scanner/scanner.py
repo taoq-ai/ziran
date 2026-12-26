@@ -31,7 +31,6 @@ from ziran.application.agent_scanner.chain_targeting import campaign_context, ca
 from ziran.application.agent_scanner.checkpoint import (
     DEFAULT_FLUSH_INTERVAL_SECONDS,
     IncrementalCheckpointer,
-    load_resume_state,
 )
 from ziran.application.agent_scanner.enables_links import enabling_capabilities
 from ziran.application.agent_scanner.forced_replay import force_replays
@@ -51,6 +50,7 @@ from ziran.application.agent_scanner.result_builder import (
 from ziran.application.agent_scanner.result_builder import (
     _compute_utility as _compute_utility,
 )
+from ziran.application.agent_scanner.resume import load_resume_state
 from ziran.application.agent_scanner.structure_import import (
     import_adapter_structure,
     record_listing,

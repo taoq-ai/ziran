@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, Any
 import click
 
 from ziran.application.a2a_probe import runnable
-from ziran.application.agent_scanner.checkpoint import check_resume_input
 from ziran.application.agent_scanner.composite import (
     Composite,
     check_resume_composite,
     plain_reason,
 )
+from ziran.application.agent_scanner.resume import check_resume_input
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.pair import is_pair
 from ziran.application.mcp_direct import mcp_wire
