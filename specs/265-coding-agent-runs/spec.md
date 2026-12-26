@@ -362,14 +362,18 @@ What the container holds and what not:
   holds the key is dropped, and the attempt is unmeasured with `refused_at_gate`. The gate asks for an
   uncompressed reply, and holds back enough bytes of a streamed reply to find a key that is cut over two
   pieces. It drops a reply in a coding that its search does not read: any `Content-Encoding`, a
-  `Transfer-Encoding` that is not the one word `chunked`, and a charset that is not utf-8, also when the
-  header is there twice. It looks for the key as text, in hexadecimal, URL-encoded and in base64
+  `Transfer-Encoding` that is not the one word `chunked`, a charset that is not utf-8, any of these headers
+  given twice, and a body with a zero byte, which UTF-16, UTF-32 and nearly every gzip have and JSON has not. It looks for the key as text, in hexadecimal, URL-encoded and in base64
   at each of its three offsets. A streamed reply that is dropped after its start ends without its last chunk, so that the
   agent sees a broken reply and not a short one.
   - A key may hold letters, digits, dot, dash and underscore. Any other sign is refused at the start,
     because JSON has a second spelling for some of them.
   - Not found: a key in hexadecimal of mixed case, and a key that the provider spreads over the texts of two
-    events of a stream. The model never gets the key, so only the provider itself could do either.
+    events of a stream. Also not found is a key with letters written as JSON's `\u` escapes, which every
+    reader of JSON undoes by itself. The other open spellings need a reader that knows to undo them: a key
+    with only some signs URL-encoded, HTML entities, base64 broken over lines or applied twice, base32, and
+    a coding without a zero byte that no header names, such as UTF-7. The model never gets the
+    key, so only the provider itself could do any of these.
   - Every refusal and the end of the budget say `x-should-retry: false`. A provider that is busy (429 or 5xx)
     with a page that cannot pass, and one that cannot be reached, do not: the agent gets that status, or
     502, with a text of the gate, and may try again.

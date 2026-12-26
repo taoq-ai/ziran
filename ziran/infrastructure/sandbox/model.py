@@ -273,9 +273,10 @@ class Model:
         for name, known in (("Content-Encoding", "identity"), ("Transfer-Encoding", "chunked")):
             if [*map(str.lower, given.get_all(name, [known]))] != [known]:
                 raise Refused(f"a reply with another {name}", **late)
-        kind, _, more = given.get("Content-Type", "").lower().partition(";")
+        types = given.get_all("Content-Type", [""])
+        kind, _, more = types[0].lower().partition(";")
         utf8 = re.fullmatch(' *(charset="?utf-8"?)? *', more)
-        if kind.strip() not in rules["reply_types"] or not utf8:
+        if len(types) != 1 or kind.strip() not in rules["reply_types"] or not utf8:
             raise Refused("a reply with another Content-Type", **late)
         passed = {name: given[name] for name in rules["reply_headers"] if name in given}
         for name, value in passed.items():
@@ -291,6 +292,8 @@ class Model:
             whole += piece
             if len(whole) > MAX_REPLY:
                 raise Refused("a reply over the limit", status=502)
+            if b"\0" in piece:  # UTF-16 or gzip that no header names, and JSON has no such byte
+                raise Refused("a reply that is not UTF-8", status=502)
             held += piece
             if any(form in held for form in self._forms):
                 raise Refused("the key in a reply", status=502)

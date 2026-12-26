@@ -71,7 +71,7 @@ gate alone has a way out. No key is needed and no agent is started.
 
 | File | Built | Holds |
 |---|---|---|
-| `ziran/infrastructure/sandbox/model.py` | 329 | The way to the model: the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
+| `ziran/infrastructure/sandbox/model.py` | 332 | The way to the model: the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
 | `ziran/infrastructure/sandbox/gate.py` | +122 | Bodies in chunks, the host name of a TLS connection, three more kinds, the key from standard input, a limit for the headers of a request |
 | `ziran/domain/canary.py` | +4 | Every form of one value as a list, for a search in a stream. The file is copied into the gate too |
 | `ziran/infrastructure/sandbox/claude-code.json` | data | The lists for `claude-code`: paths, betas, fields at each level, reply headers, with the release and the date |
@@ -80,7 +80,7 @@ gate alone has a way out. No key is needed and no agent is started.
 | `ziran/application/sandbox_check.py` | +26 | Two rows, `disk limit` and `way to the model`; a volume is known by its kind and size; an error of the engine is called one |
 | `ziran/domain/ports/sandbox_engine.py` | +2 | The holder, the sizes, the second network's addresses |
 
-539 lines, 59 of them after the first review. The files that go into the gate are three: past about 400 lines a program was to be split, and the
+542 lines, 62 of them after the first review. The files that go into the gate are three: past about 400 lines a program was to be split, and the
 search for a value in all its forms was there already (spec 196). `gate.py` loads its two neighbours by
 their place, because Python's `-I` takes the folder of a program off its path.
 

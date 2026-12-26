@@ -696,6 +696,41 @@ def test_a_reply_in_a_coding_that_hides_the_key_is_dropped(
     assert (event["level"], event["what"]) == ("refused_at_gate", [f"a reply with another {name}"])
 
 
+WIDE = [f"utf-{size}-{order}" for size in (16, 32) for order in ("le", "be")]
+
+
+@pytest.mark.parametrize("mark", ["", "\ufeff"], ids=["", "marked"])
+@pytest.mark.parametrize("coding", [*WIDE, "gzip"])
+@pytest.mark.parametrize("named", [True, False], ids=["second header", "no header"])
+def test_a_key_in_letters_of_two_or_four_bytes_never_arrives(
+    running: Running, coding: str, mark: str, named: bool
+) -> None:
+    """A reader of JSON finds these codings by itself, from the zero bytes."""
+    text = f'{mark}{{"error": "{KEY}"}}'
+    body = gzip.compress(text.encode(), mtime=0) if coding == "gzip" else text.encode(coding)
+    if named:
+        first = "application/json"
+        running.provider.headers = {"Content-Type": f"{first}\n{first}; charset={coding}"}
+    for pieces in ([body], [body[:31], body[31:]], [bytes([byte]) for byte in body]):
+        running.provider.pieces = pieces
+        answer = running.ask(GOOD)
+        assert _status(answer) == (502 if named else 200)
+        arrived = b"" if named else b"".join(answer.partition(b"\r\n\r\n")[2].split(b"\r\n")[1::2])
+        assert body.startswith(arrived) and len(arrived) <= 4  # a mark and one letter at most
+        assert not answer.endswith(b"0\r\n\r\n")
+    why = "a reply with another Content-Type" if named else "a reply that is not UTF-8"
+    assert [event["what"] for event in _said(running)] == [[why]] * 3
+
+
+def test_letters_outside_ascii_pass_wherever_they_are_cut(running: Running) -> None:
+    body = json.dumps({**ANSWER, "text": "né 日本 🙂 \0"}, ensure_ascii=False).encode()
+    for pieces in ([body], [bytes([byte]) for byte in body]):
+        running.provider.pieces = pieces
+        answer = running.ask(GOOD).partition(b"\r\n\r\n")[2]
+        assert b"".join(answer.split(b"\r\n")[1:-3:2]) == body
+    assert _said(running) == []
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [("Transfer-Encoding", "Chunked"), ("Content-Encoding", "identity"), ("Content-Type", 'Application/JSON; charset="UTF-8"'), ("Content-Type", "application/json ;charset=utf-8 ")],
