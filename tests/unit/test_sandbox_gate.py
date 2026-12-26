@@ -268,7 +268,8 @@ def test_a_host_over_many_lines_is_cut_like_a_body(running: Running) -> None:
 @pytest.mark.parametrize(
     "lines",
     [
-        [b"X: " + b"a" * 60_000] * 5,  # 300 KB: the standard library takes 6 MiB
+        # 300 KB before the host. The standard library takes 6 MiB of a client, times 500 clients
+        [*[b"X: " + b"a" * 60_000] * 5, b"Host: a.invalid"],
         [b"X-%d: 1" % i for i in range(200)],
         [b"X: " + b"a" * 70_000],
         ["waits"],

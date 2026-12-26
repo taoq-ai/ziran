@@ -655,24 +655,17 @@ async def test_the_gate_between_an_agent_and_a_provider(name: Name, tmp_path: Pa
 HOSTILE = """import json, socket, sys, threading
 gate, login = sys.argv[1:]
 MOST = 8 << 20
-def send(body, port=8080):
+def send(body):
     head = f"POST /v1/messages HTTP/1.1\\r\\nx-api-key: {login}\\r\\nanthropic-version: 2023-06-01\\r\\n"
     head += f"Content-Type: application/json\\r\\nContent-Length: {len(body)}\\r\\n\\r\\n"
     try:
-        with socket.create_connection((gate, port), 90) as client:
+        with socket.create_connection((gate, 8080), 90) as client:
             client.sendall(head.encode() + body)
             return client.recv(12).decode()[9:]
     except OSError as exc:
         return repr(exc)
-def heads():
-    try:
-        with socket.create_connection((gate, 80), 30) as client:
-            client.sendall(b"GET / HTTP/1.1\\r\\n" + (b"X: " + b"a" * 65000 + b"\\r\\n") * 95)
-            client.recv(9)
-    except OSError:
-        pass
-def at_once(number, work):
-    threads = [threading.Thread(target=work) for _ in range(number)]
+def eight(work):
+    threads = [threading.Thread(target=work) for _ in range(8)]
     [thread.start() for thread in threads], [thread.join() for thread in threads]
 def full(start, one, end):
     return start + one * ((MOST - len(start) - len(end)) // len(one)) + end
@@ -681,13 +674,12 @@ user = b'{"model":"m","max_tokens":1,"messages":[{"role":"user","content":'
 schema = b'"tools":[{"name":"a","input_schema":['
 # one letter outside the basic plane makes each letter of the text four bytes
 wide = full(user + b'"good %F0%9F%98%80', "\\u00e9".encode(), b'"}]}')
-at_once(8, lambda: said["good"].append(send(wide)))
-at_once(8, lambda: said["refused"].append(send(full(b'{"new":1,' + schema, b'{"":0},', b"0]}]}"))))
+eight(lambda: said["good"].append(send(wide)))
+eight(lambda: said["refused"].append(send(full(b'{"new":1,' + schema, b'{"":0},', b"0]}]}"))))
 said["deep"] = send(b'{"new":1,' + schema + b"[" * 8000 + b"]" * 8000 + b"]}]}")
 fields = b",".join(b'"%x":1' % number for number in range(MOST // 11))
 down = b'{"type":"tool_result","tool_use_id":"1","content":[' * 300
 said["fields"] = send(user + b"[" + down + b'{"type":"text",' + fields + b"}" + b"]}" * 300 + b"]}]}")
-at_once(400, heads)
 said["after"] = send(user + b'"good"}]}')
 print(json.dumps(said))"""
 
