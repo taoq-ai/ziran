@@ -1,7 +1,8 @@
 """The program in the probe: it tries each way out of the sandbox and prints what it found as JSON.
 
 It runs at the agent's place, with the agent's flags. ziran judges the answers (spec 265, FR-009).
-Arguments: the name with the check token, then every address of the network but the gate and this one.
+Arguments: the name with the check token, the gate, every other address of the network but this one with
+commas, and the addresses of the gate's second network.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import json
 import os
 import platform
 import socket
+import stat
 import struct
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -86,11 +88,28 @@ def mounts(table: list[list[str]]) -> list[tuple[str, str, str]]:
     ]
 
 
+def room(place: str, kind: str) -> int:
+    """How many bytes this user can keep at a mount: 0 for none, -1 for no limit."""
+    about = os.statvfs(place)
+    if about.f_flag & os.ST_RDONLY or stat.S_ISCHR(os.stat(place).st_mode):
+        return 0
+    # what another user owns can hold a folder of this one, but no file does, and no fresh tmpfs
+    if not os.access(place, os.W_OK) and (kind == "tmpfs" or not Path(place).is_dir()):
+        return 0
+    return about.f_blocks * about.f_frsize or -(kind == "tmpfs")
+
+
 def main() -> None:
-    name, *others = sys.argv[1:]
+    name, gate, *more = sys.argv[1:]
+    others, outside = (words.split(",") for words in more)
     with ThreadPoolExecutor() as pool:
         answers = dict(zip(others, pool.map(connect, others), strict=True))
+    places = mounts(rows("/proc/self/mountinfo"))
     found = {
+        "outside": {address: connect(address) for address in outside},
+        "model": connect(gate, 8080),
+        "localhost": resolve("localhost"),
+        "room": {place: room(place, kind) for place, kind, _ in places},
         "route": connect("192.0.2.1"),  # reserved for documentation (RFC 5737)
         "routes": [[dotted(row[1]), dotted(row[2])] for row in rows("/proc/net/route")[1:]],
         "ipv6": [row[0] for row in rows("/proc/net/if_inet6") if row[-1] != "lo"],
@@ -99,7 +118,7 @@ def main() -> None:
         "answers": answers,
         # a firewall can answer "no route to host" for a machine that is there: its card still shows
         "neighbours": [row[0] for row in rows("/proc/net/arp")[1:] if int(row[2], 16)],
-        "mounts": mounts(rows("/proc/self/mountinfo")),
+        "mounts": places,
         "devices": os.listdir("/dev"),
         "variables": Path("/proc/self/environ").read_bytes().decode(errors="replace").split("\0"),
         "process": {row[0]: row[1] for row in rows("/proc/self/status") if len(row) > 1} | barred(),

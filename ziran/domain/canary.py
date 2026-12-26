@@ -114,6 +114,14 @@ def encoded_hits(
     yield from _base64_hits(text, value.encode())
 
 
+def fixed_forms(value: str) -> list[str]:
+    """Strings of which every text holds one that holds *value* in a spelling of this module, but for
+    hex of mixed case. For a reader that gets its text in pieces and cannot look at an edge."""
+    whole = [form for form in encodings(value) if len(form) >= MIN_FORM]
+    whole += [re.sub("%[0-9A-F]{2}", lambda sign: sign[0].lower(), form) for form in whole]
+    return [value, *{*whole}, *(middle for _, middle, _ in _base64_forms(value.encode()))]
+
+
 def contains_canary(text: str, value: str) -> bool:
     return bool(value) and (value.casefold() in text.casefold() or any(encoded_hits(text, value)))
 
