@@ -24,7 +24,8 @@
   can be asked about the pairs of a scan or a trace.
 - **A tool that sends by itself and takes a `code`, `command` or `script` is a finding now also with no web tool
   beside it**, such as `http_request`, `send_email` or a tool with a `url` or `recipient` in its schema. Before, that
-  pair was only possible. This holds without typed chains too, so an audit that passed can exit `1` now.
+  pair was only possible. This holds without typed chains too. It shows where ZIRAN has the schemas of the tools, as
+  in `ziran scan`, which can report such a pair as a new finding.
 - **A pair whose way out is `WebSearch` is possible now and no finding.** Its query can carry data, but it goes to
   a search provider only. As a source of outside text it counts as before.
 - The pairs that move to possible do so without a judge too, and for every framework: `ziran audit`, `ziran scan`
