@@ -11,4 +11,4 @@
 - [x] T009 Redirects and the values that `discover` hides.
 - [x] T010 Compare the bytes of five example files with develop.
 - [x] T011 Guide, example file, CLI reference, changelog.
-- [ ] T012 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
+- [x] T012 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
