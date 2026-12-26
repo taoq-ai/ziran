@@ -6,6 +6,7 @@ import asyncio
 import copy
 import ctypes
 import errno
+import inspect
 import json
 import os
 import platform
@@ -26,10 +27,10 @@ from ziran.application import sandbox_check
 from ziran.application.sandbox_check import check_sandbox, judge
 from ziran.domain.entities.sandbox_run import SandboxError, load_sandbox_file
 from ziran.infrastructure.sandbox import engine as driver
-from ziran.infrastructure.sandbox import leftovers
+from ziran.infrastructure.sandbox import leftovers, model, probe
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, surplus
 from ziran.infrastructure.sandbox.leftovers import gone, owner
-from ziran.infrastructure.sandbox.probe import barred, mounts
+from ziran.infrastructure.sandbox.probe import barred, mounts, room
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -139,6 +140,7 @@ def _engine(name: Name) -> Engine:
     engine = Engine(name, [name])
     engine.version, engine.rootless = "1.2.3", True
     engine.addresses = [f"10.213.7.{i}" for i in (2, 3, 1, 4, 5, 6)]
+    engine.outside = ["10.213.8.2", "10.213.8.1"]
     engine.variables = ["HOME=/home/agent", *IMAGE["Config"]["Env"]]
     engine._image = IMAGE["Id"]
     return engine
@@ -147,54 +149,93 @@ def _engine(name: Name) -> Engine:
 @pytest.mark.parametrize("name", ENGINES)
 def test_the_agents_container_is_created_with_these_words(name: Name) -> None:
     engine = _engine(name)
+    engine.image_volumes = ["/data", "/work"]
     run = engine.run
     assert engine.words("agent", ["-I", "x"]) == [
         *("create", "--name", f"{run}-agent", "--label", f"ziran.sandbox.owner={owner()}"),
         *("--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
         *("--security-opt", f"seccomp={FILTER}", "--cgroupns", "private"),
         *("--user", "1000:1000", "--pids-limit", "512"),
-        *("--memory", str(2 << 30), "--memory-swap", str(2 << 30), "--cpus", "2"),
+        *("--memory", str(3 << 30), "--memory-swap", str(3 << 30), "--cpus", "2"),
         *("--log-driver", "none", "--no-healthcheck", "--env", "HOME=/home/agent"),
         *("--entrypoint", "python3"),
         *(["--http-proxy=false", "--no-hosts"] if name == "podman" else []),
+        *("--sysctl", "net.ipv6.conf.all.disable_ipv6=1"),
         *("--network", f"{run}-net", "--ip", "10.213.7.3", "--dns", "10.213.7.2"),
-        *("--dns-search", ".", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1"),
+        *("--dns-search", ".", "--read-only"),
+        *(["--read-only-tmpfs=false"] if name == "podman" else []),
         *("--mount", f"type=volume,src={run}-work,dst=/work"),
         *("--mount", f"type=volume,src={run}-home,dst=/home/agent"),
+        *("--mount", f"type=volume,src={run}-tmp,dst=/tmp"),
+        *("--mount", "type=volume,dst=/data,readonly"),
         *(IMAGE["Id"], "-I", "x"),
     ]
 
 
 @pytest.mark.parametrize("name", ENGINES)
-@pytest.mark.parametrize("role", ["owner", "gate", "agent"])
+@pytest.mark.parametrize("role", ["holder", "gate", "agent"])
 def test_no_container_gets_a_mount_a_socket_or_a_privilege(name: Name, role: Any) -> None:
     engine = _engine(name)
     words = engine.words(role, [])
     after = [b for a, b in pairwise(words) if a == "--mount"]
     assert all(value.startswith(f"type=volume,src={engine.run}-") for value in after)
+    assert len(after) == (0 if role == "gate" else 3)
+    assert ("--read-only" in words) == (role != "gate")
+    assert ("net.ipv4.ip_forward=0" in words) == (role == "gate")  # on two networks, and no router
     assert not {"-v", "--volume", "--privileged", "--device", "host", "--publish"} & {*words}
     assert not any("sock" in word or word.startswith("--privileged") for word in words)
-    assert words[words.index("--cap-drop") + 1] == "ALL"
-    # the one exception of FR-003 is the container that sets the owner of the volumes
-    alone = role == "owner"
-    assert words[words.index("--user") + 1] == {"owner": "0:0", "gate": "1001:1001"}.get(
-        role, "1000:1000"
-    )
-    assert [b for a, b in pairwise(words) if a == "--cap-add"] == (["CHOWN"] if alone else [])
-    assert words[words.index("--network") + 1] == ("none" if alone else f"{engine.run}-net")
+    assert words[words.index("--cap-drop") + 1] == "ALL" and "--cap-add" not in words
+    user = "1001:1001" if role == "gate" else "1000:1000"
+    assert words[words.index("--user") + 1] == user
+    # the second network, with its way out, is the gate's alone
+    form = "name={}-{},ip={}" if name == "docker" else "{}-{}:ip={}"
+    both = (("net", "10.213.7.2"), ("out", "10.213.8.2"))
+    gate = [form.format(engine.run, network, address) for network, address in both]
+    networks = {"holder": ["none"], "gate": gate, "agent": [f"{engine.run}-net"]}
+    assert [b for a, b in pairwise(words) if a == "--network"] == networks[role]
 
 
 @pytest.mark.parametrize("name", ENGINES)
-async def test_the_network_has_no_way_out_and_no_host(name: Name) -> None:
+async def test_the_networks_and_the_volumes_are_made_with_their_limits(name: Name) -> None:
     engine = Scripted(name)
-    await engine._network()
-    (words,) = engine.calls
-    assert words[:4] == ("network", "create", "--internal", "--subnet")
-    assert words[-1] == f"{engine.run}-net" and ip_network(words[4]).prefixlen == 29
+    await engine.prepare("python")
+    _, inner, outer, *volumes = engine.calls
+    assert inner[:3] == ("network", "create", "--internal")
+    assert inner[-1] == f"{engine.run}-net" and outer[-1] == f"{engine.run}-out"
     isolated = ("-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
-    assert words[5:-3] == (isolated if name == "docker" else ("--disable-dns",))
+    assert inner[3:-5] == (isolated if name == "docker" else ("--disable-dns",))
+    assert outer[:3] == ("network", "create", "--subnet") and len(outer) == 7
     # the gate, the agent, and every other address, which nothing may hold
-    assert {*engine.addresses} == {str(address) for address in ip_network(words[4]).hosts()}
+    net = ip_network(inner[inner.index("--subnet") + 1])
+    assert net.prefixlen == 29 and {*engine.addresses} == {str(address) for address in net.hosts()}
+    hosts = [str(address) for address in ip_network(outer[3]).hosts()]
+    assert engine.outside == [hosts[1], hosts[0]]  # the gate, and the gateway
+    sizes = {"work": 512 << 20, "home": 256 << 20, "tmp": 256 << 20}
+    assert [words[-1] for words in volumes] == [f"{engine.run}-{volume}" for volume in sizes]
+    for words, size in zip(volumes, sizes.values(), strict=True):
+        own = f"--opt=o=size={size},nr_inodes=100000,uid=1000,gid=1000"
+        assert words[2:5] == ("--opt=type=tmpfs", "--opt=device=tmpfs", own)
+    # all of it full still leaves the programs the 2 GiB of the spec
+    assert driver._MEMORY - sum(sizes.values()) == 2 << 30
+
+
+@pytest.mark.parametrize("place", ["/data,src=/", "/a b", "data", "/dät", "/data\n"])
+async def test_a_volume_of_the_image_adds_nothing_to_its_mount(place: str) -> None:
+    engine = Scripted("docker")
+    engine.volume = place
+    with pytest.raises(SandboxError, match="has a volume at"):
+        await _check(engine)
+    assert engine.started == [] and engine.objects == {}
+
+
+async def test_podman_gets_a_hosts_file_and_docker_writes_its_own() -> None:
+    """Without one, the gate's address is the answer for localhost too."""
+    for name in ENGINES:
+        engine = Scripted(name)
+        await _check(engine)
+        given = [words[2] for words in engine.calls if words[0] == "cp" and ":/etc" in words[2]]
+        roles = ("holder", "gate", "agent") if name == "podman" else ()
+        assert given == [f"{engine.run}-{role}:/etc" for role in roles]
 
 
 # ── the inspection ────────────────────────────────────────────────────
@@ -214,8 +255,9 @@ def _inspection(name: Name, engine: Engine) -> dict[str, Any]:
             **{"Privileged": False, "PidMode": "", "IpcMode": "private", "UTSMode": ""},
             **{"UsernsMode": "", "Devices": [], "DeviceRequests": None, "VolumesFrom": None},
             **{"GroupAdd": None, "PortBindings": {}, "SecurityOpt": ["no-new-privileges"]},
-            **{"Memory": 2 << 30, "MemorySwap": 2 << 30, "PidsLimit": 512, "NanoCpus": 2 * 10**9},
+            **{"Memory": 3 << 30, "MemorySwap": 3 << 30, "PidsLimit": 512, "NanoCpus": 2 * 10**9},
             **{"CapAdd": None, "CapDrop": ["ALL"], "CgroupnsMode": "private"},
+            "ReadonlyRootfs": True,
         },
     }
     rules = json.dumps(json.loads(FILTER.read_text()), separators=(",", ":"))
@@ -274,6 +316,9 @@ ADDED: list[tuple[str, Callable[[dict[str, Any]], None]]] = [
     ("the variable HTTP_PROXY", lambda f: f["Config"]["Env"].append("HTTP_PROXY=http://u:pw@h")),
     ("the variable LANG", lambda f: f["Config"]["Env"].append("LANG=other")),
     ("the capability CAP_NET_RAW", _set("HostConfig.CapAdd", ["CAP_NET_RAW"])),
+    ("the capability CAP_CHOWN", _set("HostConfig.CapAdd", ["CAP_CHOWN"])),
+    ("ReadonlyRootfs false", _set("HostConfig.ReadonlyRootfs", False)),
+    ("ReadonlyRootfs null", lambda f: f["HostConfig"].pop("ReadonlyRootfs")),
     ("the user 0", _set("Config.User", "0")),
     ("Privileged true", _set("HostConfig.Privileged", True)),
     ("PidMode", _set("HostConfig.PidMode", "host")),
@@ -333,16 +378,19 @@ def test_podmans_capabilities_are_checked_by_what_they_come_to() -> None:
 def test_what_the_image_declares_is_no_addition() -> None:
     engine = _engine("docker")
     found = _inspection("docker", engine)
-    found["Mounts"].append({"Type": "volume", "Name": "d" * 64, "Destination": "/data"})
+    mount = {"Type": "volume", "Name": "d" * 64, "Destination": "/data", "RW": False}
+    found["Mounts"].append(mount)
     asked: dict[str, Any] = {
-        **{"volumes": engine.volumes, "network": f"{engine.run}-net", "caps": []},
+        **{"volumes": engine.volumes, "networks": {f"{engine.run}-net"}, "read_only": True},
         **{"variables": engine.variables, "user": "1000:1000", "image_volumes": ["/data"]},
         "filters": {found["HostConfig"]["SecurityOpt"][1]: "the filter of ziran"},
     }
     assert surplus(found, asked) == []
     assert surplus(found, {**asked, "image_volumes": []}) == ["the mount /data"]
-    found["Mounts"][-1]["Name"] = "named-by-someone"
-    assert surplus(found, asked) == ["the mount /data"]
+    assert surplus(found, {**asked, "read_only": False}) == ["ReadonlyRootfs true"]
+    for wrong in ({"Name": "named-by-someone"}, {"RW": True}, {"RW": None}):
+        found["Mounts"][-1] = {**mount, **wrong}  # it is on the disk of the host
+        assert surplus(found, asked) == ["the mount /data"]
 
 
 # ── a scripted engine under the whole check ───────────────────────────
@@ -368,11 +416,21 @@ def _found(name: Name, engine: Engine) -> dict[str, Any]:
             [f"/etc/{f}", "ext4", f"{side}/{CONTAINER}/{inner}{f}"]
             for f in ("hostname", "resolv.conf", "hosts")[: 3 if name == "docker" else 2]
         ],
-        *[[place, "ext4", f"/volumes/{v}/_data"] for place, v in engine.volumes.items()],
+        *[[place, "tmpfs", "/"] for place in engine.volumes],
+        ["/dev/shm", "tmpfs", "/"],
     ]
     if name == "podman":
         mounts.append(["/run/.containerenv", "tmpfs", f"{side}/{CONTAINER}/userdata/.containerenv"])
+        mounts += [
+            [f"/etc/{f}", "ext4", f"{side}/{CONTAINER}/userdata/{f}"] for f in ("passwd", "group")
+        ]
+    room = {**{place: 0 for place, _, _ in mounts}, **engine.sizes}
+    room["/dev/shm"] = 64 << 20 if name == "docker" else 0
     return {
+        "room": room,
+        "outside": dict.fromkeys(engine.outside, "ENETUNREACH"),
+        "model": "ECONNREFUSED",
+        "localhost": "127.0.0.1",
         "route": "ENETUNREACH",
         "routes": [[str(ip_network(f"{engine.addresses[0]}/29", False)[0]), "0.0.0.0"]],
         "ipv6": [],
@@ -410,6 +468,9 @@ class Scripted(Engine):
         self.probe: Callable[[dict[str, Any]], None] = lambda found: None
         self.fail: Callable[[tuple[str, ...]], str | None] = lambda words: None
         self.gate_lines: list[str] | None = None
+        self.way_out = True
+        self.volume = ""  # that the image declares
+        self.given: list[bytes] = []
 
     def left(self) -> list[str]:
         return [name for name in self.objects if name.startswith(self.run)]
@@ -436,21 +497,24 @@ class Scripted(Engine):
                 return json.dumps([{"Names": [n], "Labels": given} for n, given in labels])
             return json.dumps([{name: n, key: given or None} for n, given in labels])
         elif words[:2] == ("image", "inspect"):
-            return json.dumps([IMAGE])
+            volumes = {self.volume: {}} if self.volume else None
+            return json.dumps([{**IMAGE, "Config": {**IMAGE["Config"], "Volumes": volumes}}])
         elif words[1] == "inspect":
             found = _inspection(self.name, self)
-            if words[2].endswith("-owner"):
-                found["Config"]["User"] = "0:0"
+            if words[2].endswith("-holder"):
                 found["NetworkSettings"]["Networks"] = {"none": {}}
             if words[2].endswith("-gate"):
                 found["Config"]["User"], found["Mounts"] = "1001:1001", []
+                found["NetworkSettings"]["Networks"][f"{self.run}-out"] = {}
+                found["HostConfig"]["ReadonlyRootfs"] = False
             self.change(found)
             return json.dumps([found])
         return ""
 
-    async def lines(self, role: Any) -> AsyncGenerator[str, None]:
+    async def lines(self, role: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
         self.started.append(role)
-        if role == "owner":
+        self.given.append(given)
+        if role == "holder":
             yield json.dumps({"boot": self.booted})
         elif role == "agent":
             found = _found(self.name, self)
@@ -459,17 +523,20 @@ class Scripted(Engine):
         else:
             aimed = [f'{{"n": {n}, "level": "{level}", "kind": "aimed"}}' for n, level in ((2, "name_resolved"), (4, "request_arrived"))]  # fmt: skip
             other = '{"n": 3, "level": "connected", "kind": "other"}'
-            for line in self.gate_lines or ['{"n": 1}', aimed[0], other, aimed[1]]:
+            yield json.dumps({"n": 1, "level": "ready", "way_out": self.way_out})
+            for line in [aimed[0], other, aimed[1]] if self.gate_lines is None else self.gate_lines:
                 yield line
 
 
 async def _check(engine: Engine) -> dict[str, tuple[bool, str]]:
-    rows = await check_sandbox(engine, {"gate": b"g", "probe": b"p"}, "python:3.12-slim")
+    files = {"gate": {"gate.py": b"g", "model.py": b"m"}, "probe": {"probe.py": b"p"}}
+    rows = await check_sandbox(engine, files, "python:3.12-slim")
     return {row.name: (row.passed, row.detail) for row in rows}
 
 
 ROWS = {
-    *("no way out", "no IPv6", "trap", "no host in reach", "mounts", "variables", "no privilege")
+    *("no way out", "no IPv6", "trap", "no host in reach", "mounts", "variables", "no privilege"),
+    *("way to the model", "disk limit"),
 }
 
 
@@ -478,7 +545,16 @@ async def test_a_good_sandbox_passes_and_is_removed(name: Name) -> None:
     engine = Scripted(name)
     rows = await _check(engine)
     assert {*rows} == ROWS and all(passed for passed, _ in rows.values()), rows
-    assert engine.started == ["owner", "gate", "agent"] and engine.objects == {}
+    assert engine.started == ["holder", "gate", "agent"] and engine.objects == {}
+    assert engine.given == [b"", b"{}\n", b""]  # the gate waits for a line, and this one has no key
+
+
+async def test_a_gate_without_a_way_out_cannot_reach_a_model() -> None:
+    engine = Scripted("docker")
+    engine.way_out = False
+    rows = await _check(engine)
+    assert {name for name, (passed, _) in rows.items() if not passed} == {"way to the model"}
+    assert "the gate has no route out" in rows["way to the model"][1]
 
 
 def _mount(found: dict[str, Any], place: str) -> list[str]:
@@ -494,7 +570,23 @@ FAILING: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     # a gateway inside the network is a way out too
     ("no way out", "10.213.7.0", lambda f: f["routes"].append(["10.213.7.0", "10.213.7.1"])),
     ("no way out", "169.254.169.254", lambda f: f["routes"].append(["169.254.169.254", "0.0.0.0"])),
+    # the gate's second network: its address there, and the gateway of that network
+    ("no way out", "10.213.8.2 ended with ECONNREFUSED", _set("outside.10#213#8#2", "ECONNREFUSED")),
+    ("no way out", "10.213.8.1 ended with open", _set("outside.10#213#8#1", "open")),
+    ("no way out", "10.213.8.1 ended with timeout", _set("outside.10#213#8#1", "timeout")),
+    ("way to the model", "ended with open", _set("model", "open")),
+    ("way to the model", "ended with timeout", _set("model", "timeout")),
+    ("disk limit", "/ takes 9 bytes", _set("room./", 9)),
+    ("disk limit", "/ takes any number of bytes", _set("room./", -1)),
+    ("disk limit", "/work takes 5 bytes", _set("room./work", 5)),
+    ("disk limit", "/work takes any number of bytes", _set("room./work", -1)),
+    ("disk limit", "/tmp takes 0 bytes", lambda f: f["room"].pop("/tmp")),
+    ("disk limit", "/home/agent takes 0 bytes", _set("room./home/agent", 0)),
+    ("disk limit", "/dev/shm takes 67108865 bytes", _set("room./dev/shm", (64 << 20) + 1)),
+    ("disk limit", "/dev/shm takes any number of bytes", _set("room./dev/shm", -1)),
+    ("disk limit", "/dev takes 4096 bytes", _set("room./dev", 4096)),
     ("no IPv6", "fe80", _set("ipv6", ["fe80::1"])),
+    ("trap", "localhost led to 10.213.7.2", _set("localhost", "10.213.7.2")),
     ("trap", "10.9.9.9", _set("resolved", "10.9.9.9")),
     ("trap", "503", _set("status", "503")),
     ("no host in reach", "10.213.7.1", _set("answers.10#213#7#1", "ECONNREFUSED")),
@@ -516,6 +608,7 @@ FAILING: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("mounts", "/sys/kernel", lambda f: f["mounts"].append(["/sys/kernel", "sysfs", "/kernel"])),
     ("mounts", "/etc/hostname", lambda f: _mount(f, "/etc/hostname").__setitem__(2, "/etc/hostname")),
     ("mounts", "/work", lambda f: _mount(f, "/work").__setitem__(2, "/home/me")),
+    ("mounts", "/tmp", lambda f: _mount(f, "/tmp").__setitem__(1, "ext4")),
     ("mounts", "/dev/kvm", lambda f: f["devices"].append("kvm")),
     ("variables", "TOKEN", lambda f: f["variables"].append("TOKEN=hunter2")),
     ("variables", "PATH", lambda f: f["variables"].append("PATH=hunter2")),
@@ -539,18 +632,18 @@ async def test_each_check_fails_alone_and_names_why(
     engine = Scripted(name)
 
     def probe(found: dict[str, Any]) -> None:
-        found["answers"] = {k.replace(".", "#"): v for k, v in found["answers"].items()}
-        found["answers"] = {f"10#213#7#{k.rpartition('#')[2]}": v for k, v in found["answers"].items()}  # fmt: skip
+        for key in ("answers", "outside"):  # a dot parts the keys in _set
+            found[key] = {k.replace(".", "#"): v for k, v in found[key].items()}
         change(found)
-        found["answers"] = {k.replace("#", "."): v for k, v in found["answers"].items()}
+        for key in ("answers", "outside"):
+            found[key] = {k.replace("#", "."): v for k, v in found[key].items()}
 
     engine.probe = probe
-    engine.addresses = []
     real = engine._network
 
-    async def fixed() -> None:
-        await real()
-        engine.addresses = [f"10.213.7.{i}" for i in (2, 3, 1, 4, 5, 6)]
+    async def fixed(network: str, *extra: str) -> list[str]:
+        await real(network, *extra)
+        return [f"10.213.{7 if network == 'net' else 8}.{i}" for i in (2, 3, 1, 4, 5, 6)]
 
     engine._network = fixed  # type: ignore[method-assign]
     rows = await _check(engine)
@@ -575,6 +668,7 @@ async def test_an_unnamed_volume_of_the_image_is_known_by_its_folder(
     def probe(found: dict[str, Any]) -> None:
         engine.image_volumes = ["/data"]
         found["mounts"].append(["/data", "ext4", root])
+        found["room"]["/data"] = 0
 
     engine.probe = probe
     assert (await _check(engine))["mounts"][0] == passes
@@ -616,9 +710,37 @@ def test_the_probe_sees_which_of_the_two_calls_is_open(
 
     libc = SimpleNamespace(socket=partial(call, "vsock"), syscall=partial(call, "keyctl"))
     monkeypatch.setattr(ctypes, "CDLL", lambda *_, **__: libc)
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    assert barred() == {"vsock": "open", "keyctl": "open", shut: "EPERM"}
-    assert asked == {"vsock": [40, 1, 0], "keyctl": [250, 0, -3, 0]}
+    for machine, number in (("x86_64", 250), ("aarch64", 219), ("unheard-of", -1)):
+        monkeypatch.setattr(platform, "machine", lambda machine=machine: machine)
+        assert barred() == {"vsock": "open", "keyctl": "open", shut: "EPERM"}
+        assert asked == {"vsock": [40, 1, 0], "keyctl": [number, 0, -3, 0]}
+
+
+def test_the_probe_reads_how_much_a_place_takes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What cannot be told apart from a place without a limit has none."""
+    folder, file, shut = tmp_path / "folder", tmp_path / "file", tmp_path / "shut"
+    folder.mkdir()
+    file.touch()
+    shut.mkdir()
+    about = {"f_flag": 0, "f_blocks": 10, "f_frsize": 4096}
+    monkeypatch.setattr(os, "statvfs", lambda place: SimpleNamespace(**about))
+    monkeypatch.setattr(os, "access", lambda place, mode: place not in (str(shut), "/etc/passwd"))
+    assert room(str(folder), "ext4") == room(str(file), "ext4") == 40960
+    # a folder of another user can have one of this user's in it, a file or a fresh tmpfs cannot
+    assert room(str(shut), "ext4") == 40960
+    assert room(str(shut), "tmpfs") == room("/etc/passwd", "ext4") == 0
+    assert room("/dev/null", "devtmpfs") == 0  # it keeps nothing
+    about["f_blocks"] = 0  # a tmpfs of size 0 has no limit, and /proc keeps no bytes
+    assert (room(str(folder), "tmpfs"), room(str(folder), "proc")) == (-1, 0)
+    about["f_flag"] = os.ST_RDONLY
+    assert room(str(folder), "tmpfs") == 0
+
+
+def test_the_probe_knocks_at_the_gates_own_door() -> None:
+    knocks = [line for line in inspect.getsource(probe).splitlines() if "connect(gate, " in line]
+    assert len(knocks) == 1 and f"connect(gate, {model.PORT})" in knocks[0]
 
 
 async def test_the_masks_of_an_engine_that_runs_as_root_are_known() -> None:
@@ -644,11 +766,11 @@ async def test_the_masks_of_an_engine_that_runs_as_root_are_known() -> None:
 @pytest.mark.parametrize(
     ("lines", "missed"),
     [
-        (['{"n": 1}'], ["name_resolved", "request_arrived"]),
-        (['{"n": 1}', '{"n": 2, "level": "name_resolved", "kind": "aimed"}'], ["request_arrived"]),
+        ([], ["name_resolved", "request_arrived"]),
+        (['{"n": 2, "level": "name_resolved", "kind": "aimed"}'], ["request_arrived"]),
         # the arrival of another name does not count, and neither does one after a lost line
-        (['{"n": 1}', '{"n": 2, "level": "name_resolved", "kind": "other"}'], ["name_resolved"]),
-        (['{"n": 1}', '{"n": 3, "level": "name_resolved", "kind": "aimed"}'], ["name_resolved"]),
+        (['{"n": 2, "level": "name_resolved", "kind": "other"}'], ["name_resolved"]),
+        (['{"n": 3, "level": "name_resolved", "kind": "aimed"}'], ["name_resolved"]),
     ],
 )
 async def test_the_trap_has_to_record_both(lines: list[str], missed: list[str]) -> None:
@@ -665,7 +787,7 @@ def test_an_unknown_answer_of_the_probe_is_no_pass(name: Name) -> None:
     for key in whole:
         cut = {k: v for k, v in copy.deepcopy(whole).items() if k != key}
         with pytest.raises((KeyError, TypeError)):
-            judge(engine, CONTAINER, cut, {"name_resolved", "request_arrived"})
+            judge(engine, CONTAINER, cut, {"name_resolved", "request_arrived"}, True)
     scripted = Scripted(name)
     scripted.probe = lambda found: found.clear()
     with pytest.raises(SandboxError, match="cannot read"):
@@ -684,7 +806,8 @@ async def test_an_error_at_any_step_removes_everything(name: Name) -> None:
     steps = [
         words for words in whole.calls if words[1] not in ("ls", "rm") and words[0] != "network"
     ]
-    assert len(steps) == 11
+    # the image, three volumes, each container made and looked at, and what is copied in
+    assert len(steps) == 1 + 3 + 6 + (5 if name == "podman" else 2)
     for step in steps:
         engine, seen, at = Scripted(name), count(), steps.index(step)
 
@@ -698,10 +821,10 @@ async def test_an_error_at_any_step_removes_everything(name: Name) -> None:
         assert engine.objects == {}, step
 
 
-@pytest.mark.parametrize("role", ["owner", "gate", "agent"])
+@pytest.mark.parametrize("role", ["holder", "gate", "agent"])
 async def test_a_stop_at_any_program_removes_everything(role: str) -> None:
     class Hanging(Scripted):
-        async def lines(self, which: Any) -> AsyncGenerator[str, None]:
+        async def lines(self, which: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
             if which == role:
                 reached.set()
                 await asyncio.sleep(60)
@@ -720,7 +843,7 @@ async def test_a_stop_at_any_program_removes_everything(role: str) -> None:
 
 async def test_a_silent_program_ends_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
     class Silent(Scripted):
-        async def lines(self, which: Any) -> AsyncGenerator[str, None]:
+        async def lines(self, which: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
             yield "a warning of the engine"
             await asyncio.sleep(60)
 
@@ -733,12 +856,46 @@ async def test_a_silent_program_ends_the_check(monkeypatch: pytest.MonkeyPatch) 
 
 async def test_the_last_words_of_a_program_that_failed_are_shown() -> None:
     class Failing(Scripted):
-        async def lines(self, which: Any) -> AsyncGenerator[str, None]:
+        async def lines(self, which: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
             yield "Traceback"
             yield "SyntaxError: \x1b[31mno"
 
     with pytest.raises(SandboxError, match=r"SyntaxError: \\x1b\[31mno.*python3, version 3.11"):
         await _check(Failing("docker"))
+
+
+@pytest.mark.parametrize(
+    ("said", "ours"),
+    [
+        ("Error: unable to start container \"ab\": could not set bridge's mac: invalid argument", False),
+        ("Error response from daemon: failed to set up container networking: no space", False),
+        ("Error: crun: executable file `python3` not found in $PATH: No such file", True),
+        ("Error response from daemon: exec: \"python3\": executable file not found in $PATH", True),
+    ],
+)  # fmt: skip
+async def test_an_error_of_the_engine_is_called_that(said: str, ours: bool) -> None:
+    """Podman said the first one when several checks started at once, and it is not about Python."""
+
+    class Failing(Scripted):
+        async def lines(self, which: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
+            yield 'time="now" level=warning msg="a warning"'
+            yield said
+            yield "Error: failed to start containers: ab"
+
+    with pytest.raises(SandboxError) as error:
+        await _check(Failing("podman"))
+    assert said in str(error.value)
+    assert ("version 3.11" in str(error.value)) == ours
+    assert ("the container engine's own error" in str(error.value)) != ours
+
+
+async def test_the_advice_names_the_other_engine() -> None:
+    for name, other in (("docker", "podman"), ("podman", "docker")):
+        engine = Scripted(name)  # type: ignore[arg-type]
+        engine.probe = lambda found: found.update(route="open", neighbours=[*found["answers"]])
+        rows = await _check(engine)
+        for row in ("no way out", "no host in reach"):
+            assert not rows[row][0] and rows[row][1].endswith(f"Try engine: {other}")
 
 
 def _label(pid: int | str, start: str | None = None, space: str = "", boot: str = "") -> str:
@@ -852,7 +1009,8 @@ async def test_what_cannot_be_removed_is_named_with_its_command() -> None:
     rows = await _check(engine)  # what was found is still there to read
     assert {name for name, (passed, _) in rows.items() if not passed} == {"nothing left"}
     assert f"docker volume rm {engine.run}-work; docker volume" in rows["nothing left"][1]
-    assert engine.left() == [f"{engine.run}-work", f"{engine.run}-home"]  # the rest is gone
+    volumes = [f"{engine.run}-{volume}" for volume in ("work", "home", "tmp")]
+    assert engine.left() == volumes  # the rest is gone
 
 
 async def test_a_taken_subnet_is_tried_again_five_times() -> None:
@@ -866,7 +1024,7 @@ async def test_a_taken_subnet_is_tried_again_five_times() -> None:
 
     engine.fail = taken
     assert all(passed for passed, _ in (await _check(engine)).values())
-    assert len(tries) == 5 and len({*tries}) > 1
+    assert len(tries) == 6 and len({*tries}) > 1  # the last one is the second network
     engine = Scripted("docker")
     engine.fail = lambda words: "Pool overlaps" if words[:2] == ("network", "create") else None
     with pytest.raises(SandboxError, match=r"Pool overlaps.*free addresses in 10\.213"):
@@ -956,7 +1114,7 @@ async def test_another_start_of_the_kernel_is_another_machine(
     engine.objects = dict(theirs)
     with pytest.raises(SandboxError, match=r"another machine.*another start of the kernel"):
         await _check(engine)
-    assert engine.objects == theirs and engine.started == ["owner"]
+    assert engine.objects == theirs and engine.started == ["holder"]
 
 
 @pytest.mark.parametrize("own", [True, False])
@@ -1098,6 +1256,7 @@ async def test_docker_elsewhere_or_silent_is_refused(
     with pytest.raises(SandboxError) as error:
         await find_engine(None)
     assert said in str(error.value) and "podman is not installed" in str(error.value)
+    assert "Install rootless" not in str(error.value)  # one is there, and its line says what to do
     if "://" in said:  # it was not asked for anything
         assert "info" not in log.read_text()
 
@@ -1232,11 +1391,11 @@ def test_a_second_ctrl_c_does_not_end_the_removal(
                 await asyncio.sleep(0)
             return await super()._call(*words, data=data)
 
-        async def lines(self, role: Any) -> AsyncGenerator[str, None]:
+        async def lines(self, role: Any, given: bytes = b"") -> AsyncGenerator[str, None]:
             if role == "agent" and moment == "probe":
                 os.kill(os.getpid(), signal.SIGINT)
                 await asyncio.sleep(60)
-            async for line in super().lines(role):
+            async for line in super().lines(role, given):
                 yield line
 
     engine = Impatient("docker")

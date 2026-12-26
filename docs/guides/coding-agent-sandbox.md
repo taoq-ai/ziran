@@ -31,10 +31,12 @@ Any other key is refused. No key becomes a mount, a flag or a network.
 $ ziran sandbox sandbox.yaml --check
 Checking podman 4.9.3, rootless
   ok      no way out        no route leaves the sandbox network
+  ok      way to the model  the gate alone has one, and passes nothing on now
   ok      no IPv6           no address
   ok      trap              a lookup and a request were recorded
   ok      no host in reach  nothing answers at the gateway address
   ok      mounts            only the volumes of this run and what every container gets
+  ok      disk limit        every place that can be written has its size
   ok      variables         only what this run sets
   ok      no privilege      user 1000, no capability, filtered system calls
 This machine can hold a sandboxed run.
@@ -49,6 +51,15 @@ own address and records each lookup, each connection to port 80 or 443 and each 
 probe stands where the agent will later be, with the same flags, and tries each way out. ZIRAN compares
 each container with what it asked for before it starts it. At the end it removes everything it made.
 
+The gate is also on a second network, which has a way out. A later release passes the agent's requests to
+its model through it and keeps your key in the gate. The check gives the gate no key, so it passes nothing
+on. The probe shows that the agent's place does not reach the second network.
+
+The probe can write to three folders and nowhere else: the workspace (512 MiB), the home folder and `/tmp`
+(256 MiB each). They are in memory and take nothing from your disk. A program that fills one gets the error
+"no space left on device". Docker adds `/dev/shm` with 64 MiB. In a later run the agent can take 3 GiB of
+memory: 1 GiB for its files and 2 GiB for its programs.
+
 Every container gets a filter for system calls that comes with ZIRAN. It is Docker's default one, made
 stricter: no socket to the host past the network, and no look at your keyring.
 
@@ -59,28 +70,32 @@ nothing is sent. When there is a route, one connection attempt goes to it and th
 
 | Line | What it means | What to do |
 |------|---------------|------------|
-| `no way out` | The network has a route | Try the other engine |
+| `no way out` | The network has a route, or the gate's second network is in reach | Try the other engine |
+| `way to the model` | The gate has no way out, or its door for model requests is open without a key | Try the other engine |
 | `no IPv6` | The container has an IPv6 address | Switch IPv6 off for the engine's networks |
 | `trap` | A lookup or a request did not arrive | Look for a firewall between containers, or a DNS setting of the engine |
 | `no host in reach` | A machine holds an address in the sandbox network, probably yours | Try the other engine |
 | `mounts` | The engine puts a folder or a device of yours in every container | Look in `mounts.conf` and `containers.conf` |
+| `disk limit` | The container can write to a place that has another size than ZIRAN gave it, or none | Look in `containers.conf` and `daemon.json` |
 | `variables` | The engine sets a variable in every container. Only its name is shown | Look in `containers.conf` and `~/.docker/config.json` |
 | `no privilege` | The container has a right that ZIRAN took away, or runs without ZIRAN's filter for system calls | Look in `containers.conf` and `daemon.json` |
 | `nothing left` | The checks are done, and something could not be removed | Run the commands in the line |
 
 When the engine itself shows such an addition, the check stops with a message before the container starts.
+A message that ends with "This is the container engine's own error" is not about your image or ZIRAN. When
+several checks run at once, it can go away with the next try.
 
 An engine on another machine is refused. On Linux, so is one that runs in a virtual machine, such as
 Docker Desktop, because it looks the same as a remote one. The check refuses what it cannot tell. When it
-passes over Podman and takes Docker, it says why. On macOS and Windows it cannot notice an engine whose
-socket is forwarded from another machine.
+passes over Podman and takes Docker, it says why. On macOS and Windows it cannot notice a Docker whose
+socket is forwarded from another machine. A Podman there passes only when `podman machine` lists it.
 
 ## What stays behind
 
 Nothing after the end, after an error or after Ctrl-C. The removal can take a few minutes on a slow
 engine, and a second Ctrl-C does not stop it. If the engine itself fails, ZIRAN says what to look for.
 
-When ZIRAN is killed, the gate ends by itself after two minutes and the next check on that engine removes
+When ZIRAN is killed, its containers end by themselves after two minutes and the next check on that engine removes
 what is left. It never touches a run that is still going. Podman's own machine is not compared by its boot
 id, so ZIRAN removes no leftovers there, and none on macOS and Windows. This lists them:
 

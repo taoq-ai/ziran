@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
 
-#: The container that sets the owner of the volumes, ziran's own gate, and the agent's place.
-Role = Literal["owner", "gate", "agent"]
+#: The container that holds the volumes, which are in memory and end with the last container that has
+#: them, then ziran's own gate, and the agent's place.
+Role = Literal["holder", "gate", "agent"]
 
 
 class SandboxEngine(ABC):
@@ -19,13 +20,15 @@ class SandboxEngine(ABC):
     version: str
     rootless: bool
     addresses: Sequence[str]  # of the sandbox network: the gate, the agent, then all others
+    outside: Sequence[str]  # of the second network, which only the gate has: the gate, the gateway
     volumes: Mapping[str, str]  # where the agent sees a volume -> its name
+    sizes: Mapping[str, int]  # and how many bytes it takes
     variables: Sequence[str]  # NAME=value, as asked for or declared by the gate's image
     image_volumes: Sequence[str]  # where the gate's image declares unnamed volumes
 
     @abstractmethod
     async def prepare(self, image: str) -> None:
-        """Make the network and the volumes. Every container starts from *image*, by the digest it
+        """Make the networks and the volumes. Every container starts from *image*, by the digest it
         has now. Nothing is pulled."""
 
     @abstractmethod
@@ -40,11 +43,13 @@ class SandboxEngine(ABC):
 
     @abstractmethod
     async def copy_in(self, role: Role, folder: str, files: Mapping[str, bytes]) -> None:
-        """Put *files* into *folder* of a container that was not started, owned by its user."""
+        """Put *files* into *folder* of a container, owned by its user. A volume takes them only
+        through the holder, once that runs."""
 
     @abstractmethod
-    def lines(self, role: Role) -> AsyncGenerator[str, None]:
-        """Start the container and give each line of its output until it ends."""
+    def lines(self, role: Role, given: bytes = b"") -> AsyncGenerator[str, None]:
+        """Start the container and give each line of its output until it ends. *given* goes to its
+        standard input, which the gate waits for."""
 
     @abstractmethod
     async def remove(self) -> None:

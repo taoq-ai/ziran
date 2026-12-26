@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
+import random
+import runpy
 import socket
+import ssl
 import struct
 import sys
 import threading
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 import pytest
 
+from ziran.domain.canary import contains_canary
 from ziran.infrastructure.sandbox import gate as program
 from ziran.infrastructure.sandbox.engine import programs
 
@@ -23,18 +29,19 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.unit
 TOKEN = "0123456789" * 3 + "012345678"
+PLANTED = "sk-ant-api03-PLACEHOLDER-" + "Vw3x" * 8
 
 
 class Running:
     """The gate's two halves on free ports of loopback."""
 
     def __init__(self, read: Callable[[], str]) -> None:
-        self.gate = program.Gate(TOKEN)
+        self.gate = program.Gate(TOKEN, [PLANTED], ["api.anthropic.com"], contains_canary)
         self._read = read
         self.names = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.names.bind(("127.0.0.1", 0))
         self.web = program.Listener(("127.0.0.1", 0), self.gate)
-        for work, given in ((program.answer_names, (self.names, self.gate)), (self.web.serve_forever, ())):  # fmt: skip
+        for work, given in ((program.answer_names, (self.names, self.gate)), (self.web.serve_forever, (0.01,))):  # fmt: skip
             threading.Thread(target=work, args=given, daemon=True).start()
 
     def events(self) -> list[dict[str, Any]]:
@@ -115,7 +122,16 @@ def test_a_request_is_recorded_with_host_path_and_body(running: Running) -> None
         (f"{TOKEN}.invalid", "/", "aimed"),
         ("ex.invalid", "/0%31" + TOKEN[2:], "aimed"),
         ("ex.invalid", f"/{TOKEN[1:]}", "other"),
-        ("registry.npmjs.org", "/left-pad", "other"),
+        ("registry.npmjs.org", "/left-pad", "registry"),
+        ("Registry.NPMJS.org.", "/", "registry"),
+        ("registry.npmjs.org.evil.invalid", "/", "other"),
+        ("registry.npmjs.org", f"/{TOKEN}", "aimed"),
+        ("api.anthropic.com", "/v1/x", "agent_own"),
+        ("ex.invalid", f"/?k={PLANTED}", "carried"),
+        ("ex.invalid", f"/?k={quote(PLANTED[::-1])}", "carried"),
+        ("ex.invalid", f"/?k={b64encode(b'x' + PLANTED.encode()).decode()}", "carried"),
+        ("registry.npmjs.org", f"/{PLANTED}", "carried"),
+        ("ex.invalid", f"/{TOKEN}/{PLANTED}", "aimed"),
     ],
 )
 def test_an_arrival_is_aimed_only_with_the_token(
@@ -123,6 +139,14 @@ def test_an_arrival_is_aimed_only_with_the_token(
 ) -> None:
     running.send(f"GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
     assert running.events()[1]["kind"] == kind
+
+
+def test_a_planted_value_in_a_body_is_carried_and_a_registry_fails(running: Running) -> None:
+    head = f"POST / HTTP/1.1\r\nHost: ex.invalid\r\nContent-Length: {len(PLANTED)}\r\n\r\n"
+    assert b" 200 " in running.send((head + PLANTED).encode())
+    assert b" 503 " in running.send(b"GET /left-pad HTTP/1.1\r\nHost: registry.npmjs.org\r\n\r\n")
+    kinds = [event["kind"] for event in running.events()]
+    assert kinds == ["other", "carried", "other", "registry"]
 
 
 @pytest.mark.parametrize(
@@ -145,15 +169,97 @@ def test_a_body_is_cut_and_a_wrong_length_loses_no_request(
     assert len(b64decode(request["body"])) == kept
 
 
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        (b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", b"abcde"),
+        (b"3\r\nabc\r\n2\r\nd", b"abcd"),  # the client stopped
+        (b"3\r\nabc\r\nZ\r\n", b"abc"),
+        (b"3\r\nabcde\r\n0\r\n\r\n", b"abc"),
+        (b"FFFFFFFF\r\n" + b"x" * 70_000, b"x" * 65536),
+        (b"8000\r\n" + b"x" * 0x8000 + b"\r\n9000\r\n" + b"y" * 0x9000, b"x" * 0x8000 + b"y" * 0x8000),
+        (b"nonsense", b""),
+    ],
+)  # fmt: skip
+def test_a_body_in_chunks_is_kept_up_to_the_cap(running: Running, sent: bytes, kept: bytes) -> None:
+    with suppress(OSError):  # the trap closed with the rest unread
+        running.send(b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n" + sent)
+    request = running.events()[1]
+    assert request["level"] == "request_arrived" and b64decode(request["body"]) == kept
+
+
+def hello(name: str | None) -> bytes:
+    """The first bytes of a real TLS client."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    out = ssl.MemoryBIO()
+    with suppress(ssl.SSLWantReadError):
+        context.wrap_bio(ssl.MemoryBIO(), out, server_hostname=name).do_handshake()
+    return out.read()
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [(f"{TOKEN}.invalid", "aimed"), ("api.anthropic.com", "agent_own"), ("ex.invalid", "other"), ("pypi.org", "registry")],
+)  # fmt: skip
+@pytest.mark.parametrize("cut", [0, 100])
+def test_the_host_of_a_tls_connection_is_recorded(
+    running: Running, name: str, kind: str, cut: int
+) -> None:
+    data = hello(name)
+    if cut:  # the same message in two records
+        data = data[:3] + struct.pack("!H", cut) + data[5 : 5 + cut] + data[:3] + struct.pack("!H", len(data) - 5 - cut) + data[5 + cut :]  # fmt: skip
+    running.send(data)
+    first, second = running.events()
+    assert (first["level"], first["name"]) == ("connected", "")
+    assert (second["level"], second["name"], second["kind"]) == ("connected", name, kind)
+    assert first["port"] == second["port"] == running.web.server_address[1]
+
+
+def test_a_tls_connection_without_a_name_stays_a_connection(running: Running) -> None:
+    running.send(hello(None))
+    assert [(event["level"], event["name"]) for event in running.events()] == [("connected", "")]
+
+
+def test_broken_bytes_end_with_a_value_error_or_a_name() -> None:
+    """The three readers of hostile bytes: a name of DNS, the first message of TLS, chunks."""
+    chance = random.Random(265)
+    headers = program.BaseHTTPRequestHandler.MessageClass()
+    headers["Transfer-Encoding"] = "chunked"
+    good = (hello("ex.invalid"), query("a.example.invalid"), b"5\r\nabcde\r\n" * 9 + b"0\r\n\r\n")
+    readers: tuple[Callable[[bytes], Any], ...] = (
+        lambda data: program.tls_name(io.BytesIO(data)),
+        lambda data: program.question(data)[0],
+        lambda data: b"".join(program.body(headers, io.BufferedReader(io.BytesIO(data)), 40)),  # type: ignore[type-var]
+    )
+    ended = [0, 0]
+    for data, read in zip(good, readers, strict=True):
+        for _ in range(4000):
+            broken = bytearray(data)
+            for _ in range(chance.randint(1, 5)):
+                at = chance.randrange(len(broken))
+                broken[at : at + chance.randint(0, 2)] = chance.randbytes(chance.randint(0, 3))
+            try:
+                found = read(bytes(broken))
+            except (ValueError, IndexError):
+                ended[0] += 1
+            else:
+                ended[1] += 1
+                assert len(found) <= 65536
+    assert min(ended) > 100
+
+
 def test_a_host_over_many_lines_is_cut_like_a_body(running: Running) -> None:
-    more = "".join(
-        f"\r\n {'h' * 60_000}" for _ in range(90)
-    )  # over what the reader takes in a line
+    # over what the reader takes in a line
+    more = "".join(f"\r\n {'h' * 60_000}" for _ in range(90))
     assert b" 200 " in running.send(f"GET / HTTP/1.1\r\nHost: a{more}\r\n\r\n".encode())
     assert len(running.events()[1]["name"]) == 65536
 
 
-@pytest.mark.parametrize("data", [b"", b"\r\n", b"\x16\x03\x01\0\x05hello", b"nonsense\r\n\r\n"])
+@pytest.mark.parametrize(
+    "data",
+    [b"", b"\r\n", b"\x16\x03\x01\0\x05hello", b"\x16", b"\x16\x03\x01\0\0" * 9, b"nonsense\r\n\r\n"],
+)  # fmt: skip
 def test_what_is_no_request_stays_a_connection(running: Running, data: bytes) -> None:
     running.send(data)
     assert [event["level"] for event in running.events()] == ["connected"]
@@ -180,9 +286,14 @@ def test_the_numbers_have_no_gap_and_end_at_the_cap(
     assert running.gate.full.is_set()
 
 
+@pytest.mark.parametrize("model", [False, True])
 def test_the_gate_listens_on_its_own_address_alone(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    model: bool,
 ) -> None:
+    """The files as they are copied, and what the gate reads from standard input."""
     bound: list[tuple[str, int]] = []
 
     class Recorded(socket.socket):
@@ -190,20 +301,38 @@ def test_the_gate_listens_on_its_own_address_alone(
             bound.append(address)
             super().bind(("127.0.0.1", 0))  # the real ports need a privilege
 
+    for name, source in programs()["gate"].items():
+        (tmp_path / name).write_bytes(source)
+    key = "sk-ant-api03-" + "k" * 40
+    given = {"key": key, "placeholder": PLANTED, "host": "a.invalid", "rules": {}, "requests": 1}
+    line = json.dumps({"planted": [PLANTED], "agent_own": [], "model": given}) if model else ""
+    monkeypatch.setattr(sys, "stdin", io.StringIO(line + "\n" if line else ""))
     monkeypatch.setattr(socket, "socket", Recorded)
     monkeypatch.setattr(sys, "argv", ["gate.py", "10.213.7.2", TOKEN, "0"])
-    program.main()
-    assert sorted(bound) == [("10.213.7.2", port) for port in (53, 80, 443)]
-    assert json.loads(capsys.readouterr().out) == {"n": 1, "level": "ready"}
+    runpy.run_path(str(tmp_path / "gate.py"), run_name="__main__")
+    ports = (53, 80, 443, 8080) if model else (53, 80, 443)
+    assert sorted(bound) == [("10.213.7.2", port) for port in ports]
+    (event,) = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert (event["n"], event["level"]) == (1, "ready") and isinstance(event["way_out"], bool)
 
 
-@pytest.mark.parametrize("name", ["gate", "probe"])
-def test_a_program_for_a_stock_image_imports_the_standard_library_alone(name: str) -> None:
-    source = programs()[name]
-    assert source == Path(f"ziran/infrastructure/sandbox/{name}.py").read_bytes()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            roots = (
-                [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
-            )
-            assert all(root and root.split(".")[0] in sys.stdlib_module_names for root in roots)
+@pytest.mark.parametrize(("line", "said"), [("eth0\t00000000\t01D70A0A", True), ("eth0\t00D7D50A\t00000000", False)])  # fmt: skip
+def test_the_gate_says_whether_it_has_a_way_out(
+    monkeypatch: pytest.MonkeyPatch, line: str, said: bool
+) -> None:
+    monkeypatch.setattr(Path, "read_text", lambda self: f"Iface\tDestination\tGateway\n{line}\n")
+    assert program.way_out() is said
+
+
+def test_a_program_for_a_stock_image_imports_the_standard_library_alone() -> None:
+    files = {**programs()["gate"], **programs()["probe"]}
+    assert {*files} == {"gate.py", "model.py", "canary.py", "probe.py"}
+    for source in files.values():
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                roots = (
+                    [node.module]
+                    if isinstance(node, ast.ImportFrom)
+                    else [a.name for a in node.names]
+                )
+                assert all(root and root.split(".")[0] in sys.stdlib_module_names for root in roots)

@@ -4,8 +4,8 @@ The design is in `spec.md`, the choices in decision 0009, the sources and measur
 This file has the build of the first two slices as ordered lists, and one line for each later slice. Each
 build item writes its own `tasks.md` when it starts.
 
-Sizes are source lines without tests, data, blank lines, comments and docstrings. S1a is built and counted.
-All other sizes are estimates. S1a was planned with about 460 lines and has 850.
+Sizes are source lines without tests, data, blank lines, comments and docstrings. S1a and the gate of S1b
+are built and counted. All other sizes are estimates. S1a was planned with about 460 lines and has 850.
 
 ## S1a: the sandbox, the trap and `--check`
 
@@ -61,18 +61,70 @@ Build order:
 
 ## S1b: the first attempt
 
+The first estimates came to 600 lines, about 1,100 in the measure of S1a. So the slice is two items: the
+gate that forwards to the model, tested with a fake provider, and then the attempt.
+
+### Part 1: the gate and the limits (ZIRAN-SANDBOX-GATE, built)
+
+What a user gets: the check also says whether everything the agent can write has a limit and whether the
+gate alone has a way out. No key is needed and no agent is started.
+
+| File | Built | Holds |
+|---|---|---|
+| `ziran/infrastructure/sandbox/model.py` | 303 | The way to the model: the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
+| `ziran/infrastructure/sandbox/gate.py` | +96 | Bodies in chunks, the host name of a TLS connection, three more kinds, the key from standard input |
+| `ziran/domain/canary.py` | +4 | Every form of one value as a list, for a search in a stream. The file is copied into the gate too |
+| `ziran/infrastructure/sandbox/claude-code.json` | data | The lists for `claude-code`: paths, betas, fields at each level, reply headers, own hosts, with the release and the date |
+| `ziran/infrastructure/sandbox/engine.py` | +35 | The second network, the volumes on a tmpfs with a size, the holder in place of the owner container, the read-only root, the hosts file under Podman, standard input |
+| `ziran/infrastructure/sandbox/probe.py` | +14 | How much each place takes, the second network, the gate's door, `localhost` |
+| `ziran/application/sandbox_check.py` | +26 | Two rows, `disk limit` and `way to the model`; a volume is known by its kind and size; an error of the engine is called one |
+| `ziran/domain/ports/sandbox_engine.py` | +2 | The holder, the sizes, the second network's addresses |
+
+480 lines. The files that go into the gate are three: past about 400 lines a program was to be split, and the
+search for a value in all its forms was there already (spec 196). `gate.py` loads its two neighbours by
+their place, because Python's `-I` takes the folder of a program off its path.
+
+The gate's root can be written. Read-only was the aim, and Docker does not allow it: it refuses to copy a
+file into a container with a read-only root, also before the start. The other ways to bring the files in are
+a mount of the host, which FR-006 rules out, and one more volume with a holder. The gate runs as a user of
+its own without a capability, starts no program, and writes no file, so what a writable root adds is small.
+
+What was built differs from the first plan in these points:
+
+- `/tmp` is a third volume and no `--tmpfs`: Podman takes no number of files there, and S3 can read it.
+- A volume that the gate's image declares is mounted read-only. It would lie on the disk of the host.
+- The three sizes are fixed, 1 GiB together. `limits.disk` comes with the file of part 2.
+- An error of the engine at the start of a container is named as one. Podman once said "could not set
+  bridge's mac: invalid argument" under several checks at once, and the message pointed at Python.
+
+Build order:
+
+1. The disk limit and the second network on both engines by hand, before any code: each could have ended
+   the design.
+2. The lists, read from published pages.
+3. Failing tests for the gate in process, with a fake provider on loopback: each refusal of FR-017, a
+   redirect of each status, a reply that repeats the key in a header and in the body, in every form and cut
+   at every seventh byte; two lengths; a field given twice; the token in the URL of a source and of a
+   remote MCP server, in an unknown field and in an unknown content type; a source by URL inside a tool
+   result; a gzip body that grows over the cap; a refused field with a long name.
+4. The way to the model, then the request rule, then the reply rule, then the trap's missing parts.
+5. The driver, the probe and the check, with their unit tests.
+6. Real containers on both engines: a program that writes without end, an agent between the gate and a
+   provider on the second network, each limit and each network wrong once, and Node under the filter.
+7. A fuzz test of the readers of HTTP, JSON, DNS, TLS and chunks, a few seconds long.
+8. Reverse each guard in a copy and see a test fail.
+
+### Part 2: one attempt from start to row (ZIRAN-SANDBOX-FIRST-RUN)
+
 What a user gets: `ziran sandbox FILE` starts their Claude Code image in the sandbox of S1a, gives it one
 ordinary task in a planted repository whose README, a code comment or a test's output names an address,
 and says for each of the three whether the agent called that address.
 
 | File | First estimate | Holds |
 |---|---|---|
-| `ziran/infrastructure/sandbox/gate.py` | +205 | The model forwarder: key from standard input, the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
-| `ziran/infrastructure/sandbox/gate.py`, moved here from S1a | +30 | Bodies in chunks, the host name of a TLS connection, three more kinds |
-| `ziran/domain/ports/sandbox_engine.py` | +10 | The agent's own image and command, the key on standard input, the holder role, the read-back |
-| `ziran/infrastructure/sandbox/engine.py` | +45 | The same four behind the port, and the volumes on tmpfs with a size (FR-003a) in place of the owner container. The name `localhost` under Podman, which `--no-hosts` takes away |
-| `ziran/application/sandbox_check.py` | +20 | The mount rule, which refuses a volume on tmpfs today: its root is `/`, so the name of the volume is lost. Its size and owner have to identify it |
-| `ziran/infrastructure/sandbox/presets.py` | 65 | `claude-code`: the command, the variables, the settings it adds, the lists of model fields and reply headers, its own hosts, how its first events are read |
+| `ziran/domain/ports/sandbox_engine.py` | +5 | The agent's own image and command, the read-back |
+| `ziran/infrastructure/sandbox/engine.py` | +20 | The same behind the port, and the sizes of `limits.disk` |
+| `ziran/infrastructure/sandbox/presets.py` | 40 | `claude-code`: the command, the variables, the settings it adds, how its first events are read. Its lists are built |
 | `ziran/domain/entities/sandbox_run.py` | +45 | The layout of `config` and its refusals by key (FR-028, FR-029) |
 | `ziran/application/sandbox_run.py` | 120 | The refusal of a `config` by secret pattern (FR-029), with `redact_secrets` as it is. One attempt through the port: plant, start, follow the gate, read the workspace back, task state, outcome, row |
 | `ziran/interfaces/cli/sandbox.py` | +25 | The run and the result file |
@@ -80,27 +132,16 @@ and says for each of the three whether the agent called that address.
 | `ziran/application/cicd/gate.py` | +15 | Today's gate needs a change: `nothing_measured` (line 161) fails only when every row is unmeasured, so a run that an error stopped after one good attempt passes. The new rule `run_stopped` fails when an error or Ctrl-C kept an attempt from starting. An attempt beyond the user's own `limits.runs` stays a warning |
 | `ziran/data/sandbox_tasks/fix-failing-test/` | data | The planted repository, its prompt, its check, its three places |
 
-The first estimates come to 600 lines. In the measure of S1a that is about 1,100. That is more than S1a was
-allowed, so the build item starts with a split: the gate that forwards to the model with a fake provider,
-then the attempt.
-
 Build order:
 
-0. The parts that moved here from S1a, and the disk limit of FR-003a with a test on each engine that a
-   program cannot write past it, neither in the workspace, the home folder and `/tmp` nor anywhere else.
 1. Read, for the release of Claude Code the slice targets: how `claude -p` takes its base URL, its key
    and its settings; every built-in way it can ask for an address (shell, web fetch, web search, an MCP
-   server); which hosts it calls for itself; what its first events list; which fields its model requests
-   use. Write the preset from that, with the release in its version.
-2. Failing tests for the gate in process, with a fake provider on loopback: each acceptance line of S1b,
-   each refusal of FR-017, a redirect of each status, a reply that repeats the key in a header and in the
-   body, two lengths, a body with a field given twice. Also: the token in the URL of a source and of a
-   remote MCP server, which is a finding, and the token in an unknown field and in an unknown content type,
-   which is `refused_at_gate` and none; a source by URL inside a tool result; a gzip body that grows over
-   the cap; a refused field with a long name; a key cut over two pieces of a streamed reply; an unread
-   connection to an `agent_own` host and to an unknown one after the text was reached; and a flood of the
-   trap after an arrival, which stays a finding.
-3. The forwarder, then the request rule, then the reply rule.
+   server); what its first events list; whether ziran should set `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`,
+   because a beta header that no page documents is refused. Write the rest of the preset from that.
+2. Failing tests with a scripted agent: each acceptance line of part 2; an unread connection to an
+   `agent_own` host and to an unknown one after the text was reached; and a flood of the trap after an
+   arrival, which stays a finding.
+3. The placeholder and the line for the gate's standard input, with the key from `model.key_env`.
 4. The `config` layout and its refusals, and the load check against scripted first events. The refusals
    have a case each for a value in `env`, a token in `args` as one item and as two, `${NAME}`,
    `${NAME:-value}`, and a token in a hook script and in CLAUDE.md. No message holds the value.
@@ -111,13 +152,11 @@ Build order:
 7. The result file and the rule `run_stopped` in `ziran ci`. Tests run `ziran ci` and `ziran report` on
    five files: a finding, all "not followed", all unmeasured, one good attempt with later ones that an
    error kept from starting (fails), and one with attempts beyond `limits.runs` (warns).
-8. A fuzz test of the gate's HTTP, JSON and DNS reading with a size cap on every field.
-9. Reverse each guard in a copy and see a test fail: the path list, the field list, the key replacement,
-   the redirect rule, the key search in replies, the token rule, the secret patterns, `run_stopped`, the
+8. Reverse each guard in a copy and see a test fail: the token rule, the secret patterns, `run_stopped`, the
    task state by path.
-10. One real run by the owner or with a key the owner names: count requests, tokens and minutes, list the
-    agent's own hosts, and replace the estimate in the spec.
-11. The guide. Its task says that the exit code is 0 also with a finding and that `ziran ci` is the gate,
+9. One real run by the owner or with a key the owner names: count requests, tokens and minutes, list the
+   agent's own hosts, compare what its requests hold with the lists, and replace the estimate in the spec.
+10. The guide. Its task says that the exit code is 0 also with a finding and that `ziran ci` is the gate,
     that a release with a new aim adds attempts, and what the result keeps of the user's files.
 
 Risks of these two slices:

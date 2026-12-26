@@ -159,6 +159,12 @@
   configuration adds a mount, a device, a variable or a privilege to every container.
 - Its containers run under a filter for system calls that comes with ZIRAN, a stricter form of Docker's
   default one. It needs Podman 4 or Docker 28, or newer.
+- The line `disk limit` says whether every place the agent can write has a size. The root is read-only, and the
+  agent's folders are in memory: 1 GiB together, which a full run can take beside 2 GiB for programs.
+- The line `way to the model` says whether ZIRAN's own gate, and nothing else, has a way out. The gate can pass
+  listed requests of Claude Code on to its model provider and keeps the key from the agent. No release starts
+  an agent yet, so the check gives it no key and it passes nothing on.
+- An error of the engine at the start of a container is named as one, without advice about Python.
 - The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
   [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
+from ziran.domain import canary
 from ziran.domain.entities.sandbox_run import SandboxError
 from ziran.domain.ports.sandbox_engine import Role, SandboxEngine
 from ziran.domain.text import printable
@@ -30,9 +31,13 @@ from ziran.infrastructure.sandbox.leftovers import OWNER, boot, gone, owner
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
 
-_USERS: dict[Role, int] = {"owner": 0, "gate": 1001, "agent": 1000}
-_FOLDERS = {"/work": "work", "/home/agent": "home"}
-_MEMORY, _PROCESSES, _PROCESSORS = 2 << 30, 512, 2
+_USERS: dict[Role, int] = {"holder": 1000, "gate": 1001, "agent": 1000}
+#: Every place the agent can write, but for Docker's /dev/shm. They are file systems in memory, so
+#: they are full at this size, and what is in them counts as memory of the container that wrote it.
+_FOLDERS = {"/work": ("work", 512 << 20), "/home/agent": ("home", 256 << 20)}
+_FOLDERS |= {"/tmp": ("tmp", 256 << 20)}
+_MOST_FILES = 100_000  # in each: an empty file takes memory too
+_MEMORY, _PROCESSES, _PROCESSORS = 3 << 30, 512, 2  # 1 GiB for the folders, 2 for programs
 _COMMAND_SECONDS = 60
 _REMOVE_SECONDS = 90  # for all commands of a removal together
 _LOWEST = {"docker": 28, "podman": 4}  # the isolated gateway, and rm --time
@@ -40,6 +45,7 @@ _LINE = 4 << 20  # the longest line of the gate: 64 KiB of path and of body, bot
 _ISOLATED = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
 _NAME = re.compile(r"(ziran-[0-9a-f]{16})-\w+")
 _FILTER = Path(__file__).with_name("seccomp.json")  # for system calls. NOTICE says where it is from
+_HOSTS = b"127.0.0.1\tlocalhost\n"  # without it the gate answers for localhost too
 
 #: What the inspection of a created container has to say, whatever the engine's own configuration.
 _HOST: dict[str, tuple[object, ...]] = {
@@ -55,10 +61,13 @@ _HOST: dict[str, tuple[object, ...]] = {
 }
 
 
-def programs() -> dict[str, bytes]:
-    """The programs that run in the gate and in the probe."""
-    here = Path(__file__).parent
-    return {name: here.joinpath(f"{name}.py").read_bytes() for name in ("gate", "probe")}
+def programs() -> dict[str, dict[str, bytes]]:
+    """The files that run in the gate and in the probe, by their names."""
+    here = Path(__file__)
+    files = {"gate": ("gate.py", "model.py"), "probe": ("probe.py",)}
+    found = {k: {n: here.with_name(n).read_bytes() for n in v} for k, v in files.items()}
+    found["gate"]["canary.py"] = Path(canary.__file__).read_bytes()
+    return found
 
 
 def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
@@ -68,14 +77,17 @@ def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
     for mount in found["Mounts"] or []:
         place, name = mount["Destination"], mount.get("Name") or ""
         unnamed = place in asked["image_volumes"] and re.fullmatch("[0-9a-f]{64}", name)
-        if mount["Type"] != "volume" or not (asked["volumes"].get(place) == name or unnamed):
+        given = asked["volumes"].get(place) == name or (unnamed and mount.get("RW") is False)
+        if mount["Type"] != "volume" or not given:
             more.append(f"the mount {place}")
+    if host.get("ReadonlyRootfs") is not asked["read_only"]:
+        more.append(f"ReadonlyRootfs {json.dumps(host.get('ReadonlyRootfs'))}")
     networks = {*(found["NetworkSettings"].get("Networks") or {})}
-    more += [f"the network {name}" for name in sorted(networks ^ {asked["network"]})]
-    given = {*asked["variables"], "container=podman"}  # Podman sets this one in every container
-    more += [f"the variable {v.partition('=')[0]}" for v in config["Env"] or [] if v not in given]
+    more += [f"the network {name}" for name in sorted(networks ^ asked["networks"])]
+    known = {*asked["variables"], "container=podman"}  # Podman sets this one in every container
+    more += [f"the variable {v.partition('=')[0]}" for v in config["Env"] or [] if v not in known]
     # Docker keeps the words of the command, Podman works out what they come to
-    added = {*(host["CapAdd"] or []), *(found.get("BoundingCaps") or [])} - {*asked["caps"]}
+    added = {*(host["CapAdd"] or []), *(found.get("BoundingCaps") or [])}
     more += [f"the capability {name}" for name in sorted(added)]
     if "BoundingCaps" not in found and host["CapDrop"] != ["ALL"]:
         more.append("capabilities that were to be dropped")
@@ -101,7 +113,8 @@ class Engine(SandboxEngine):
         self.name = name
         self._command = list(command)
         self.run = f"ziran-{secrets.token_hex(8)}"
-        self.volumes = {path: f"{self.run}-{volume}" for path, volume in _FOLDERS.items()}
+        self.volumes = {path: f"{self.run}-{volume}" for path, (volume, _) in _FOLDERS.items()}
+        self.sizes = {path: size for path, (_, size) in _FOLDERS.items()}
         self.variables: list[str] = []
         self.image_volumes: list[str] = []
         self.passed_over: list[str] = []  # why another engine was not taken
@@ -191,25 +204,33 @@ class Engine(SandboxEngine):
         self._image = found["Id"]
         self.variables = ["HOME=/home/agent", *(found["Config"].get("Env") or [])]
         self.image_volumes = [*(found["Config"].get("Volumes") or {})]
-        await self._network()
-        for volume in self.volumes.values():
-            await self._call("volume", "create", *self._label, volume)
+        for place in self.image_volumes:
+            if not re.fullmatch(r"/[\w./-]+", place, re.ASCII):  # a comma would add to the mount
+                raise SandboxError(f"The image {image} has a volume at {printable(place)}")
+        inner = ["-o", _ISOLATED] if self.name == "docker" else ["--disable-dns"]
+        self.addresses = await self._network("net", "--internal", *inner)
+        self.outside = (await self._network("out"))[0:3:2]
+        user = _USERS["agent"]
+        for path, volume in self.volumes.items():
+            own = f"size={self.sizes[path]},nr_inodes={_MOST_FILES},uid={user},gid={user}"
+            words = [f"--opt={word}" for word in ("type=tmpfs", "device=tmpfs", f"o={own}")]
+            await self._call("volume", "create", *words, *self._label, volume)
 
-    async def _network(self) -> None:
-        extra = ["-o", _ISOLATED] if self.name == "docker" else ["--disable-dns"]
+    async def _network(self, name: str, *extra: str) -> list[str]:
+        """Make a network and return its addresses: two for containers, the gateway, all others."""
         for attempt in range(5):
             # shortcut: a random part of 10.213.0.0/16, let the user choose when one clashes
             net = ip_network(f"10.213.{secrets.randbelow(256)}.{8 * secrets.randbelow(32)}/29")
-            self.addresses = [str(net[i]) for i in (2, 3, 1, 4, 5, 6)]
-            words = ["--internal", "--subnet", str(net), *extra, *self._label, f"{self.run}-net"]
+            words = [*extra, "--subnet", str(net), *self._label, f"{self.run}-{name}"]
             try:
                 await self._call("network", "create", *words)
-                return
+                break
             except SandboxError as exc:  # another run or another network has these addresses
                 if attempt == 4:
                     raise SandboxError(
                         f"{exc}. ziran needs free addresses in 10.213.0.0/16"
                     ) from None
+        return [str(net[i]) for i in (2, 3, 1, 4, 5, 6)]
 
     async def clear(self, booted: str) -> None:
         # Podman's own machine is another start of another kernel on this computer. A run there
@@ -232,30 +253,40 @@ class Engine(SandboxEngine):
         if self.name == "podman":
             # it passes on the proxy variables of the host and the names in its hosts file
             words += ["--http-proxy=false", "--no-hosts"]
-        if role == "owner":
-            words += ["--cap-add", "CHOWN", "--network", "none"]
+        if role == "holder":
+            words += ["--network", "none"]
         else:
-            words += ["--network", f"{self.run}-net", "--ip", self.addresses[role == "agent"]]
-            words += ["--dns", self.addresses[0], "--dns-search", "."]
             words += ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]
+        if role == "agent":
+            words += ["--network", f"{self.run}-net", "--ip", self.addresses[1]]
+            words += ["--dns", self.addresses[0], "--dns-search", "."]
         if role == "gate":
-            words += ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0"]
+            form = "name={},ip={}" if self.name == "docker" else "{}:ip={}"
+            for network, address in (("net", self.addresses[0]), ("out", self.outside[0])):
+                words += ["--network", form.format(f"{self.run}-{network}", address)]
+            words += ["--sysctl", "net.ipv4.ip_unprivileged_port_start=0", "--interactive"]
+            words += ["--sysctl", "net.ipv4.ip_forward=0"]  # it is on two networks and no router
         else:
+            words += ["--read-only", *(["--read-only-tmpfs=false"] * (self.name == "podman"))]
             for path, volume in self.volumes.items():
                 words += ["--mount", f"type=volume,src={volume},dst={path}"]
+        for path in self.image_volumes:  # on the disk of the host, where nothing limits them
+            if role == "gate" or path not in self.volumes:
+                words += ["--mount", f"type=volume,dst={path},readonly"]
         return [*words, self._image, *arguments]
 
     async def create(self, role: Role, arguments: Sequence[str]) -> str:
         await self._call(*self.words(role, arguments))
         rules = json.dumps(json.loads(_FILTER.read_bytes()), separators=(",", ":"))
+        networks = {"holder": ["none"], "gate": [f"{self.run}-net", f"{self.run}-out"]}
         asked = {
             # Podman says where it read the filter, Docker what it read
             "filters": {f"seccomp={own}": "the filter of ziran" for own in (_FILTER, rules)},
             "volumes": {} if role == "gate" else self.volumes,
             "image_volumes": self.image_volumes,
-            "network": "none" if role == "owner" else f"{self.run}-net",
+            "networks": {*networks.get(role, [f"{self.run}-net"])},
             "variables": self.variables,
-            "caps": ["CHOWN", "CAP_CHOWN"] if role == "owner" else [],
+            "read_only": role != "gate",  # Docker copies nothing into a read-only root
             "user": f"{_USERS[role]}:{_USERS[role]}",
         }
         found = json.loads(await self._call("container", "inspect", f"{self.run}-{role}"))[0]
@@ -265,6 +296,8 @@ class Engine(SandboxEngine):
                 f"{printable('; '.join(more))}. This comes from the engine's own configuration "
                 "(~/.docker/config.json, daemon.json or containers.conf). Change it there"
             )
+        if self.name == "podman":  # Docker writes a hosts file of its own
+            await self.copy_in(role, "/etc", {"hosts": _HOSTS})
         return str(found["Id"])
 
     async def copy_in(self, role: Role, folder: str, files: Mapping[str, bytes]) -> None:
@@ -276,11 +309,14 @@ class Engine(SandboxEngine):
                 archive.addfile(entry, io.BytesIO(content))
         await self._call("cp", "-", f"{self.run}-{role}:{folder}", data=stream.getvalue())
 
-    async def lines(self, role: Role) -> AsyncGenerator[str, None]:
-        words = ("start", "--attach", f"{self.run}-{role}")
-        process = await self._start(words, stderr=asyncio.subprocess.STDOUT)
+    async def lines(self, role: Role, given: bytes = b"") -> AsyncGenerator[str, None]:
+        words = ["start", "--attach", *(["--interactive"] if given else []), f"{self.run}-{role}"]
+        stdin = asyncio.subprocess.PIPE if given else asyncio.subprocess.DEVNULL
+        process = await self._start(words, stdin=stdin, stderr=asyncio.subprocess.STDOUT)
         assert process.stdout is not None
         try:
+            if process.stdin:
+                process.stdin.write(given)  # an engine that ended says why in its output
             async for line in process.stdout:
                 yield line.decode(errors="replace").rstrip()
         finally:
@@ -405,10 +441,12 @@ async def find_engine(choice: Literal["docker", "podman"] | None) -> Engine:
         else:
             usable.append(engine)
     if not usable:
+        install = "\nInstall rootless Podman or rootless Docker on this machine"
+        none = all(why.endswith("is not installed") for why in refused)
         raise SandboxError(
             "No container engine that ziran can use:\n  "
             + "\n  ".join(refused)
-            + "\nInstall rootless Podman or rootless Docker on this machine"
+            + (install if none else "")
         )
     taken = next((engine for engine in usable if engine.rootless), usable[0])
     taken.passed_over = [why for why in refused if not why.endswith("is not installed")]
