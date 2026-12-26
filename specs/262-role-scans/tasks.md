@@ -48,12 +48,12 @@ Slices 2 and 7 (feat/role-messages):
 
 Slice 3 (feat/role-fields):
 
-- [ ] T035 Compare two spellings for a role without a credential in decision record 0008, and add the new keys.
-- [ ] T036 Move the names that say "secret" to the domain, in a commit that only moves.
-- [ ] T037 Write scenarios 35 to 45 as failing tests that read what the server received.
-- [ ] T038 Add `headers`, `extra_body`, `inputs` and `anonymous` to a role, with an optional `auth`.
-- [ ] T039 Build the target as one role calls it in one place, for the checks of the file and for the requests.
-- [ ] T040 Refuse two roles that send the same credential, headers and body, and what an anonymous role cannot leave out.
-- [ ] T041 Say in the reason of an open pair that an anonymous role sent no credential, and put its name in the digest.
-- [ ] T042 Write the guide with two examples, correct its two limits on a block, FR-035 and the changelog.
-- [ ] T043 Reverse each guard in a copy and see a test fail, with one null reversal that survives.
+- [x] T035 Compare two spellings for a role without a credential in decision record 0008, and add the new keys.
+- [x] T036 Move the names that say "secret" to the domain, in a commit that only moves.
+- [x] T037 Write scenarios 35 to 45 as failing tests that read what the server received.
+- [x] T038 Add `headers`, `extra_body`, `inputs` and `anonymous` to a role, with an optional `auth`.
+- [x] T039 Build the target as one role calls it in one place, for the checks of the file and for the requests.
+- [x] T040 Refuse two roles that send the same credential, headers and body, and what an anonymous role cannot leave out.
+- [x] T041 Say in the reason of an open pair that an anonymous role sent no credential, and put its name in the digest.
+- [x] T042 Write the guide with two examples, correct its two limits on a block, FR-035 and the changelog.
+- [x] T043 Reverse each guard in a copy and see a test fail, with one null reversal that survives.

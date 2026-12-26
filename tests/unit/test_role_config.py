@@ -13,6 +13,7 @@ import yaml
 
 from ziran.application.purpose_profile import sent_secrets
 from ziran.domain.entities.target import (
+    RoleConfig,
     RoleObject,
     TargetConfig,
     TargetConfigError,
@@ -443,12 +444,14 @@ def test_what_a_file_may_say(tmp_path: Path, case: str) -> None:
     config = _load(tmp_path, yaml.safe_dump(ACCEPTED[case]))
     shown = f"{config!r} {[config.as_role(name) for name in config.roles]!r}"
     assert "tok-alice" not in shown and "tok-root" not in shown
-    assert TargetConfig(**config.model_dump(exclude_unset=True)).roles == config.roles
+    again = {name: RoleConfig(**role.model_dump()) for name, role in config.roles.items()}
+    assert again == config.roles
 
 
 def test_a_field_is_laid_over_the_one_of_the_target() -> None:
     fields = {"extra_body": {"user": {"id": 1}, "page": "help"}}
-    more = {"headers": {"x-user": "nobody", "X-Page": "help"}, "rest": fields}
+    named = {"x-user": "nobody", "X-USER": "none", "X-Page": "help"}
+    more = {"headers": named, "rest": fields}
     own = _named() | {"extra_body": {"user": {"id": True}}}
     config = TargetConfig(**_roles(own, GUEST | {"extra_body": {"n": 1}}, **more))
     user, guest = config.as_role("user"), config.as_role("admin")

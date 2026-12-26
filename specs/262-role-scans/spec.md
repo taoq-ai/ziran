@@ -323,8 +323,9 @@ roles:
   `rest.extra_body` and `rest.inputs`, and no client certificate or cookie: only what stands in the role
   itself. ziran cannot tell a key from another value there (`redirect_guard.py` has the same rule). What
   cannot be left out is refused: a query in `url`, `rest.request_path` or `a2a.agent_card_url`, a user in
-  the last, and a fixed value in `rest.body` under a name such as `api_key`. An input of `rest.body` that
-  the role gives no value is refused as it is for the target.
+  the last, and a fixed text in `rest.body` under a name such as `api_key`. A number there is taken for a
+  limit, such as `max_tokens`. An input of `rest.body` that the role gives no value is refused as it is for
+  the target.
 - FR-049: Two roles are one user when their credential, headers and body are all equal, as they go out. The
   file is then refused. The input that gets the attacks does not tell two roles apart. So two roles with
   one credential need another header or body, and there is at most one anonymous role without own fields.

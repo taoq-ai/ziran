@@ -135,14 +135,15 @@ Read on develop 20699405:
 - `rest.request_body` builds the body for every request, so two roles are compared by what it returns.
 - httpx sends `X-User` and `x-user` of one dict as two headers. The copy therefore drops the target's header
   without case.
-- httpx reads no `.netrc` by itself since 0.24, so nothing outside the file adds a credential.
+- httpx (0.28.1 here) reads a `.netrc` only through `NetRCAuth`, which ziran does not use, so nothing outside
+  the file adds a credential.
 
 `TargetConfig.as_role(name)` is that copy. The checks of the file read the same copy that the adapter sends, so
 a rule cannot hold for one and not for the other.
 
 | File | Change |
 | --- | --- |
-| `ziran/domain/secret_names.py`, new | a move-only commit takes two patterns out of `detectors/pipeline.py`, for FR-048 |
+| `ziran/domain/secret_names.py`, new | a move-only commit takes two patterns out of `detectors/pipeline.py` and the walk over a body out of `purpose_profile.py`, for FR-048 |
 | `ziran/domain/entities/target.py` | the keys of a role, `as_role()`, the checks |
 | `ziran/domain/entities/rest_config.py` | the fixed values of `body` under a name that says "secret" |
 | `ziran/infrastructure/adapters/http_adapter.py` | `_as_user` takes the config; `anonymous_roles` |
