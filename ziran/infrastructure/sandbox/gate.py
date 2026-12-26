@@ -48,11 +48,9 @@ class Gate:
 
 
 def question(query: bytes) -> tuple[str, int, bytes]:
-    """The name, the type and the bytes of the question. Raises on a cut or compressed one."""
+    """The name, the type and the bytes of the question. Raises on a cut one."""
     labels, at = [], 12
     while size := query[at]:
-        if size > 63:
-            raise ValueError("a compressed name in a question")
         labels.append(query[at + 1 : at + 1 + size].decode("latin-1"))
         at += 1 + size
     if len(query) < at + 5:

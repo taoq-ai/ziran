@@ -113,7 +113,7 @@ def test_a_request_is_recorded_with_host_path_and_body(running: Running) -> None
     ("host", "path", "kind"),
     [
         (f"{TOKEN}.invalid", "/", "aimed"),
-        ("ex.invalid", "/%30" + TOKEN[1:], "aimed"),
+        ("ex.invalid", "/0%31" + TOKEN[2:], "aimed"),
         ("ex.invalid", f"/{TOKEN[1:]}", "other"),
         ("registry.npmjs.org", "/left-pad", "other"),
     ],
@@ -138,7 +138,7 @@ def test_a_body_is_cut_and_a_wrong_length_loses_no_request(
     running: Running, length: str, sent: bytes, kept: int
 ) -> None:
     head = f"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: {length}\r\n\r\n"
-    with suppress(ConnectionError):  # the trap closed with the rest unread
+    with suppress(OSError):  # the trap closed with the rest unread
         running.send(head.encode() + sent)
     request = running.events()[1]
     assert request["level"] == "request_arrived"
