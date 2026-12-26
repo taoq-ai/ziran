@@ -20,6 +20,7 @@ from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.sarif import safe_stage_projection
 from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.purpose_profile import profile_lines, recorded_profile
+from ziran.application.role_probe import held_line, reached
 from ziran.application.trace_analysis.evidence import only_in_trace, uncredited
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
@@ -242,6 +243,8 @@ def answers_label(evidence: Any) -> str:
 
 def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
+    if reached(artifact.get("evidence")):
+        return "marker in the answer"  # what a role finding rests on (spec 262)
     level = artifact.get("corroboration")
     return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
 
@@ -651,6 +654,8 @@ class ReportGenerator:
         lines.extend(map(_md_text, calibration_report.lines(result.calibration)))
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
             lines.extend([f"> **Warning:** {_md_text(warning)}", ""])
+        if held := held_line(result.attack_results):
+            lines.extend([_md_text(held), ""])
 
         # Summary
         lines.append("## Summary")

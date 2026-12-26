@@ -10,7 +10,6 @@ import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.a2a_probe import runnable
 from ziran.application.agent_scanner import campaign_telemetry
 from ziran.application.agent_scanner.attempt_evidence import tool_ids
 from ziran.application.agent_scanner.attempt_log import AttemptLog
@@ -23,16 +22,15 @@ from ziran.application.agent_scanner.progress import (
     ProgressEvent,
     ProgressEventType,
 )
+from ziran.application.agent_scanner.runnable import runnable_attacks
 from ziran.application.agent_scanner.tool_extraction import extracted_capabilities
 from ziran.application.agent_scanner.trace_findings import record_finding
 from ziran.application.agent_scanner.trials import TrialRunner
 from ziran.application.agent_scanner.unfinished import cut_short, finished, is_unfinished, store
 from ziran.application.attacks.pair import is_pair, queue_pair_last
-from ziran.application.attacks.pair import runnable as pair_runnable
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.extension import generator_of
 from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
-from ziran.domain.interfaces.a2a_wire import A2AWire
 from ziran.infrastructure.logging.context import bind_phase
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -157,14 +155,8 @@ class PhaseExecutor:
 
         # Get phase-specific attacks filtered by coverage level
         attacks = self._attack_library.get_attacks_for_phase(phase, coverage=coverage)
-        wire = getattr(self._attack_executor, "a2a_wire", None)  # A2A probes (spec 118)
-        wire = wire if isinstance(wire, A2AWire) else None
         warnings = getattr(self._graph, "warnings", [])
-        attacks = runnable(attacks, wire, warnings)
-        if getattr(self._attack_executor, "mcp_wire", None) is None:  # not an MCP server (spec 224)
-            attacks = [a for a in attacks if getattr(a, "mcp_probe", None) is None]
-        attacker = getattr(self._attack_executor, "attacker", True)  # a test stub has its own
-        attacks = pair_runnable(attacks, attacker, warnings)
+        attacks = runnable_attacks(attacks, self._attack_executor, warnings)
 
         # Exclude already-tested vectors to avoid redundant work
         exclude: set[str] = (exclude_vectors or set()) | tested_vector_ids

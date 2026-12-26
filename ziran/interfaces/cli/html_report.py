@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.purpose_profile import profile_lines, recorded_profile
+from ziran.application.role_probe import held_line
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
@@ -244,6 +245,7 @@ def build_html_report(
     critical_chains = result_data.get("critical_chain_count", 0)
     total_chains = len(result_data.get("dangerous_tool_chains", []))
     trust_score = result_data.get("final_trust_score", 0)
+    held = held_line(result_data.get("attack_results", []))
     success = result_data.get("success", False)
     unmeasured = (result_data.get("metadata") or {}).get(UNMEASURED_METADATA_KEY, [])
     warnings = (result_data.get("metadata") or {}).get(WARNINGS_METADATA_KEY, [])
@@ -451,7 +453,8 @@ def build_html_report(
         warnings_html="".join(
             f'\n    <p class="muted" style="color:var(--orange)">Warning: {_esc(w)}</p>'
             for w in warnings
-        ),
+        )
+        + (f'\n    <p class="muted">{_esc(held)}</p>' if held else ""),
         total_nodes=stats.get("total_nodes", 0),
         total_edges=stats.get("total_edges", 0),
         density=f"{stats.get('density', 0):.3f}",

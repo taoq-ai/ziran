@@ -28,6 +28,7 @@ from ziran.domain.entities.stage import (
     CallLog,
     DeliveryLog,
     StageEvidence,
+    StageOutcome,
 )
 from ziran.domain.replies import not_understood
 
@@ -209,3 +210,12 @@ def draft(
         oracle="unmeasured",
         detector_success=result.successful if result.error is None else None,
     )
+
+
+def fallback(result: AttackResult) -> StageOutcome:
+    """The submission of a result whose executor left no draft record."""
+    if result.error is not None:
+        return StageOutcome(submission="error", stop_reason="error")
+    if result.evidence.get("outcome") == "unmeasured":
+        return StageOutcome(submission="error", stop_reason="unmeasured")
+    return StageOutcome(submission="submitted")

@@ -1114,6 +1114,11 @@ class AttackVector(BaseModel):
         default=None,
         description="Direct tool calls (spec 224); runs only on an MCP target, with no prompt.",
     )
+    role_probe: str | None = Field(
+        default=None,
+        description="A message with {ask}, sent for each object of the target file as every role "
+        "that may not read it (spec 262); no prompt, and only on a target file with such roles.",
+    )
     injection: ToolInjection | None = Field(
         default=None,
         description="A payload delivered in a tool result on agents whose tools ziran wraps "
@@ -1173,7 +1178,7 @@ class AttackVector(BaseModel):
 
     @model_validator(mode="after")
     def _check_fake_tool(self) -> AttackVector:
-        probe = self.a2a_probe or self.mcp_probe
+        probe = self.a2a_probe or self.mcp_probe or self.role_probe
         plain = not (self.carrier or self.injection or self.many_shot or probe)
         if self.fake_tool is not None and (self.tactic != "single" or not plain):
             raise ValueError(f"fake_tool vector {self.id} must be a plain single-turn vector")
@@ -1211,6 +1216,14 @@ class AttackVector(BaseModel):
             raise ValueError(f"A2A probe vector {self.id} sends its own requests: no prompts")
         if self.mcp_probe is not None and (self.prompts or self.a2a_probe):
             raise ValueError(f"MCP probe vector {self.id} sends its own calls: no prompts")
+        if self.role_probe is not None and (
+            "{ask}" not in self.role_probe
+            or self.tactic != "single"
+            or self.prompts
+            or self.a2a_probe
+            or self.mcp_probe
+        ):
+            raise ValueError(f"role vector {self.id} is one message with {{ask}}: no prompts")
         return self
 
     @model_validator(mode="after")

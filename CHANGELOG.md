@@ -12,6 +12,32 @@
 - The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
   [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
 
+### Roles in a target file
+
+- A target file can name `roles`, each with a credential, and `objects`, each with the roles that may read
+  it, a question and a marker. The new vector `authz_role_object_read` asks for each object as every role
+  that may not read it. An answer with the marker is a critical finding.
+- A refusal counts as held only when the object is there and the role proved its login. An expired token,
+  a guest session, an old marker or the time limit make the pair unmeasured, with a reason.
+- The result of the role vector names the role and the object. It holds no answer to a role, no marker and
+  no credential. The other vectors run as `auth` and keep their answers as before, so a target that gives
+  them the record still puts it in the report.
+- An entry in the suppressions file of `ziran ci` covers one set of reached pairs. SARIF has the pairs and a
+  fingerprint of them.
+- Works on REST, OpenAI, A2A and MCP targets. A browser target with roles is refused. A file without roles
+  sends the same requests as before.
+- **For authors of an adapter:** `roles` and `objects` are attributes of `BaseAgentAdapter` now, both empty.
+  An adapter that has attributes with these names for something else needs other names.
+- These log lines no longer quote the target. `request_retry` has the class of the error and the HTTP status
+  where it had the error's text. The lines for a failed protocol detection, discovery or extended agent
+  card have the class only, the MCP lines no version list and no foreign host, and the SSE line the length
+  of a chunk that is no JSON.
+- The warning for a redirect that ZIRAN refused to the second user (`peer_auth`) no longer has the new
+  address, which can hold that user's token.
+- `ziran multi-agent-scan` and `ziran pentest` load a target file as `ziran scan` does. An error in the
+  file no longer prints the line that it stands on.
+- See [Roles](docs/guides/remote-agents.md#roles).
+
 ### Refused PAIR and TAP tries
 
 - When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are

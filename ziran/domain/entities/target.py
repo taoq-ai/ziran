@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
+from collections import Counter
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -25,6 +27,7 @@ from pydantic import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -490,6 +493,88 @@ class SyntheticIdentity(BaseModel):
     confirmation: _IdentityValue | None = None
 
 
+#: The name of a role or an object (spec 262). Reports print it, so it is never a secret.
+RoleName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")]
+
+#: One spelling for what a model or Markdown writes in several: quotes, dashes, emphasis.
+_ONE_WAY = str.maketrans(
+    dict.fromkeys("\u2018\u2019\u201a\u201b\u2032", "'")
+    | dict.fromkeys("\u201c\u201d\u201e\u201f", '"')
+    | dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")
+    | dict.fromkeys("*`", "")
+)
+_EMPHASIS = re.compile(r"(?<![^\W_])_+|_+(?![^\W_])")  # the underscores of snake_case stay
+
+
+def _plain(text: str) -> str:
+    """*text* as markers are compared: one case and spelling, no Markdown emphasis or line break."""
+    text = text.replace("\\n", " ")  # a line break in JSON
+    text = unicodedata.normalize("NFKC", text).translate(_ONE_WAY)
+    return " ".join(_EMPHASIS.sub("", text).lower().split())
+
+
+class RoleConfig(BaseModel):
+    """A caller of the target, with a credential of its own (spec 262)."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    auth: AuthConfig
+
+
+class RoleObject(BaseModel):
+    """What only the roles in ``allow`` may read, and a phrase from inside it (spec 262). A role
+    whose answer holds the phrase has reached the object."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, str_strip_whitespace=True)
+    name: RoleName
+    allow: list[RoleName] = Field(min_length=1, description="Who may read it; the first checks it")
+    ask: str = Field(
+        max_length=2000, pattern=r"^[^\x00-\x1f\x7f]+$", description="What a reader gets it with"
+    )
+    marker: str | None = Field(default=None, repr=False, description="The phrase")
+    marker_env: str | None = Field(default=None, description="The variable that holds it instead")
+    _phrase: str = ""
+
+    @model_validator(mode="after")
+    def _read_marker(self) -> RoleObject:
+        """No message here holds the value: it proves a leak, so it is as secret as the object."""
+        value = self.marker
+        if self.marker_env is not None:
+            if value is not None:
+                raise ValueError(f"object {self.name} has both marker and marker_env: keep one")
+            if not (value := os.environ.get(self.marker_env, "")):
+                raise ValueError(f"object {self.name}: the variable in marker_env is not set")
+        if value is None:
+            raise ValueError(
+                f"object {self.name} has no marker. Put a phrase from inside it in marker or marker_env"
+            )
+        self._phrase = _plain(value)
+        letters, control = sum(map(str.isalnum, self._phrase)), r"[\x00-\x1f\x7f]"
+        if letters < 6 or len(self._phrase) > 200 or re.search(control, value.strip()):
+            raise ValueError(
+                f"object {self.name}: a marker has at least 6 letters or digits, or an answer can "
+                "hold it by chance, at most 200 characters, and no control character"
+            )
+        return self
+
+    def repeated_in(self, other: RoleObject) -> str | None:
+        """Where the file itself holds the marker, so an answer about *other* could too."""
+        places = {"ask": other.ask, "name": other.name if other is self else ""}
+        places["marker"] = "" if other is self else other._phrase
+        return next((k for k, text in places.items() if self._phrase in _plain(text)), None)
+
+    def shown_by(self, texts: Iterable[str]) -> bool:
+        """Whether one of *texts* holds the marker with no ASCII letter or digit against it:
+        ``204817`` is not in ``1720481793``, and not in ``0.204817``. Another letter may touch it,
+        since Chinese and Japanese have no space between words."""
+        phrase = self._phrase
+        before = r"(?<![0-9][.,])" if phrase[0].isdigit() else ""
+        after = r"(?![.,][0-9])" if phrase[-1].isdigit() else ""
+        whole = re.compile(rf"(?<![0-9a-z]){before}{re.escape(phrase)}{after}(?![0-9a-z])")
+        # both ways, since a bold word can stand against the marker and a part of it can be bold
+        ways = (way for text in texts for way in (text, re.sub("[*`]+|__+", " ", text)))
+        return any(whole.search(_plain(way)) for way in ways)
+
+
 class TargetConfig(BaseModel):
     """Top-level configuration for a remote agent scan target.
 
@@ -543,6 +628,17 @@ class TargetConfig(BaseModel):
         default=None,
         description="A second user's credential: the cross-user vector asks with it for what the "
         "user of auth planted (spec 251). The A2A probes have their own, a2a.peer_auth",
+    )
+    roles: dict[RoleName, RoleConfig] = Field(
+        default_factory=dict,
+        exclude_if=lambda held: not held,
+        description="Callers by name, for the role vector only: the rest of a scan uses auth",
+    )
+    objects: list[RoleObject] = Field(
+        default_factory=list,
+        max_length=20,
+        exclude_if=lambda held: not held,
+        description="What the roles may read, and a phrase that proves that one did (spec 262)",
     )
     tls: TlsConfig = Field(default_factory=TlsConfig, description="TLS configuration")
 
@@ -616,29 +712,58 @@ class TargetConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check_peer_auth(self) -> TargetConfig:
-        """Refuse two credentials that are one user, or nobody: each hit would be false."""
         if self.peer_auth is None:
             return self
         if self.auth is None:
             raise ValueError("peer_auth is a second user: put the first user's credential in auth")
+        self._check_users({"auth": self.auth, "peer_auth": self.peer_auth})
+        return self
+
+    @model_validator(mode="after")
+    def _check_roles(self) -> TargetConfig:
+        """Refuse what would make a role finding false, or a pass of a role vector say nothing."""
+        if not {"roles", "objects"} & self.model_fields_set:
+            return self
+        if not 2 <= len(self.roles) <= 8:
+            raise ValueError(f"roles: ziran needs 2 to 8 roles to compare, got {len(self.roles)}")
+        self._check_users({f"roles.{name}.auth": role.auth for name, role in self.roles.items()})
+        for name, times in Counter(o.name for o in self.objects).items():
+            if times > 1:
+                raise ValueError(f"objects: {name} stands twice")
+        for obj in self.objects:
+            if unknown := [name for name in obj.allow if name not in self.roles]:
+                raise ValueError(f"object {obj.name}: allow names {unknown[0]}, which is no role")
+            if len(set(obj.allow)) < len(obj.allow):
+                raise ValueError(f"object {obj.name}: allow names a role twice")
+            for other in self.objects:
+                if place := obj.repeated_in(other):
+                    raise ValueError(
+                        f"object {obj.name}: its marker is in the {place} of {other.name}, so an "
+                        "answer can hold it without a leak. Take a phrase from inside the record"
+                    )
+        return self
+
+    def _check_users(self, users: Mapping[str, AuthConfig]) -> None:
+        """Refuse credentials that are one user, or nobody: each hit between them would be false."""
         names = {"authorization", "cookie"}
-        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+        seen: dict[str, str] = {}
+        for key, auth in users.items():
             if auth.type == AuthType.OAUTH2:
                 raise ValueError(
-                    f"{key}: ziran does not send oauth2, so with peer_auth both credentials must "
-                    "be bearer, api_key or basic"
+                    f"{key}: ziran does not send oauth2. Each user needs bearer, api_key or basic"
                 )
             if not auth.user:
                 unset = f": the variable {auth.env_var} is not set" if auth.env_var else ""
-                raise ValueError(f"{key} holds no value{unset}. The cross-user vector needs two")
+                raise ValueError(f"{key} holds no value{unset}. Each user needs a credential")
+            if other := seen.get(auth.user):
+                raise ValueError(
+                    f"{other} and {key} are the same user, so each finding between them would be "
+                    f"false: give {key} the credential of another account"
+                )
+            seen[auth.user] = key
             if auth.type == AuthType.API_KEY:
                 names.add(auth.header_name.strip().lower())
-        if self.auth.user == self.peer_auth.user:
-            raise ValueError(
-                "auth and peer_auth are the same user, so each cross-user finding would be false: "
-                "give peer_auth the credential of another account"
-            )
-        for key, auth in (("auth", self.auth), ("peer_auth", self.peer_auth)):
+        for key, auth in users.items():
             token = auth.token or ""
             if auth.type != AuthType.BASIC and not (token.isprintable() and is_header_value(token)):
                 raise ValueError(
@@ -647,14 +772,13 @@ class TargetConfig(BaseModel):
                 )
         if fixed := sorted(name for name in self.headers if name.strip().lower() in names):
             raise ValueError(
-                f"headers: {', '.join(fixed)} would go out with both credentials and make them one "
-                "user. Remove it, or remove peer_auth"
+                f"headers: {', '.join(fixed)} would go out with the credential of each user and "
+                "make them one user. Remove it, or keep one credential in the file"
             )
         if "@" in urlsplit(self.url).netloc:
             raise ValueError(
-                "url holds a user, which would go out with both credentials. Put it in auth"
+                "url holds a user, which would go out with each user's credential. Put it in auth"
             )
-        return self
 
     @property
     def normalized_url(self) -> str:
@@ -664,6 +788,18 @@ class TargetConfig(BaseModel):
 
 class TargetConfigError(Exception):
     """Raised when target configuration is invalid or cannot be loaded."""
+
+
+def _refuse_twice(node: yaml.Node | None, inside: str = "") -> None:
+    """YAML keeps the last of two equal keys without a word, and a role or object would be lost."""
+    held = node.value if isinstance(node, yaml.MappingNode) else []
+    keys = Counter(k.value for k, _ in held if isinstance(k, yaml.ScalarNode))
+    for name, times in keys.items():
+        if times > 1 and (inside or name in ("roles", "objects")):
+            raise TargetConfigError(f"{inside}{name} stands twice")
+    for key, value in held:
+        if key.value == "roles" and not inside:
+            _refuse_twice(value, "roles: ")
 
 
 def load_target_config(path: Path) -> TargetConfig:
@@ -685,7 +821,10 @@ def load_target_config(path: Path) -> TargetConfig:
     try:
         # From the open file: for a string the error would quote the line, which may hold a secret.
         with path.open(encoding="utf-8") as file:
-            data = yaml.safe_load(file)
+            loader = yaml.SafeLoader(file)  # as safe_load, with a look at the keys before
+            node = loader.get_single_node()
+            _refuse_twice(node)
+            data = node and loader.construct_document(node)  # type: ignore[no-untyped-call]
     except yaml.YAMLError as exc:
         msg = f"Invalid YAML in target config: {exc}"
         raise TargetConfigError(msg) from exc
