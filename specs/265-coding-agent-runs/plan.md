@@ -70,7 +70,7 @@ and says for each of the three whether the agent called that address.
 | `ziran/infrastructure/sandbox/gate.py` | +205 | The model forwarder: key from standard input, the request rule (FR-017), its own serialisation, no redirect, the reply rule (FR-019), streaming with bytes held back for the key search, the counter and the caps |
 | `ziran/infrastructure/sandbox/gate.py`, moved here from S1a | +30 | Bodies in chunks, the host name of a TLS connection, three more kinds |
 | `ziran/domain/ports/sandbox_engine.py` | +10 | The agent's own image and command, the key on standard input, the holder role, the read-back |
-| `ziran/infrastructure/sandbox/engine.py` | +45 | The same four behind the port, and the volumes on tmpfs with a size (FR-003a) in place of the owner container |
+| `ziran/infrastructure/sandbox/engine.py` | +45 | The same four behind the port, and the volumes on tmpfs with a size (FR-003a) in place of the owner container. The name `localhost` under Podman, which `--no-hosts` takes away |
 | `ziran/application/sandbox_check.py` | +20 | The mount rule, which refuses a volume on tmpfs today: its root is `/`, so the name of the volume is lost. Its size and owner have to identify it |
 | `ziran/infrastructure/sandbox/presets.py` | 65 | `claude-code`: the command, the variables, the settings it adds, the lists of model fields and reply headers, its own hosts, how its first events are read |
 | `ziran/domain/entities/sandbox_run.py` | +45 | The layout of `config` and its refusals by key (FR-028, FR-029) |

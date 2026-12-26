@@ -72,7 +72,8 @@ When the engine itself shows such an addition, the check stops with a message be
 
 An engine on another machine is refused. On Linux, so is one that runs in a virtual machine, such as
 Docker Desktop, because it looks the same as a remote one. The check refuses what it cannot tell. When it
-passes over Podman and takes Docker, it says why.
+passes over Podman and takes Docker, it says why. On macOS and Windows it cannot notice an engine whose
+socket is forwarded from another machine.
 
 ## What stays behind
 
@@ -80,8 +81,8 @@ Nothing after the end, after an error or after Ctrl-C. The removal can take a fe
 engine, and a second Ctrl-C does not stop it. If the engine itself fails, ZIRAN says what to look for.
 
 When ZIRAN is killed, the gate ends by itself after two minutes and the next check on that engine removes
-what is left. It never touches a run that is still going. With Podman's own machine, and on macOS and
-Windows, ZIRAN cannot tell the two apart, so it leaves both. This lists them:
+what is left. It never touches a run that is still going. Podman's own machine is not compared by its boot
+id, so ZIRAN removes no leftovers there, and none on macOS and Windows. This lists them:
 
 ```bash
 podman ps --all --filter label=ziran.sandbox.owner

@@ -165,8 +165,9 @@ Settled by the design round and its reviews (2026-12-26):
   Podman, no name from the host's `/etc/hosts`. The agent container also gets the gate as its only
   resolver and no search domain.
 - FR-003b: Every container, on both engines, gets a cgroup namespace of its own and a filter for system
-  calls that is part of ziran. The filter is Docker's default one with three changes: `socket` opens the
-  families UNIX, INET, INET6 and NETLINK only, `socketcall` is not allowed, and no 32-bit architecture is.
+  calls that is part of ziran. The filter is Docker's default one with four changes: `socket` opens the
+  families UNIX, INET, INET6 and NETLINK only, `socketpair` the family UNIX only, `socketcall` is not
+  allowed, and no 32-bit architecture is. Another family could make the kernel load a protocol module.
   Podman's own default filter lets a container open a vsock socket to the host, which no network rule
   closes. Docker's default and this filter both refuse `keyctl`, `add_key` and `request_key`.
 - FR-003a (S1b): `limits.disk` (default 1 GiB) limits what the agent can write, by file systems of a fixed

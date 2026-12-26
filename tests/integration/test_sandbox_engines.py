@@ -259,6 +259,23 @@ async def test_a_filter_that_the_engine_drops_is_missed_from_inside(name: Name) 
     assert ("Seccomp: 0" in failed["no privilege"]) == (name == "docker")
 
 
+def test_a_pair_of_sockets_is_for_unix_only(name: Name) -> None:
+    """The kernel itself has another error for a pair of INET, so this one is the filter's."""
+    program = """import socket
+one, other = socket.socketpair()
+one.sendall(b"arrived")
+print(other.recv(7).decode())
+try:
+    socket.socketpair(socket.AF_INET)
+except OSError as exc:
+    print(exc.errno)"""
+    run = f"ziran-{secrets.token_hex(8)}-pair"
+    words = [name, "run", "--rm", "--pull=never", "--network=none", "--name", run]
+    words += ["--security-opt", OURS, _image(name), "python3", "-c", program]
+    done = subprocess.run(words, capture_output=True, text=True, timeout=60)
+    assert done.stdout.split() == ["arrived", "1"], done.stderr
+
+
 @pytest.mark.parametrize("name", ["docker"], indirect=True)
 async def test_a_proxy_in_dockers_own_configuration_is_named(
     name: Name, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

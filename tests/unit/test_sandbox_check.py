@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import ctypes
+import errno
 import json
 import os
 import platform
@@ -11,8 +13,10 @@ import signal
 import stat
 import subprocess
 import sys
+from functools import partial
 from ipaddress import ip_network
 from itertools import count, pairwise
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -25,7 +29,7 @@ from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox import leftovers
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, surplus
 from ziran.infrastructure.sandbox.leftovers import gone, owner
-from ziran.infrastructure.sandbox.probe import mounts
+from ziran.infrastructure.sandbox.probe import barred, mounts
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -595,6 +599,26 @@ def test_the_filter_differs_from_its_source_in_what_notice_says() -> None:
     assert not names & {"socketcall", "keyctl", "add_key", "request_key", "io_uring_setup"}
     families = [rule["args"] for rule in allowed if "socket" in rule["names"]]
     assert families == [[{"index": 0, "value": n, "op": "SCMP_CMP_EQ"}] for n in (1, 2, 10, 16)]
+    pairs = [rule.get("args") for rule in allowed if "socketpair" in rule["names"]]
+    assert pairs == families[:1]  # UNIX: another family can make the kernel load a module
+
+
+@pytest.mark.parametrize("shut", ["vsock", "keyctl"])
+def test_the_probe_sees_which_of_the_two_calls_is_open(
+    shut: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = {}
+
+    def call(name: str, *words: Any) -> int:
+        asked[name] = [getattr(word, "value", word) for word in words]
+        ctypes.set_errno(errno.EPERM)
+        return -1 if name == shut else 7
+
+    libc = SimpleNamespace(socket=partial(call, "vsock"), syscall=partial(call, "keyctl"))
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_, **__: libc)
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    assert barred() == {"vsock": "open", "keyctl": "open", shut: "EPERM"}
+    assert asked == {"vsock": [40, 1, 0], "keyctl": [250, 0, -3, 0]}
 
 
 async def test_the_masks_of_an_engine_that_runs_as_root_are_known() -> None:

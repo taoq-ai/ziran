@@ -168,6 +168,7 @@ What the security review found on 2026-12-26, and what was measured after it:
 | The same under ziran's filter | "operation not permitted" | "operation not permitted" |
 | `keyctl` under ziran's filter | "operation not permitted" | "operation not permitted" |
 | UNIX, INET, INET6 and NETLINK sockets under ziran's filter | open | open |
+| `socketpair` under ziran's filter, for UNIX and for INET | works, "operation not permitted" | works, "operation not permitted" |
 | What the inspection shows of the filter | its whole content | the path of its file |
 | What the inspection calls a cgroup namespace of its own | `CgroupnsMode: private` | `CgroupMode: private` |
 | An HTTP server, a worker, a child process and a name lookup in Node, under the filter | work (18.19) | work (22.24) |
