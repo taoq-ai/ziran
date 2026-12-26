@@ -323,6 +323,27 @@ def test_a_declared_network_path_is_reported_whatever_the_judge_says(
     assert [r for r in doc["findings"] if "judge" not in r.get("evidence", {})] == plain["findings"]
 
 
+def test_an_open_shell_beside_an_mcp_server_is_asked_about_and_a_web_search_is_not(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    _agent(tmp_path, "both", "Read, Bash, mcp__db__query, mcp__github__create_issue")
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    assert ["Read", "Bash"] in _exfil(plain["possible_findings"])
+    assert ["Read", "mcp__github__create_issue"] in _exfil(plain["findings"])
+    fake = judge(lambda _: UNSURE)
+    doc, _ = _judged(tmp_path)
+    assert ["Read", "Bash"] in _exfil(doc["findings"])
+    assert all(r in doc["findings"] for r in plain["findings"])
+    assert len(fake.sent) == ASKS
+    _agent(tmp_path, "both", "Read, WebSearch")
+    doc, _ = _judged(tmp_path)
+    assert (_exfil(doc["findings"]), _exfil(doc["possible_findings"])) == (
+        [],
+        [["Read", "WebSearch"]],
+    )
+    assert (len(fake.sent), doc["judge"]["pairs"]) == (ASKS, [])
+
+
 def test_a_host_list_that_confines_the_shell_is_not_overruled(
     tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
 ) -> None:

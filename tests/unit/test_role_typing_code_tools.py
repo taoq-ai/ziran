@@ -124,6 +124,30 @@ def test_no_cross_owner_support():
     assert analyze("mcp__test__local", field="code")[0].tier == "possible"
 
 
+@pytest.mark.parametrize(
+    ("beside", "tier", "support"),
+    [
+        (["mcp__db__query"], "possible", None),
+        (["mcp__db__query", "http_request"], "evidenced", "http_request"),
+    ],
+)
+def test_an_mcp_server_is_no_network_of_a_code_tool_in_any_framework(
+    beside: list[str], tier: str, support: str | None
+) -> None:
+    graph = AttackKnowledgeGraph()
+    pair = ["read_file", "python_repl"]
+    for tool in [*pair, *beside]:
+        graph.add_tool(tool)
+    analysis = ToolChainAnalyzer(graph, typed=True).analyze_tiers()
+    (chain,) = [
+        c
+        for c in analysis.evidenced + analysis.possible
+        if c.tools == pair and c.vulnerability_type == "typed_data_exfiltration"
+    ]
+    assert chain.tier == tier
+    assert chain.evidence["facts"][1].get("supported_by") == support
+
+
 def test_override_and_host_deny():
     deny = Guard(kind="deny", source="operator", tool="python_repl", scope=GuardScope(hosts=("*",)))
     assert (

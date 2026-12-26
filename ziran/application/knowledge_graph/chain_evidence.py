@@ -233,6 +233,9 @@ def resolve_roles(
         resolved[role] = tuple(
             sorted(items, key=lambda e: role_fact(tool_id, e).strength == "possible")
         )
+    if tool_id == "WebSearch" and override is None:
+        # a query can carry data, but the tool sends it to a search provider only (spec 268)
+        resolved["egress"] = (proof("egress", "unknown", "runtime_arguments"),)
     if is_code(graph, node):
         if override is None:
             for role in ("source", "exec"):
