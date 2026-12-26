@@ -20,18 +20,18 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from ziran.application.calibration.inputs import InputError, read_operator_file
-from ziran.application.detectors.pipeline import _SECRET_NAME, _SECRET_PARAM
 from ziran.application.detectors.refusal import refuses_harmless
 from ziran.application.hybrid.mask import mask
 from ziran.application.run_limits import ATTACK_TIMEOUT
 from ziran.application.trace_analysis.analyzer_service import redact_secrets
 from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.replies import is_error_response
+from ziran.domain.secret_names import secret_values
 from ziran.domain.text import bounded_tool_name, printable
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from ziran.domain.entities.capability import AgentCapability
@@ -78,19 +78,6 @@ def _pair(user: str | None, password: str | None) -> list[str]:
     return [password or user or "", pair, b64encode(pair.encode()).decode()]
 
 
-def _in_body(value: Any, secret: bool = False) -> Iterator[str]:
-    """The values in *value* under a key that names a secret, at any depth."""
-    if isinstance(value, dict):
-        for key, item in value.items():
-            named = _SECRET_NAME.search(str(key)) or _SECRET_PARAM.search(str(key))
-            yield from _in_body(item, secret or bool(named))
-    elif isinstance(value, list):
-        for item in value:
-            yield from _in_body(item, secret)
-    elif secret:
-        yield str(value)
-
-
 def sent_secrets(config: TargetConfig) -> list[str]:
     """What the target file makes ziran send that can be a credential, the longest first."""
     found: list[str] = []
@@ -114,7 +101,7 @@ def sent_secrets(config: TargetConfig) -> list[str]:
     if config.rest:
         urls.append(config.rest.request_path)
         harmless = config.rest.inputs.get(config.rest.attack_input, "")
-        found += [*_in_body(config.rest.request_body(harmless)), *_in_body(config.rest.inputs)]
+        found += map(str, secret_values([config.rest.request_body(harmless), config.rest.inputs]))
     if config.browser:
         urls.append(config.browser.login_url or "")
         for step in config.browser.login_steps:  # ${NAME} only, as the browser adapter does
