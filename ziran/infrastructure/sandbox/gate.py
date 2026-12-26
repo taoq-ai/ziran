@@ -82,7 +82,7 @@ class Trap(BaseHTTPRequestHandler):
         with suppress(OSError, ValueError):  # the connection itself is recorded already
             self.raw_requestline = self.rfile.readline(65537)
             if self.parse_request():
-                name = self.headers.get("Host", "").partition(":")[0]
+                name = self.headers.get("Host", "").partition(":")[0][:MAX_BODY]
                 self.server.gate.record("request_arrived", name, self.path, self._body())
                 self.send_response(200)
                 self.send_header("Content-Length", "0")

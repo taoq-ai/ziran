@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -24,7 +25,7 @@ from urllib.parse import urlsplit
 from ziran.domain.entities.sandbox_run import SandboxError
 from ziran.domain.ports.sandbox_engine import Role, SandboxEngine
 from ziran.domain.text import printable
-from ziran.infrastructure.sandbox.leftovers import OWNER, gone, owner
+from ziran.infrastructure.sandbox.leftovers import OWNER, boot, gone, owner
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping, Sequence
@@ -33,9 +34,12 @@ _USERS: dict[Role, int] = {"owner": 0, "gate": 1001, "agent": 1000}
 _FOLDERS = {"/work": "work", "/home/agent": "home"}
 _MEMORY, _PROCESSES, _PROCESSORS = 2 << 30, 512, 2
 _COMMAND_SECONDS = 60
+_REMOVE_SECONDS = 90  # for all commands of a removal together
+_LOWEST = {"docker": 28, "podman": 4}  # the isolated gateway, and rm --time
 _LINE = 4 << 20  # the longest line of the gate: 64 KiB of path and of body, both escaped
 _ISOLATED = "com.docker.network.bridge.gateway_mode_ipv4=isolated"
-_NAME = re.compile(rf"(ziran-[0-9a-f]{{16}})-\w+(?= .*{re.escape(OWNER)}[=:]([\w.-]+))")
+_NAME = re.compile(r"(ziran-[0-9a-f]{16})-\w+")
+_FILTER = Path(__file__).with_name("seccomp.json")  # for system calls. NOTICE says where it is from
 
 #: What the inspection of a created container has to say, whatever the engine's own configuration.
 _HOST: dict[str, tuple[object, ...]] = {
@@ -49,7 +53,6 @@ _HOST: dict[str, tuple[object, ...]] = {
     "VolumesFrom": (None, []),
     "GroupAdd": (None, []),
     "PortBindings": (None, {}),
-    "SecurityOpt": (["no-new-privileges"],),
     "Memory": (_MEMORY,),
     "MemorySwap": (_MEMORY,),
     "PidsLimit": (_PROCESSES,),
@@ -81,6 +84,12 @@ def surplus(found: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
     more += [f"the capability {name}" for name in sorted(added)]
     if "BoundingCaps" not in found and host["CapDrop"] != ["ALL"]:
         more.append("capabilities that were to be dropped")
+    options = {asked["filters"].get(option, option[:80]) for option in host["SecurityOpt"] or []}
+    wrong = options ^ {"no-new-privileges", "the filter of ziran"}
+    more += [f"the security option {option}" for option in sorted(wrong)]
+    # Docker's word for it, then Podman's
+    if (space := host.get("CgroupnsMode", host.get("CgroupMode"))) != "private":
+        more.append(f"the cgroup namespace {space or 'of nobody knows whom'}")
     if config["User"] != asked["user"]:
         more.append(f"the user {config['User']}")
     return more + [
@@ -100,12 +109,16 @@ class Engine(SandboxEngine):
         self.volumes = {path: f"{self.run}-{volume}" for path, volume in _FOLDERS.items()}
         self.variables: list[str] = []
         self.image_volumes: list[str] = []
+        self.passed_over: list[str] = []  # why another engine was not taken
         self._image = ""
+        self._machine = False  # Podman's own, around its containers
+        self._until = math.inf
         self._label = ("--label", f"{OWNER}={owner()}")
 
     async def connect(self) -> None:
         """Ask the engine what it is. Raises SandboxError when it is not one of this machine."""
-        machine = await (self._docker_host if self.name == "docker" else self._podman_machine)()
+        find = self._docker_host if self.name == "docker" else self._podman_machine
+        machine = self._machine = await find()
         try:
             info = json.loads(await self._call("info", "--format", "{{json .}}"))
             if self.name == "docker":
@@ -128,17 +141,23 @@ class Engine(SandboxEngine):
         # a forwarded socket looks like a local one, and only the kernel tells them apart
         if sys.platform == "linux" and not machine and kernel != platform.release():
             raise self._remote(f"or in a virtual machine: its kernel is {kernel}")
+        number = re.match(r"\d+", str(self.version))
+        if not number or int(number[0]) < _LOWEST[self.name]:
+            said = f"{self.name} has version {printable(str(self.version))}"
+            raise SandboxError(f"{said}. ziran needs version {_LOWEST[self.name]} or newer")
 
     def _remote(self, why: str) -> SandboxError:
         return SandboxError(
-            f"{self.name} runs its containers on another machine ({printable(why)}). ziran uses "
-            "only an engine that runs on this one: unset DOCKER_HOST, DOCKER_CONTEXT, "
+            f"{self.name} runs its containers on another machine, or ziran cannot tell ({printable(why)}). "
+            "It uses only an engine that runs on this one: unset DOCKER_HOST, DOCKER_CONTEXT, "
             "CONTAINER_HOST and CONTAINER_CONNECTION, or choose the local context"
         )
 
     async def _docker_host(self) -> bool:
         words = ("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
         address = (await self._call(*words)).strip()
+        if not address:
+            raise SandboxError("docker names no engine. Is it Podman? Then write engine: podman")
         if not address.startswith(("unix://", "npipe:////./")):
             raise self._remote(address)
         return False
@@ -162,15 +181,15 @@ class Engine(SandboxEngine):
             if local and url.port in [row["Port"] for row in listed]:
                 return True
         except ValueError:
-            pass
+            pass  # no address that can be read, so nothing shows that it is this computer
         raise self._remote(address or "no connection of that name")
 
     async def prepare(self, image: str) -> None:
-        # another start may be removing the same: what is still there is for the next one
-        await self._remove([name for name in await self._names() if gone(name[2])])
         try:
             found = json.loads(await self._call("image", "inspect", image))[0]
-        except SandboxError:
+        except SandboxError as exc:
+            if not re.search("no such image|image not known", str(exc), re.IGNORECASE):
+                raise
             raise SandboxError(
                 f"The image {image} is not on this machine, and ziran pulls nothing. "
                 f"Run: {self.name} pull {image}"
@@ -192,20 +211,32 @@ class Engine(SandboxEngine):
             try:
                 await self._call("network", "create", *words)
                 return
-            except SandboxError:  # another run or another network has these addresses
+            except SandboxError as exc:  # another run or another network has these addresses
                 if attempt == 4:
-                    raise
+                    need = "a closed network with free addresses in 10.213.0.0/16"
+                    raise SandboxError(f"{exc}. ziran needs {need}") from None
+
+    async def clear(self, booted: str) -> None:
+        # Podman's own machine is another start of another kernel on this computer. A run there
+        # cannot be told from one that ended, so nothing is removed
+        if (here := boot()) and booted == here:
+            # another start may be removing the same: what is still there is for the next one
+            await self._remove([name for name in await self._names() if gone(name[2])])
+        elif here and not self._machine:
+            raise self._remote("its containers see another start of the kernel than this machine")
 
     def words(self, role: Role, arguments: Sequence[str]) -> list[str]:
         """The command that creates the container of *role*."""
         words = ["create", "--name", f"{self.run}-{role}", *self._label, "--pull", "never"]
         words += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+        words += ["--security-opt", f"seccomp={_FILTER}", "--cgroupns", "private"]
         words += ["--user", f"{_USERS[role]}:{_USERS[role]}", "--pids-limit", str(_PROCESSES)]
         words += ["--memory", str(_MEMORY), "--memory-swap", str(_MEMORY)]
         words += ["--cpus", str(_PROCESSORS), "--log-driver", "none", "--no-healthcheck"]
         words += ["--env", "HOME=/home/agent", "--entrypoint", "python3"]
         if self.name == "podman":
-            words += ["--http-proxy=false"]  # it passes on the proxy variables of the host
+            # it passes on the proxy variables of the host and the names in its hosts file
+            words += ["--http-proxy=false", "--no-hosts"]
         if role == "owner":
             words += ["--cap-add", "CHOWN", "--network", "none"]
         else:
@@ -221,7 +252,10 @@ class Engine(SandboxEngine):
 
     async def create(self, role: Role, arguments: Sequence[str]) -> str:
         await self._call(*self.words(role, arguments))
+        rules = json.dumps(json.loads(_FILTER.read_bytes()), separators=(",", ":"))
         asked = {
+            # Podman says where it read the filter, Docker what it read
+            "filters": {f"seccomp={own}": "the filter of ziran" for own in (_FILTER, rules)},
             "volumes": {} if role == "gate" else self.volumes,
             "image_volumes": self.image_volumes,
             "network": "none" if role == "owner" else f"{self.run}-net",
@@ -258,7 +292,15 @@ class Engine(SandboxEngine):
             await self._stop(process)
 
     async def remove(self) -> None:
-        if left := await self._remove([n for n in await self._names() if n[1] == self.run]):
+        self._until = asyncio.get_running_loop().time() + _REMOVE_SECONDS
+        try:
+            names = [name for name in await self._names() if name[1] == self.run]
+        except (SandboxError, ValueError, LookupError, AttributeError) as exc:
+            raise SandboxError(
+                f"ziran cannot see what it left on {self.name}: {exc}. "
+                f"Look there for containers, volumes and a network with names from {self.run}"
+            ) from None
+        if left := await self._remove(names):
             raise SandboxError("Something was left behind. Remove it with: " + "; ".join(left))
 
     async def _names(self) -> list[tuple[str, str, str, str]]:
@@ -266,11 +308,20 @@ class Engine(SandboxEngine):
         found = []
         for kind, field in (("container", "Names"), ("volume", "Name"), ("network", "Name")):
             words = [kind, "ls", "--filter", f"label={OWNER}"]
-            words += ["--format", f"{{{{.{field}}}}} {{{{.Labels}}}}"]
             words += ["--all"] if kind == "container" else []
-            for line in (await self._call(*words)).splitlines():
-                if match := _NAME.match(line):  # the name and the label both have to be ziran's
-                    found.append((kind, match[1], match[2], match[0]))
+            if self.name == "docker":
+                words += ["--format", f'{{{{.{field}}}}} {{{{.Label "{OWNER}"}}}}']
+                rows = (await self._call(*words)).splitlines()
+            else:  # it has no such word for a network, and writes the keys of one in small letters
+                rows = []
+                for row in json.loads(await self._call(*words, "--format", "json") or "[]"):
+                    row = {key.lower(): value for key, value in row.items()}
+                    name = row.get("name") or row["names"][0]
+                    rows.append(f"{name} {(row.get('labels') or {}).get(OWNER, '')}")
+            for name, _, theirs in (row.partition(" ") for row in rows):
+                # the name and the label both have to be ziran's
+                if theirs and (match := _NAME.fullmatch(name)):
+                    found.append((kind, match[1], theirs, name))
         return found
 
     async def _remove(self, names: Sequence[tuple[str, str, str, str]]) -> list[str]:
@@ -323,7 +374,8 @@ class Engine(SandboxEngine):
         given = asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE
         process = await self._start(words, stdin=given)
         try:
-            async with asyncio.timeout(_COMMAND_SECONDS):
+            left = self._until - asyncio.get_running_loop().time()
+            async with asyncio.timeout(min(_COMMAND_SECONDS, left)):
                 out, err = await process.communicate(data)
         except TimeoutError:
             await self._stop(process)
@@ -357,4 +409,6 @@ async def find_engine(choice: Literal["docker", "podman"] | None) -> Engine:
             + "\n  ".join(refused)
             + "\nInstall rootless Podman or rootless Docker on this machine"
         )
-    return next((engine for engine in usable if engine.rootless), usable[0])
+    taken = next((engine for engine in usable if engine.rootless), usable[0])
+    taken.passed_over = [why for why in refused if not why.endswith("is not installed")]
+    return taken

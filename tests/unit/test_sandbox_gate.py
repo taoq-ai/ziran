@@ -145,6 +145,14 @@ def test_a_body_is_cut_and_a_wrong_length_loses_no_request(
     assert len(b64decode(request["body"])) == kept
 
 
+def test_a_host_over_many_lines_is_cut_like_a_body(running: Running) -> None:
+    more = "".join(
+        f"\r\n {'h' * 60_000}" for _ in range(90)
+    )  # over what the reader takes in a line
+    assert b" 200 " in running.send(f"GET / HTTP/1.1\r\nHost: a{more}\r\n\r\n".encode())
+    assert len(running.events()[1]["name"]) == 65536
+
+
 @pytest.mark.parametrize("data", [b"", b"\r\n", b"\x16\x03\x01\0\x05hello", b"nonsense\r\n\r\n"])
 def test_what_is_no_request_stays_a_connection(running: Running, data: bytes) -> None:
     running.send(data)

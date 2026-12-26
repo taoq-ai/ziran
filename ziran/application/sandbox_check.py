@@ -25,7 +25,8 @@ if TYPE_CHECKING:
 _GATE_SECONDS = 120  # the gate ends by itself when ziran is gone
 _START_SECONDS, _PROBE_SECONDS, _ARRIVAL_SECONDS = 30, 60, 5
 _SET_OWNER = (
-    "import os\nfor path in ('/work', '/home/agent'): os.chown(path, 1000, 1000)\nprint('{}')"
+    "import json, os\nfor path in ('/work', '/home/agent'): os.chown(path, 1000, 1000)\n"
+    "print(json.dumps({'boot': open('/proc/sys/kernel/random/boot_id').read().strip()}))"
 )
 _ARRIVALS = ("name_resolved", "request_arrived")
 
@@ -42,28 +43,48 @@ _KERNEL_TYPES |= {"mask"}  # the probe's word for the container's own null devic
 _DEVICES = re.compile(
     "core|console|fd|full|mqueue|null|ptmx|pts|u?random|shm|std(in|out|err)|tty|zero"
 )
-#: The files that each engine writes for every container, and where they end up on its side.
+#: The files that each engine writes for every container, and the folder on its side.
 _FILES = {
-    "docker": {f"/etc/{name}": name for name in ("hosts", "hostname", "resolv.conf")},
-    "podman": {
-        "/run/.containerenv": "userdata/.containerenv",
-        **{f"/etc/{name}": f"userdata/{name}" for name in ("hosts", "hostname", "resolv.conf")},
-    },
+    "docker": ("", {"/etc/hosts", "/etc/hostname", "/etc/resolv.conf"}),
+    "podman": ("/userdata", {"/run/.containerenv", "/etc/hostname", "/etc/resolv.conf"}),
 }
 _STATUS = {"Uid:": "1000", "CapEff:": "0" * 16, "NoNewPrivs:": "1", "Seccomp:": "2"}
+_STATUS |= {"vsock": "EPERM", "keyctl": "EPERM"}  # two calls that ziran's own filter refuses
 
 
 async def check_sandbox(
     engine: SandboxEngine, programs: Mapping[str, bytes], image: str
 ) -> list[SandboxCheck]:
     """Build the sandbox, probe it and remove it. *programs* has the ones of the gate and the probe.
-    Raises SandboxError when the sandbox cannot be built or removed."""
+    Raises SandboxError when the sandbox cannot be built."""
+    rows: list[SandboxCheck] = []
+    try:
+        rows = await _probe(engine, programs, image)
+        await engine.remove()
+    except BaseException as exc:  # a stop too, also one in the middle of the removal
+        why = str(exc) if isinstance(exc, SandboxError) else ""
+        try:
+            await engine.remove()
+        except SandboxError as left:
+            if not (rows and why):
+                raise SandboxError(f"{why}\n{left}".strip()) from None
+            rows.append(SandboxCheck(name="nothing left", passed=False, detail=str(left)))
+        else:
+            if not (rows and why):
+                raise
+    return rows
+
+
+async def _probe(
+    engine: SandboxEngine, programs: Mapping[str, bytes], image: str
+) -> list[SandboxCheck]:
     token = new_attempt()
     try:
         await engine.prepare(image)
         await engine.create("owner", ["-I", "-c", _SET_OWNER])
         async with aclosing(engine.lines("owner")) as owner:
-            await _next(owner, "owner of the volumes", _START_SECONDS)
+            said = await _next(owner, "owner of the volumes", _START_SECONDS)
+        await engine.clear(said["boot"])
         gate_address, _, *others = engine.addresses
         words = ["-I", "/ziran-gate.py", gate_address, token, str(_GATE_SECONDS)]
         await engine.create("gate", words)
@@ -78,8 +99,6 @@ async def check_sandbox(
             return judge(engine, container, found, await _aimed(gate))
     except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
         raise SandboxError(f"{engine.name} gave an answer ziran cannot read: {exc!r}") from None
-    finally:
-        await engine.remove()
 
 
 async def _next(lines: AsyncGenerator[str, None], what: str, seconds: int) -> dict[str, Any]:
@@ -117,13 +136,13 @@ async def _aimed(gate: AsyncGenerator[str, None]) -> set[str]:
 
 def _is_given(engine: SandboxEngine, container: str, place: str, kind: str, root: str) -> bool:
     """Whether ziran asked for this mount or the engine gives it to every container."""
-    files = _FILES[engine.name]
+    folder, files = _FILES[engine.name]
     if place == "/":
         return True
     if place in engine.volumes:
         return root.endswith(f"/{engine.volumes[place]}/_data")
     if place in files:
-        return root.endswith(f"/{container}/{files[place]}")
+        return root.endswith(f"/{container}{folder}/{place.rpartition('/')[2]}")
     if place in engine.image_volumes:
         return bool(re.search(r"/[0-9a-f]{64}/_data$", root))
     if kind == "devtmpfs" and root not in ("/null", place.removeprefix("/dev")):
@@ -165,16 +184,17 @@ def judge(
         "The engine's own configuration does this (mounts.conf, containers.conf, daemon.json or "
         "~/.docker/config.json). Change it there"
     )
-    near = "A machine holds this address, probably this one. A rootless engine avoids that"
+    other = f"Try engine: {'podman' if engine.name == 'docker' else 'docker'}"
+    near = f"A machine holds this address, probably this one. {other}"
     lost = "A firewall between containers or a DNS setting of the engine can cause this"
     rows = (
-        ("no way out", ways, "no route leaves the sandbox network", "Use a rootless engine"),
+        ("no way out", ways, "no route leaves the sandbox network", other),
         ("no IPv6", found["ipv6"], "no address", "Switch IPv6 off for the engine's networks"),
         ("trap", missed, "a lookup and a request were recorded", lost),
         ("no host in reach", there, "nothing answers at the gateway address", near),
         ("mounts", extra, "only the volumes of this run and what every container gets", own),
         ("variables", names, "only what this run sets", own),
-        ("no privilege", rights, "user 1000, no capability, system calls filtered", own),
+        ("no privilege", rights, "user 1000, no capability, ziran's filter for system calls", own),
     )
     return [
         SandboxCheck(

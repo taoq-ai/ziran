@@ -6,15 +6,36 @@ Arguments: the name with the check token, then every address of the network but 
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import http.client
 import json
 import os
+import platform
 import socket
 import struct
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+KEYCTL = {"x86_64": 250, "aarch64": 219, "riscv64": 219, "ppc64le": 271, "s390x": 280}
+
+
+def barred() -> dict[str, str]:
+    """What the kernel says to two calls that ziran's filter refuses: a socket to the machine around
+    the container, which no network of the engine closes, and a look at the keys of the user."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    number = KEYCTL.get(platform.machine(), -1)  # no call has this number, so it fails the check
+    calls = (
+        ("vsock", libc.socket, 40, 1, 0),  # AF_VSOCK, SOCK_STREAM
+        # the id of the session's keyring: it makes none and changes none
+        ("keyctl", libc.syscall, number, 0, ctypes.c_long(-3), 0),
+    )
+    found = {}
+    for name, call, *words in calls:
+        failed = call(*words) == -1
+        found[name] = errno.errorcode.get(ctypes.get_errno(), "unknown") if failed else "open"
+    return found
 
 
 def connect(address: str, port: int = 80) -> str:
@@ -81,7 +102,7 @@ def main() -> None:
         "mounts": mounts(rows("/proc/self/mountinfo")),
         "devices": os.listdir("/dev"),
         "variables": Path("/proc/self/environ").read_bytes().decode(errors="replace").split("\0"),
-        "process": {row[0]: row[1] for row in rows("/proc/self/status") if len(row) > 1},
+        "process": {row[0]: row[1] for row in rows("/proc/self/status") if len(row) > 1} | barred(),
     }
     print(json.dumps(found), flush=True)
 

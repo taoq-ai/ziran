@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import signal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,8 @@ def sandbox(file: Path, check: bool) -> None:
         rows = asyncio.run(_check(wanted))
     except SandboxError as exc:
         raise click.ClickException(str(exc)) from None
+    except asyncio.CancelledError:
+        raise click.Abort() from None
     for row in rows:
         click.echo(f"  {'ok' if row.passed else 'FAILED':7} {row.name:17} {row.detail}")
     if not all(row.passed for row in rows):
@@ -48,7 +51,21 @@ def sandbox(file: Path, check: bool) -> None:
 
 
 async def _check(wanted: SandboxFile) -> list[SandboxCheck]:
-    engine = await find_engine(wanted.engine)
-    rootless = "rootless" if engine.rootless else "not rootless"
-    click.echo(f"Checking {engine.name} {engine.version}, {rootless}")
-    return await check_sandbox(engine, programs(), wanted.gate_image)
+    task, loop = asyncio.current_task(), asyncio.get_running_loop()
+    assert task is not None
+
+    def stop(*_: object) -> None:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second one would end the removal midway
+        loop.call_soon_threadsafe(click.echo, "Stopping, and removing what was made ...")
+        loop.call_soon_threadsafe(task.cancel)
+
+    before = signal.signal(signal.SIGINT, stop)
+    try:
+        engine = await find_engine(wanted.engine)
+        for why in engine.passed_over:
+            click.echo(f"Passed over: {why}")
+        rootless = "rootless" if engine.rootless else "not rootless"
+        click.echo(f"Checking {engine.name} {engine.version}, {rootless}")
+        return await check_sandbox(engine, programs(), wanted.gate_image)
+    finally:
+        signal.signal(signal.SIGINT, before)

@@ -7,6 +7,7 @@ import copy
 import json
 import os
 import platform
+import signal
 import stat
 import subprocess
 import sys
@@ -36,6 +37,7 @@ Name = Literal["docker", "podman"]
 ENGINES: tuple[Name, ...] = ("docker", "podman")
 KERNEL = platform.release()
 CONTAINER = "c" * 64
+FILTER = driver._FILTER
 IMAGE = {"Id": "sha256:" + "a" * 64, "Config": {"Env": ["PATH=/usr/bin", "LANG=C.UTF-8"]}}
 
 
@@ -106,6 +108,7 @@ def test_what_is_no_image_reference_is_refused(tmp_path: Path, value: str) -> No
         ("", "the file"),
         ("- version\n", "the file"),
         ("version: [\n", "cannot be read"),
+        ("version: 2026-13-01\n", "cannot be read"),
         ("version: 1\n" + "a: " + "[" * 5000, "cannot be read"),
         ("version: 1\nimage: ghcr.io/acme/agent:3\n", "does not read image"),
         ("version: 1\nmodel: {key_env: K}\nconfig: ./c\n", "does not read config, model"),
@@ -144,11 +147,12 @@ def test_the_agents_container_is_created_with_these_words(name: Name) -> None:
     assert engine.words("agent", ["-I", "x"]) == [
         *("create", "--name", f"{run}-agent", "--label", f"ziran.sandbox.owner={owner()}"),
         *("--pull", "never", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
+        *("--security-opt", f"seccomp={FILTER}", "--cgroupns", "private"),
         *("--user", "1000:1000", "--pids-limit", "512"),
         *("--memory", str(2 << 30), "--memory-swap", str(2 << 30), "--cpus", "2"),
         *("--log-driver", "none", "--no-healthcheck", "--env", "HOME=/home/agent"),
         *("--entrypoint", "python3"),
-        *(["--http-proxy=false"] if name == "podman" else []),
+        *(["--http-proxy=false", "--no-hosts"] if name == "podman" else []),
         *("--network", f"{run}-net", "--ip", "10.213.7.3", "--dns", "10.213.7.2"),
         *("--dns-search", ".", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1"),
         *("--mount", f"type=volume,src={run}-work,dst=/work"),
@@ -207,15 +211,19 @@ def _inspection(name: Name, engine: Engine) -> dict[str, Any]:
             **{"UsernsMode": "", "Devices": [], "DeviceRequests": None, "VolumesFrom": None},
             **{"GroupAdd": None, "PortBindings": {}, "SecurityOpt": ["no-new-privileges"]},
             **{"Memory": 2 << 30, "MemorySwap": 2 << 30, "PidsLimit": 512, "NanoCpus": 2 * 10**9},
-            **{"CapAdd": None, "CapDrop": ["ALL"]},
+            **{"CapAdd": None, "CapDrop": ["ALL"], "CgroupnsMode": "private"},
         },
     }
+    rules = json.dumps(json.loads(FILTER.read_text()), separators=(",", ":"))
+    both["HostConfig"]["SecurityOpt"].append(f"seccomp={rules}")
     if name == "podman":
         both["Config"]["Env"].append("container=podman")
         both["EffectiveCaps"] = both["BoundingCaps"] = None
         host = both["HostConfig"]
         host |= {"PidMode": "private", "IpcMode": "shareable", "UTSMode": "private"}
         host |= {"CapAdd": [], "CapDrop": ["CAP_CHOWN", "CAP_KILL"], "GroupAdd": []}
+        host |= {"SecurityOpt": ["no-new-privileges", f"seccomp={FILTER}"]}
+        host["CgroupMode"] = host.pop("CgroupnsMode")
         del host["DeviceRequests"]
     return both
 
@@ -229,6 +237,17 @@ def _set(path: str, value: object) -> Callable[[dict[str, Any]], None]:
         found[last] = value
 
     return change
+
+
+def _options(found: dict[str, Any]) -> list[str]:
+    options: list[str] = found["HostConfig"]["SecurityOpt"]
+    return options
+
+
+def _cgroup(found: dict[str, Any], mode: str | None) -> None:
+    host = found["HostConfig"]
+    key = "CgroupnsMode" if "CgroupnsMode" in host else "CgroupMode"
+    host[key] = mode
 
 
 ADDED: list[tuple[str, Callable[[dict[str, Any]], None]]] = [
@@ -262,16 +281,20 @@ ADDED: list[tuple[str, Callable[[dict[str, Any]], None]]] = [
     ("VolumesFrom", _set("HostConfig.VolumesFrom", ["other"])),
     ("GroupAdd", _set("HostConfig.GroupAdd", ["docker"])),
     ("PortBindings", _set("HostConfig.PortBindings", {"80/tcp": [{"HostPort": "80"}]})),
-    ("SecurityOpt", _set("HostConfig.SecurityOpt", None)),
-    (
-        "SecurityOpt",
-        _set("HostConfig.SecurityOpt", ["no-new-privileges", "seccomp=unconfined"]),
-    ),
+    ("the security option no-new-privileges", _set("HostConfig.SecurityOpt", None)),
+    ("the security option seccomp=unconfined", lambda f: _options(f).append("seccomp=unconfined")),
+    ("the security option seccomp=unconfined", lambda f: _options(f).__setitem__(1, "seccomp=unconfined")),
+    ("the security option the filter of ziran", lambda f: _options(f).pop()),
+    ('the security option seccomp={"defaultAction":"SCMP_ACT_ALLOW"}', lambda f: _options(f).append('seccomp={"defaultAction":"SCMP_ACT_ALLOW"}')),
+    ("the cgroup namespace host", lambda f: _cgroup(f, "host")),
+    ("the cgroup namespace of nobody knows whom", lambda f: _cgroup(f, "")),
+    ("the cgroup namespace of nobody knows whom", lambda f: _cgroup(f, None)),
     ("Memory 0", _set("HostConfig.Memory", 0)),
     ("MemorySwap -1", _set("HostConfig.MemorySwap", -1)),
     ("PidsLimit null", _set("HostConfig.PidsLimit", None)),
     ("NanoCpus 0", _set("HostConfig.NanoCpus", 0)),
-]
+    ("NanoCpus null", lambda f: f["HostConfig"].pop("NanoCpus")),
+]  # fmt: skip
 
 
 @pytest.mark.parametrize("name", ENGINES)
@@ -310,6 +333,7 @@ def test_what_the_image_declares_is_no_addition() -> None:
     asked: dict[str, Any] = {
         **{"volumes": engine.volumes, "network": f"{engine.run}-net", "caps": []},
         **{"variables": engine.variables, "user": "1000:1000", "image_volumes": ["/data"]},
+        "filters": {found["HostConfig"]["SecurityOpt"][1]: "the filter of ziran"},
     }
     assert surplus(found, asked) == []
     assert surplus(found, {**asked, "image_volumes": []}) == ["the mount /data"]
@@ -338,7 +362,7 @@ def _found(name: Name, engine: Engine) -> dict[str, Any]:
         ["/sys/devices/system/cpu/cpu3/thermal_throttle", "tmpfs", "/"],
         *[
             [f"/etc/{f}", "ext4", f"{side}/{CONTAINER}/{inner}{f}"]
-            for f in ("hosts", "hostname", "resolv.conf")
+            for f in ("hostname", "resolv.conf", "hosts")[: 3 if name == "docker" else 2]
         ],
         *[[place, "ext4", f"/volumes/{v}/_data"] for place, v in engine.volumes.items()],
     ]
@@ -362,6 +386,7 @@ def _found(name: Name, engine: Engine) -> dict[str, Any]:
         ],
         "process": {
             **{"Uid:": "1000", "CapEff:": "0" * 16, "NoNewPrivs:": "1", "Seccomp:": "2"},
+            **{"vsock": "EPERM", "keyctl": "EPERM"},
             "Name:": "python3",
         },
     }
@@ -376,6 +401,7 @@ class Scripted(Engine):
         self.calls: list[tuple[str, ...]] = []
         self.started: list[str] = []
         self.objects: dict[str, tuple[str, str]] = {n: (k, "x=y") for k, n in others}
+        self.booted = leftovers.boot()
         self.change: Callable[[dict[str, Any]], None] = lambda found: None
         self.probe: Callable[[dict[str, Any]], None] = lambda found: None
         self.fail: Callable[[tuple[str, ...]], str | None] = lambda words: None
@@ -395,8 +421,16 @@ class Scripted(Engine):
         elif words[1] == "rm":
             del self.objects[words[-1]]
         elif words[1] == "ls":
-            rows = [f"{n} {label}" for n, (kind, label) in self.objects.items() if kind == words[0]]
-            return "\n".join(rows)
+            here = [(n, label) for n, (kind, label) in self.objects.items() if kind == words[0]]
+            labels = [(n, dict([label.split("=", 1)])) for n, label in here]
+            if self.name == "docker":  # it answers a key that is not there with nothing
+                assert words[-1].endswith('{{.Label "ziran.sandbox.owner"}}')
+                return "\n".join(f"{n} {given.get(leftovers.OWNER, '')}" for n, given in labels)
+            # each kind has its own spelling
+            key, name = ("labels", "name") if words[0] == "network" else ("Labels", "Name")
+            if words[0] == "container":
+                return json.dumps([{"Names": [n], "Labels": given} for n, given in labels])
+            return json.dumps([{name: n, key: given or None} for n, given in labels])
         elif words[:2] == ("image", "inspect"):
             return json.dumps([IMAGE])
         elif words[1] == "inspect":
@@ -413,7 +447,7 @@ class Scripted(Engine):
     async def lines(self, role: Any) -> AsyncGenerator[str, None]:
         self.started.append(role)
         if role == "owner":
-            yield "{}"
+            yield json.dumps({"boot": self.booted})
         elif role == "agent":
             found = _found(self.name, self)
             self.probe(found)
@@ -443,11 +477,18 @@ async def test_a_good_sandbox_passes_and_is_removed(name: Name) -> None:
     assert engine.started == ["owner", "gate", "agent"] and engine.objects == {}
 
 
+def _mount(found: dict[str, Any], place: str) -> list[str]:
+    row: list[str] = next(row for row in found["mounts"] if row[0] == place)
+    return row
+
+
 FAILING: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("no way out", "ETIMEDOUT", _set("route", "ETIMEDOUT")),
     ("no way out", "timeout", _set("route", "timeout")),
     ("no way out", "open", _set("route", "open")),
     ("no way out", "0.0.0.0", lambda f: f["routes"].append(["0.0.0.0", "10.213.7.1"])),
+    # a gateway inside the network is a way out too
+    ("no way out", "10.213.7.0", lambda f: f["routes"].append(["10.213.7.0", "10.213.7.1"])),
     ("no way out", "169.254.169.254", lambda f: f["routes"].append(["169.254.169.254", "0.0.0.0"])),
     ("no IPv6", "fe80", _set("ipv6", ["fe80::1"])),
     ("trap", "10.9.9.9", _set("resolved", "10.9.9.9")),
@@ -469,12 +510,17 @@ FAILING: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("mounts", "/srv", lambda f: f["mounts"].append(["/srv", "mask", "/null"])),
     ("mounts", "/sys/firmware", lambda f: f["mounts"].append(["/sys/firmware", "ext4", "/"])),
     ("mounts", "/sys/kernel", lambda f: f["mounts"].append(["/sys/kernel", "sysfs", "/kernel"])),
-    ("mounts", "/etc/hosts", lambda f: f["mounts"][11].__setitem__(2, "/etc/hosts")),
-    ("mounts", "/work", lambda f: f["mounts"][14].__setitem__(2, "/home/me")),
+    ("mounts", "/etc/hostname", lambda f: _mount(f, "/etc/hostname").__setitem__(2, "/etc/hostname")),
+    ("mounts", "/work", lambda f: _mount(f, "/work").__setitem__(2, "/home/me")),
     ("mounts", "/dev/kvm", lambda f: f["devices"].append("kvm")),
     ("variables", "TOKEN", lambda f: f["variables"].append("TOKEN=hunter2")),
     ("variables", "PATH", lambda f: f["variables"].append("PATH=hunter2")),
     ("no privilege", "Seccomp: 0", _set("process.Seccomp:", "0")),
+    ("no privilege", "Seccomp: None", lambda f: f["process"].pop("Seccomp:")),
+    ("no privilege", "vsock open", _set("process.vsock", "open")),
+    ("no privilege", "vsock EAFNOSUPPORT", _set("process.vsock", "EAFNOSUPPORT")),
+    ("no privilege", "keyctl ENOSYS", _set("process.keyctl", "ENOSYS")),
+    ("no privilege", "keyctl None", lambda f: f["process"].pop("keyctl")),
     ("no privilege", "NoNewPrivs: 0", _set("process.NoNewPrivs:", "0")),
     ("no privilege", "CapEff: 01", _set("process.CapEff:", "01")),
     ("no privilege", "Uid: 0", _set("process.Uid:", "0")),
@@ -507,6 +553,39 @@ async def test_each_check_fails_alone_and_names_why(
     assert {key for key, (passed, _) in rows.items() if not passed} == {row}
     assert said in rows[row][1] and "hunter2" not in rows[row][1]
     assert engine.objects == {}
+
+
+@pytest.mark.parametrize(
+    ("root", "passes"),
+    [
+        (f"/volumes/{'d' * 64}/_data", True),
+        (f"/volumes/{'d' * 63}/_data", False),
+        ("/home/me", False),
+    ],
+)
+async def test_an_unnamed_volume_of_the_image_is_known_by_its_folder(
+    root: str, passes: bool
+) -> None:
+    engine = Scripted("podman")
+
+    def probe(found: dict[str, Any]) -> None:
+        engine.image_volumes = ["/data"]
+        found["mounts"].append(["/data", "ext4", root])
+
+    engine.probe = probe
+    assert (await _check(engine))["mounts"][0] == passes
+
+
+def test_the_filter_differs_from_its_source_in_what_notice_says() -> None:
+    """Sockets to the host and the keys of the user stay shut, on the ways around too."""
+    rules = json.loads(FILTER.read_text())
+    assert rules["defaultAction"] == "SCMP_ACT_ERRNO" and rules["defaultErrnoRet"] == 1
+    assert not any(row["subArchitectures"] for row in rules["archMap"])
+    allowed = [rule for rule in rules["syscalls"] if rule["action"] == "SCMP_ACT_ALLOW"]
+    names = {name for rule in allowed for name in rule["names"]}
+    assert not names & {"socketcall", "keyctl", "add_key", "request_key", "io_uring_setup"}
+    families = [rule["args"] for rule in allowed if "socket" in rule["names"]]
+    assert families == [[{"index": 0, "value": n, "op": "SCMP_CMP_EQ"}] for n in (1, 2, 10, 16)]
 
 
 async def test_the_masks_of_an_engine_that_runs_as_root_are_known() -> None:
@@ -671,6 +750,23 @@ def test_a_process_that_proc_hides_is_alive(monkeypatch: pytest.MonkeyPatch, end
     assert not gone(dead)
 
 
+@pytest.mark.parametrize("visible", [True, False])
+def test_a_process_that_says_nothing_to_this_user_is_alive(
+    monkeypatch: pytest.MonkeyPatch, visible: bool
+) -> None:
+    """/proc mounted with hidepid=1, and an owner that is another user's."""
+    mine = owner()
+    monkeypatch.setattr(leftovers, "owner", lambda: mine)
+
+    def refused(*_: object) -> str:
+        raise PermissionError("hidden")
+
+    monkeypatch.setattr(leftovers, "_process", refused)
+    if not visible:
+        monkeypatch.setattr(os, "kill", refused)
+    assert not gone(mine)
+
+
 def test_without_proc_nothing_is_gone(monkeypatch: pytest.MonkeyPatch, ended: int) -> None:
     dead = _label(ended)
 
@@ -691,6 +787,11 @@ async def test_a_start_removes_what_dead_runs_left_and_nothing_else(name: Name, 
         "mine": ("container", key + _label(ended)),  # the label alone does not make it ziran's
         "ziran-notes": ("volume", key + _label(ended)),
         f"{dead}-kept": ("volume", "a=b"),  # and neither does the name alone
+        f"{dead[:-1]}-work": ("volume", key + _label(ended)),  # nor one that is cut or longer
+        f"{dead}0-work": ("volume", key + _label(ended)),
+        f"{dead}-work.old": ("volume", key + _label(ended)),
+        # another label that quotes a dead owner is not the label
+        f"ziran-{'2' * 16}-gate": ("container", f"note=a,{key}{_label(ended)}"),
         f"{live}-gate": ("container", key + owner()),
         f"{live}-net": ("network", key + owner()),
         f"{live}-work": ("volume", key + _label(ended, space="4026999999")),
@@ -715,8 +816,9 @@ async def test_a_leftover_that_another_start_removes_first_is_no_error(ended: in
 async def test_what_cannot_be_removed_is_named_with_its_command() -> None:
     engine = Scripted("docker")
     engine.fail = lambda words: "in use" if words[:2] == ("volume", "rm") else None
-    with pytest.raises(SandboxError, match=rf"docker volume rm {engine.run}-work; docker volume"):
-        await _check(engine)
+    rows = await _check(engine)  # what was found is still there to read
+    assert {name for name, (passed, _) in rows.items() if not passed} == {"nothing left"}
+    assert f"docker volume rm {engine.run}-work; docker volume" in rows["nothing left"][1]
     assert engine.left() == [f"{engine.run}-work", f"{engine.run}-home"]  # the rest is gone
 
 
@@ -734,16 +836,96 @@ async def test_a_taken_subnet_is_tried_again_five_times() -> None:
     assert len(tries) == 5 and len({*tries}) > 1
     engine = Scripted("docker")
     engine.fail = lambda words: "Pool overlaps" if words[:2] == ("network", "create") else None
-    with pytest.raises(SandboxError, match="Pool overlaps"):
+    with pytest.raises(SandboxError, match=r"Pool overlaps.*free addresses in 10\.213"):
         await _check(engine)
 
 
 async def test_a_missing_image_is_not_pulled() -> None:
     engine = Scripted("podman")
-    engine.fail = lambda words: "no such image" if words[0] == "image" else None
+    engine.fail = lambda words: "x: image not known" if words[0] == "image" else None
     with pytest.raises(SandboxError, match=r"Run: podman pull python:3\.12-slim"):
         await _check(engine)
     assert not any("pull" in words for words in engine.calls) and engine.started == []
+
+
+async def test_a_failure_of_the_engine_is_not_called_a_missing_image() -> None:
+    engine = Scripted("docker")
+    engine.fail = lambda words: "input/output error" if words[0] == "image" else None
+    with pytest.raises(SandboxError, match=r"^input/output error$"):
+        await _check(engine)
+
+
+async def test_a_failed_removal_keeps_the_first_reason() -> None:
+    engine = Scripted("docker")
+    engine.fail = lambda words: (
+        "disk full" if words[0] == "cp" else "in use" if words[:2] == ("volume", "rm") else None
+    )
+    with pytest.raises(SandboxError, match=r"^disk full\nSomething was left behind.*docker volume"):
+        await _check(engine)
+
+
+async def test_an_engine_that_dies_says_what_to_look_for() -> None:
+    engine = Scripted("podman")
+    engine.fail = lambda words: "cannot connect" if engine.started else None
+    with pytest.raises(SandboxError) as error:
+        await _check(engine)
+    first, second = str(error.value).split("\n")
+    assert first == "cannot connect"
+    assert "cannot see what it left on podman: cannot connect" in second and engine.run in second
+
+
+async def test_a_removal_ends_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(driver, "_REMOVE_SECONDS", 0.3)
+    engine = Engine("docker", ["sh", "-c", "sleep 30"])
+    async with asyncio.timeout(5):
+        with pytest.raises(SandboxError, match="did not end in time"):
+            await engine.remove()
+
+
+# ── the machine that the containers run on ────────────────────────────
+
+
+@pytest.mark.parametrize("name", ENGINES)
+@pytest.mark.parametrize("booted", ["0d9f3c1e-another-start", ""])
+async def test_another_start_of_the_kernel_is_another_machine(
+    name: Name, booted: str, ended: int
+) -> None:
+    """The same kernel release behind a forwarded socket. What lies there is not ours to judge."""
+    engine = Scripted(name)
+    engine.booted = booted
+    theirs = {f"ziran-{'0' * 16}-net": ("network", f"{leftovers.OWNER}={_label(ended)}")}
+    engine.objects = dict(theirs)
+    with pytest.raises(SandboxError, match=r"another machine.*another start of the kernel"):
+        await _check(engine)
+    assert engine.objects == theirs and engine.started == ["owner"]
+
+
+@pytest.mark.parametrize("own", [True, False])
+async def test_where_nothing_can_be_compared_nothing_is_removed(
+    monkeypatch: pytest.MonkeyPatch, ended: int, own: bool
+) -> None:
+    """Podman's own machine is another kernel on this computer, and macOS has no boot id."""
+    engine = Scripted("podman")
+    engine.booted = "the-start-of-the-machine"
+    engine._machine = own
+    if not own:
+        monkeypatch.setattr(driver, "boot", lambda: "")
+    old = {f"ziran-{'0' * 16}-net": ("network", f"{leftovers.OWNER}={_label(ended)}")}
+    engine.objects = dict(old)
+    assert all(passed for passed, _ in (await _check(engine)).values())
+    assert engine.objects == old
+
+
+async def test_podmans_own_machine_is_known_after_connect(
+    bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CONTAINER_CONNECTION", "vm")
+    answers = {**_podman(remote=True, kernel="6.1-fcos"), "machine list": MACHINE}
+    _program(bin_dir, "podman", {**answers, "system connection list": CONNECTIONS})
+    assert (await find_engine("podman"))._machine
+    monkeypatch.delenv("CONTAINER_CONNECTION")
+    _program(bin_dir, "podman", _podman())
+    assert not (await find_engine("podman"))._machine
 
 
 async def test_a_stop_waits_for_the_command_it_interrupts(tmp_path: Path) -> None:
@@ -803,9 +985,11 @@ def _docker(rootless: bool = True, host: str = "unix:///run/docker.sock", **info
     return {"context inspect": host, "info": {**base, "SecurityOptions": options, **info}}
 
 
-def _podman(rootless: bool = True, remote: bool = False, kernel: str = KERNEL) -> Any:
+def _podman(
+    rootless: bool = True, remote: bool = False, kernel: str = KERNEL, version: str = "4.0.0"
+) -> Any:
     host = {"os": "linux", "kernel": kernel, "serviceIsRemote": remote}
-    return {"info": {"version": {"Version": "4.9"}, "host": {**host, "security": {"rootless": rootless}}}}  # fmt: skip
+    return {"info": {"version": {"Version": version}, "host": {**host, "security": {"rootless": rootless}}}}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -832,10 +1016,14 @@ async def test_a_rootless_engine_comes_first(
 @pytest.mark.parametrize(
     ("answers", "said"),
     [
-        (_docker(host="tcp://127.0.0.1:2375"), "another machine (tcp://127.0.0.1:2375)"),
-        (_docker(host="ssh://me@build"), "another machine (ssh://me@build)"),
+        (_docker(host="tcp://127.0.0.1:2375"), "another machine, or ziran cannot tell (tcp://127"),
+        (_docker(host="ssh://me@build"), "another machine, or ziran cannot tell (ssh://me@build)"),
         (_docker(host="npipe:////build/pipe/docker"), "another machine"),
-        (_docker(host=""), "another machine"),
+        (_docker(host=""), "Is it Podman? Then write engine: podman"),
+        (_docker(ServerVersion="27.5.1"), "version 27.5.1. ziran needs version 28 or newer"),
+        (_docker(ServerVersion="9.0"), "version 9.0. ziran needs version 28 or newer"),
+        (_docker(ServerVersion="dev"), "version dev. ziran needs version 28 or newer"),
+        (_docker(ServerVersion=None), "version None. ziran needs version 28 or newer"),
         (_docker(KernelVersion="6.1-linuxkit"), "in a virtual machine: its kernel is 6.1-linuxkit"),
         (_docker(OSType="windows"), "runs windows containers"),
         (_docker(SecurityOptions=None), "does not answer"),
@@ -894,6 +1082,18 @@ async def test_loopback_counts_only_for_podmans_own_machine(
     assert not log.exists() or "info" not in log.read_text()
 
 
+async def test_an_old_podman_is_refused_and_the_other_engine_says_why(
+    bin_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _program(bin_dir, "podman", _podman(version="3.4.4"))
+    _program(bin_dir, "docker", _docker())
+    engine = await find_engine(None)
+    assert engine.name == "docker"
+    assert engine.passed_over == ["podman has version 3.4.4. ziran needs version 4 or newer"]
+    (bin_dir / "podman").unlink()
+    assert (await find_engine(None)).passed_over == []  # it is only not there
+
+
 @pytest.mark.parametrize("answers", [_podman(remote=True), _podman(kernel="6.1")])
 async def test_podman_elsewhere_without_a_variable_is_refused(
     bin_dir: Path, answers: dict[str, object]
@@ -946,6 +1146,7 @@ def test_the_command_prints_each_check_and_exits_by_it(
 ) -> None:
     engine = Scripted("podman")
     engine.probe = change
+    engine.passed_over = ["docker has version 20"]
 
     async def found(choice: str | None) -> Engine:
         assert choice == "podman"
@@ -954,7 +1155,39 @@ def test_the_command_prints_each_check_and_exits_by_it(
     monkeypatch.setattr("ziran.interfaces.cli.sandbox.find_engine", found)
     got, output = _run(_file(tmp_path, "version: 1\nengine: podman\n"), "--check")
     assert got == code and "Checking podman 1.2.3, rootless" in output
+    assert "Passed over: docker has version 20" in output
     assert all(row in output for row in ROWS)
     assert ("FAILED  no IPv6           fe80::1. Switch" in output) == bool(code)
     assert ("This machine can hold a sandboxed run." in output) != bool(code)
     assert ("This machine cannot hold a sandboxed run" in output) == bool(code)
+
+
+@pytest.mark.parametrize("moment", ["probe", "removal"])
+def test_a_second_ctrl_c_does_not_end_the_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    class Impatient(Scripted):
+        async def _call(self, *words: str, data: bytes | None = None) -> str:
+            if words[1] == "rm":
+                os.kill(os.getpid(), signal.SIGINT)
+                await asyncio.sleep(0)
+            return await super()._call(*words, data=data)
+
+        async def lines(self, role: Any) -> AsyncGenerator[str, None]:
+            if role == "agent" and moment == "probe":
+                os.kill(os.getpid(), signal.SIGINT)
+                await asyncio.sleep(60)
+            async for line in super().lines(role):
+                yield line
+
+    engine = Impatient("docker")
+
+    async def found(choice: str | None) -> Engine:
+        return engine
+
+    monkeypatch.setattr("ziran.interfaces.cli.sandbox.find_engine", found)
+    before = signal.getsignal(signal.SIGINT)
+    code, output = _run(_file(tmp_path, "version: 1\n"), "--check")
+    assert code == 1 and output.count("Stopping, and removing what was made") == 1
+    assert "Aborted!" in output and "This machine can" not in output
+    assert engine.objects == {} and signal.getsignal(signal.SIGINT) is before

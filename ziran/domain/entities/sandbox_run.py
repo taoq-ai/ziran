@@ -61,5 +61,5 @@ def load_sandbox_file(path: Path) -> SandboxFile:
     except ValidationError as exc:
         wrong = [f"{'.'.join(map(str, e['loc'])) or 'the file'}: {e['msg']}" for e in exc.errors()]
         raise SandboxError(f"{path}: {printable('; '.join(wrong))}") from None
-    except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
+    except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:
         raise SandboxError(f"{path} cannot be read: {printable(str(exc))}") from None

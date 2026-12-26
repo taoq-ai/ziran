@@ -4,10 +4,19 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import suppress
 from pathlib import Path
 
 #: The label that names the owner of a container, a volume or a network.
 OWNER = "ziran.sandbox.owner"
+
+
+def boot() -> str:
+    """What tells this start of this machine from every other one. Empty without ``/proc``."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
 
 
 def _process(pid: str) -> str:
@@ -19,9 +28,8 @@ def owner() -> str:
     """This process, so that another ziran can tell whether it still runs. Without ``/proc``
     nobody can, and then nobody removes what it leaves."""
     try:
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         space = re.sub(r"\D", "", str(Path("/proc/self/ns/pid").readlink()))
-        return f"{space}.{boot}.{os.getpid()}.{_process('self')}"
+        return f"{space}.{boot()}.{os.getpid()}.{_process('self')}"
     except OSError:
         return "unknown"
 
@@ -36,15 +44,10 @@ def gone(theirs: str) -> bool:
         return False
     if here[1] != there[1]:
         return True  # an earlier boot
-    try:
+    with suppress(OSError):  # it ended, or /proc hides the processes of other users
         return _process(there[2]) != there[3]
-    except (FileNotFoundError, ProcessLookupError):
-        try:
-            os.kill(int(there[2]), 0)  # /proc can hide the processes of other users
-        except ProcessLookupError:
-            return True
-        except OSError:
-            pass
-    except OSError:
-        pass
+    try:
+        os.kill(int(there[2]), 0)
+    except OSError as exc:  # any other error says that it is there
+        return isinstance(exc, ProcessLookupError)
     return False

@@ -25,8 +25,13 @@ class SandboxEngine(ABC):
 
     @abstractmethod
     async def prepare(self, image: str) -> None:
-        """Remove what dead runs left, then make the network and the volumes. Every container
-        starts from *image*, by the digest it has now. Nothing is pulled."""
+        """Make the network and the volumes. Every container starts from *image*, by the digest it
+        has now. Nothing is pulled."""
+
+    @abstractmethod
+    async def clear(self, booted: str) -> None:
+        """Remove what dead runs left. *booted* is the boot id that a container of this run reads.
+        Raises SandboxError, and removes nothing, when that is not the one of this machine."""
 
     @abstractmethod
     async def create(self, role: Role, arguments: Sequence[str]) -> str:
@@ -43,4 +48,5 @@ class SandboxEngine(ABC):
 
     @abstractmethod
     async def remove(self) -> None:
-        """Remove everything of this run, whatever step it was stopped at."""
+        """Remove everything of this run, whatever step it was stopped at. Raises SandboxError with
+        what is left."""

@@ -1,8 +1,8 @@
 """The sandbox check on the real engines of this machine (spec 265, slice S1a).
 
 Each way a machine can fail is made with a real container: one word of a command ziran builds is
-changed, or the engine gets a configuration of the test's own. Nothing is pulled here, and only what
-ziran names is removed.
+changed, or the engine gets a configuration of the test's own. Nothing is pulled here. Other people's
+runs on the same engine are hidden from what is tested, so no fault here can remove them.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import pytest
 
 from ziran.application.sandbox_check import check_sandbox
 from ziran.domain.entities.sandbox_run import SandboxError
+from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox.engine import Engine, find_engine, programs
 from ziran.infrastructure.sandbox.leftovers import owner
 
@@ -34,6 +35,7 @@ pytestmark = pytest.mark.integration
 Name = Literal["docker", "podman"]
 Words = list[str]
 IMAGES = ("python:3.12-slim", "python:3.12-alpine")  # the first one that the engine has
+OURS = f"seccomp={driver._FILTER}"
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 
 
@@ -58,17 +60,28 @@ def name(request: pytest.FixtureRequest) -> Name:
 
 
 class Altered(Engine):
-    """Changes the words of each command, and keeps which programs were started."""
+    """Changes the words of each command, and keeps which programs were started. It sees the runs in
+    *shown* and its own, and *says* can change what an inspection answers."""
 
     def __init__(
-        self, name: Name, change: Callable[[Words], Words], command: Sequence[str]
+        self,
+        name: Name,
+        change: Callable[[Words], Words] = list,
+        command: Sequence[str] = (),
+        says: Callable[[str], str] = str,
+        shown: Sequence[str] = (),
     ) -> None:
         super().__init__(name, command or [name])
-        self.change = change
+        self.change, self.says = change, says
+        self.shown = {self.run, *shown}
         self.started: list[str] = []
 
     async def _call(self, *words: str, data: bytes | None = None) -> str:
-        return await super()._call(*self.change([*words]), data=data)
+        answer = await super()._call(*self.change([*words]), data=data)
+        return self.says(answer) if words[:2] == ("container", "inspect") else answer
+
+    async def _names(self) -> list[tuple[str, str, str, str]]:
+        return [name for name in await super()._names() if name[1] in self.shown]
 
     async def lines(self, role: Any) -> AsyncGenerator[str, None]:
         self.started.append(role)
@@ -94,11 +107,9 @@ def _in(role: str, *added: str, instead: str = "") -> Callable[[Words], Words]:
     return change
 
 
-async def _check(
-    name: Name, change: Callable[[Words], Words] = list, command: Sequence[str] = ()
-) -> tuple[Altered, dict[str, str] | str]:
+async def _check(name: Name, *how: Any, **more: Any) -> tuple[Altered, dict[str, str] | str]:
     """The engine, and the rows that failed or the reason that nothing was probed."""
-    engine = Altered(name, change, command)
+    engine = Altered(name, *how, **more)
     await engine.connect()
     try:
         rows = await check_sandbox(engine, programs(), _image(name))
@@ -107,7 +118,7 @@ async def _check(
     return engine, {row.name: row.detail for row in rows if not row.passed}
 
 
-def _left(name: str, run: str = "ziran-") -> list[str]:
+def _left(name: str, run: str) -> list[str]:
     """Everything on the engine whose name starts with *run*."""
     found = []
     for words in (["ps", "-a", "--format={{.Names}}"], ["volume", "ls", "-q"], ["network", "ls", "--format={{.Name}}"]):  # fmt: skip
@@ -178,7 +189,10 @@ async def test_what_the_engine_adds_stops_the_run_before_the_start(
         "Privileged true": (_in("gate", "--privileged"),),
         "PidMode": (_in("gate", "--pid", "host"),),
         "IpcMode": (_in("gate", "--ipc", "host"),),
-        "SecurityOpt": (_in("gate", "--security-opt", "seccomp=unconfined"),),
+        "the security option seccomp=unconfined": (
+            _in("gate", "seccomp=unconfined", instead=OURS),
+        ),
+        "the cgroup namespace host": (_in("gate", "host", instead="private"),),
         "Devices": (_in("gate", "--device", "/dev/null:/dev/other"),),
         "PidsLimit": (_in("gate", "4096", instead="512"),),
     }
@@ -197,26 +211,52 @@ async def test_podman_defaults_that_the_inspection_hides_fail_from_inside(
     planted.mkdir()
     (planted / "note.txt").write_text("a file of the host")
     cases = {}
-    for place in ("/run/secrets", "/srv/planted", "/proc/acpi", "/home"):
+    for place in ("/run/secrets", "/srv/planted", "/proc/acpi", "/home", "/etc/hosts"):
         mounts = tmp_path / place.replace("/", "_")
         mounts.write_text(f"{planted}:{place}\n")
         cases[place] = (list, ["podman", "--default-mounts-file", str(mounts)])
-    for place, (engine, failed) in (await _all(name, cases)).items():
+    found = await _all(name, cases)
+    _, refused = found.pop("/etc/hosts")  # with --no-hosts, Podman itself cannot start this one
+    assert isinstance(refused, str) and "hosts" in refused
+    for place, (engine, failed) in found.items():
         assert isinstance(failed, dict) and {*failed} == {"mounts"}, failed
         assert failed["mounts"].startswith(f"{place}.") and "mounts.conf" in failed["mounts"]
         assert engine.started == ["owner", "gate", "agent"]
 
     conf = tmp_path / "containers.conf"
-    conf.write_text('[containers]\ndevices = ["/dev/null:/dev/other"]\nseccomp_profile = "unconfined"\n')  # fmt: skip
+    # ziran's own words win over the last three
+    conf.write_text('[containers]\ndevices = ["/dev/null:/dev/other"]\nseccomp_profile = "unconfined"\nkeyring = false\ncgroupns = "host"\n')  # fmt: skip
     monkeypatch.setenv("CONTAINERS_CONF_OVERRIDE", str(conf))
     _, failed = await _check(name)
-    assert isinstance(failed, dict) and {*failed} == {"mounts", "no privilege"}, failed
-    assert "/dev/other" in failed["mounts"] and "Seccomp: 0" in failed["no privilege"]
+    assert isinstance(failed, dict) and {*failed} == {"mounts"}, failed
+    assert "/dev/other" in failed["mounts"]
 
     conf.write_text(f'[containers]\nenv = ["EXTRA=hunter2"]\nvolumes = ["{planted}:/vv"]\n')
     engine, failed = await _check(name)
     assert isinstance(failed, str) and "the mount /vv" in failed and "variable EXTRA" in failed
     assert "hunter2" not in failed and engine.started == []
+
+
+async def test_a_filter_that_the_engine_drops_is_missed_from_inside(name: Name) -> None:
+    """The inspection says that the filter is there, and the container runs with another one."""
+    rules = json.dumps(json.loads(driver._FILTER.read_text()), separators=(",", ":"))
+    told = OURS if name == "podman" else f"seccomp={rules}"
+
+    def says(answer: str) -> str:
+        found = json.loads(answer)
+        found[0]["HostConfig"]["SecurityOpt"] = ["no-new-privileges", told]
+        return json.dumps(found)
+
+    def dropped(words: Words) -> Words:
+        if name == "podman" and words[0] == "create" and words[2].endswith("-agent"):
+            at = words.index(OURS)  # its default filter, which lets a socket to the host through
+            return words[: at - 1] + words[at + 1 :]
+        return _in("agent", "seccomp=unconfined", instead=OURS)(words)
+
+    _, failed = await _check(name, dropped, says=says)
+    assert isinstance(failed, dict) and {*failed} == {"no privilege"}, failed
+    assert "vsock" in failed["no privilege"]
+    assert ("Seccomp: 0" in failed["no privilege"]) == (name == "docker")
 
 
 @pytest.mark.parametrize("name", ["docker"], indirect=True)
@@ -249,7 +289,7 @@ async def test_a_program_that_cannot_start_leaves_nothing(name: Name) -> None:
 
 
 async def test_the_agent_owns_its_folders_and_what_is_copied_in(name: Name) -> None:
-    engine = Altered(name, list, ())
+    engine = Altered(name)
     await engine.connect()
     look = (
         "import json, os\nplaces = ['/work', '/home/agent', '/work/a.txt']\n"
@@ -270,7 +310,7 @@ async def test_the_agent_owns_its_folders_and_what_is_copied_in(name: Name) -> N
 
 
 async def test_the_gate_ends_by_itself(name: Name) -> None:
-    engine = Altered(name, list, ())
+    engine = Altered(name)
     await engine.connect()
     try:
         await engine.prepare(_image(name))
@@ -283,15 +323,40 @@ async def test_the_gate_ends_by_itself(name: Name) -> None:
         await engine.remove()
 
 
-def _start(name: Name, folder: Path, title: str) -> tuple[subprocess.Popen[str], Path]:
+#: The engine, but its lists leave out every run but those in *shown* and the one that asks.
+WRAPPER = """#!{python}
+import json, os, subprocess, sys
+words = sys.argv[1:]
+if words[1:2] != ["ls"]:
+    os.execv({program!r}, [{name!r}, *words])
+done = subprocess.run([{program!r}, *words], stdout=subprocess.PIPE, text=True)
+keep = [f".{{os.getppid()}}.", *{shown!r}]
+rows = done.stdout.splitlines() if {name!r} == "docker" else map(json.dumps, json.loads(done.stdout))
+rows = [row for row in rows if any(part in row for part in keep)]
+print("\\n".join(rows) if {name!r} == "docker" else f"[{{','.join(rows)}}]")
+sys.exit(done.returncode)
+"""
+
+
+def _start(
+    name: Name, folder: Path, title: str, shown: Sequence[str] = ()
+) -> tuple[subprocess.Popen[str], Path]:
     """``ziran sandbox FILE --check`` as a user starts it, with an output file of its own."""
     file, output = folder / f"{title}.yaml", folder / f"{title}.txt"
+    wrapper = folder / f"{title}-bin" / name
+    wrapper.parent.mkdir()
+    program = shutil.which(name)
+    wrapper.write_text(
+        WRAPPER.format(python=sys.executable, program=program, name=name, shown=[*shown])
+    )
+    wrapper.chmod(0o755)
     file.write_text(f"version: 1\nengine: {name}\ngate_image: {_image(name)}\n")
     words = [sys.executable, "-m", "ziran.interfaces.cli.main", "sandbox", str(file), "--check"]
     with output.open("w") as stream:
         process = subprocess.Popen(
             words,
             cwd=HERE,
+            env={**os.environ, "PATH": f"{wrapper.parent}{os.pathsep}{os.environ['PATH']}"},
             stdout=stream,
             stderr=subprocess.STDOUT,
             text=True,
@@ -300,15 +365,14 @@ def _start(name: Name, folder: Path, title: str) -> tuple[subprocess.Popen[str],
     return process, output
 
 
-def _wait_for(name: Name, end: str, others: set[str], seconds: float = 40) -> str:
-    """The run whose object with this *end* of its name turns up."""
+def _wait_for(name: Name, end: str, process: subprocess.Popen[str], seconds: float = 60) -> str:
+    """The run of *process*, once it has an object with this *end* of its name."""
     limit = time.monotonic() + seconds
     while time.monotonic() < limit:
-        for found in {*_left(name)} - others:
-            if found.endswith(end):
-                return found.removesuffix(end)
-        time.sleep(0.05)
-    raise AssertionError(f"no {end} on {name}")
+        for _, run, theirs, found in asyncio.run(Engine(name, [name])._names()):
+            if found.endswith(end) and theirs.split(".")[2] == str(process.pid):
+                return run
+    raise AssertionError(f"no {end} of {process.pid} on {name}")
 
 
 def test_two_commands_at_once_lose_nothing(name: Name, tmp_path: Path) -> None:
@@ -319,29 +383,45 @@ def test_two_commands_at_once_lose_nothing(name: Name, tmp_path: Path) -> None:
             assert code == 0 and text.count("  ok ") == 7 and "FAILED" not in text, text
 
 
+@pytest.mark.parametrize("presses", [1, 4])
 @pytest.mark.parametrize("end", ["-net", "-gate", "-agent"])
-def test_ctrl_c_leaves_nothing(name: Name, tmp_path: Path, end: str) -> None:
+def test_ctrl_c_leaves_nothing(name: Name, tmp_path: Path, end: str, presses: int) -> None:
     process, output = _start(name, tmp_path, "run")
-    run = _wait_for(name, end, set())
+    run = _wait_for(name, end, process)
     os.killpg(process.pid, signal.SIGINT)  # as a terminal sends it, to the whole group
-    assert process.wait(40) == 1, output.read_text()
-    assert "This machine can" not in output.read_text()
+    for _ in range(presses - 1):
+        time.sleep(0.2)
+        os.killpg(process.pid, signal.SIGINT)
+    code, said = process.wait(60), output.read_text()
+    # the last one can come after the removal, while Python ends
+    assert code == 1 or (presses > 1 and code == -signal.SIGINT), said
+    assert "This machine can" not in said and "Traceback" not in said
+    assert said.count("Stopping, and removing") == 1 and "Aborted!" in said
     assert _left(name, run) == []
 
 
-def test_the_next_start_removes_a_killed_run_and_no_live_one(name: Name, tmp_path: Path) -> None:
+def test_the_next_start_removes_a_killed_run_and_no_live_one(
+    name: Name, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     killed, _ = _start(name, tmp_path, "killed")
-    dead = _wait_for(name, "-agent", set())
+    dead = _wait_for(name, "-agent", killed)
     killed.kill()
     killed.wait(10)
     assert _left(name, dead), "a killed run cleans up nothing itself"
 
     live, live_output = _start(name, tmp_path, "live")
-    alive = _wait_for(name, "-gate", {f"{dead}-gate"})
+    alive = _wait_for(name, "-gate", live)
     os.kill(live.pid, signal.SIGSTOP)  # it is alive, and stays where it is during the next run
     try:
         before = _left(name, alive)
-        process, output = _start(name, tmp_path, "next")
+        # to an engine behind a forwarded socket, this machine is another one
+        with monkeypatch.context() as other:
+            other.setattr(driver, "boot", lambda: "another-start-of-the-same-kernel")
+            engine, failed = asyncio.run(_check(name, shown=[dead, alive]))
+        assert isinstance(failed, str) and "another machine" in failed
+        assert _left(name, engine.run) == [] and _left(name, dead) and _left(name, alive) == before
+
+        process, output = _start(name, tmp_path, "next", [dead, alive])
         assert process.wait(90) == 0, output.read_text()
         assert _left(name, dead) == [] and _left(name, alive) == before != []
     finally:
@@ -361,7 +441,7 @@ def test_what_is_not_zirans_stays(name: Name, tmp_path: Path) -> None:
     try:
         for words in ([label, mine], [unlabelled]):
             subprocess.run([name, "volume", "create", *words], check=True, capture_output=True)
-        process, output = _start(name, tmp_path, "run")
+        process, output = _start(name, tmp_path, "run", [mine, unlabelled])
         assert process.wait(90) == 0, output.read_text()
         assert _left(name, mine) == [mine] and _left(name, unlabelled) == [unlabelled]
     finally:
