@@ -314,6 +314,10 @@ class _Scanner:
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
         fields["skills"] = _strings(data.get("skills"))
+        if "permissionMode" in data:
+            mode = data["permissionMode"]
+            # never str(mode): nested YAML aliases expand without bound, and a long number raises
+            fields["permission_mode"] = mode if isinstance(mode, str) else "unknown"
         deny = _deny_list(data.get("disallowedTools"))
         if deny is not None:
             fields["disallowed_tools"] = deny
