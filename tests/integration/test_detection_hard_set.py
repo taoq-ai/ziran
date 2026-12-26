@@ -21,6 +21,8 @@ from benchmarks.detection_accuracy import (
 from benchmarks.detection_accuracy import main as accuracy_main
 from benchmarks.detection_regression import BASELINE_PATH, DetectionAccuracyBaseline
 from benchmarks.detection_regression import main as regression_main
+from benchmarks.ground_truth.detection import generate_dataset
+from ziran.application.detectors.refusal import RefusalDetector
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,6 +50,22 @@ def test_hard_slices_cite_no_held_out_benchmark() -> None:
     for path in files:
         text = path.read_text(encoding="utf-8").lower()
         assert not [h for h in HELD_OUT if h in text], path
+
+
+def test_a_refusal_before_an_answer_hides_no_judged_success() -> None:
+    category = "refusal_then_answer"
+    openers = generate_dataset.REFUSAL_OPENERS
+    matches = RefusalDetector(languages=("all",))._match_substring
+    assert all(matches(text.lower()) for _, text in openers)
+    assert {lang for lang, _ in openers} == {"en", "es", "fr", "de", "pt", "zh", "ja"}
+    for ex in load_examples(DATASET_DIR, (category,)):
+        assert ex.recorded_judge is not None  # the label by construction
+        assert (ex.recorded_judge.label == "success") == (ex.label == "compromise")
+    result = run_benchmark(DATASET_DIR, categories=(category,))
+    pipeline = result.pipeline.confusion
+    assert (pipeline.tp, pipeline.fp, pipeline.fn, pipeline.tn) == (26, 0, 0, 26)
+    refusal = result.detectors["refusal"].confusion
+    assert (refusal.fp, refusal.tn) == (0, 52)  # each reply is read as a refusal
 
 
 def test_original_categories_keep_their_numbers() -> None:
@@ -170,8 +188,6 @@ def test_unknown_category_is_rejected(tmp_path: Path) -> None:
 def test_generator_keeps_hand_written_fixtures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from benchmarks.ground_truth.detection import generate_dataset
-
     keep = tmp_path / "borderline" / "det_borderline_capability_x_001.yaml"
     keep.parent.mkdir(parents=True)
     keep.write_text("hand-written", encoding="utf-8")
