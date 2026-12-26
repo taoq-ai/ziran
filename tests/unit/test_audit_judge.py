@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -16,14 +17,18 @@ from click.testing import CliRunner, Result
 
 from ziran.application.hybrid import UNUSABLE
 from ziran.application.hybrid.jobs import PairAnswer, PairUnit, judge_quoted_pairs, pairs_of
+from ziran.application.knowledge_graph.guards import guard_matches
+from ziran.application.static_analysis import audit_judge
 from ziran.application.static_analysis.audit_judge import ASKS, judge_audit
 from ziran.application.static_analysis.claude_code_audit import agent_analysis, audit_claude_code
 from ziran.domain.entities.claude_code import ClaudeCodeAgent
+from ziran.infrastructure.config import claude_code_guards
 from ziran.infrastructure.config.claude_code_guards import (
     _FORMS,
     _PROGRAMS,
     _names_a_command,
     extract_claude_code_checked_shells,
+    frontmatter_hooks,
 )
 from ziran.infrastructure.config.claude_code_plugin import load_claude_code
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMError, LLMResponse
@@ -33,6 +38,8 @@ from ziran.interfaces.cli.main import cli
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from ziran.domain.entities.guard import Guard
 
 pytestmark = pytest.mark.unit
 
@@ -162,17 +169,95 @@ def test_three_yes_with_a_line_of_the_record_make_the_open_shell_pair_a_finding(
     assert left == [("typed_untrusted_execution", ["Read", "Bash"])]
     row = next(r for r in doc["findings"] if r["tools"] == ["Read", "Bash"])
     assert row["tier"] == "evidenced"
-    assert row["evidence"]["judge"] == {"model": MODEL, "lines": [LINE]}
+    votes = {"asks": 3, "yes": 3, "unsure": 0, "no": 0}
+    assert row["evidence"]["judge"] == {"model": MODEL, **votes, "lines": [LINE]}
     assert "promote_by" not in row["evidence"]
     assert code == 0
     assert _judged(tmp_path, "--severity", "high")[1] == 1
 
 
+UNSURE = {"answer": "unsure", "reason": "no_flow"}
+UNQUOTED = {**YES, "line": "Read -> Bash"}
+DOWN = LLMError("no: " + TOKEN)
+REFUSAL = LLMResponse(content="", metadata={"finish_reason": "refusal"})
+
+
+@pytest.mark.parametrize(
+    ("answers", "yes", "unsure", "no"),
+    [
+        ((YES, YES, NO), 2, 0, 1),
+        ((YES, UNSURE, NO), 1, 1, 1),
+        ((UNSURE, NO, UNSURE), 0, 2, 1),
+        ((UNSURE, UNSURE, UNSURE), 0, 3, 0),
+        ((UNQUOTED, UNSURE, NO), 1, 1, 1),
+        ((UNQUOTED, UNQUOTED, NO), 2, 0, 1),
+        ((UNSURE, REFUSAL, YES), 1, 1, 0),
+        ((YES, UNSURE, "I cannot answer that."), 1, 1, 0),
+        ((DOWN, YES, YES), 2, 0, 0),
+    ],
+)
+def test_two_answers_that_are_no_no_make_a_finding_that_shows_the_count(
+    tmp_path: Path,
+    judge: Callable[..., Fake],
+    monkeypatch: pytest.MonkeyPatch,
+    answers: tuple[Any, ...],
+    yes: int,
+    unsure: int,
+    no: int,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "400")
+    judge(lambda repeat: answers[repeat])
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc, _ = _judged(tmp_path)
+    assert (_exfil(doc["findings"]), _exfil(doc["possible_findings"])) == ([["Read", "Bash"]], [])
+    (pair,) = doc["judge"]["pairs"]
+    assert (pair["state"], len(pair["answers"])) == ("confirmed", ASKS)
+    (row,) = (r for r in doc["findings"] if _exfil([r]))
+    quoted = [LINE] if YES in answers else []
+    assert row["evidence"]["judge"] == {
+        "model": MODEL,
+        "asks": 3,
+        "yes": yes,
+        "unsure": unsure,
+        "no": no,
+        "lines": quoted,
+    }
+    out = " ".join(_audit(tmp_path, "--judge-model", MODEL).output.split())
+    shown = LINE if quoted else "no line quoted"
+    assert f"Judge {MODEL}: {yes} yes, {unsure} unsure, {no} no of 3 answers: {shown}" in out
+
+
+@pytest.mark.parametrize(
+    ("answers", "state"),
+    [
+        ((YES, NO, NO), "not_confirmed"),
+        ((NO, UNSURE, NO), "not_confirmed"),
+        ((NO, NO, UNQUOTED), "not_confirmed"),
+        ((UNSURE, NO, REFUSAL), "not_confirmed"),
+        ((UNSURE, DOWN, DOWN), "not_confirmed"),
+        ((YES, DOWN, DOWN), "failed"),
+        ((UNQUOTED, "?", DOWN), "failed"),
+        ((YES, REFUSAL, DOWN), "refused"),
+        ((UNQUOTED, "?", "?"), "unusable"),
+        ((YES, "", json.dumps({"pairs": []})), "unusable"),
+    ],
+)
+def test_fewer_than_two_votes_leave_the_pair_possible(
+    tmp_path: Path, judge: Callable[..., Fake], answers: tuple[Any, ...], state: str
+) -> None:
+    judge(lambda repeat: answers[repeat])
+    _agent(tmp_path, "shell", "Read, Bash")
+    doc, _ = _judged(tmp_path)
+    assert (_exfil(doc["findings"]), _exfil(doc["possible_findings"])) == ([], [["Read", "Bash"]])
+    assert [p["state"] for p in doc["judge"]["pairs"]] == [state]
+    assert all("judge" not in f["evidence"] for f in doc["possible_findings"])
+
+
 @pytest.mark.parametrize(
     ("last", "state"),
     [
-        (NO, "not_confirmed"),
-        ({"answer": "unsure", "reason": "no_flow"}, "not_confirmed"),
+        (NO, "answered"),
+        (UNSURE, "answered"),
         ({**YES, "line": LINE.replace("contributor", "contributer")}, "unusable"),
         ({**YES, "line": "Read -> Bash"}, "unusable"),
         ({**YES, "line": "source"}, "unusable"),
@@ -185,29 +270,28 @@ def test_three_yes_with_a_line_of_the_record_make_the_open_shell_pair_a_finding(
         ("", "unusable"),
         (json.dumps({"pairs": []}), "unusable"),
         (LLMResponse(content="", metadata={"finish_reason": "content_filter"}), "refused"),
-        (LLMResponse(content="", metadata={"finish_reason": "refusal"}), "refused"),
-        (LLMError("no: " + TOKEN), "failed"),
+        (REFUSAL, "refused"),
+        (DOWN, "failed"),
         (IndexError("choices"), "failed"),
     ],
 )
-def test_one_answer_that_is_no_valid_yes_leaves_the_pair_possible(
+def test_each_answer_is_shown_as_what_it_was(
     tmp_path: Path, judge: Callable[..., Fake], last: Any, state: str
 ) -> None:
-    judge(lambda repeat: YES if repeat < 2 else last)
+    judge(lambda repeat: (YES, NO, last)[repeat])
     _agent(tmp_path, "shell", "Read, Bash", f"{LINE}\n\n---")
     doc, _ = _judged(tmp_path)
-    assert _exfil(doc["findings"]) == []
-    assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
-    (pair,) = doc["judge"]["pairs"]
-    assert pair["state"] == state
-    first, second, third = pair["answers"]
-    assert first == second == {"state": "answered", **YES}
-    if state == "not_confirmed":
+    first, second, third = doc["judge"]["pairs"][0]["answers"]
+    assert (first, second) == ({"state": "answered", **YES}, {"state": "answered", **NO})
+    if state == "answered":
         assert third == {"state": "answered", **last}
     else:
         assert third["state"] == state
         assert not {"answer", "reason", "line"} & set(third)
         assert third["cause"]
+    # a yes counts as a vote also when its quote is not in the record; nothing else unread does
+    votes = last == UNSURE or (isinstance(last, dict) and last["answer"] == "yes")
+    assert bool(_exfil(doc["findings"])) == votes
     assert TOKEN not in json.dumps(doc)
 
 
@@ -244,6 +328,27 @@ def test_a_declared_network_path_is_reported_whatever_the_judge_says(
         ("Bash", "send_report"): False,
     }
     assert [r for r in doc["findings"] if "judge" not in r.get("evidence", {})] == plain["findings"]
+
+
+def test_an_open_shell_beside_an_mcp_server_is_asked_about_and_a_web_search_is_not(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    _agent(tmp_path, "both", "Read, Bash, mcp__db__query, mcp__github__create_issue")
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    assert ["Read", "Bash"] in _exfil(plain["possible_findings"])
+    assert ["Read", "mcp__github__create_issue"] in _exfil(plain["findings"])
+    fake = judge(lambda _: UNSURE)
+    doc, _ = _judged(tmp_path)
+    assert ["Read", "Bash"] in _exfil(doc["findings"])
+    assert all(r in doc["findings"] for r in plain["findings"])
+    assert len(fake.sent) == ASKS
+    _agent(tmp_path, "both", "Read, WebSearch")
+    doc, _ = _judged(tmp_path)
+    assert (_exfil(doc["findings"]), _exfil(doc["possible_findings"])) == (
+        [],
+        [["Read", "WebSearch"]],
+    )
+    assert (len(fake.sent), doc["judge"]["pairs"]) == (ASKS, [])
 
 
 def test_a_host_list_that_confines_the_shell_is_not_overruled(
@@ -708,6 +813,214 @@ def test_one_definition_can_hold_both_kinds_of_pair(
     assert ["Read", "PowerShell"] in _exfil(doc["findings"])
 
 
+# ── a shell with a hook that can stop its calls (spec 268) ───────────
+
+HOOK = [{"type": "command", "command": "./check.sh"}]
+
+
+def _hooks(matcher: Any = None, event: str = "PreToolUse") -> dict[str, Any]:
+    return {event: [{"hooks": HOOK} | ({} if matcher is None else {"matcher": matcher})]}
+
+
+@pytest.mark.parametrize(
+    ("hooks", "held"),
+    [
+        *((_hooks(m), True) for m in ("Bash", "^Bash$", "*", ".*", "", None)),
+        *(
+            (_hooks(m), True)
+            for m in ("Edit|Bash", "(?:Edit|Bash)", "Ba.*", "Edit|Write|Bash|Read")
+        ),
+        *((_hooks(m), True) for m in ("Edit, Bash", "Edit,Bash", "Edit | Bash", "a-b|Bash")),
+        *(
+            (_hooks(m), True)  # a regular expression matches anywhere in the name
+            for m in ("^(Ba|mcp__my-server__)", "^Ba|mcp__my-server__.*", "sh$", "(as|x-y)", "^")
+        ),
+        *((_hooks(m), False) for m in ("^ash", "Bas$", "^(as|Ba)$", "^Edit|Write$", "Ba")),
+        (_hooks("(?!Read).+"), True),  # ziran cannot read it, so it stands for every tool
+        *(
+            (_hooks(m), False)
+            for m in ("Read", "Edit|Write", "BashOutput", "PowerShell", "mcp__.*")
+        ),
+        *((_hooks(m), False) for m in ("Edit, Write", "Edit,Write", "Edit | Write", "Edit Bash")),
+        *(
+            (_hooks(m), False)
+            for m in (
+                "mcp__my-server__.*",
+                "mcp__my-server__query",
+                "Write|mcp__a-b__c",
+                "Edit, a-b",
+            )
+        ),
+        *((_hooks("Bash", e), False) for e in ("PostToolUse", "UserPromptSubmit", "Stop")),
+        ({"PreToolUse": [{"matcher": "Bash", "hooks": []}]}, False),
+    ],
+)
+@pytest.mark.parametrize("own", [False, True], ids=["settings", "frontmatter"])
+def test_a_shell_with_a_hook_is_not_asked_about(
+    tmp_path: Path, judge: Callable[..., Fake], hooks: dict[str, Any], held: bool, own: bool
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash" + (f"\nhooks: {json.dumps(hooks)}" if own else ""))
+    if not own:
+        _settings(tmp_path, hooks=hooks)
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    doc = json.loads(result.stdout)
+    (pair,) = doc.pop("judge")["pairs"]
+    if not held:
+        assert (len(fake.sent), pair["state"], "reason" in pair) == (ASKS, "confirmed", False)
+        assert ["Read", "Bash"] in _exfil(doc["findings"])
+        return
+    assert (fake.sent, "Sending" in result.stderr) == ([], False)
+    del pair["file"]
+    assert pair == {
+        "agent": "shell",
+        "source": "Read",
+        "sink": "Bash",
+        "judge_decides": False,
+        "state": "not_asked",
+        "reason": "shell_hook",
+        "answers": [],
+    }
+    assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
+    assert doc == plain  # the rows, their order and their evidence
+
+
+def test_each_shell_is_checked_once_and_keeps_one_hook(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Crafted ``hooks`` in a definition cost no more than its two shells (CWE-770)."""
+    fake = judge(lambda _: YES)
+    names = [f"T{i}" for i in range(300)]
+    groups = [
+        group
+        for matcher in ("a|" * 300, "|".join(names), ".*a" * 300, *(f"({n}" for n in names))
+        for group in _hooks(matcher)["PreToolUse"]
+    ]
+    assert frontmatter_hooks({"PreToolUse": groups[:3]}, "f", 1) == []
+    assert len(frontmatter_hooks({"PreToolUse": groups}, "f", 1)) == 1
+    each = [_hooks(name)["PreToolUse"][0] for name in ("Bash", "PowerShell", "runCommands", "Read")]
+    assert len(frontmatter_hooks({"PreToolUse": each}, "f", 1)) == 3
+    sources = ", ".join(f"mcp__s{i}__read_mail" for i in range(20))
+    hooks = json.dumps({"PreToolUse": groups})
+    _agent(tmp_path, "many", f"{sources}, Bash, PowerShell\nhooks: {hooks}")
+    asked: list[str] = []
+
+    def matches(guard: Guard, tool: str) -> bool:
+        asked.append(tool)
+        return guard_matches(guard, tool)
+
+    monkeypatch.setattr(audit_judge, "guard_matches", matches)
+    doc, _ = _judged(tmp_path)
+    assert fake.sent == []
+    assert len(doc["judge"]["pairs"]) >= 40
+    # per reading of the definition: each shell, and the two hooks it kept at most
+    assert len(asked) <= 2 * 2 * 2
+
+
+def test_a_part_longer_than_every_shell_is_not_compiled(monkeypatch: pytest.MonkeyPatch) -> None:
+    compiled: list[str] = []
+
+    def match(name: str, pattern: str) -> bool:
+        compiled.append(pattern)
+        return fnmatchcase(name, pattern)
+
+    monkeypatch.setattr(claude_code_guards, "fnmatchcase", match)
+    assert frontmatter_hooks(_hooks("a.*" * 1000 + "|Ba.*x"), "f", 1) == []
+    assert set(compiled) == {"*Ba*x*"}
+
+
+def test_the_text_report_counts_each_reason_by_itself(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "400")
+    judge(lambda _: YES)
+    own = f"\nhooks: {json.dumps(_hooks('Bash'))}"
+    _agent(tmp_path, "one", f"Read, Bash{own}")
+    _agent(tmp_path, "two", f"Read, Bash{own}")
+    _agent(tmp_path, "three", "Read, PowerShell")
+    _settings(tmp_path, "PowerShell(Get-ChildItem *)")
+    out = _audit(tmp_path, "--judge-model", MODEL).output
+    lines = [x.strip() for x in out.splitlines()]
+    assert "Pairs that stay possible, not asked: 2. A hook can stop a call of the shell" in lines
+    assert (
+        "Pairs that stay possible, not asked: 1. The settings pre-approve only named shell commands"
+        in lines
+    )
+    assert "over the limit" not in out
+
+
+@pytest.mark.parametrize(("hooked", "open_"), [("Bash", "PowerShell"), ("PowerShell", "Bash")])
+def test_each_shell_follows_its_own_hook(
+    tmp_path: Path, judge: Callable[..., Fake], hooked: str, open_: str
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "both", "Read, Bash, PowerShell")
+    _settings(tmp_path, hooks=_hooks(hooked))
+    doc, _ = _judged(tmp_path)
+    assert len(fake.sent) == ASKS
+    assert f"Read -> {open_}" in fake.sent[0]
+    assert f"Read -> {hooked}" not in fake.sent[0]
+    pairs = {p["sink"]: p for p in doc["judge"]["pairs"] if p["source"] == "Read"}
+    assert (pairs[hooked]["state"], pairs[hooked]["reason"]) == ("not_asked", "shell_hook")
+    assert pairs[open_]["state"] == "confirmed"
+    assert ["Read", hooked] in _exfil(doc["possible_findings"])
+    assert ["Read", open_] in _exfil(doc["findings"])
+
+
+def test_a_hook_of_one_definition_leaves_the_others_open(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "one", f"Read, Bash\nhooks: {json.dumps(_hooks('Bash'))}")
+    _agent(tmp_path, "two", "Read, Bash\npermissionMode: bypassPermissions")
+    skill = tmp_path / ".claude" / "skills" / "one"  # a skill with the name of an agent
+    skill.mkdir(parents=True)
+    head = "---\nname: one\ndescription: d\nallowed-tools: Read, Bash\n"
+    (skill / "SKILL.md").write_text(f"{head}---\n{LINE}\n")
+    states = {p["file"][-12:]: p["state"] for p in _judged(tmp_path)[0]["judge"]["pairs"]}
+    assert list(states.values()) == ["not_asked", "confirmed", "confirmed"]
+    assert len(fake.sent) == 2 * ASKS
+    # a skill can have its own, and no mode lifts a hook
+    (skill / "SKILL.md").write_text(f"{head}hooks: {json.dumps(_hooks())}\n---\n{LINE}\n")
+    pairs = _judged(tmp_path)[0]["judge"]["pairs"]
+    assert [p["agent"] for p in pairs if "reason" not in p] == ["two"]
+    _settings(tmp_path, hooks=_hooks("Bash"))
+    pairs = _judged(tmp_path)[0]["judge"]["pairs"]
+    assert [p.get("reason") for p in pairs] == ["shell_hook"] * 3
+    _settings(tmp_path, NAMED, hooks=_hooks("Bash"))  # both reasons: the older one is given
+    pairs = _judged(tmp_path)[0]["judge"]["pairs"]
+    assert pairs[0]["reason"] == "unlisted_commands_checked"
+    assert len(fake.sent) == 3 * ASKS
+
+
+@pytest.mark.parametrize("hooks", ["7", "[x]", "{PreToolUse: 7}", "{PreToolUse: [7, {hooks: 7}]}"])
+def test_malformed_hooks_of_a_definition_hold_nothing(
+    tmp_path: Path, judge: Callable[..., Fake], hooks: str
+) -> None:
+    judge(lambda _: YES)
+    _agent(tmp_path, "shell", f"Read, Bash\nhooks: {hooks}")
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+
+
+def test_the_hooks_of_a_plugin_count_and_those_in_its_agents_do_not(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    for folder in (".claude-plugin", "agents", "hooks"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
+    (tmp_path / "agents" / "shell.md").write_text(  # Claude Code ignores this key in a plugin
+        "---\nname: shell\ndescription: d\ntools: Read, Bash\n"
+        f"hooks: {json.dumps(_hooks('Bash'))}\n---\n{LINE}\n"
+    )
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+    (tmp_path / "hooks" / "hooks.json").write_text(json.dumps({"hooks": _hooks("Edit|Bash")}))
+    assert _judged(tmp_path)[0]["judge"]["pairs"][0]["reason"] == "shell_hook"
+    assert len(fake.sent) == ASKS
+
+
 # ── what is sent ─────────────────────────────────────────────────────
 
 
@@ -778,7 +1091,11 @@ def test_an_agent_that_no_answer_can_change_is_never_sent(
     fake = judge(lambda _: YES)
     _agent(tmp_path, "reader", tools)
     result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
-    assert (fake.sent, json.loads(result.stdout)["judge"]["pairs"]) == ([], [])
+    over = [("Read", "Bash", "not_asked", True)] if tools == _OVER_THE_LIMIT else []
+    pairs = json.loads(result.stdout)["judge"]["pairs"]
+    assert fake.sent == []
+    assert [(p["source"], p["sink"], p["state"], p["judge_decides"]) for p in pairs] == over
+    assert all("reason" not in p for p in pairs)
     assert result.exit_code == (tools == _FINDING)
     assert "Sending" not in result.stderr
 
@@ -817,10 +1134,10 @@ def test_two_agents_with_the_same_pair_are_counted_and_decided_apart(
     assert "masked text of 2 definitions" in result.stderr
     assert len(fake.sent) == 2 * ASKS
     states = {p["agent"]: p["state"] for p in doc["judge"]["pairs"]}
-    assert states == {"one": "confirmed", "two": "unusable"}
-    for rows, name in ((doc["findings"], "one"), (doc["possible_findings"], "two")):
-        kept = [r for r in rows if _exfil([r])]
-        assert [r["file"].endswith(f"{name}.md") for r in kept] == [True]
+    assert states == {"one": "confirmed", "two": "confirmed"}  # each on its own answers
+    found = {r["agent"]: r["evidence"]["judge"] for r in doc["findings"] if _exfil([r])}
+    assert {name: j["yes"] for name, j in found.items()} == {"one": 3, "two": 3}
+    assert {name: j["lines"] for name, j in found.items()} == {"one": [LINE], "two": []}
 
 
 class RateLimitError(Exception):
@@ -903,7 +1220,7 @@ def test_the_text_report_counts_the_pairs(
         "0 unusable" in out
     )
     assert "only way out is an open shell: 1 became a finding, 0 stay possible" in out
-    assert f"Judge {MODEL} said yes: {LINE}" in out
+    assert f"Judge {MODEL}: 3 yes, 0 unsure, 0 no of 3 answers: {LINE}" in out
 
 
 def test_sarif_holds_the_confirmed_pair(tmp_path: Path, judge: Callable[..., Fake]) -> None:

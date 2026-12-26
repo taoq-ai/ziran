@@ -17,7 +17,10 @@
   (`runCommands`, `run_command`, `grep`, `fetch` and others) add the built-in's roles to their own.
 
 Spec 167 later narrowed the shell rule: an unscoped shell is a send only beside a web or MCP tool. See
-[Migration: an unscoped shell sends only beside a web or MCP tool](shell-send.md).
+[Migration: an unscoped shell sends only beside a web or MCP tool](shell-send.md). Spec 268 then made the shell
+beside an MCP tool, and `WebSearch`, a possible way out: such a pair is a possible chain and no finding. An audit that
+exited `1` only for such a pair can exit `0` now. `--tier all` counts possible findings too, and the optional
+`--judge-model` can make the shell pair a finding again.
 
 ## What you will see
 

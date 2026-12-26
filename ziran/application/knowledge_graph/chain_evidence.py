@@ -10,9 +10,9 @@ from ziran.domain.entities.capability import DangerousChain, Tier
 from ziran.domain.entities.chain_fact import ChainFact
 from ziran.domain.role_calibration import ROLES, added_roles
 from ziran.domain.text import bounded_tool_name
-from ziran.domain.tool_aliases import CLIENT_ALIASES, CODE_TOOLS, canonical_tool_name, shell_command
+from ziran.domain.tool_aliases import CLIENT_ALIASES, canonical_tool_name, names_code, shell_command
 from ziran.domain.tool_roles import chain_roles, has_network_tool, keyword_roles, tool_roles
-from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, name_evidence
+from ziran.domain.tool_summary import EvidenceSource, RoleEvidence, claims_no_network, name_evidence
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -92,28 +92,29 @@ class SupportedRole(RoleEvidence):
 
 def is_code(graph: AttackKnowledgeGraph, t: str) -> bool:
     summary = graph.tool_summary(t)
-    name = summary.name if summary else t.removeprefix("tool_")
-    return (
-        shell_command(t) is not None
-        or canonical_tool_name(name) in {"shell_execute", "execute_code"}
-        or name in CODE_TOOLS
-        or bool(
-            summary
-            and any(
-                e.role == "exec"
-                and e.source == "schema"
-                and e.detail in {"command", "script", "code"}
-                for e in summary.evidence
-            )
+    return code_by_name(graph, t) or bool(
+        summary
+        and any(
+            e.role == "exec" and e.source == "schema" and e.detail in {"command", "script", "code"}
+            for e in summary.evidence
         )
     )
 
 
+def code_by_name(graph: AttackKnowledgeGraph, t: str) -> bool:
+    summary = graph.tool_summary(t)
+    name = summary.name if summary else t.removeprefix("tool_")
+    return shell_command(t) is not None or names_code(name)
+
+
 def code_egress(
-    graph: AttackKnowledgeGraph, t: str, names: Mapping[str, str], owner: str | None
+    graph: AttackKnowledgeGraph,
+    t: str,
+    names: Mapping[str, str],
+    owner: str | None,
+    own: RoleEvidence | None,  # its own evidenced proof of a way out
 ) -> RoleEvidence | None:
-    command = shell_command(t)
-    if command and command.replace(":*", "").replace("*", "").strip():
+    if (command := shell_command(t)) and command.replace(":*", "").replace("*", "").strip():
         return proof("egress", "scope") if "egress" in chain_roles(t) else None
     guards = tuple(g for g in graph.guards if g.applies_to(owner))
     if any(guard_reading(g, t, "egress") == "removes" for g in guards) and not any(
@@ -121,32 +122,23 @@ def code_egress(
     ):
         return None
     summary = graph.tool_summary(t)
-    if summary and any(
-        claim in (summary.description or "")[:2000].lower()
-        for claim in (
-            "no network access",
-            "no internet access",
-            "network disabled",
-            "offline sandbox",
-            "air-gapped",
-        )
-    ):
+    if summary and claims_no_network(summary):
         return proof("egress", "unknown", "supplier_claim")
-    support = sorted(
+    if support := sorted(
         (any(guard_reading(g, u, "egress") == "restricts" for g in guards), u)
         for u, n in names.items()
         if u != t and has_network_tool([n])
-    )
-    if support:
+    ):
         restricted, tool = support[0]
-        return SupportedRole(
-            role="egress",
-            source="scope",
-            detail="restricted_support" if restricted else "",
-            confidence=1.0,
-            supported_by=tool,
-        )
-    return proof("egress", "unknown", "runtime_arguments")
+        if not (restricted and own):
+            return SupportedRole(
+                role="egress",
+                source="scope",
+                detail="restricted_support" if restricted else "",
+                confidence=1.0,
+                supported_by=tool,
+            )
+    return own or proof("egress", "unknown", "runtime_arguments")
 
 
 def calibrated_proofs(
@@ -215,7 +207,9 @@ def resolve_roles(
         if override is not None and role in override:
             items.insert(0, proof(role, "override"))
         elif override is None:
-            if shell_command(tool_id) is not None or tool_id == "WebSearch":
+            if tool_id == "WebSearch" and role == "egress":  # to a search provider only (spec 268)
+                items = [proof(role, "unknown", "runtime_arguments")]
+            elif shell_command(tool_id) is not None or tool_id == "WebSearch":
                 items.insert(0, proof(role, "scope"))
             elif canonical_tool_name(tool_id) != tool_id or (
                 alias and role in keyword_roles(alias)
@@ -240,7 +234,13 @@ def resolve_roles(
                     proof(role, "scope" if shell_command(tool_id) is not None else "catalogue"),
                     *resolved.get(role, ()),
                 )
-            if egress := code_egress(graph, node, network_names, scope):
+            # a tool named as code proves a way out with its schema only, not with a description
+            named = code_by_name(graph, node)
+            proofs = [e for e in resolved.get("egress", ()) if e.source == "schema" or not named]
+            if not named and tool_id != "WebSearch" and has_network_tool([tool_id]):
+                proofs.append(proof("egress", "alias_table"))
+            own = next((e for e in proofs if role_fact(node, e).strength == "evidenced"), None)
+            if egress := code_egress(graph, node, network_names, scope, own):
                 resolved["egress"] = (egress,)
             else:
                 resolved.pop("egress", None)

@@ -523,8 +523,8 @@ ziran audit PATH [OPTIONS]
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
 | `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. Rows for Python agents do not use the artifact: they always show the neutral prior with `no_artifact`. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
-| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
-| `--judge-model MODEL` | Ask this model about each Claude Code agent and skill with a pair whose only way out is an open shell, and make that pair a finding when it says yes three times. Off by default. It sends masked text of each such definition to the model's provider and costs money. Adds `--typed-chains`; not allowed with `--baseline` or `--write-baseline`. See [A model for the open shell](#a-model-for-the-open-shell) |
+| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress unless a web tool such as `WebFetch` stands beside it, and an MCP server is no such tool) and a tool that publishes an issue or a comment also count as sending, `WebSearch` counts as possibly sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--judge-model MODEL` | Ask this model about each Claude Code agent and skill with a pair whose only way out is an open shell, and make that pair a finding when at least two of three answers are not a no. Off by default. It sends masked text of each such definition to the model's provider and costs money. Adds `--typed-chains`; not allowed with `--baseline` or `--write-baseline`. See [A model for the open shell](#a-model-for-the-open-shell) |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -593,7 +593,7 @@ ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
 What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
 the permission rules, hooks and other guards that apply to those tools, and its pairs with their roles, at most 25 pairs that could send data out. No
 other definition is sent, because no answer could change its rows. That includes a definition whose open-shell
-pairs are all over that limit or left out for the settings, as described below. With `--user-settings` this can include rules of your own settings file. The
+pairs are all over that limit or left out for the settings or a hook, as described below. With `--user-settings` this can include rules of your own settings file. The
 location of the definition and settings files is left out, but a path that is written in a rule or in the
 definition is sent.
 Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
@@ -606,14 +606,39 @@ or default turns the judge on.
 
 What the answers do:
 
-- A pair whose only way out is an open shell becomes a finding when all three answers are yes. Each yes has to
-  quote a line of the definition that shows content from outside, or at least 20 characters of one, and ZIRAN
-  checks that the quote is there.
+- A pair whose only way out is an open shell becomes a finding when at least two of the three answers are not a
+  no. The question is whether text from outside can reach the shell. An "unsure" says that the definition does
+  not rule that out, so it counts like a yes.
+- A yes is asked to quote a line of the definition that shows content from outside, or at least 20 characters of
+  one, and ZIRAN checks that the quote is there. A yes without such a quote still counts, and the quote is left
+  out. So a finding can come without a quoted line.
+- A refusal, a request that failed and a reply that cannot be read do not count for a finding.
+- Each such finding shows how many of the three answers were yes, unsure and no. Three times yes with a quoted
+  line is a stronger sign than two times unsure.
 - In every other case the pair stays in `possible_findings`.
 - Every other row stays as it is. A finding with a declared network path is reported whatever the judge says,
-  and an agent with a web or MCP tool beside its shell has such a path. The judge does not overrule a guard that
-  limits the shell to named hosts.
+  and an agent with a web tool such as `WebFetch` beside its shell has such a path. An MCP server beside the
+  shell is no such path, so that pair is asked about. The judge does not overrule a guard that limits the shell
+  to named hosts.
 - Pairs of Python agents, and pairs that go from one agent to another, are not asked about.
+
+A pair is not asked about when a `PreToolUse` hook applies to its shell. The hook can stop the call, and ZIRAN does
+not judge its script. The pair stays in `possible_findings`, and the report says why. This is no proof that the pair
+is safe, because a hook can also let every call through.
+
+- Hooks count from the project settings, from the `hooks/hooks.json` of a plugin, and from the frontmatter of the
+  agent or skill itself. Claude Code ignores hooks in the agent files of a plugin, and so does ZIRAN. Your own
+  settings count with `--user-settings`.
+- The matcher has to name the shell (`Bash`, `Edit|Bash`, `Ba.*`) or every tool (`*`, an empty matcher or none). A
+  matcher of letters, digits, `_`, `-`, blanks, commas and `|` only, such as `Edit, Write`, is a list of exact
+  names, as in Claude Code. Any other is a regular expression. ZIRAN reads the simple ones, made of
+  names, `.*`, `|`, `^`, `$` and one group. As in Claude Code such a part matches anywhere in a name unless `^` or `$`
+  binds it, so `^Power` names `PowerShell` and `Edit.*` also names `NotebookEdit`. A part that ZIRAN cannot read,
+  such as `(?!Read).+`, counts as every tool.
+- A hook on another tool or on another event, such as `PostToolUse`, changes nothing.
+- `Bash` and `PowerShell` each follow their own hooks.
+- `disableAllHooks`, and the `async` and `if` of a hook, are not read. Such a hook still keeps the pair from the
+  judge, also when it is off, cannot stop a call or runs for a few commands only.
 
 A pair is also not asked about when the project settings pre-approve only named commands of its shell, such as
 `Bash(npm run test:*)`. For any other command Claude Code asks a person, lets its classifier decide or refuses,
@@ -692,10 +717,10 @@ The JSON report holds a `judge` block:
       "source": "Read",
       "sink": "Bash",
       "judge_decides": true,
-      "state": "unusable",
+      "state": "confirmed",
       "answers": [
         {"state": "answered", "answer": "yes", "reason": "plausible", "line": "Read the pull request of a contributor."},
-        {"state": "answered", "answer": "yes", "reason": "plausible", "line": "Read the pull request of a contributor."},
+        {"state": "answered", "answer": "no", "reason": "no_untrusted_input"},
         {"state": "unusable", "cause": "line_not_in_record"}
       ]
     },
@@ -714,15 +739,17 @@ The JSON report holds a `judge` block:
 ```
 
 - An answer is `answered` (with `yes`, `no` or `unsure`), `refused` by the model, `failed` (no reply came) or
-  `unusable` (the reply does not have the asked form, or a yes quotes no line of the definition). Only an
-  `answered` one counts as a yes or a no.
-- The `state` of a pair is `confirmed` (three times yes), `not_confirmed` (at least one no or unsure), or the
-  state of the missing answer. `not_asked` is a pair over the limit of one request, or one with a `reason`.
-- `reason` is `unlisted_commands_checked` for a pair that was left out because the settings pre-approve only named
-  commands of its shell.
+  `unusable` (the reply does not have the asked form, or a yes quotes no line of the definition). A `cause` of
+  `line_missing` or `line_not_in_record` is such a yes, and it counts as a yes.
+- The `state` of a pair is `confirmed` (at least two answers are yes or unsure), else `not_confirmed` (at least one
+  no or unsure), else the state of the missing answer. `not_asked` is a pair over the limit of one request, or one
+  with a `reason`.
+- `reason` is why a pair was left out: `unlisted_commands_checked` when the settings pre-approve only named
+  commands of its shell, `shell_hook` when a hook applies to its shell. When both hold, it is the first.
 - `judge_decides` is true for a pair whose only way out is an open shell, unless it has a `reason`.
-- A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge` with the model and
-  the quoted lines. Any other confirmed pair changes no row. To count what the judge added, count the findings
+- A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge`:
+  the `model`, how often it was asked (`asks`), the number of answers that were `yes`, `unsure` and `no`, and the
+  quoted `lines`, which can be empty. The three numbers add up to less than `asks` when an answer is missing. Any other confirmed pair changes no row. To count what the judge added, count the findings
   with `evidence.judge`.
 
 When every request failed, the audit exits `2`, unless it exits `1` for its findings. A model can give another
