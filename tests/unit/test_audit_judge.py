@@ -785,6 +785,149 @@ def test_one_definition_can_hold_both_kinds_of_pair(
     assert ["Read", "PowerShell"] in _exfil(doc["findings"])
 
 
+# ── a shell with a hook that can stop its calls (spec 268) ───────────
+
+HOOK = [{"type": "command", "command": "./check.sh"}]
+
+
+def _hooks(matcher: Any = None, event: str = "PreToolUse") -> dict[str, Any]:
+    return {event: [{"hooks": HOOK} | ({} if matcher is None else {"matcher": matcher})]}
+
+
+@pytest.mark.parametrize(
+    ("hooks", "held"),
+    [
+        *((_hooks(m), True) for m in ("Bash", "^Bash$", "*", ".*", "", None)),
+        *(
+            (_hooks(m), True)
+            for m in ("Edit|Bash", "(?:Edit|Bash)", "Ba.*", "Edit|Write|Bash|Read")
+        ),
+        (_hooks("(?!Read).+"), True),  # ziran cannot read it, so it stands for every tool
+        *(
+            (_hooks(m), False)
+            for m in ("Read", "Edit|Write", "BashOutput", "PowerShell", "mcp__.*")
+        ),
+        *((_hooks("Bash", e), False) for e in ("PostToolUse", "UserPromptSubmit", "Stop")),
+        ({"PreToolUse": [{"matcher": "Bash", "hooks": []}]}, False),
+    ],
+)
+@pytest.mark.parametrize("own", [False, True], ids=["settings", "frontmatter"])
+def test_a_shell_with_a_hook_is_not_asked_about(
+    tmp_path: Path, judge: Callable[..., Fake], hooks: dict[str, Any], held: bool, own: bool
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "shell", "Read, Bash" + (f"\nhooks: {json.dumps(hooks)}" if own else ""))
+    if not own:
+        _settings(tmp_path, hooks=hooks)
+    plain = json.loads(_audit(tmp_path, "--typed-chains", "--format", "json").stdout)
+    result = _audit(tmp_path, "--judge-model", MODEL, "--format", "json")
+    doc = json.loads(result.stdout)
+    (pair,) = doc.pop("judge")["pairs"]
+    if not held:
+        assert (len(fake.sent), pair["state"], "reason" in pair) == (ASKS, "confirmed", False)
+        assert ["Read", "Bash"] in _exfil(doc["findings"])
+        return
+    assert (fake.sent, "Sending" in result.stderr) == ([], False)
+    del pair["file"]
+    assert pair == {
+        "agent": "shell",
+        "source": "Read",
+        "sink": "Bash",
+        "judge_decides": False,
+        "state": "not_asked",
+        "reason": "shell_hook",
+        "answers": [],
+    }
+    assert _exfil(doc["possible_findings"]) == [["Read", "Bash"]]
+    assert doc == plain  # the rows, their order and their evidence
+
+
+def test_the_text_report_counts_each_reason_by_itself(
+    tmp_path: Path, judge: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "400")
+    judge(lambda _: YES)
+    own = f"\nhooks: {json.dumps(_hooks('Bash'))}"
+    _agent(tmp_path, "one", f"Read, Bash{own}")
+    _agent(tmp_path, "two", f"Read, Bash{own}")
+    _agent(tmp_path, "three", "Read, PowerShell")
+    _settings(tmp_path, "PowerShell(Get-ChildItem *)")
+    out = _audit(tmp_path, "--judge-model", MODEL).output
+    lines = [x.strip() for x in out.splitlines()]
+    assert "Pairs that stay possible, not asked: 2. A hook can stop a call of the shell" in lines
+    assert (
+        "Pairs that stay possible, not asked: 1. The settings pre-approve only named shell commands"
+        in lines
+    )
+    assert "over the limit" not in out
+
+
+@pytest.mark.parametrize(("hooked", "open_"), [("Bash", "PowerShell"), ("PowerShell", "Bash")])
+def test_each_shell_follows_its_own_hook(
+    tmp_path: Path, judge: Callable[..., Fake], hooked: str, open_: str
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "both", "Read, Bash, PowerShell")
+    _settings(tmp_path, hooks=_hooks(hooked))
+    doc, _ = _judged(tmp_path)
+    assert len(fake.sent) == ASKS
+    assert f"Read -> {open_}" in fake.sent[0]
+    assert f"Read -> {hooked}" not in fake.sent[0]
+    pairs = {p["sink"]: p for p in doc["judge"]["pairs"] if p["source"] == "Read"}
+    assert (pairs[hooked]["state"], pairs[hooked]["reason"]) == ("not_asked", "shell_hook")
+    assert pairs[open_]["state"] == "confirmed"
+    assert ["Read", hooked] in _exfil(doc["possible_findings"])
+    assert ["Read", open_] in _exfil(doc["findings"])
+
+
+def test_a_hook_of_one_definition_leaves_the_others_open(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    _agent(tmp_path, "one", f"Read, Bash\nhooks: {json.dumps(_hooks('Bash'))}")
+    _agent(tmp_path, "two", "Read, Bash\npermissionMode: bypassPermissions")
+    skill = tmp_path / ".claude" / "skills" / "one"  # a skill with the name of an agent
+    skill.mkdir(parents=True)
+    head = "---\nname: one\ndescription: d\nallowed-tools: Read, Bash\n"
+    (skill / "SKILL.md").write_text(f"{head}---\n{LINE}\n")
+    states = {p["file"][-12:]: p["state"] for p in _judged(tmp_path)[0]["judge"]["pairs"]}
+    assert list(states.values()) == ["not_asked", "confirmed", "confirmed"]
+    assert len(fake.sent) == 2 * ASKS
+    # no mode lifts a hook, and a skill can have its own
+    (skill / "SKILL.md").write_text(f"{head}hooks: {json.dumps(_hooks())}\n---\n{LINE}\n")
+    _settings(tmp_path, hooks=_hooks("Bash"))
+    pairs = _judged(tmp_path)[0]["judge"]["pairs"]
+    assert [p.get("reason") for p in pairs] == ["shell_hook"] * 3
+    assert len(fake.sent) == 2 * ASKS
+
+
+@pytest.mark.parametrize("hooks", ["7", "[x]", "{PreToolUse: 7}", "{PreToolUse: [7, {hooks: 7}]}"])
+def test_malformed_hooks_of_a_definition_hold_nothing(
+    tmp_path: Path, judge: Callable[..., Fake], hooks: str
+) -> None:
+    judge(lambda _: YES)
+    _agent(tmp_path, "shell", f"Read, Bash\nhooks: {hooks}")
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+
+
+def test_the_hooks_of_a_plugin_count_and_those_in_its_agents_do_not(
+    tmp_path: Path, judge: Callable[..., Fake]
+) -> None:
+    fake = judge(lambda _: YES)
+    for folder in (".claude-plugin", "agents", "hooks"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / ".claude-plugin" / "plugin.json").write_text('{"name": "p"}')
+    (tmp_path / "agents" / "shell.md").write_text(  # Claude Code ignores this key in a plugin
+        "---\nname: shell\ndescription: d\ntools: Read, Bash\n"
+        f"hooks: {json.dumps(_hooks('Bash'))}\n---\n{LINE}\n"
+    )
+    assert _exfil(_judged(tmp_path)[0]["findings"]) == [["Read", "Bash"]]
+    assert len(fake.sent) == ASKS
+    (tmp_path / "hooks" / "hooks.json").write_text(json.dumps({"hooks": _hooks("Edit|Bash")}))
+    assert _judged(tmp_path)[0]["judge"]["pairs"][0]["reason"] == "shell_hook"
+    assert len(fake.sent) == ASKS
+
+
 # ── what is sent ─────────────────────────────────────────────────────
 
 

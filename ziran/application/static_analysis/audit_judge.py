@@ -4,7 +4,8 @@ Only ``ziran audit --judge-model`` runs this. The judge can add a finding and re
 typed exfiltration pair whose only way out is an open shell is ``possible``, and becomes a finding
 when two of the three answers are not a no: "unsure" says that the text does not rule the flow out.
 Such a finding can come without a quoted line. Every other row stays as it is. A pair is not
-asked about when the settings pre-approve only named commands of its shell (spec 264).
+asked about when the settings pre-approve only named commands of its shell (spec 264), or when a
+hook can stop a call of its shell (spec 268).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from ziran.application.hybrid.jobs import (
 )
 from ziran.application.hybrid.mask import mask
 from ziran.application.hybrid.prompts import load
+from ziran.application.knowledge_graph.guards import guard_matches
 from ziran.application.rate_limiting import status_code
 from ziran.domain.entities.claude_code import CHECKED_MODES, ClaudeCodeSkill
 from ziran.domain.entities.guard import Guard
@@ -54,6 +56,9 @@ REFUSED = "refused"
 _EXFILTRATION = "typed_data_exfiltration"
 
 
+#: why a pair was not asked about: the settings pre-approve only named commands of its shell, or a
+#: PreToolUse hook applies to the shell
+HeldReason = Literal["unlisted_commands_checked", "shell_hook"]
 PairState = Literal["confirmed", "not_confirmed", "refused", "failed", "unusable", "not_asked"]
 
 
@@ -80,8 +85,7 @@ class JudgedPair(BaseModel):
     sink: str
     judge_decides: bool  # its only way out is an open shell; any other row stands as it is
     state: PairState
-    #: why the pair was not asked about: the settings pre-approve only named commands of its shell
-    reason: Literal["unlisted_commands_checked"] | None = None
+    reason: HeldReason | None = None
     answers: list[JudgeAnswer]
 
 
@@ -207,13 +211,24 @@ def _state(answers: list[JudgeAnswer]) -> PairState:
 
 def _held(
     report: AnalysisReport, agent: ClaudeCodeAgent, chains: Sequence[DangerousChain]
-) -> set[Pair]:
-    """The open-shell pairs whose settings pre-approve only named commands: no answer raises one."""
+) -> dict[Pair, HeldReason]:
+    """The open-shell pairs that no answer raises, each with the reason."""
+    held: dict[Pair, HeldReason] = {}
+    for c in chains:
+        if not _only_open_shell(c):
+            continue
+        # the hook can stop the call, and its script is not judged
+        guards = [*map(Guard.model_validate, c.evidence.get("guards", ())), *agent.hooks]
+        if any(g.kind == "hook" and guard_matches(g, c.tools[1]) for g in guards):
+            held[c.tools[0], c.tools[1]] = "shell_hook"
     # the allowed-tools of a skill are pre-approvals, so its open shell is not checked
     mode = agent.permission_mode
     if isinstance(agent, ClaudeCodeSkill) or (mode is not None and mode not in CHECKED_MODES):
-        return set()
-    return {p for p in _shells(chains) if p[1].partition("(")[0] in report.checked_shells}
+        return held
+    for pair in _shells(chains):
+        if pair[1].partition("(")[0] in report.checked_shells:
+            held[pair] = "unlisted_commands_checked"
+    return held
 
 
 def undecided_agents(
@@ -254,11 +269,11 @@ async def judge_audit(report: AnalysisReport, client: BaseLLMClient) -> JudgeRep
                 sink=sink,
                 judge_decides=False,
                 state="not_asked",
-                reason="unlisted_commands_checked",
+                reason=reason,
                 answers=[],
             )
             for agent, chains in report.typed_agents
-            for source, sink in sorted(_held(report, agent, chains))
+            for (source, sink), reason in sorted(_held(report, agent, chains).items())
         ],
     )
     confirmed: dict[tuple[str, str | None, tuple[str, ...]], dict[str, Any]] = {}

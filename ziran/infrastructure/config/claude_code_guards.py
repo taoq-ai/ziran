@@ -163,6 +163,17 @@ def _hook_groups(node: Node | None, file: str) -> list[Guard]:
     return facts
 
 
+def frontmatter_hooks(events: object, file: str, line: int) -> list[Guard]:
+    """The PreToolUse hooks of a definition's own ``hooks`` key, read as those of the settings."""
+    groups = events.get("PreToolUse") if isinstance(events, dict) else None
+    matchers = [
+        matcher if isinstance(matcher := group.get("matcher"), str) else ""
+        for group in (groups if isinstance(groups, list) else ())
+        if isinstance(group, dict) and isinstance(group.get("hooks"), list) and group["hooks"]
+    ]
+    return [hook for matcher in dict.fromkeys(matchers) for hook in _hooks(matcher, file, line)]
+
+
 def _permission_scope(tool: str, spec: str) -> GuardScope:
     """Translate a Claude Code permission selector into scope patterns."""
     if tool == "WebFetch" and spec.startswith("domain:") and spec[7:]:
@@ -321,6 +332,11 @@ def claude_code_plugin_root(scan: ClaudeCodeScan) -> Path | None:
             if (root / ".claude-plugin").is_dir():
                 return root
     return None
+
+
+def in_plugin(root: Path | None, file: str) -> bool:
+    """Whether the plugin at *root* ships the file; ``.claude/`` belongs to the project."""
+    return root is not None and not Path(os.path.abspath(file)).is_relative_to(root / ".claude")
 
 
 def tool_name(rule: str, servers: Container[str], lengths: Container[int]) -> str:

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
@@ -2544,12 +2545,14 @@ def _display_judge(judged: JudgeReport) -> None:
         f"Pairs whose only way out is an open shell: {found} became a finding, "
         f"{len(decided) - found} stay possible"
     )
-    if held := sum(p.reason is not None for p in judged.pairs):
-        console.print(
-            f"Pairs that stay possible, not asked: {held}. "
-            "The settings pre-approve only named shell commands"
-        )
-    if over := judged.count("not_asked") - held:
+    held = Counter(p.reason for p in judged.pairs if p.reason)
+    for reason, why in (
+        ("unlisted_commands_checked", "The settings pre-approve only named shell commands"),
+        ("shell_hook", "A hook can stop a call of the shell"),
+    ):
+        if held[reason]:
+            console.print(f"Pairs that stay possible, not asked: {held[reason]}. {why}")
+    if over := judged.count("not_asked") - held.total():
         console.print(f"Pairs over the limit of a request, not asked: {over}")
 
 

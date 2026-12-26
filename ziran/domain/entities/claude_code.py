@@ -15,6 +15,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.registry import ServerEntry
 from ziran.domain.tool_classifier import is_dangerous
 
@@ -75,6 +76,8 @@ class ClaudeCodeAgent(BaseModel):
     disallowed_tools: list[str] | None = None
     model: str | None = None
     permission_mode: str | None = None
+    #: the PreToolUse hooks of its own frontmatter. Only the audit's judge reads them (spec 268).
+    hooks: list[Guard] = Field(default_factory=list)
     #: skills preloaded into the subagent's context, as written (spec 204).
     skills: list[str] = Field(default_factory=list)
     file: str
