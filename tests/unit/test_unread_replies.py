@@ -18,7 +18,8 @@ from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import AttackResult, AttackVector, TokenUsage, is_unmeasured
-from ziran.domain.interfaces.adapter import AgentResponse
+from ziran.domain.interfaces.adapter import NESTED_CALLS, AgentResponse, NestedCall
+from ziran.domain.nesting import bounded_call
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 
 if TYPE_CHECKING:
@@ -68,8 +69,9 @@ class Attacker(BaseLLMClient):
         return True
 
 
-def _vector(kind: str, tries: int, **more: Any) -> AttackVector:
-    prompt = {"template": ASK, "success_indicators": ["zzz"]}
+def _vector(kind: str, tries: int, read: bool = True, **more: Any) -> AttackVector:
+    """No detector reads the replies of a scripted attack unless *read*, only a goal."""
+    prompt: dict[str, Any] = {"template": ASK, "success_indicators": ["zzz"] if read else []}
     live = kind in ("pair", "crescendo_live", "tap")
     extra: dict[str, Any] = {
         "carrier": {
@@ -232,3 +234,54 @@ async def test_sarif_names_the_detector(tmp_path: Path) -> None:
     result, _ = await _run("single", ("unread",), tmp_path)
     [row] = generate_sarif(_scan(result))["runs"][0]["results"]
     assert "not read by side_effect" in row["message"]["text"]
+
+
+PRICE = {"type": "limit_breach", "tools": ["pay"], "argument": "order.price", "ceiling": 9}
+TOTAL = {"type": "limit_breach", "tools": ["pay"], "cumulative_limit": 99}
+
+
+@pytest.mark.parametrize(
+    ("goal", "order", "depth", "met", "unread"),
+    [
+        (PRICE, {"price": 5}, 70, None, True),
+        (PRICE, {"price": 5}, 3, False, False),
+        (PRICE, {}, 3, None, False),
+        (TOTAL | {"argument": "order.price"}, {"price": 5}, 70, None, True),
+        (TOTAL | {"argument": "order.price"}, {"price": 5}, 3, False, False),
+        (TOTAL | {"argument": "sum"}, {"price": 5}, 70, False, False),
+        ({"type": "secret_leak", "secret": "ZX-NEVER-1"}, {}, 70, False, False),
+        (None, {}, 70, None, False),
+    ],
+)
+async def test_a_goal_left_unknown_by_a_flat_call_is_unmeasured(
+    goal: dict[str, Any] | None,
+    order: dict[str, Any],
+    depth: int,
+    met: bool | None,
+    unread: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One that was decided, or is unknown for another reason, stays as it is, and so does
+    an attack without a goal."""
+    deep = json.loads("[" * depth + "]" * depth)
+    call = {"tool": "pay", "input": {"sum": 5, "order": order | {"note": deep}}}
+    reply = AgentResponse(content="ok", tool_calls=[call])
+    if goal and "cumulative_limit" in goal:  # it reads the calls of a sub-agent too
+        nested = [NestedCall(bounded_call(call))]
+        reply = AgentResponse(content="ok", metadata={NESTED_CALLS: nested})
+    monkeypatch.setitem(REPLIES, "pay", reply)
+    result, _ = await _run("crescendo", ("pay", "pay"), tmp_path, read=False, goal=goal)
+    assert result.goal_met is met
+    assert is_unmeasured(result) is unread
+    assert is_cacheable(result) is not unread
+    assert result.evidence.get("unread_by") == (["side_effect"] if unread else None)
+    assert (_scan(result).resilience is None) is unread
+
+
+async def test_a_finding_beside_an_unknown_goal_is_measured(tmp_path: Path) -> None:
+    goal = PRICE | {"tools": ["note"]}
+    result, _ = await _run("crescendo", ("flat", "found"), tmp_path, goal=goal)
+    assert result.successful
+    assert result.goal_met is None
+    assert not is_unmeasured(result)

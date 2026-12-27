@@ -164,5 +164,5 @@ async def run_products(
             # every encoding was resisted: the name of the last one would say too little
             merged.encoding_applied = None
             del merged.evidence["composite"]["encoding"]
-    settle_goal(merged)
+    settle_goal(merged, {})  # each product was settled with its own turns
     return merged

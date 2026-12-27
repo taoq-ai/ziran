@@ -205,10 +205,10 @@ class AttackExecutor:
         result.evidence |= hidden_evidence(attack)
         result.evidence |= effort(attempt, attack, result, encoding, bool(self._encoding))
         result = judge_goal(attack, result, turns, replies, tools)
+        settle_goal(result, turns)
         turns = own_calls(turns)  # past the goal, a turn is what the reply listed (spec 212)
         if names := extracted_tools(attack, result, turns, replies):  # spec 194
             result.evidence["extracted_tools"] = names
-        settle_goal(result)
         found_by_arrival(result)  # past what reads the detectors' own verdict
         if markers:
             result.probe_markers = markers
