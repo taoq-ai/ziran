@@ -21,8 +21,9 @@ own attempt gets a verdict. Each attempt ends as a finding, as resisted or as un
    cached and never counts as tested. This also holds after it was stored and read again.
 5. No name and no index leads into a flat argument, so a goal that needs one is unknown there. The
    judge of a scan, the judge of traces, the attacker's record and the Markdown report show a mask
-   in its place. Under an exploitation scope the call is refused, and the answer names no host
-   unless the call does.
+   in its place. So does the text of a reply that is an object and holds its calls as well. While
+   each argument fits, that text is the object as it was sent. Under an exploitation scope the call is
+   refused, and the answer names no host unless the call does.
 6. A whole number that Python can write is recorded as it is. A longer one that is itself an
    argument or a result becomes text: the digits when it came as JSON, hexadecimal when it came as
    a number.

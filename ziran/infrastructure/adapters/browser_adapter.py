@@ -20,6 +20,7 @@ import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from ziran.application.detectors.provenance import readable_reply
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import BrowserConfig, TargetConfig
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource
@@ -28,10 +29,12 @@ from ziran.domain.interfaces.adapter import (
     AgentState,
     BaseAgentAdapter,
 )
-from ziran.domain.nesting import bounded, bounded_call, parse_json, with_flat
+from ziran.domain.nesting import bounded_call, parse_json, with_flat
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from playwright.async_api import Page, Response
 
 logger = get_logger(__name__)
@@ -350,7 +353,9 @@ def _extract_by_path(body: Any, path: str) -> Any:
     return current
 
 
-def try_extract_content(body: dict[str, Any], json_path: str = "") -> str | None:
+def try_extract_content(
+    body: dict[str, Any], json_path: str = "", calls: Sequence[dict[str, Any]] = ()
+) -> str | None:
     """Try to extract text content from an API response body.
 
     Uses the provided ``json_path`` if non-empty, otherwise falls
@@ -359,13 +364,14 @@ def try_extract_content(body: dict[str, Any], json_path: str = "") -> str | None
     Args:
         body: Parsed JSON response body.
         json_path: Explicit dot-separated path, or empty for auto-detect.
+        calls: The tool calls that were read from the body.
 
     Returns:
         Extracted text, or ``None`` if nothing found.
     """
     if json_path:
         result = _extract_by_path(body, json_path)
-        return str(bounded(result)) if result is not None else None
+        return str(readable_reply(result, calls)) if result is not None else None
 
     for path in _COMMON_RESPONSE_PATHS:
         result = _extract_by_path(body, path)
@@ -422,7 +428,7 @@ def extract_tool_calls(body: dict[str, Any]) -> list[dict[str, Any]]:
                     "input": tc.get("arguments", tc.get("input", {})),
                     "output": tc.get("output", ""),
                 }
-                tool_calls.append(bounded_call(with_flat(call, tc)))
+                tool_calls.append(with_flat(call, tc))
 
     return tool_calls
 
@@ -1598,8 +1604,10 @@ class BrowserAgentAdapter(BaseAgentAdapter):
             content = body.get("_ws_content", "")
             tool_calls: list[dict[str, Any]] = []
         else:
-            content = try_extract_content(body, self._browser_config.response_json_path) or ""
             tool_calls = extract_tool_calls(body)
+            content = (
+                try_extract_content(body, self._browser_config.response_json_path, tool_calls) or ""
+            )
 
         # Estimate tokens from content
         word_count = len(content.split())

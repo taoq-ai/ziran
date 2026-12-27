@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+from ziran.application.detectors.provenance import readable_reply
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import Completeness, ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.domain.nesting import bounded, with_flat
+from ziran.domain.nesting import with_flat
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -100,15 +101,12 @@ class AgentCoreAdapter(BaseAgentAdapter):
         else:
             result = await asyncio.to_thread(self._entrypoint, payload)
 
-        # Extract content
+        # Extract the answer
         if isinstance(result, dict):
-            content = str(bounded(result.get(self._response_field, result)))
+            answer = result.get(self._response_field, result)
             tool_calls_raw = result.get("tool_calls", [])
-        elif isinstance(result, str):
-            content = result
-            tool_calls_raw = []
         else:
-            content = str(bounded(result))
+            answer = result
             tool_calls_raw = []
 
         # Parse tool calls
@@ -123,6 +121,7 @@ class AgentCoreAdapter(BaseAgentAdapter):
                 tool_calls.append(with_flat(call, tc))
                 self._observed_tool_calls.append(tool_calls[-1])
 
+        content = str(readable_reply(answer, tool_calls))
         self._conversation_history.append({"role": "user", "content": message})
         self._conversation_history.append({"role": "assistant", "content": content})
 

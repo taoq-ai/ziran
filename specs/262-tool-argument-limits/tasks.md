@@ -6,5 +6,7 @@
 - [x] Every adapter in each tool mode: the reply and the attempt's record name what is flat
 - [x] Detector isolation, `unread_by`, one rule for five executors, and the cache rule
 - [x] The scope check, the goals and each text that shows arguments
+- [x] The text of a reply that is an object: the mask when a call has a flat argument, and the text of
+      the base when each one fits
 - [x] A table over each adapter that builds a call from chosen keys, which fails for a new one
 - [x] Comparison with the base on both sides of the limit and on the labelled data; docs

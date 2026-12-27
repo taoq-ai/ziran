@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from ziran.domain.nesting import bounded
+from ziran.domain.nesting import bounded_reply
 from ziran.domain.replies import ANSWERED, holds_text
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
@@ -132,7 +132,7 @@ def _extract_field(data: Any, field_path: str) -> str:
         object that holds no text: ``None`` or ``{}`` would read as words of the agent.
     """
     value = _field(data, field_path, data)
-    return str(bounded(value)) if isinstance(value, str) or holds_text(value) else ""
+    return str(bounded_reply(value)) if isinstance(value, str) or holds_text(value) else ""
 
 
 def _default_rest() -> Any:

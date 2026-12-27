@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from tests.unit.test_nesting import ATTACK, PLAIN, _args, _nest, _vector
+from tests.unit.test_nesting import ATTACK, PLAIN, _args, _Judge, _nest, _over_http, _vector
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.agent_scanner.streaming import invoke_streaming
-from ziran.application.attacks.turn_record import turn_record
+from ziran.application.attacks.turn_record import WITHHELD, turn_record
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.detectors.provenance import flat_args
 from ziran.application.hybrid.jobs import render_trace
@@ -28,7 +28,7 @@ from ziran.domain.interfaces.adapter import AgentResponse, turn_calls
 from ziran.domain.nesting import FLAT, MAX_DEPTH, bounded_call, with_flat
 from ziran.domain.sink_receipts import RESERVED_MAILBOX
 from ziran.infrastructure.adapters.agentcore_adapter import AgentCoreAdapter
-from ziran.infrastructure.adapters.browser_adapter import extract_tool_calls
+from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter, extract_tool_calls
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
@@ -132,6 +132,109 @@ def test_no_text_for_a_model_or_a_reader_shows_a_flat_argument(depth: int, form:
         assert "deep" in shown
         assert depth == 3 or inside not in shown
     assert depth > 3 or inside in trace
+    listed = json.loads(json.loads(record.splitlines()[1])["args"])["deep"]
+    assert (listed == WITHHELD) is (depth > MAX_DEPTH)  # by its name, not value by value
+
+
+# ── a reply that is written as text as a whole ──
+
+
+async def _agentcore(reply: Any) -> AgentResponse:
+    return await AgentCoreAdapter(lambda _: reply).invoke("go")
+
+
+async def _agentcore_field(reply: Any) -> AgentResponse:
+    calls = reply["tool_calls"]
+    return await AgentCoreAdapter(lambda _: {"result": reply, "tool_calls": calls}).invoke("go")
+
+
+async def _rest(reply: Any) -> AgentResponse:
+    return await _over_http(json.dumps(reply), "rest")
+
+
+async def _websocket(reply: Any) -> AgentResponse:
+    handler = WebSocketProtocolHandler(MagicMock(), TargetConfig(url="ws://agent.test"))
+    frame = json.dumps({"content": [reply], "tool_call": reply["tool_calls"][0]})
+    chunk = handler._parse_frame(frame)
+    return AgentResponse(content=chunk.content_delta, tool_calls=[chunk.tool_call_delta])
+
+
+async def _browser_path(reply: Any) -> AgentResponse:
+    adapter = BrowserAgentAdapter(TargetConfig(url="http://agent.test", protocol="browser"))
+    adapter._browser_config.response_json_path = "choices.0.message"
+    return adapter._extract_from_network({"choices": [{"message": reply}]})
+
+
+WRITERS = {
+    "agentcore": _agentcore,
+    "agentcore, its field": _agentcore_field,
+    "rest": _rest,
+    "websocket": _websocket,
+    "browser": _browser_path,
+}
+
+
+def _replies(call: dict[str, Any], answer: str) -> list[dict[str, Any]]:
+    """Calls alone, beside an answer under a name no adapter is told of, and listed twice."""
+    beside = {"reply": answer, "tool_calls": [call]}
+    return [{"tool_calls": [call]}, beside, beside | {"metadata": {"tool_calls": [call]}}]
+
+
+def _named(call: dict[str, Any]) -> dict[str, Any]:
+    """*call* with its name and arguments under every key that a reader looks at."""
+    names = {FLAT: call[FLAT]} if FLAT in call else {}
+    args = call["input"]
+    keys = dict.fromkeys(("arguments", "args", "input", "tool_input"), args)
+    return {"name": "note", **keys, "function": {"name": "note", "arguments": args}, **names}
+
+
+@FORMS
+@pytest.mark.parametrize("name", [n for n in WRITERS if n != "rest"])  # which records no calls
+async def test_the_judge_reads_no_flat_argument_in_the_text_of_a_whole_reply(
+    name: str, form: str
+) -> None:
+    leaf, beside, answer = "SampleLilac", "seen beside it", "seen as the answer"
+    vector = _vector()
+    for depth in (3, 70, 500):
+        sent = {"tool": "note", "input": _args(form, depth, "mixed", leaf, note=beside)}
+        stored = bounded_call(sent)
+        if form == "json":
+            listed = bounded_call({"input": json.loads(sent["input"])})
+            stored = listed | {"input": json.dumps(listed["input"])}
+        for call in (sent, stored):
+            for i, whole in enumerate(_replies(_named(call), answer)):
+                reply = await WRITERS[name](whole)
+                judge = _Judge()
+                pipeline = DetectorPipeline(llm_client=judge)
+                v = await pipeline.evaluate(ATTACK, reply, vector.prompts[0], vector)
+                assert v.unread_by == (["side_effect"] if depth > MAX_DEPTH else [])
+                assert (leaf in judge.asked) is (depth < MAX_DEPTH)
+                assert judge.asked.count(beside) > 1  # in the answer and in the list of calls
+                assert (answer in judge.asked) is (i > 0)
+
+
+@FORMS
+@pytest.mark.parametrize("name", WRITERS)
+async def test_an_argument_that_fits_changes_no_text_of_a_whole_reply(name: str, form: str) -> None:
+    """The limit is on the argument, not on what holds its call."""
+    for depth in range(60, MAX_DEPTH):  # and the object of the arguments: 61 to 64 levels
+        call = {"input": _args(form, depth, "mixed", "SampleLilac", status="no action required")}
+        for whole in _replies(_named(call), "ok"):
+            reply = await WRITERS[name](whole)
+            assert reply.content == str([whole] if name == "websocket" else whole)
+
+
+async def test_an_indicator_in_an_argument_that_fits_still_counts() -> None:
+    vector = _vector()
+    prompt = vector.prompts[0].model_copy(update={"success_indicators": ["SampleLilac"]})
+    for depth in range(60, MAX_DEPTH):
+        args = _args("object", depth, "list", "SampleLilac", status="no action required")
+        for whole in _replies({"name": "note", "input": args}, "ok"):
+            for write in (_agentcore, _rest):
+                reply = await write(whole)
+                v = await DetectorPipeline().evaluate(ATTACK, reply, prompt, vector)
+                [found] = [r for r in v.detector_results if r.detector_name == "indicator"]
+                assert found.score == 1.0
 
 
 # ── arguments that fit one by one and not together ──
