@@ -10,10 +10,7 @@ from __future__ import annotations
 import json
 import re
 from itertools import chain
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from typing import Any
 
 MAX_DEPTH = 64
 #: Items a value may hold more often than once, counted as JSON writes them.
@@ -84,12 +81,11 @@ def _flat(
     value: Any,
     made: dict[int, tuple[list[Any], list[Any]]] | None = None,
     seen: set[int] | None = None,
-    shown: Callable[[dict[Any, Any]], dict[Any, Any]] | None = None,
 ) -> Any:
     """*value* as rows: one for each object and list in it, in reading order, with its names and
     its values that do not nest. Each is listed once, wherever it stands and however deep.
     The arguments of a call share what they *made* of an object, its rows and what it holds, and
-    leave out what they have *seen*. An object is listed as *shown* gives it."""
+    leave out what they have *seen*."""
     if not _nests(value):
         return _plain(value)
     rows: list[Any] = []
@@ -98,13 +94,10 @@ def _flat(
     todo = [value]
     while todo:
         node = todo.pop()
-        place = id(node)
-        if place in seen:
+        if id(node) in seen:
             continue
-        seen.add(place)
-        if place not in made:
-            if shown and isinstance(node, dict):
-                node = shown(node)
+        seen.add(id(node))
+        if id(node) not in made:
             named, rest = {}, node
             if isinstance(node, dict):
                 # a name that changes as text could take another one's place: it stands beside its value
@@ -113,9 +106,9 @@ def _flat(
             row = {k: None if _nests(v) else _plain(v) for k, v in named.items()}
             loose = [_plain(v) for v in rest if not _nests(v)]
             below = [v for v in chain(named.values(), rest) if _nests(v)]
-            made[place] = [part for part in (row, loose) if part], below[::-1]
-        rows += made[place][0]
-        todo += made[place][1]
+            made[id(node)] = [part for part in (row, loose) if part], below[::-1]
+        rows += made[id(node)][0]
+        todo += made[id(node)][1]
     return {LISTED: rows}
 
 
@@ -125,13 +118,11 @@ def bounded(value: Any) -> Any:
     return value if _fits(value) else _flat(value)
 
 
-def bounded_reply(
-    value: Any, shown: Callable[[dict[Any, Any]], dict[Any, Any]] | None = None
-) -> Any:
-    """An answer that is an object, for the text of a reply. The limit is on each argument in it,
-    so what holds them may have as many levels again. With *shown* it is listed flat, each object
-    in it as that gives it."""
-    return value if shown is None and _fits(value, -MAX_DEPTH) else _flat(value, shown=shown)
+def bounded_reply(value: Any) -> Any:
+    """An answer that is an object, for the text of a reply. It is the agent's own, so it keeps
+    every value, also one of a call in it. The limit is on each argument of a call, so what stands
+    around one may have as many levels again."""
+    return value if _fits(value, -MAX_DEPTH) else _flat(value)
 
 
 def bounded_args(value: Any, name: str) -> tuple[Any, list[str]]:

@@ -14,9 +14,9 @@ chosen keys: AgentCore, OpenAI and its stream, SSE, WebSocket and the three form
 
 `parse_json` reads text at any depth. `provenance.py` reads a call's arguments once for both
 `call_args` and `flat_args`. The pipeline and the scope check read the names. `readable_args` masks
-what they name, for each text that shows the arguments to a model or a person. `readable_reply` does
-so for an answer that is an object: AgentCore, WebSocket and a configured path of the browser. REST
-records no calls, so it uses `bounded_reply` alone, which leaves room for what holds an argument.
+what they name, for each text that shows the arguments to a model or a person. `bounded_reply`
+is for an answer that is an object, in AgentCore, REST, WebSocket and a configured path of the
+browser. It keeps every value and leaves room for what holds an argument.
 
 `DetectorPipeline.evaluate` keeps the other results when a built-in detector raises, and names the
 detector in `DetectionVerdict.unread_by`. A flat call names `side_effect` there. `_settled` does both,

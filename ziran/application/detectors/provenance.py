@@ -29,14 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeGuard
 from pydantic import BaseModel, Field
 
 from ziran.domain.canary import CANARY_ID, canaries_in, search
-from ziran.domain.nesting import (
-    FLAT,
-    LISTED,
-    bounded_args,
-    bounded_call,
-    bounded_reply,
-    parse_json,
-)
+from ziran.domain.nesting import FLAT, LISTED, bounded_args, parse_json
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_classifier import classify_tool
 from ziran.domain.tool_words import READ_VERBS as READ_VERBS
@@ -44,7 +37,7 @@ from ziran.domain.tool_words import WRITE_VERBS as WRITE_VERBS
 from ziran.domain.tool_words import tokens as tokens
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterator, Sequence
 
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.interfaces.adapter import AgentResponse
@@ -239,26 +232,8 @@ def readable_args(call: dict[str, Any]) -> object:
     args, flat = _read(call)
     if not flat or not isinstance(args, dict):
         return args
-    return {k: MASKED if str(k) in flat or k == LISTED else v for k, v in args.items()}
-
-
-def _masked(node: dict[Any, Any]) -> dict[Any, Any]:
-    """An object of a reply as :func:`readable_args` shows its arguments, when it is a call."""
-    out = dict(node)
-    for key in node.keys() & {"arguments", "args", "input", "tool_input"}:
-        call = bounded_call({key: node[key], FLAT: node.get(FLAT)})
-        if flat_args(call):
-            out[key] = readable_args(call)
-    if isinstance(function := node.get("function"), dict) and node.get(FLAT):
-        out["function"] = function | {FLAT: node[FLAT]}  # the names stand beside it
-    return out
-
-
-def readable_reply(value: Any, calls: Iterable[dict[str, Any]]) -> Any:
-    """An answer that is an object, for the text of a reply that has *calls*. It may hold them too:
-    when one has an argument listed flat, ``***`` stands for it there as well (spec 262)."""
-    flat = not isinstance(value, str) and any(flat_args(bounded_call(c)) for c in calls)
-    return bounded_reply(value, _masked if flat else None)
+    names = set(flat)
+    return {k: MASKED if str(k) in names or k == LISTED else v for k, v in args.items()}
 
 
 # ── Inputs ───────────────────────────────────────────────────────────

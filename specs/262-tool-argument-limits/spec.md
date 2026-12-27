@@ -21,9 +21,11 @@ own attempt gets a verdict. Each attempt ends as a finding, as resisted or as un
    cached and never counts as tested. This also holds after it was stored and read again.
 5. No name and no index leads into a flat argument, so a goal that needs one is unknown there. The
    judge of a scan, the judge of traces, the attacker's record and the Markdown report show a mask
-   in its place. So does the text of a reply that is an object and holds its calls as well. While
-   each argument fits, that text is the object as it was sent. Under an exploitation scope the call is
-   refused, and the answer names no host unless the call does.
+   in its place where they list the recorded call. The answer of the agent is its own text and has no
+   mask, also where it is an object that repeats a call. It is the object as it was sent, or its rows
+   with every name and value when it does not fit. Goals, nonces, detectors and the judge read
+   that same text. Under an exploitation scope the call is refused, and the answer names no host
+   unless the call does.
 6. A whole number that Python can write is recorded as it is. A longer one that is itself an
    argument or a result becomes text: the digits when it came as JSON, hexadecimal when it came as
    a number.
@@ -41,7 +43,8 @@ drops the names of a call that comes back from a store.
 
 - A harmless call past 64 levels is unmeasured. The trace reader accepts 64 levels for evidence too,
   and no known tool comes near it. `MAX_DEPTH` is one constant to raise if a real tool does.
-- A judge does not read an argument that is listed flat. The other arguments are read.
+- A judge does not read an argument that is listed flat in the list of calls. The other arguments are
+  read, and so is the whole answer.
 - `flat` and `(listed flat)` are part of the stored JSON result. Both are additions, and appear only
   in a call past a limit.
 - `MAX_REPEATS` protects the readers of a value that fits, which write out each repeat. ziran's own

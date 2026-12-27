@@ -16,9 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from ziran.application.detectors.provenance import readable_reply
 from ziran.domain.entities.streaming import AgentResponseChunk
-from ziran.domain.nesting import parse_json, with_flat
+from ziran.domain.nesting import bounded_reply, parse_json, with_flat
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -303,6 +302,13 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
                 metadata={"protocol": "websocket"},
             )
 
+        # Extract content
+        content = data.get(self._content_field, "")
+        if isinstance(content, dict):
+            content = json.dumps(bounded_reply(content))
+        elif not isinstance(content, str):
+            content = str(bounded_reply(content)) if content else ""
+
         # Check if this is the final frame
         msg_type = data.get(self._type_field, "")
         is_final = msg_type == self._done_type
@@ -317,14 +323,6 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
                 "arguments": raw_tool_call.get("arguments", ""),
             }
             with_flat(tool_call_delta, raw_tool_call)
-
-        # Extract content
-        content = data.get(self._content_field, "")
-        shown = readable_reply(content, [tool_call_delta] if tool_call_delta else [])
-        if isinstance(content, dict):
-            content = json.dumps(shown)
-        elif not isinstance(content, str):
-            content = str(shown) if content else ""
 
         # Collect metadata
         metadata: dict[str, Any] = {"protocol": "websocket"}

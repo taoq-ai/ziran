@@ -158,7 +158,7 @@
 - A tool argument that nests more than 64 levels is listed flat in the result, and the call names it under
   `flat`. An attempt with such a call is a finding when there is evidence in it, and `unmeasured` otherwise.
 - A judge, the attacker's record and the Markdown report show `***` or `(withheld)` in place of a flat
-  argument. The JSON result keeps its rows.
+  argument where they list the call. The JSON result keeps its rows, and the answer keeps every value.
 - Under `--exploit-scope` such a call is refused.
 - A detector that fails on a reply no longer stops the others. The verdict names it in `unread_by`, and
   without evidence from another detector the attack is `unmeasured`.

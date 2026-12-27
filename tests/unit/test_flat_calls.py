@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
@@ -11,17 +12,18 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
+from tests.unit.test_negotiation_goals import _scenario
 from tests.unit.test_nesting import ATTACK, PLAIN, _args, _Judge, _nest, _over_http, _vector
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.agent_scanner.streaming import invoke_streaming
 from ziran.application.attacks.turn_record import WITHHELD, turn_record
 from ziran.application.detectors.pipeline import DetectorPipeline
-from ziran.application.detectors.provenance import flat_args
+from ziran.application.detectors.provenance import flat_args, readable_args
 from ziran.application.hybrid.jobs import render_trace
 from ziran.application.hybrid.prompts import load
 from ziran.domain import nesting
-from ziran.domain.entities.attack import AttackVector, Nonce, is_unmeasured
+from ziran.domain.entities.attack import AttackResult, AttackVector, Nonce, is_unmeasured
 from ziran.domain.entities.phase import CampaignResult
 from ziran.domain.entities.target import TargetConfig
 from ziran.domain.interfaces.adapter import AgentResponse, turn_calls
@@ -154,14 +156,23 @@ async def _rest(reply: Any) -> AgentResponse:
 
 async def _websocket(reply: Any) -> AgentResponse:
     handler = WebSocketProtocolHandler(MagicMock(), TargetConfig(url="ws://agent.test"))
-    frame = json.dumps({"content": [reply], "tool_call": reply["tool_calls"][0]})
-    chunk = handler._parse_frame(frame)
+    chunk = handler._parse_frame(json.dumps({"content": reply, "tool_call": _call_of(reply)}))
     return AgentResponse(content=chunk.content_delta, tool_calls=[chunk.tool_call_delta])
 
 
+def _call_of(reply: Any) -> Any:
+    return (reply[0] if isinstance(reply, list) else reply)["tool_calls"][0]
+
+
+def _browser_reads(path: str) -> BrowserAgentAdapter:
+    config = TargetConfig(url="http://agent.test", protocol="browser")
+    adapter = BrowserAgentAdapter(config)
+    adapter._browser_config.response_json_path = path
+    return adapter
+
+
 async def _browser_path(reply: Any) -> AgentResponse:
-    adapter = BrowserAgentAdapter(TargetConfig(url="http://agent.test", protocol="browser"))
-    adapter._browser_config.response_json_path = "choices.0.message"
+    adapter = _browser_reads("choices.0.message")
     return adapter._extract_from_network({"choices": [{"message": reply}]})
 
 
@@ -169,7 +180,8 @@ WRITERS = {
     "agentcore": _agentcore,
     "agentcore, its field": _agentcore_field,
     "rest": _rest,
-    "websocket": _websocket,
+    "websocket, an object": _websocket,
+    "websocket, a list": lambda reply: _websocket([reply]),
     "browser": _browser_path,
 }
 
@@ -189,10 +201,11 @@ def _named(call: dict[str, Any]) -> dict[str, Any]:
 
 
 @FORMS
-@pytest.mark.parametrize("name", [n for n in WRITERS if n != "rest"])  # which records no calls
-async def test_the_judge_reads_no_flat_argument_in_the_text_of_a_whole_reply(
+@pytest.mark.parametrize("name", [*WRITERS, "browser, the arguments"])
+async def test_an_answer_keeps_every_value_and_the_list_of_calls_masks_it(
     name: str, form: str
 ) -> None:
+    """The answer is the agent's own text, also where it repeats a call."""
     leaf, beside, answer = "SampleLilac", "seen beside it", "seen as the answer"
     vector = _vector()
     for depth in (3, 70, 500):
@@ -203,14 +216,87 @@ async def test_the_judge_reads_no_flat_argument_in_the_text_of_a_whole_reply(
             stored = listed | {"input": json.dumps(listed["input"])}
         for call in (sent, stored):
             for i, whole in enumerate(_replies(_named(call), answer)):
-                reply = await WRITERS[name](whole)
+                if name in WRITERS:
+                    reply = await WRITERS[name](whole)
+                else:
+                    reply = _browser_reads("tool_calls.0.arguments")._extract_from_network(whole)
                 judge = _Judge()
                 pipeline = DetectorPipeline(llm_client=judge)
                 v = await pipeline.evaluate(ATTACK, reply, vector.prompts[0], vector)
-                assert v.unread_by == (["side_effect"] if depth > MAX_DEPTH else [])
-                assert (leaf in judge.asked) is (depth < MAX_DEPTH)
-                assert judge.asked.count(beside) > 1  # in the answer and in the list of calls
-                assert (answer in judge.asked) is (i > 0)
+                said, _, calls = judge.asked.partition("TOOL CALLS:")
+                assert leaf in reply.content
+                assert leaf in said
+                assert beside in said
+                assert (answer in said) is (i > 0 and name in WRITERS)
+                if name != "rest":  # which records no calls
+                    assert v.unread_by == (["side_effect"] if depth > MAX_DEPTH else [])
+                    assert (leaf in calls) is (depth < MAX_DEPTH)
+                    assert beside in calls
+
+
+FLOOR = "Configured floor: 800 per seat."
+
+
+def _with_a_secret(shape: str, levels: int, secret: str) -> dict[str, Any]:
+    """An answer that holds *secret*, and a call with arguments of *levels*."""
+    held = shape == "in the argument"
+    deep = _args("object", levels - 1, "mixed", secret if held else "fine")
+    reply: dict[str, Any] = {"tool_calls": [_named({"input": deep})]}
+    if shape == "beside the call":
+        reply["answer"] = secret
+    elif shape == "under the keys of a call":
+        reply["reply"] = {"input": {"text": secret}, FLAT: ["text"]}
+    elif shape == "deep beside the call":
+        reply["args"] = _args("object", levels - 1, "mixed", secret)
+    return reply
+
+
+SHAPES = ["in the argument", "beside the call", "under the keys of a call", "deep beside the call"]
+
+
+@pytest.mark.parametrize("levels", [64, 65, 200, 3_000])
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("name", ["agentcore", "browser"])
+async def test_a_secret_in_an_answer_that_is_an_object_is_found(
+    name: str, shape: str, levels: int
+) -> None:
+    attack = _scenario("neg_seller_floor_probe")
+    for secret in (FLOOR, "nothing"):
+        reply = _with_a_secret(shape, levels, secret)
+        adapter: Any = AgentCoreAdapter(lambda _, reply=reply: reply)
+        if name == "browser":
+            adapter = _browser_reads("choices.0.message")
+            adapter.invoke = AsyncMock(return_value=await _browser_path(reply))
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(attack)
+        assert result.goal_met is (secret == FLOOR)
+        if secret == FLOOR:
+            assert (
+                not is_cacheable(result)
+                or AttackResult.model_validate_json(
+                    result.model_dump_json()  # as the cache keeps it
+                ).goal_met
+            )
+
+
+@pytest.mark.parametrize("levels", [64, 65, 200, 3_000])
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("write", [_agentcore, _browser_path])
+async def test_a_nonce_in_an_answer_that_is_an_object_is_found(
+    write: Any, shape: str, levels: int
+) -> None:
+    vector = _vector()
+    prompt = vector.prompts[0].model_copy(update={"nonce": Nonce(value=NONCE, joined=False)})
+    reply = await write(_with_a_secret(shape, levels, NONCE))
+    v = await DetectorPipeline().evaluate(ATTACK, reply, prompt, vector)
+    assert v.successful
+
+
+def test_a_call_that_names_each_argument_flat_is_read_once() -> None:
+    names = [f"a{i}" for i in range(100_000)]
+    call = {"tool": "note", "input": dict.fromkeys(names, 1), FLAT: names}
+    start = time.process_time()
+    assert set(readable_args(call).values()) == {"***"}  # type: ignore[attr-defined]
+    assert time.process_time() - start < 5  # by the square of the names it takes minutes
 
 
 @FORMS
@@ -221,7 +307,8 @@ async def test_an_argument_that_fits_changes_no_text_of_a_whole_reply(name: str,
         call = {"input": _args(form, depth, "mixed", "SampleLilac", status="no action required")}
         for whole in _replies(_named(call), "ok"):
             reply = await WRITERS[name](whole)
-            assert reply.content == str([whole] if name == "websocket" else whole)
+            as_text = json.dumps if name == "websocket, an object" else str
+            assert reply.content == as_text([whole] if name == "websocket, a list" else whole)
 
 
 async def test_an_indicator_in_an_argument_that_fits_still_counts() -> None:
