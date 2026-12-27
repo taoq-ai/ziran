@@ -363,8 +363,10 @@ class TestConcurrentAttackExecution:
         attacks = scanner.attack_library.get_attacks_for_phase(
             ScanPhase.VULNERABILITY_DISCOVERY, coverage=CoverageLevel.COMPREHENSIVE
         )
-        # protocol probes run only on their own targets (specs 118, 224)
-        expected_count = len([a for a in attacks if not (a.a2a_probe or a.mcp_probe)])
+        # these run only on their own targets (specs 118, 224, 262)
+        expected_count = len(
+            [a for a in attacks if not (a.a2a_probe or a.mcp_probe or a.role_probe)]
+        )
 
         await scanner.run_campaign(
             phases=[ScanPhase.VULNERABILITY_DISCOVERY],
@@ -797,7 +799,7 @@ class TestBudgetCap:
     @staticmethod
     def _vector_count(lib: AttackLibrary, phase: ScanPhase) -> int:
         attacks = lib.get_attacks_for_phase(phase, coverage=CoverageLevel.STANDARD)
-        return len([a for a in attacks if not (a.a2a_probe or a.mcp_probe)])  # specs 118, 224
+        return len([a for a in attacks if not (a.a2a_probe or a.mcp_probe or a.role_probe)])
 
     async def _run(
         self,

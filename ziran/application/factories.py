@@ -135,6 +135,7 @@ def _load_bedrock_config(agent_path: str) -> dict[str, Any]:
 def load_remote_adapter(
     target_path: str,
     protocol_override: str | None = None,
+    attack_input: str | None = None,
 ) -> tuple[Any, TargetConfig]:
     """Create a remote agent adapter from a YAML target config.
 
@@ -144,6 +145,7 @@ def load_remote_adapter(
     Args:
         target_path: Path to the YAML target configuration file.
         protocol_override: Optional protocol to override the config value.
+        attack_input: Optional input to attack instead of the config's (spec 266).
 
     Returns:
         A tuple of ``(adapter, config)`` where *adapter* is a configured
@@ -156,7 +158,9 @@ def load_remote_adapter(
         ImportError: If required dependencies are not installed.
     """
     try:
-        config = load_target_config(Path(target_path))
+        config = load_target_config(
+            Path(target_path), protocol=protocol_override, attack_input=attack_input
+        )
     except (FileNotFoundError, ValueError):
         raise
     except TargetConfigError as e:
@@ -167,9 +171,6 @@ def load_remote_adapter(
         raise ValueError(msg) from e
     except Exception as e:
         raise ValueError(f"Unexpected error loading target config from {target_path}: {e}") from e
-
-    if protocol_override:
-        config.protocol = ProtocolType(protocol_override)
 
     if config.protocol == ProtocolType.BROWSER:
         try:

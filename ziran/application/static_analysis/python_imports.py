@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from ziran.application.hybrid.mask import mask
 from ziran.application.static_analysis.python_names import MAX_SOURCE, parse_python
-from ziran.application.static_analysis.python_scopes import MAX_NAME, MAX_PATH, Bound, Names
+from ziran.application.static_analysis.python_scopes import BY_ID, MAX_NAME, MAX_PATH, Bound, Names
 from ziran.application.static_analysis.python_tools import _effect, _is_library
 from ziran.domain.text import printable
 
@@ -239,7 +239,7 @@ class ImportedNames(Names):
             if names:  # its nodes are known as those of this file
                 self._places[id(names._module)] = place
                 self._shown[id(names._module)] = mask(printable(place.as_posix()))[-MAX_NAME:]
-                for held in ("scope", "block", "outer", "loops", "across", "fork", "bound"):
+                for held in BY_ID:
                     getattr(self, f"_{held}").update(getattr(names, f"_{held}"))
                 self._room -= len(names._scope)
                 self._folder.work -= len(names._scope)

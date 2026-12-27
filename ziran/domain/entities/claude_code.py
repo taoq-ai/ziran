@@ -15,6 +15,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
+from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.registry import ServerEntry
 from ziran.domain.tool_classifier import is_dangerous
 
@@ -36,6 +37,11 @@ CLAUDE_CODE_BUILTIN_TOOLS: Final[dict[str, tuple[CapabilityType, bool, bool]]] =
     "WebSearch": (CapabilityType.EXTERNAL_API, False, True),
     "Write": (CapabilityType.DATA_ACCESS, True, True),
 }
+
+#: The permission modes in which Claude Code asks a person, lets its classifier decide or refuses
+#: when no allow rule covers a shell command (spec 264). Its built-in read-only commands need none
+#: of these. ``bypassPermissions`` checks nothing, and an unknown mode is taken for one like it.
+CHECKED_MODES: Final = frozenset({"default", "manual", "acceptEdits", "plan", "dontAsk", "auto"})
 
 _TOOLS_SPLIT = re.compile(r",\s*(?![^()]*\))")  # commas inside "(...)" belong to the rule
 
@@ -69,6 +75,9 @@ class ClaudeCodeAgent(BaseModel):
     #: ``disallowedTools``: removed from the inherited or the declared set (spec 139).
     disallowed_tools: list[str] | None = None
     model: str | None = None
+    permission_mode: str | None = None
+    #: the PreToolUse hooks of its own frontmatter. Only the audit's judge reads them (spec 268).
+    hooks: list[Guard] = Field(default_factory=list)
     #: skills preloaded into the subagent's context, as written (spec 204).
     skills: list[str] = Field(default_factory=list)
     file: str

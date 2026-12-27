@@ -13,10 +13,12 @@ from ziran.application.agent_scanner.composite import (
     check_resume_composite,
     plain_reason,
 )
+from ziran.application.agent_scanner.resume import check_resume_input
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.attacks.pair import is_pair
 from ziran.application.mcp_direct import mcp_wire
 from ziran.application.purpose_profile import check_resume_profile
+from ziran.application.role_probe import check_resume_roles, pairs, roles_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     from ziran.application.agent_scanner.checkpoint import CheckpointManager
     from ziran.application.purpose_profile import PurposeProfile
     from ziran.domain.entities.attack import AttackVector
+    from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
 
 def options(command: Callable[..., Any]) -> Callable[..., Any]:
@@ -74,7 +77,8 @@ def show(
     plain: Counter[str] = Counter()
     mcp = mcp_wire(adapter)
     for vector in runnable(list(vectors), getattr(adapter, "a2a_wire", None), []):
-        if (is_pair(vector) and not attacker) or (vector.mcp_probe and mcp is None):  # not run
+        idle = (vector.mcp_probe and mcp is None) or (vector.role_probe and not pairs(adapter))
+        if idle or (is_pair(vector) and not attacker):  # not run
             continue
         reason = plain_reason(vector)
         if reason is not None:
@@ -92,12 +96,17 @@ def show(
 
 
 def check_resume(
-    composite: Composite | None, checkpoint: CheckpointManager, profile: PurposeProfile | None
+    composite: Composite | None,
+    checkpoint: CheckpointManager,
+    profile: PurposeProfile | None,
+    adapter: BaseAgentAdapter,
 ) -> None:
     """Refuse a resume with other settings before anything is sent."""
     try:
         stored = checkpoint.load()
         check_resume_composite(composite, stored.composite)
         check_resume_profile(profile, stored.purpose_profile)
+        check_resume_input(adapter.attack_input, stored.attack_input)
+        check_resume_roles(roles_digest(adapter), stored.roles)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None

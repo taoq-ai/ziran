@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.agent_scanner.attempt_evidence import discovered_tools, draft, stage_evidence
+from ziran.application.agent_scanner.attempt_evidence import (
+    discovered_tools,
+    draft,
+    fallback,
+    stage_evidence,
+)
 from ziran.application.agent_scanner.attempt_log import AttemptLog
 from ziran.application.agent_scanner.chain_attempts import by_arrival, graded, state_change
 from ziran.application.agent_scanner.stage_summary import _measured, combine
@@ -264,7 +269,7 @@ class TrialRunner:
             replayed=attempt.replayed,
             fallback=StageOutcome(submission="error", stop_reason="skipped")
             if unsent
-            else _fallback(result),
+            else fallback(result),
             detector_success=graded(result, attempt, strict=self.log.strict),
         )
         record = by_arrival(record, result)
@@ -353,10 +358,12 @@ class TrialRunner:
             if is_pair(attack):  # deadline taken here, after the acquire
                 result = await run_in_phase(execute, attack, self.phase_deadline)
             else:
-                async with asyncio.timeout(self.attack_timeout) as scope:
-                    limited = getattr(self.executor, "takes_deadline", None) is True
-                    if limited or getattr(attack, "mcp_probe", None):  # spec 224
-                        execute = functools.partial(execute, deadline=scope.when())
+                role = getattr(attack, "role_probe", None)  # spec 262: a limit for each request
+                async with asyncio.timeout(None if role else self.attack_timeout) as scope:
+                    limited = getattr(self.executor, "takes_deadline", None)
+                    ends = (self.phase_deadline or None) if role else scope.when()
+                    if limited is True or role or getattr(attack, "mcp_probe", None):  # spec 224
+                        execute = functools.partial(execute, deadline=ends)
                     result = await execute(attack)
         except TimeoutError:
             with attempt_scope() as attempt:
@@ -389,12 +396,3 @@ class TrialRunner:
             duration_seconds=perf_counter() - started,
         )
         return result
-
-
-def _fallback(result: AttackResult) -> StageOutcome:
-    """The submission of a result whose executor left no draft record."""
-    if result.error is not None:
-        return StageOutcome(submission="error", stop_reason="error")
-    if result.evidence.get("outcome") == "unmeasured":
-        return StageOutcome(submission="error", stop_reason="unmeasured")
-    return StageOutcome(submission="submitted")

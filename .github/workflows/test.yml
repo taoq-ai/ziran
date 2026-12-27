@@ -122,6 +122,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        # a pull request to main uses the Python versions that release.yml tests
+        python-version: ${{ fromJSON(github.base_ref == 'main' && '["3.11", "3.12", "3.13"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -131,10 +135,10 @@ jobs:
         with:
           version: "latest"
 
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies with all extras
         run: uv sync --frozen --group test --extra all
@@ -178,6 +182,50 @@ jobs:
             --junitxml=flow-adapters.xml
           if grep -q "<skipped" flow-adapters.xml; then
             echo "::error::a flow adapter test was skipped; the job needs every SDK installed"
+            exit 1
+          fi
+
+  sandbox:
+    # spec 265: `ziran sandbox --check` on the runner's Docker, which runs as root, and its rootless
+    # Podman. ziran pulls nothing, so the images come from a step here. A skipped test fails the job.
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
+
+      - uses: astral-sh/setup-uv@v7
+        if: needs.changes.outputs.code == 'true'
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        if: needs.changes.outputs.code == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the test group
+        if: needs.changes.outputs.code == 'true'
+        run: uv sync --frozen --group test
+
+      - name: Pull the image of the gate and a Node one into both engines
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          for image in python:3.12-slim node:22-slim; do
+            docker pull --quiet "docker.io/library/$image"
+            podman pull --quiet "docker.io/library/$image"
+          done
+
+      - name: Run the sandbox tests, skips fail
+        if: needs.changes.outputs.code == 'true'
+        run: |
+          uv run pytest tests/integration/test_sandbox_engines.py -m integration -rs \
+            --junitxml=sandbox.xml
+          if grep -q "<skipped" sandbox.xml; then
+            echo "::error::a sandbox test was skipped; the job needs Docker, Podman and the image"
             exit 1
           fi
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -287,3 +288,27 @@ async def test_a_direct_tool_call_names_the_new_origin(servers: tuple[Server, Se
     reply = await wire.call("read", {}, 5)
     await wire.close()
     assert other.url in (reply.error or "") and not reply.answered and other.seen == []
+
+
+@pytest.mark.parametrize("protocol", ["rest", "openai", "mcp", "a2a"])
+async def test_the_token_of_the_second_user_is_not_read_from_a_redirect(
+    servers: tuple[Server, Server], protocol: str
+) -> None:
+    target, other = servers
+    adapter = _adapter(
+        target.url, protocol, auth=API_KEY, peer_auth={"type": "bearer", "token": "tok-second-1"}
+    )
+    target.location = other.url
+    with contextlib.suppress(ProtocolError):  # MCP gives a reply that is no answer
+        await adapter.invoke("hello")
+    target.location = "http://tok-second-1.localhost:9"
+    for _ in range(2):  # two sessions, one sentence
+        peer = adapter.second_user()
+        assert peer is not None
+        with contextlib.suppress(ProtocolError):
+            async with peer as second:
+                await second.invoke("hello")
+    await adapter.close()
+    own, said = adapter.scan_warnings
+    assert other.url in own and other.seen == []
+    assert "redirects the second user to another origin. " in said and "tok-second" not in said

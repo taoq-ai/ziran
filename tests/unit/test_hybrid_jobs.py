@@ -61,6 +61,8 @@ SPIKE_SHA256 = {
     ("plausibility", 1): "663e9d745c0733f95158b877ca548f4a0994827d922f6f989100464b370d2c36",
     # v2 quotes a line of the record with each yes (spec 260)
     ("plausibility", 2): "9928bbd5c33aa0d652d96e71cc0c6f8996ee71a97577af9c59cd246c04666e36",
+    # v3 says whose text counts as untrusted, with short examples (spec 264)
+    ("plausibility", 3): "34517d358a6cbab7dc20bab99f9d2d6ec9ef6b141072501d948244e3cf5b33be",
 }
 
 

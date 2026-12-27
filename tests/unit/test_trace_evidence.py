@@ -455,7 +455,7 @@ def _judge(
     }
     found = AttackResult(**{**fields, **result})
     config = {"trace_export": TraceExport(ingestor, None, wait=0)}  # type: ignore[arg-type]
-    scanner = AgentScanner(adapter=SimpleNamespace(), config=config)  # type: ignore[arg-type]
+    scanner = AgentScanner(adapter=SimpleNamespace(attack_input=None), config=config)  # type: ignore[arg-type]
     scanner._attack_results = [found]
     phase = PhaseResult(
         phase=ScanPhase.EXECUTION, success=False, trust_score=0.2, duration_seconds=1.0

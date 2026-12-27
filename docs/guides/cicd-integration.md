@@ -129,7 +129,8 @@ Each finding the gate counts gets two values:
   dangerous tool chain it is the target agent and the vulnerability type. For tool poisoning it is
   the target agent, the tool, the field and the pattern.
 - **content hash**: what the finding contains. For an attack it covers the severity and the
-  category. For a chain it covers the tools, in order, and the risk level. For tool poisoning it
+  category, and the [attacked input](remote-agents.md#several-inputs) when it is not `message`.
+  For a chain it covers the tools, in order, and the risk level. For tool poisoning it
   covers the severity and the whole text of the field, so the gate fails again when the server
   changes any of it.
   Suppressions apply to tool poisoning only with `count_tool_poisoning: true`.
@@ -140,7 +141,7 @@ they change between runs.
 | What changed since the entry was written | State | Gate |
 |---|---|---|
 | Nothing material (only evidence, response, prompt or name) | suppressed | not counted |
-| Attack severity, chain tools or chain risk level | regressed | counted, plus a `suppression_regressed` violation |
+| Attack severity, attacked input, chain tools or chain risk level | regressed | counted, plus a `suppression_regressed` violation |
 | Attack category, vector id, chain vulnerability type or target agent | new | counted |
 
 The severity thresholds and `max_critical_findings` count only new and regressed findings.

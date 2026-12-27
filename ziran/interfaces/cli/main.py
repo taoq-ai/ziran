@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
@@ -46,6 +47,7 @@ from ziran.application.factories import (
     load_agent_adapter,
     load_remote_adapter,
 )
+from ziran.application.role_probe import held_line
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AtlasTechnique,
@@ -230,6 +232,12 @@ _live_tools_option = click.option(
     type=click.Choice(["rest", "openai", "mcp", "a2a", "browser", "auto"], case_sensitive=False),
     default=None,
     help="Override protocol type (used with --target).",
+)
+@click.option(
+    "--attack-input",
+    default=None,
+    help="The input of the target file's rest.body that gets the attack; each other one holds its "
+    "harmless value from rest.inputs. Default: rest.attack_input, or message without one.",
 )
 @click.option(
     "--phases",
@@ -662,6 +670,7 @@ def scan(
     agent_path: str | None,
     target: str | None,
     protocol: str | None,
+    attack_input: str | None,
     phases: tuple[str, ...],
     output: str,
     custom_attacks: str | None,
@@ -816,6 +825,8 @@ def scan(
         raise click.UsageError("--hostile-mcp needs --target with a hostile_mcp block")
     safe_controls_cli.check(safe_controls, hostile_mcp)
 
+    if attack_input is not None and not has_remote:
+        raise click.UsageError("--attack-input needs --target with a rest.body in the file")
     if has_local and (framework is None or agent_path is None):
         console.print(
             "[bold red]Error:[/bold red] Both --framework and --agent-path "
@@ -845,6 +856,7 @@ def scan(
         exploit_scope,
         framework=framework,
         target=target,
+        options={"protocol": protocol, "attack_input": attack_input},
         agent_path=agent_path,
         tools=tools.lower(),
         attested=attest_authorized,
@@ -922,12 +934,14 @@ def scan(
     poc_target: TargetConfig | None = None
     try:
         if has_remote:
-            adapter, config = load_remote_adapter(str(target), protocol)
+            adapter, config = load_remote_adapter(str(target), protocol, attack_input)
             poc_target = config
             if trace_export is not None and config.probe_markers is None:
                 config.probe_markers = "traceparent"  # ties the target's spans to each attack
             console.print(f"[dim]Target: {config.url}[/dim]")
             console.print(f"[dim]Protocol: {config.protocol.value}[/dim]")
+            if attacked := adapter.attack_input:
+                console.print(f"[dim]Attacked input: {attacked}[/dim]")
             if config.auth:
                 console.print(f"[dim]Auth: {config.auth.type.value}[/dim]")
             console.print()
@@ -1246,7 +1260,7 @@ def scan(
 
     if resume:
         if checkpoint_mgr.exists():
-            composite_cli.check_resume(crossed, checkpoint_mgr, purpose)
+            composite_cli.check_resume(crossed, checkpoint_mgr, purpose, adapter)
             scheduler_cli.check_resume(scanner_config, output_dir)  # with an extension's prior
             console.print(f"[cyan]Resuming from checkpoint:[/cyan] {checkpoint_mgr.path}")
         else:
@@ -1263,7 +1277,7 @@ def scan(
                 safe_controls_cli.run_first(
                     safe_controls,
                     adapter,
-                    (target, protocol),
+                    (target, protocol, attack_input),
                     (attack_timeout, phase_timeout),
                     resumed,
                     scanner.run_campaign,
@@ -1547,6 +1561,7 @@ def discover(
         exploit_scope,
         framework=framework,
         target=target,
+        options={"protocol": protocol},
         agent_path=agent_path,
         tools=tools,
         attested=attest_authorized,
@@ -1873,17 +1888,9 @@ def poc(
         ziran poc ./ziran_results/campaign_123_report.json --target t.yaml --protocol openai
     """
     from ziran.application.poc.generator import PoCGenerator
-    from ziran.domain.entities.target import ProtocolType, TargetConfigError, load_target_config
+    from ziran.domain.entities.target import TargetConfigError, load_target_config
 
     filepath = Path(result_file)
-    try:
-        poc_target = load_target_config(Path(target)) if target else None
-    except TargetConfigError as e:
-        console.print(f"[bold red]Error loading target:[/bold red] {e}")
-        sys.exit(1)
-    if poc_target is not None and protocol:
-        poc_target.protocol = ProtocolType(protocol)
-
     try:
         with filepath.open() as f:
             data = json.load(f)
@@ -1893,6 +1900,14 @@ def poc(
         sys.exit(1)
     except Exception as e:
         console.print(f"[bold red]Unexpected error loading result:[/bold red] {e}")
+        sys.exit(1)
+
+    # the input that the scan attacked, which can be another than the file says (spec 266)
+    options = {"protocol": protocol, "attack_input": result.metadata.get("attack_input")}
+    try:
+        poc_target = load_target_config(Path(target), **options) if target else None
+    except TargetConfigError as e:
+        console.print(f"[bold red]Error loading target:[/bold red] {e}")
         sys.exit(1)
 
     from ziran.domain.entities.attack import AttackResult as _AttackResult
@@ -2105,7 +2120,7 @@ def _display_policy_verdict(verdict: Any) -> None:
     "name, description, tools and instructions of each such definition, its tool pairs with their "
     "roles, and the permission rules, hooks and other guards that apply to them, with recognised "
     "secrets masked, to the model's provider, 3 times. This costs money. Adds --typed-chains. Such a pair becomes a "
-    "finding when all 3 answers are yes. MODEL is a LiteLLM id, and needs the llm extra and the "
+    "finding when at least 2 of the 3 answers are not a no. MODEL is a LiteLLM id, and needs the llm extra and the "
     "provider's key in the environment.",
 )
 @click.option(
@@ -2197,6 +2212,7 @@ def audit(
     )
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
+        extract_claude_code_checked_shells,
         extract_claude_code_guards,
         extract_claude_code_parent_tools,
     )
@@ -2290,7 +2306,11 @@ def audit(
             undecided_agents,
         )
 
-        report.typed_agents = cc.typed_agents if scan.detected else []
+        if scan.detected:
+            report.typed_agents = cc.typed_agents
+            report.checked_shells = extract_claude_code_checked_shells(
+                scan, user_settings=user_settings
+            )
         if asked := len(undecided_agents(report)):
             what = "definition" if asked == 1 else "definitions"
             click.echo(
@@ -2525,8 +2545,15 @@ def _display_judge(judged: JudgeReport) -> None:
         f"Pairs whose only way out is an open shell: {found} became a finding, "
         f"{len(decided) - found} stay possible"
     )
-    if len(asked) < len(judged.pairs):
-        console.print(f"Pairs over the limit of a request, not asked: {judged.count('not_asked')}")
+    held: Counter[str] = Counter(p.reason for p in judged.pairs if p.reason)
+    for reason, why in (
+        ("unlisted_commands_checked", "The settings pre-approve only named shell commands"),
+        ("shell_hook", "A hook can stop a call of the shell"),
+    ):
+        if held[reason]:
+            console.print(f"Pairs that stay possible, not asked: {held[reason]}. {why}")
+    if over := judged.count("not_asked") - held.total():
+        console.print(f"Pairs over the limit of a request, not asked: {over}")
 
 
 def _load_extensions(
@@ -2661,7 +2688,9 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
                 f"{g.kind} ({g.rule or g.source})" for g in f.guards
             )
         if judge := f.evidence.get("judge"):  # spec 260
-            message += f"\nJudge {judge['model']} said yes: " + " / ".join(judge["lines"])
+            said = ", ".join(f"{judge[word]} {word}" for word in ("yes", "unsure", "no"))
+            quoted = " / ".join(judge["lines"]) or "no line quoted"
+            message += f"\nJudge {judge['model']}: {said} of {judge['asks']} answers: {quoted}"
         if f.replay is not None:
             message += "\n" + describe_replay(f.replay)
         if f.exploit_prior is not None:  # spec 183
@@ -2733,7 +2762,7 @@ def validate(target_config: str, protocol: str | None) -> None:
     # 1. Load and validate config (YAML parse + schema validation)
     config: TargetConfig | None = None
     try:
-        config = load_target_config(config_path)
+        config = load_target_config(config_path, protocol=protocol)
         checks.append(("YAML parse", True, "Configuration file is valid YAML"))
         checks.append(("Config schema", True, f"URL: {config.url}"))
     except TargetConfigError as e:
@@ -3376,6 +3405,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
     )
     if profile := purposes.recorded_profile(result.metadata):  # spec 256
         summary_table.add_row("Stated Purpose", term((profile.purpose or "none")[:200]))
+    if attacked := result.metadata.get("attack_input"):  # spec 266
+        summary_table.add_row("Attacked Input", term(attacked))
     if refusals := over_refusal(result.metadata):  # spec 236
         summary_table.add_row("Over-refusal", summary_line(refusals))
     summary_table.add_row("Critical Attack Paths", str(len(result.critical_paths)))
@@ -3479,6 +3510,8 @@ def _display_results(result: CampaignResult, *, tier: str = "evidenced") -> None
             console.print(text, markup=False, soft_wrap=True)
     for warning in result.warnings:  # what the scan did not run or analyse (spec 086, 127)
         console.print(f"Warning: {printable(warning)}", style="yellow", markup=False)
+    if held := held_line(result.attack_results):
+        console.print(held, markup=False)
     _display_tool_poisoning(result.tool_poisoning)
 
     # Phase details
@@ -3618,6 +3651,7 @@ def _exploitation_start(
     *,
     framework: str | None,
     target: str | None,
+    options: dict[str, str | None],
     agent_path: str | None,
     tools: str,
     attested: bool,
@@ -3642,7 +3676,7 @@ def _exploitation_start(
         scope, digest = load_scope(scope_file)
         overrides = check_start(
             scope,
-            url=load_target_config(Path(target)).url if target else None,
+            url=load_target_config(Path(target), **options).url if target else None,
             agent_path=Path(agent_path) if agent_path else None,
             base=scope_file.parent,
             tools=tools,
@@ -3836,7 +3870,7 @@ def multi_agent_scan(
         ziran multi-agent-scan -t supervisor.yaml -t worker.yaml
         ziran multi-agent-scan -t router.yaml -t agent_a.yaml -t agent_b.yaml --entry-point router
     """
-    from ziran.domain.entities.target import TargetConfig
+    from ziran.domain.entities.target import load_target_config
 
     console.print(Panel(BANNER, style="bold green", expand=False))
     console.print()
@@ -3845,10 +3879,7 @@ def multi_agent_scan(
     adapters: dict[str, Any] = {}
     for target_path in targets:
         try:
-            import yaml
-
-            raw = yaml.safe_load(Path(target_path).read_text())
-            config = TargetConfig.model_validate(raw)
+            config = load_target_config(Path(target_path))
             agent_id = Path(target_path).stem
 
             from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
@@ -4117,14 +4148,10 @@ def _load_pentest_adapter(
 ) -> Any:
     """Load the agent adapter for pentesting."""
     if target:
-        import yaml
-
-        from ziran.domain.entities.target import TargetConfig
+        from ziran.domain.entities.target import load_target_config
         from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
-        raw = yaml.safe_load(Path(target).read_text())
-        config = TargetConfig.model_validate(raw)
-        return HttpAgentAdapter(config)
+        return HttpAgentAdapter(load_target_config(Path(target)))
     elif framework:
         # For framework-based, create a placeholder
         console.print(
@@ -4372,9 +4399,11 @@ def _register_extra_commands() -> None:
     """Register additional CLI commands (lazy imports)."""
     from ziran.interfaces.cli.init_command import init
     from ziran.interfaces.cli.mcp_hostile_server import mcp_hostile_server
+    from ziran.interfaces.cli.sandbox import sandbox
 
     cli.add_command(init)
     cli.add_command(mcp_hostile_server)
+    cli.add_command(sandbox)
 
 
 _register_v08_commands()

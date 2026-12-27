@@ -191,6 +191,12 @@ CODE_TOOLS: Mapping[str, Literal["shell", "interpreter"]] = {
     "shell": "shell",
 }
 
+
+def names_code(name: str) -> bool:
+    """Whether the name alone says that the tool runs code. A schema can say so of others."""
+    return canonical_tool_name(name) in {"shell_execute", "execute_code"} or name in CODE_TOOLS
+
+
 #: Reviewed ports of the Claude Code built-ins (spec 181): the model fills each argument and
 #: reads each result. Read from the Claude Code tool reference; applied only to a record its
 #: producer marked as the client's built-in, never by a matching name alone. Arguments marked

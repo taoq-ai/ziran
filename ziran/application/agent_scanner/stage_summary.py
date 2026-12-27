@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.remote_receiver import strongest_arrival
 from ziran.application.agent_scanner.tool_extraction import all_extracted
+from ziran.application.role_probe import over_trials
 from ziran.application.stats import asr_at, wilson
 from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import chain_key
@@ -283,6 +284,7 @@ def combine(
                 **shown.evidence,
                 **all_extracted(ran),
                 **strongest_arrival(ran),
+                **over_trials(ran),
                 "trials": summary,
             },
             "receiver_log": receipts,
