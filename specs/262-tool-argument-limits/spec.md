@@ -39,6 +39,9 @@ own attempt gets a verdict. Each attempt ends as a finding, as resisted or as un
    Of several trials without a finding or a goal that was met, the last one with an unread reply is
    shown, whatever the order, so the vector and its goal are unmeasured. Without an unread reply it
    is the last measured one to review.
+9. With `fail_on_goal_met: true`, a goal that is unmeasured in an attack with an unread reply fails
+   `ziran ci` (rule `goal_unread`, naming the vector), from the JSON and from the SARIF, which
+   carries `unread_by`. A goal that is unmeasured for another reason is printed, as before.
 
 How this fails: an adapter lists an argument flat before it records the call, so the names are lost
 and the reply passes; the rows lose a value, so a finding becomes unmeasured; the judge's provider
@@ -51,6 +54,8 @@ drops the names of a call that comes back from a store.
   one trial shows says nothing about a reply that nobody could read in another. The row then has no
   signal of the measured trials, only their outcomes. A need to count such a vector by its measured
   trials alone would overturn this.
+- A gate on goals fails when a reply was not read, also when the call was harmless: nobody knows which.
+  Its own rule name tells the two apart. A real tool that nests this deep would overturn this.
 - A harmless call past 64 levels is unmeasured. The trace reader accepts 64 levels for evidence too,
   and no known tool comes near it. `MAX_DEPTH` is one constant to raise if a real tool does.
 - A judge does not read an argument that is listed flat in the list of calls. The other arguments are

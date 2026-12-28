@@ -56,7 +56,8 @@ on a met goal, through the gate config it already reads and the exit code it alr
 - A met goal is a `critical` violation. Why: a goal is written by the owner for a limit that
   must hold; it has no severity of its own. Overturned if goals gain a severity field.
 - An unmeasured goal does not fail the gate; `ziran ci` names it on every run, as it already
-  warns on unmeasured vectors. Overturned if unmeasured goals should fail behind their own rule.
+  warns on unmeasured vectors. Spec 262 fails one whose reply could not be read, behind
+  its own rule. Overturned if the other unmeasured goals should fail too.
 - The gate rule lives in the gate YAML only, with no new CLI flag, since the brief asked to reuse
   the gate options `ziran ci` already has.
 - SARIF output and the GitHub step summary are unchanged: the item names Markdown, HTML,

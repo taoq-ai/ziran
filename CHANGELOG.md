@@ -196,6 +196,9 @@
   without evidence from another detector the attack is `unmeasured`.
 - With `--trials`, such a trial is shown before every measured one, whatever the order. The vector
   and its goal are then `unmeasured`, unless another trial is a finding or met the goal.
+- With `fail_on_goal_met: true`, `ziran ci` also fails on a goal that is `unmeasured` because a reply could not
+  be read (rule `goal_unread`). A goal that is unmeasured for another reason does not fail it, as before. The
+  SARIF carries `unread_by` on such a result, so it gates like the JSON.
 - See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
 
 ### Forced calls on a chain's path

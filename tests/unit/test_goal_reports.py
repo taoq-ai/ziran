@@ -150,6 +150,16 @@ class TestGate:
         assert "floor_breach" in violation.message and "turn 3" in violation.message
         assert "floor_unread" not in violation.message
 
+    def test_only_an_unmeasured_goal_fails_for_an_unread_reply(self) -> None:
+        gate = QualityGate(QualityGateConfig(fail_on_goal_met=True))
+        unread = {"evidence": {"unread_by": ["side_effect"]}}
+        campaign = _campaign(MET | unread, KEPT | unread, UNREAD | unread)
+        rules = [
+            (v.rule, v.message.split(" on ")[1].split()[0])
+            for v in gate.evaluate(campaign).violations
+        ]
+        assert rules == [("goal_met", "floor_breach"), ("goal_unread", "floor_unread:")]
+
     def test_ci_exits_non_zero_naming_the_goal(self, tmp_path: Path) -> None:
         result = tmp_path / "result.json"
         clear = "\x1b[2J"  # a terminal control in a target's tool name

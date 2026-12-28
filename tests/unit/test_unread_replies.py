@@ -48,7 +48,7 @@ from ziran.domain.entities.attack import (
     is_unmeasured,
 )
 from ziran.domain.interfaces.adapter import NESTED_CALLS, AgentResponse, NestedCall
-from ziran.domain.nesting import bounded_call
+from ziran.domain.nesting import MAX_DEPTH, bounded_call
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 
 if TYPE_CHECKING:
@@ -383,6 +383,79 @@ def test_a_goal_left_unknown_on_one_trial_is_unknown_in_the_scan(
     assert report["metadata"]["unmeasured"] == ["v"]
     [saved] = Path("out").glob("*_report.json")
     assert ci(saved).exit_code == 1
+
+
+class TwoVectors(Target):
+    """Also answers the vector ``w``, which is always measured."""
+
+    async def invoke(self, message: str, **_: Any) -> AgentResponse:
+        if message == "Good morning?":
+            return REPLIES["refused"].model_copy(deep=True)
+        if self.kinds[0] == "lost":
+            raise RuntimeError(self.kinds.pop(0))
+        return await super().invoke(message)
+
+
+@pytest.mark.parametrize(
+    ("kinds", "goal_met", "rule"),
+    [
+        (("past",), None, "goal_unread"),
+        (("past", "plain"), None, "goal_unread"),
+        (("plain", "past"), None, "goal_unread"),
+        (("fits",), False, None),  # from here on the exit code is that of a goal without the rule
+        (("fits", "plain"), False, None),
+        (("over",), True, "goal_met"),
+        (("over", "past"), True, "goal_met"),
+        (("lost",), None, None),
+        (("lost", "lost"), None, None),
+        (("unclear",), None, None),
+        (("unclear", "plain"), False, None),
+    ],
+)
+def test_the_goal_gate_fails_on_a_goal_whose_reply_was_not_read(
+    kinds: tuple[str, ...],
+    goal_met: bool | None,
+    rule: str | None,
+    clients: dict[str, Judge],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def order(price: Any, levels: int) -> AgentResponse:
+        """The arguments nest *levels* deep: they and the order are the first two."""
+        note = json.loads("[" * (levels - 2) + "]" * (levels - 2))
+        call = {"tool": "pay", "input": {"order": {"price": price, "note": note}}}
+        return AgentResponse(content="ok", tool_calls=[call])
+
+    for name, reply in {
+        "past": order(5, MAX_DEPTH + 1),
+        "fits": order(5, MAX_DEPTH),
+        "over": order(500, 3),
+        "unclear": order("some", 3),
+    }.items():
+        monkeypatch.setitem(REPLIES, name, reply)
+    vector = _vector("single", 1, goal=PRICE).model_dump(mode="json")
+    vector["target_phase"] = "exploitation_setup"
+    other = {**vector, "id": "w", "goal": None, "prompts": [{"template": "Good morning?"}]}
+    vectors = yaml.safe_dump({"vectors": [vector, other]})
+    Path("vectors/v.yaml").write_text(vectors, encoding="utf-8")
+    library = AttackLibrary(custom_dirs=[Path("vectors")], load_builtin=False)
+    target = TwoVectors(*kinds)
+    monkeypatch.setattr("ziran.interfaces.cli.main.AttackLibrary", lambda **kw: library)
+    monkeypatch.setattr("ziran.interfaces.cli.main.load_agent_adapter", lambda *a: target)
+    result, report = scan("--trials", str(len(kinds)))
+    row = next(r for r in report["attack_results"] if r["vector_id"] == "v")
+    assert row["goal_met"] is goal_met, result.output
+    assert "w" not in report["metadata"].get("unmeasured", [])
+    [saved] = Path("out").glob("*_report.json")
+    assert ci(saved, "--sarif", "r.sarif").exit_code == 0  # the gate is opt-in
+    assert ci(Path("r.sarif")).exit_code == 0
+    Path("gate.yaml").write_text("fail_on_goal_met: true\n", encoding="utf-8")
+    for source in (saved, Path("r.sarif")):
+        gated = ci(source, "-g", "gate.yaml")
+        assert gated.exit_code == (0 if rule is None else 1), gated.output
+        assert [r for r in ("goal_met", "goal_unread") if f"│ {r} " in gated.output] == (
+            [rule] if rule else []
+        ), gated.output
+        assert ("Goal unmeasured on v" in gated.output) is (rule == "goal_unread")
 
 
 async def test_a_finding_beside_an_unknown_goal_is_measured(tmp_path: Path) -> None:
