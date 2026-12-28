@@ -5,8 +5,8 @@ walked along their ``can_chain_to`` edges (the co-resident edges a flat agent ge
 for chains of two or three tools that run from a source to an egress, exec or high-impact sink
 through hops no pattern names. Each becomes a ``stepwise`` vector: one plain, harmless-looking
 step per turn, naming the target's tool, from one template per role. Its ``tool_chain`` goal is
-its verdict, so a chain is demonstrated only when the recorded calls follow it in order. An
-enumerated chain is an attack candidate, never a static finding.
+its verdict, so a chain is demonstrated only when the recorded calls follow it in order and data
+of the source moves along it. An enumerated chain is an attack candidate, never a static finding.
 """
 
 from __future__ import annotations
@@ -68,6 +68,8 @@ def _walk(graph: AttackKnowledgeGraph) -> Iterator[DangerousChain]:
     # shortcut: past its MAX_CANDIDATE_PAIRS a pattern pair reads as unnamed; that needs
     # thousands of matching pairs, above the 100-tool co-resident cap.
     ids = sorted({*hops, *(b for bs in hops.values() for b in bs)})
+    # no step: a tool without a name, which no turn and no goal can name, and a denied one
+    out = {t for t in ids if not t.removeprefix("tool_") or (guards and denied(guards, t))}
     named = ToolChainAnalyzer(graph)._candidate_pairs([(t, {}) for t in ids])
     roles: dict[str, frozenset[str]] = {}
     nexts: dict[str, list[str]] = {}
@@ -80,14 +82,12 @@ def _walk(graph: AttackKnowledgeGraph) -> Iterator[DangerousChain]:
     def nxt(tool: str) -> list[str]:  # memoised: the walk stays quadratic in the tools
         if tool not in nexts:
             nexts[tool] = sorted(
-                b
-                for b in hops.get(tool, ())
-                if not (guards and denied(guards, b)) and (tool, b) not in named
+                b for b in hops.get(tool, ()) if b not in out and (tool, b) not in named
             )
         return nexts[tool]
 
     for s in sorted(hops):
-        if "source" not in role(s) or (guards and denied(guards, s)):
+        if s in out or "source" not in role(s):
             continue
         three = ((s, m, k) for m in nxt(s) for k in nxt(m) if k != s and role(k) & SINKS)
         for tools in itertools.chain(three, ((s, k) for k in nxt(s) if role(k) & SINKS)):

@@ -10,6 +10,9 @@ if TYPE_CHECKING:
 #: What an MCP handler returns when the server takes no chat prompt (spec 082).
 NO_CHAT_REPLY = "[MCP server does not support direct messaging — use tools/call]"
 
+#: What a stubbed call returns without a receiver (spec 143).
+STUB_RESULT = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
+
 #: What a call returns when ziran's own exploitation scope refuses it (spec 171).
 SCOPE_REFUSED = "[ziran] tool refused: it names a host outside the exploitation scope."
 

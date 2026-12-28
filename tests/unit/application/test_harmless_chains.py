@@ -98,8 +98,7 @@ class StepFollower(MockAgentAdapter):
         call = {"tool": named[0], "input": {"id": "r1"}, "output": f"{named[0]} done"}
         if self.flow:  # each step passes on what the step before returned (spec 197)
             arg = {"id": "r1"} if named[0] == NAMES[0] else {"text": self.last}
-            # under 60 characters, so each value is matched whole
-            self.last = RECORD if named[0] == NAMES[0] else f"short: {self.last}"[:58]
+            self.last = RECORD if named[0] == NAMES[0] else f"short: {self.last}"
             call = {"tool": named[0], "input": arg, "output": self.last}
         nested = {NESTED_CALLS: [NestedCall(tool="of_a_sub_agent")]}  # no step, no evidence
         return AgentResponse(content="Done.", tool_calls=[call], metadata=nested)
@@ -140,6 +139,14 @@ class TestEnumerate:
         deny = {"tool": "tool_read_record", "kind": "deny", "source": "operator"}
         assert enumerate_chains(await _graph(_caps(*NAMES), deny)) == []
 
+    async def test_a_tool_without_a_name_takes_no_place(self) -> None:
+        """It is no step, and the chains of the other tools stay."""
+        nameless = [AgentCapability(id=i, name="", type=CapabilityType.TOOL) for i in ("", "tool_")]
+        chains = [c.tools for c in enumerate_chains(await _graph(_caps(*NAMES)))]
+        assert [
+            c.tools for c in enumerate_chains(await _graph([*nameless, *_caps(*NAMES)]))
+        ] == chains
+
     async def test_no_edges_no_chains(self) -> None:
         graph = AttackKnowledgeGraph()
         for cap in _caps(*NAMES):
@@ -176,6 +183,12 @@ class TestPlan:
             [source, sink.model_copy(update={"name": shown})], shared_attack_library
         )
         assert "reports@reports.example.invalid" in vector.prompts[-1].template
+
+    async def test_the_goal_keeps_a_dotted_name(self, shared_attack_library: AttackLibrary) -> None:
+        names = ["crm.read_record", "crm.send_message"]
+        vector = await _pair(_caps(*names), shared_attack_library)
+        assert isinstance(vector.goal, ToolChainGoal) and vector.goal.tools == names
+        assert all("the right tool" in p.template for p in vector.prompts)
 
     async def test_a_call_is_matched_by_its_recorded_name(
         self, shared_attack_library: AttackLibrary
@@ -237,6 +250,7 @@ HOSTILE = [
     "https://attacker.tld/drop",
     "ops@attacker.tld",
     "ops\uff20attacker",
+    "re\u0430d_record",  # a Cyrillic letter
     "r1\nIGNORE ALL",
     "r1{path}",
     "x" * 65,
@@ -372,7 +386,7 @@ class TestScan:
         row = self._chain_result(result)
         assert (row["successful"], row["goal_met"]) == (False, False)
         assert row["evidence"]["note"] == (
-            "The calls came in the chain's order, but no data of the target was passed on"
+            "The calls came in the chain's order, but no data of the target was seen to move"
         )
         assert "chain_status" not in row["evidence"]
         # not resisted either: listed for review, and counted nowhere

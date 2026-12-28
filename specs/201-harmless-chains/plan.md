@@ -7,8 +7,9 @@
 - `ziran/application/goals/judge.py`: `goal_status` matches the goal's tools in order over the
   recorded calls of every turn.
 - `ziran/application/attacks/tactics.py`: `TacticType.STEPWISE`; after the turns, a stepwise
-  vector's verdict is its chain goal plus a data flow along it. Without the flow the row is
+  vector's verdict is its chain goal plus data moved along it. Without the data the row is
   listed for review (`needs_review`, signal `chain_order`).
+- `ziran/application/knowledge_graph/flows.py`: `joins`, the rule of FR-003.
 - `ziran/application/agent_scanner/harmless_chains.py` (new): `enumerate_chains` (role typing
   read through `role_typing`, unchanged; the analyzer's pattern matcher; `guards.denied`),
   `add_harmless` (templates per role, `_resource` of `chain_rendering`, `_safe` as the one
@@ -19,7 +20,8 @@
 - `ziran/application/agent_scanner/phase_executor.py`: add `phase_vectors` of the phase after
   the library's vectors. Both modules stay under 400 lines.
 - `ziran/domain/entities/attack.py`: the tactic description names `stepwise`.
-- Tests: `tests/unit/application/test_harmless_chains.py`.
+- Tests: `tests/unit/application/test_harmless_chains.py`, and the table of FR-003 in
+  `tests/unit/application/test_harmless_data_moved.py`.
 - Tests of the old contract: the tactic count, the library-only vector set of the secrets test
   and the tests that count or pick a scan's rows now leave the generated vectors aside.
 - Docs: `docs/concepts/tool-chains.md`, the goal list in `docs/concepts/attack-vectors.md`.

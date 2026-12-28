@@ -19,3 +19,6 @@
   over every text field of a capability; run red first
 - [x] T011 Make only a demonstrated chain a finding (FR-003): calls in order without data are
   listed for review; run red first
+- [x] T012 Decide by one rule whether data moved (FR-003): write its table of cases as a test and
+  run it red, then the rule; keep a tool without a name and an argument that is no JSON value from
+  stopping a scan

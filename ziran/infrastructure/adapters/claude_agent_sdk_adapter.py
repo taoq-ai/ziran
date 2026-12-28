@@ -45,11 +45,8 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.tool_intercept import (
-    STUB_RESULT,
-    InterceptsTools,
-    ToolIntercept,
-)
+from ziran.domain.replies import STUB_RESULT
+from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 try:

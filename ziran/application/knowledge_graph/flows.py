@@ -19,15 +19,28 @@ import hmac
 import json
 import secrets
 from dataclasses import dataclass
+from functools import cache
+from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
-from ziran.application.detectors.provenance import atoms, call_args, call_name, found, norm, parts
+from ziran.application.detectors.provenance import (
+    _leaves,
+    atoms,
+    call_args,
+    call_name,
+    found,
+    norm,
+    parts,
+)
+from ziran.application.goals.judge import _errored
 from ziran.application.knowledge_graph.graph import NodeType
 from ziran.application.knowledge_graph.role_typing import SINKS, keyword_roles
 from ziran.application.knowledge_graph.trifecta import _legs
 from ziran.domain.canary import CANARY_ID, contains_canary
+from ziran.domain.entities.goal import ERROR_MARKERS
+from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED, STUB_RESULT
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -104,7 +117,8 @@ def _moved(args: object, result: str, prompt: str) -> list[str]:
 
 def _encoded(args: object, result: str, prompt: str) -> list[str]:
     """Scan canaries in *result* that *args* carry encoded (base64, hex, reversed, percent)."""
-    text = json.dumps(args, ensure_ascii=False)
+    # an in-process tool can be given values and keys that JSON has not
+    text = json.dumps(args, ensure_ascii=False, default=str, skipkeys=True)
     return [
         norm(c)
         for c in dict.fromkeys(CANARY_ID.findall(result))
@@ -114,20 +128,50 @@ def _encoded(args: object, result: str, prompt: str) -> list[str]:
     ]
 
 
-def joins(calls: Sequence[dict[str, Any]], first: int, last: int, prompt: str) -> bool:
-    """Whether flows lead, in one run's *calls*, from call *first* to call *last* (spec 201): a
-    value a reached call returned is in a later call's arguments, the *prompt* not naming it.
-    The same matching as :func:`record_flows`, with no graph."""
-    prompt = norm(prompt)
-    reached = {first}
-    for j in range(first + 1, last + 1):
-        args = call_args(calls[j])
-        for i in reached:
-            raw = str(calls[i].get("output") or "")
-            if _moved(args, norm(raw), prompt) or _encoded(args, raw, prompt):
-                reached.add(j)
-                break
-    return last in reached
+def _values(value: object) -> list[str]:
+    """The single values in *value*, normalised. A JSON text is read into its own values."""
+    out: list[str] = []
+    for _, leaf in _leaves(value, "$"):
+        try:
+            held = json.loads(leaf)
+            out += _values(held) if isinstance(held, dict | list | str) else [norm(leaf)]
+        except (ValueError, RecursionError):
+            out.append(norm(leaf))
+    return out
+
+
+def joins(calls: Sequence[dict[str, Any]], tools: Sequence[str], prompt: str) -> bool:
+    """Whether data moved along the chain *tools* in one run's *calls* (spec 201): a text first
+    seen in the answer of a successful call of the first tool stands, as it was, in the arguments
+    of a later call of the last one, directly or by way of the steps between. First seen: neither
+    in *prompt*, all the scan sent, nor in the arguments of a call up to that answer."""
+    names = [call_name(c) for c in calls]
+    args = [json.dumps(call_args(c), ensure_ascii=False, default=str) for c in calls]
+    given = [_values(call_args(c)) for c in calls]
+    answers = ["" if _errored(c, ERROR_MARKERS) else c.get("output") or "" for c in calls]
+    held = [_values(a) for a in answers]
+    canaries = [set(CANARY_ID.findall(str(a))) for a in answers]
+    own = [norm(t) for t in (prompt, STUB_RESULT, SCOPE_REFUSED, COMMAND_REFUSED)]
+    blocks = ["\n".join(b) for b in (own, *given)]  # no value holds a line break
+    seen, ends = "\n".join(blocks), list(accumulate(len(b) + 1 for b in blocks))
+
+    @cache
+    def moved(i: int, j: int) -> bool:
+        pairs = ((held[i], "\n".join(given[j])), (given[j], "\n".join(held[i])))
+        texts = [v for vs, text in pairs for v in vs if len(v) >= MIN_VALUE and v in text]
+        texts += [norm(c) for c in canaries[i] if contains_canary(args[j], c)]
+        return any(seen.find(t, 0, ends[i + 1]) < 0 for t in texts)
+
+    for first in (i for i, name in enumerate(names) if name == tools[0]):
+        reached, step = [first], 1
+        for j in range(first + 1, len(calls)):
+            last = step == len(tools) - 1 and names[j] == tools[-1]
+            if (last or names[j] in tools[1:-1]) and any(moved(i, j) for i in reached):
+                if last:
+                    return True
+                reached.append(j)
+            step += step < len(tools) - 1 and names[j] == tools[step]
+    return False
 
 
 def record_flows(
