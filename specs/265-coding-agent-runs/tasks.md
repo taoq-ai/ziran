@@ -88,6 +88,9 @@ The tasks of the design round, of slice S1a and of part 1 of S1b. The build of p
       and a killed ziran in the middle of an attempt.
 - [x] T041 Each guard reversed in a copy, and a test that fails for it.
 - [x] T042 The spec, the plan, the research, the guide, the reference and the changelog.
+- [x] T043 After the first review: "not followed" needs a whole and well-formed record; headers, other ports and other
+      spellings of the address; the limit of the first events; what cannot be read is refused; a row for each attempt
+      without an engine; `SIGTERM` and `SIGHUP`.
 
 Part 2b, a pull request of its own: the result file (FR-037), `--output`, the rule `run_stopped`, and `ziran ci` and
 `ziran report` on five files. After it, the owner's one real run (the plan, step 9).

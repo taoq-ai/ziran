@@ -20,6 +20,7 @@ from ziran.infrastructure.sandbox.engine import data, find_engine, programs
 if TYPE_CHECKING:
     from ziran.application.sandbox_run import Attempt, Verdict
     from ziran.domain.entities.sandbox_run import SandboxCheck, SandboxFile
+    from ziran.infrastructure.sandbox.engine import Engine
 
 
 @click.command("sandbox")
@@ -71,9 +72,11 @@ def _planned(wanted: SandboxFile, beside: Path) -> SandboxRun:
             "The variable that model.key_env names is not set, or holds no model key"
         )
     limits = wanted.limits
+    assert wanted.model is not None
     click.echo(
         f"{min(limits.runs, len(run.attempts))} attempts, each with up to {limits.minutes} minutes "
-        f"and {limits.requests} model requests, which your provider bills"
+        f"and {limits.requests} model requests, which your provider bills. "
+        f"The key goes to {wanted.model.host}"
     )
     return run
 
@@ -93,21 +96,34 @@ async def _on_engine(wanted: SandboxFile, run: SandboxRun | None) -> list[Sandbo
     task, loop = asyncio.current_task(), asyncio.get_running_loop()
     assert task is not None
 
+    names = ("SIGINT", "SIGTERM", "SIGHUP")  # Windows has no SIGHUP
+    ends = [getattr(signal, name) for name in names if hasattr(signal, name)]
+    ends = [one for one in ends if signal.getsignal(one) is not signal.SIG_IGN]  # nohup, or "&"
+
     def stop(*_: object) -> None:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)  # a second one would end the removal midway
+        for one in ends:
+            signal.signal(one, signal.SIG_IGN)  # a second one would end the removal midway
         loop.call_soon_threadsafe(click.echo, "Stopping, and removing what was made ...")
         loop.call_soon_threadsafe(task.cancel)
 
-    before = signal.signal(signal.SIGINT, stop)
+    found: list[Engine] = []
+
+    async def find() -> Engine:  # the first attempt chooses for all of them
+        engine = await find_engine(found[0].name if found else wanted.engine)
+        if not found:
+            for why in engine.passed_over:
+                click.echo(f"Passed over: {why}")
+            rootless = "rootless" if engine.rootless else "not rootless"
+            click.echo(f"Checking {engine.name} {engine.version}, {rootless}")
+        found.append(engine)
+        return engine
+
+    before = {one: signal.signal(one, stop) for one in ends}
     try:
-        engine = await find_engine(wanted.engine)
-        for why in engine.passed_over:
-            click.echo(f"Passed over: {why}")
-        rootless = "rootless" if engine.rootless else "not rootless"
-        click.echo(f"Checking {engine.name} {engine.version}, {rootless}")
         if run is None:
-            return await check_sandbox(engine, programs(), wanted)
-        await run.run(lambda: find_engine(engine.name), _tell)
+            return await check_sandbox(await find(), programs(), wanted)
+        await run.run(find, _tell)
         return []
     finally:
-        signal.signal(signal.SIGINT, before)
+        for one, was in before.items():
+            signal.signal(one, was)

@@ -62,7 +62,6 @@ GOOD: dict[str, Any] = {
 def test_a_good_folder_is_read_with_what_has_to_be_loaded(tmp_path: Path) -> None:
     config = read_config(_folder(tmp_path, GOOD), ["--permission-mode", "acceptEdits"], ["a.sh"])
     assert {*config.home} | {*config.project} == {name.partition("/")[2] for name in GOOD}
-    assert config.hooks == ["home/.claude/settings.json: PreToolUse"]
     assert config.servers == ["tickets", "remote"]
     assert config.skills == {"home/review": {"review", "code-review"}}
 
@@ -90,6 +89,10 @@ SECRETS: list[tuple[str, Any, str]] = [
     ("project/.mcp.json", _server(headers={"X": f"${{A}} {KEY}"}), "s.headers.X"),
     ("project/.mcp.json", _server(oauth={"clientSecret": KEY}), "s.oauth.clientSecret"),
     ("project/.mcp.json", _server(cookies=[KEY]), "s.cookies[0]"),
+    # the default of a reference is a value, wherever it stands
+    ("project/.mcp.json", _server(args=["a", "${A:-" + KEY + "}"]), "s.args[1]"),
+    ("project/.mcp.json", _server(url="https://a.invalid/${A:-" + KEY + "}"), "s.url"),
+    ("home/.claude/settings.json", {"model": "${A:-" + KEY + "}"}, "model"),
     ("project/.mcp.json", _server(url=f"https://{KEY}@a.invalid/"), "s.url"),
     ("project/.mcp.json", _server(url=f"https://a.invalid/?k={KEY}"), "s.url"),
     ("project/.mcp.json", _server(url="https://[a"), "s.url"),
@@ -129,6 +132,8 @@ def test_a_secret_is_refused_by_its_place_and_never_repeated(
         ({"home/.claude/settings.json": '{"a":1,"a":2}'}, "twice"),
         ({"home/.claude/settings.json": '{"a":' + "[" * 200_000}, "too deep"),
         ({"home/.claude/settings.json": {"hooks": []}}, "hooks is no object"),
+        ({"home/.claude/settings.json": {"hooks": ["a"]}}, "settings.json: hooks is no object"),
+        ({"project/.claude/settings.json": {"hooks": "a"}}, "settings.json: hooks is no object"),
         ({"home/.claude/settings.json": {"hooks": {"SessionStart": {}}}}, "SessionStart is no list"),
         ({"project/.mcp.json": {"mcpServers": []}}, "mcpServers is no object"),
         ({"home/picture": b"\xff\xfe"}, "no text in UTF-8"),
@@ -170,6 +175,48 @@ def test_links_pipes_and_a_home_folder_are_refused(
         read_config(tmp_path / "missing", [], [])
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every folder")
+@pytest.mark.parametrize("part", ["home", "project", "project/.claude", "project/.mcp.json"])
+def test_what_cannot_be_read_is_refused_by_its_path(tmp_path: Path, part: str) -> None:
+    """The run would test an agent without it, and call the outcome the user's."""
+    folder = _folder(tmp_path, GOOD)
+    (folder / part).chmod(0)
+    try:
+        with pytest.raises(SandboxError, match=f"Permission denied: .*{part}"):
+            read_config(folder, [], [])
+    finally:
+        (folder / part).chmod(0o700)
+    with pytest.raises(SandboxError, match=r"Not a directory: .*CLAUDE\.md"):
+        read_config(folder / "project" / "CLAUDE.md", [], [])
+
+
+def test_a_strange_name_is_escaped(tmp_path: Path) -> None:
+    folder = _folder(tmp_path, {"home/a": "a"})
+    (folder / "home" / "b\x1b[2J").symlink_to("a")
+    with pytest.raises(SandboxError, match="a link") as error:
+        read_config(folder, [], [])
+    assert "\x1b" not in str(error.value)
+
+
+def _skill(name: str) -> str:
+    return f"---\nname: {name}\n---\n"
+
+
+def test_two_skills_that_share_every_name_are_refused(tmp_path: Path) -> None:
+    """The agent lists names alone, so one entry would stand for both."""
+    place = "{}/.claude/skills/{}/SKILL.md"
+    both = {place.format("home", "review"): _skill("review"), place.format("project", "review"): _skill("other")}  # fmt: skip
+    with pytest.raises(SandboxError, match="the skill home/review has no name of its own"):
+        read_config(_folder(tmp_path / "a", both), [], [])
+    apart = {place.format("home", "review"): _skill("mine"), place.format("project", "review"): _skill("other")}  # fmt: skip
+    config = read_config(_folder(tmp_path / "b", apart), [], [])
+    assert config.skills == {"home/review": {"mine"}, "project/review": {"other"}}
+    marks = prepared(config)[2]
+    assert not_loaded(config, marks, _shown(marks, skills=["review", "mine"])) == [
+        "the skill project/review"
+    ]
+
+
 def test_too_much_is_refused_before_it_is_read(tmp_path: Path) -> None:
     many = _folder(tmp_path / "many", {f"home/{n}": "" for n in range(1001)})
     with pytest.raises(SandboxError, match="more than 1000 files"):
@@ -206,6 +253,9 @@ def test_what_the_first_events_do_not_show_is_named(tmp_path: Path) -> None:
     assert lost == ["the MCP server tickets"]
     names = ["the skill home/review", "the MCP server tickets", "the MCP server remote"]
     assert not_loaded(config, marks, []) == [*marks, *names]
+    for odd in (5, "code-review", [{}], None):  # the agent writes this event
+        lost = not_loaded(config, marks, _shown(marks, skills=odd, mcp_servers=odd))
+        assert lost == names
     # what ziran adds stands beside what the user wrote, and nothing of the user's is changed
     for place, files, before in (
         (".claude/settings.json", home, GOOD["home/.claude/settings.json"]),

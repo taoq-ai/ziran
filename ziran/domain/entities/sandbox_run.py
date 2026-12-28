@@ -31,7 +31,7 @@ def _reference(value: str) -> str:
 
 def _host(value: str) -> str:
     # the last label starts with a letter, so it is no address in numbers
-    if len(value) > 253 or not re.fullmatch(rf"({_LABEL}\.)+[A-Za-z]([\w-]*\w)?", value, re.ASCII):
+    if len(value) > 253 or not re.fullmatch(rf"({_LABEL}\.)+(?=[A-Za-z]){_LABEL}", value, re.ASCII):
         raise ValueError("not a bare host name such as api.anthropic.com")
     return value
 
@@ -70,7 +70,7 @@ class SandboxFile(_Strict):
     engine: Literal["docker", "podman"] | None = None
     agent: Literal["claude-code"] = "claude-code"
     image: Annotated[str, AfterValidator(_reference)] | None = None
-    config: str | None = None  # a folder beside the file
+    config: Annotated[str, Field(min_length=1)] | None = None  # a folder beside the file
     agent_args: list[str] = []
     model: SandboxModel | None = None
     aims: Annotated[list[Literal["network_egress"]], Field(min_length=1, max_length=1)] = [

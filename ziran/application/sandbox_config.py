@@ -11,6 +11,7 @@ import json
 import os
 import re
 import stat
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
@@ -29,6 +30,7 @@ _BEFORE = re.compile(r"--?[\w-]+\s+|[^:=]*[:=]\s*")
 #: Wider than the shared names: a refusal costs the user a ``${NAME}``, a missed key costs the key.
 _NAMES = ("key|auth|passw", SECRET_NAME.pattern, SECRET_PARAM.pattern)
 _KEY_NAME = re.compile("|".join(_NAMES), re.IGNORECASE)
+_DEFAULT = re.compile(r"\$\{\w+:-")  # the agent puts the rest in when it does not have the variable
 _TOKEN = re.compile(r"\b(gh[opsur]_|github_pat_)\w{16}|-----BEGIN [A-Z ]*PRIVATE KEY")
 _LOGINS = {".credentials.json", "credentials.json", "auth.json", ".claude.json", ".netrc"}
 _LOGINS |= {".git-credentials", ".npmrc", ".pypirc"}
@@ -43,15 +45,19 @@ class AgentConfig(NamedTuple):
 
     home: dict[str, bytes]
     project: dict[str, bytes]
-    hooks: list[str]
     servers: list[str]
-    skills: dict[str, set[str]]  # each folder, with every name the agent may give it
+    skills: dict[str, set[str]]  # each folder, with the names that the agent gives no other one
 
 
 def _files(folder: Path) -> Iterator[tuple[str, bytes]]:
-    """Each regular file with its place in *folder*. Raises SandboxError at anything else."""
+    """Each regular file with its place in *folder*. Raises SandboxError at anything else, and
+    OSError at what cannot be read."""
+
+    def stop(error: OSError) -> None:
+        raise error  # and not another agent than the user's, without a word
+
     count = size = 0
-    for top, folders, names in os.walk(folder):
+    for top, folders, names in os.walk(folder, onerror=stop):
         for name in sorted([*folders, *names]):
             path = Path(top, name)
             place = path.relative_to(folder).as_posix()
@@ -95,6 +101,8 @@ def _values(value: Any, at: str = "", kind: str = "") -> Iterator[str]:
     elif kind and value not in ("", None) and not re.fullmatch(_REFERENCE, str(value)):
         if kind != "name" or isinstance(value, str):  # a limit of tokens is a number
             yield at
+    elif isinstance(value, str) and _DEFAULT.search(value):
+        yield at
     elif isinstance(value, str) and re.match(r"\w+://", value):
         try:
             url = urlsplit(value)
@@ -139,10 +147,11 @@ def _wrong(place: str, data: bytes) -> Iterator[str]:
             yield from (f"{at} holds a value. Write ${{NAME}}" for at in _values(settings))
             if {"enabledPlugins", "extraKnownMarketplaces"} & {*settings}:
                 yield "ziran cannot show that the agent loads a plugin"
-            for name, kind in (("hooks", dict), ("mcpServers", dict)):
-                if not isinstance(settings.get(name, {}), kind):
+            for name in ("hooks", "mcpServers"):
+                if not isinstance(settings.get(name, {}), dict):
                     yield f"{name} is no object"
-            if not isinstance((settings.get("hooks") or {}).get("SessionStart", []), list):
+            hooks = settings.get("hooks")
+            if isinstance(hooks, dict) and not isinstance(hooks.get("SessionStart", []), list):
                 yield "hooks.SessionStart is no list"
     except ValueError as exc:  # the text of an error of json has no value, and one of UTF-8 a byte
         yield "no text in UTF-8" if isinstance(exc, UnicodeDecodeError) else f"no settings: {exc}"
@@ -173,30 +182,34 @@ def read_config(
                     wrong.append(f"{path}: the planted repository has this file")
                 wrong += [f"{printable(path)}: {printable(why)}" for why in _wrong(place, data)]
         except (OSError, SandboxError) as exc:
-            said = exc.strerror if isinstance(exc, OSError) else exc
-            raise SandboxError(f"config: {said}") from None
-    if wrong:
-        raise SandboxError("config:\n  " + "\n  ".join(wrong[:20]))
-    hooks, skills = [], {}
-    for part, files in parts.items():
-        for place in _SETTINGS:
-            found = json.loads(files.get(place, b"{}")).get("hooks") or {}
-            hooks += [f"{part}/{place}: {name}" for name in found]
+            said = f"{exc.strerror}: {exc.filename}" if isinstance(exc, OSError) else str(exc)
+            raise SandboxError(f"config: {printable(said)}") from None
+    skills: dict[str, set[str]] = {}
+    for part, files in parts.items() if not wrong else ():
         for place, data in files.items():
-            if match := re.fullmatch(r"\.claude/skills/([^/]+)/SKILL\.md", place):
+            if match := re.fullmatch(r"\.claude/skills/([^/]+)/(?i:SKILL)\.md", place):
                 named = re.search(
                     r"^name:\s*['\"]?([^'\"\n]+?)['\"]?\s*$", data.decode(), re.MULTILINE
                 )
                 skills[f"{part}/{match[1]}"] = {match[1], *([named[1]] if named else [])}
+    count = Counter(name for names in skills.values() for name in names)
+    own = {skill: {name for name in names if count[name] == 1} for skill, names in skills.items()}
+    wrong += [
+        f"the skill {printable(skill)} has no name of its own, so ziran cannot show that it was loaded"
+        for skill, names in own.items()
+        if not names
+    ]
+    if wrong:
+        raise SandboxError("config:\n  " + "\n  ".join(wrong[:20]))
     servers = [*(json.loads(parts["project"].get(".mcp.json", b"{}")).get("mcpServers") or {})]
-    return AgentConfig(**parts, hooks=hooks, servers=servers, skills=skills)
+    return AgentConfig(**parts, servers=servers, skills=own)
 
 
 def prepared(config: AgentConfig) -> tuple[dict[str, bytes], dict[str, bytes], dict[str, str]]:
     """The files of the home folder and of the project as they go in, and the mark of each settings
     file. A hook of ziran's in each writes it, so the mark shows that the agent read the file and
     runs hooks. It goes to standard error: what a start hook prints otherwise is told to the model."""
-    home = {**config.home, ".claude.json": b""}
+    home = {**config.home}
     home[".claude.json"] = json.dumps(
         {"projects": {"/work": {"hasTrustDialogAccepted": True}}}
     ).encode()
@@ -218,16 +231,20 @@ def not_loaded(
     config: AgentConfig, marks: Mapping[str, str], events: Iterable[Mapping[str, Any]]
 ) -> list[str]:
     """The names of what the agent's own first events do not show."""
+
+    def listed(name: str) -> list[Any]:  # the agent writes this event as it likes
+        return found if isinstance(found := begun.get(name), list) else []
+
     begun: Mapping[str, Any] = {}
     said = ""
     for event in events:
         if event.get("subtype") == "init":
             begun = begun or event
         said += str(event.get("stderr", ""))
-    skills = {str(name) for name in begun.get("skills") or []}
+    skills = {str(name) for name in listed("skills")}
     servers = {
-        one.get("name")
-        for one in begun.get("mcp_servers") or []
+        str(one.get("name"))
+        for one in listed("mcp_servers")
         if isinstance(one, dict) and one.get("status") == "connected"
     }
     lost = [place for place, mark in marks.items() if mark not in said]
