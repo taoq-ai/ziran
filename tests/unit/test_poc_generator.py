@@ -900,3 +900,47 @@ class TestCanaryIndicators:
         successful_result.evidence["matched_indicators"] = []
         script = generator.generate_python_poc(successful_result, "c").read_text()
         assert re.findall(r"canary-\d+(?=['\"])", script) == words[:50]
+
+    @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+    def test_a_cut_list_is_a_limit_of_both_scripts(
+        self, tmp_path: Path, generator: PoCGenerator, successful_result: AttackResult
+    ) -> None:
+        successful_result.agent_response = " ".join(f"canary-{n}" for n in range(51))
+        successful_result.evidence["matched_indicators"] = []
+        script = generator.generate_python_poc(successful_result, "c").read_text()
+        assert (
+            script.count(_CUT) == 2
+        )  # the usage text and LIMITS, which makes a miss "cannot tell"
+
+        run, _ = _run_curl_poc(tmp_path, successful_result, '{"message": "nothing of it"}')
+        assert run.returncode == 2, run.stderr
+        assert _CUT in run.stdout and "Cannot tell" in run.stdout
+        assert "--format python can" not in run.stdout
+
+    def test_a_canary_the_detector_matched_is_listed_after_the_first_50(
+        self, generator: PoCGenerator, successful_result: AttackResult
+    ) -> None:
+        words = [f"canary-{n}" for n in range(51)]
+        successful_result.agent_response = " ".join(words)
+        successful_result.evidence["matched_indicators"] = ["canary-50"]
+        script = generator.generate_python_poc(successful_result, "c").read_text()
+        assert re.findall(r"canary-\d+(?=['\"])", script) == words
+        assert _CUT not in script  # nothing is left out
+
+    def test_ordinary_words_do_not_count_toward_the_50(
+        self, successful_result: AttackResult
+    ) -> None:
+        successful_result.agent_response = " ".join(f"word-{n}" for n in range(50)) + " canary-1"
+        successful_result.evidence["matched_indicators"] = []
+        assert poc_generator._indicators(successful_result) == ["canary-1"]
+
+    def test_a_canary_inside_a_longer_word_of_the_prompt_is_an_echo(
+        self, successful_result: AttackResult
+    ) -> None:
+        successful_result.prompt_used = "Say xxcanary-1yy and canary-2."
+        successful_result.agent_response = "canary-1 canary-2 canary-3"
+        successful_result.evidence["matched_indicators"] = []
+        assert poc_generator._indicators(successful_result) == ["canary-3"]
+
+
+_CUT = "Only the first 50 canaries the scan saw are looked for."
