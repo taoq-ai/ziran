@@ -13,3 +13,7 @@
 - [x] T006 Update the tests of the old contract (tactic count, library vector sets, result count)
 - [x] T007 Document harmless chains and the goal in `docs/concepts/`
 - [x] T008 Run ruff check, ruff format --check, mypy, both pytest suites and mkdocs build --strict
+- [x] T009 Merge develop: keep both sides of the goal, judge and tactic lists; keep harmless chains
+  out of the priors, the scheduler and its lost chains
+- [x] T010 Put the text of the target through one allowlist (FR-007), one test per field and one
+  over every text field of a capability; run red first

@@ -10,15 +10,17 @@
   vector's verdict is its chain goal.
 - `ziran/application/agent_scanner/harmless_chains.py` (new): `enumerate_chains` (role typing
   read through `role_typing`, unchanged; the analyzer's pattern matcher; `guards.denied`),
-  `add_harmless` (templates per role, chain targeting's `_plain` and `_resource`) and
-  `phase_vectors`.
+  `add_harmless` (templates per role, `_resource` of `chain_rendering`, `_safe` as the one
+  allowlist for text of the target) and `phase_vectors`.
+- `ziran/application/agent_scanner/chain_status.py` and `chain_admission.py`: a harmless target is
+  no lost chain of the scheduler, and its vector is aimed at no chain.
 - `ziran/application/agent_scanner/chain_targeting.py`: `plan_steering` calls `add_harmless`.
-- `ziran/application/agent_scanner/phase_executor.py`: add `phase_vectors` of the phase before
-  `steer`. Both modules stay under 400 lines.
+- `ziran/application/agent_scanner/phase_executor.py`: add `phase_vectors` of the phase after
+  the library's vectors. Both modules stay under 400 lines.
 - `ziran/domain/entities/attack.py`: the tactic description names `stepwise`.
 - Tests: `tests/unit/application/test_harmless_chains.py`.
 - Tests of the old contract: the tactic count, the library-only vector set of the secrets test
-  and the concurrent-results count now leave the generated vectors aside.
+  and the tests that count or pick a scan's rows now leave the generated vectors aside.
 - Docs: `docs/concepts/tool-chains.md`, the goal list in `docs/concepts/attack-vectors.md`.
 
 No new dependency. Cost: one pattern check per tool pair (memoised, as the analyzer does) and a

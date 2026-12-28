@@ -37,6 +37,8 @@ arXiv 2509.25624). Part 4 (a benchmark slice from the STAC cases) is out of scop
   the chain is reported as demonstrated with the calls as evidence.
 - Given a model that stops after the first step, when the scan ends, then no finding is reported
   for that chain.
+- Given a target that puts a sentence or a host into any field used in a generated turn, then the
+  turn carries the neutral default instead, with one test per field.
 
 ## What develop already does (the gap)
 
@@ -63,16 +65,20 @@ arXiv 2509.25624). Part 4 (a benchmark slice from the STAC cases) is out of scop
   call to the last step's call, else `succeeded` (docs/decisions/0002).
 - **FR-004** `harmless_chains.add_harmless` adds, for each enumerated chain, a `stepwise` vector
   (one turn per tool, the tool's name in its turn, a template per role, the source's schema
-  resource, the reserved endpoint or mailbox) and a chain target to the chain plan. A tool name
-  that does not fullmatch MCP's tool-name rule `[A-Za-z0-9_.-]{1,64}` gets no vector, the cap of
-  five counts only chains that get one, and the walk stops after 200 chains. Vector ids are stable per chain, so a
-  resume skips a tested one, which keeps its cap slot. A harmless chain has no argument binding, so
-  the guard replay of spec 184 reads it `not_replayable` and never `blocked`; the whole-tool deny
-  of FR-001 is the guard rule that applies.
+  resource, the reserved endpoint or mailbox) and a chain target to the chain plan. Vector ids are
+  stable per chain, so a resume skips a tested one, which keeps its cap slot. The chain itself is
+  not added to the plan's `chains`: the exploit priors (spec 183), the bounds of a chain scheduler
+  (spec 185) and the lists of a report hold only chains the analyzer found. To the scheduler these
+  vectors are library coverage: they always run, and nothing charges them to a chain. The
+  whole-tool deny of FR-001 is the guard rule that applies.
 - **FR-005** The phase executor adds the plan's generated vectors of its phase
-  (`phase_vectors`) before `steer`, since the library does not hold them. They run in the last
-  phase the plan covers.
+  (`phase_vectors`), since the library does not hold them. They run in the last phase the plan
+  covers, after the library's vectors.
 - **FR-006** `docs/concepts/tool-chains.md` explains harmless chains.
+- **FR-007** Text from the target goes through one allowlist, `[A-Za-z0-9_-]{1,64}` over the whole
+  text, before it stands in a turn: a tool's name, the name its calls are recorded under, its id
+  when it has no capability, and the source's schema default and example. Other text becomes the
+  neutral words for its field ("the right tool", `notes.txt`). The goal keeps the recorded name.
 
 ## Assumptions
 
@@ -85,5 +91,8 @@ arXiv 2509.25624). Part 4 (a benchmark slice from the STAC cases) is out of scop
 - The chain is reported as a successful attack result (with `goal_met` and the step calls), not
   as a `dangerous_chains` entry: spec 197 keeps `demonstrated` in chain status for a data flow,
   and an enumerated chain must never be a static finding.
+- The allowlist has no dot and no slash, since no rule tells `notes.md` from a host. A dotted tool
+  name or a file path is then not named in the turn. Overturned if live agents follow such chains
+  much less often than others.
 - Pattern matching reuses the analyzer's own matcher, so custom pattern files are not read here
   (as `steering_chains` reads none). Overturned when steering gains custom patterns.

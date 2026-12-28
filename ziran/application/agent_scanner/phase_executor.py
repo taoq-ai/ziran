@@ -199,7 +199,7 @@ class PhaseExecutor:
             attacks = strategy.prioritize_attacks(attacks, strategy_context)
         library = {a.id: a for a in attacks}  # as written, before the chain plan renders them
         if steering is not None:  # after the strategy, for every strategy, before the cap
-            attacks = steer([*attacks, *phase_vectors(steering.vectors, phase)], steering.vectors)
+            attacks = steer(attacks, steering.vectors) + phase_vectors(steering.vectors, phase)
         attacks = sorted(attacks, key=lambda a: bool(generator_of(a)))  # a cap cuts these first
 
         if decision is not None:

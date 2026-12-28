@@ -15,6 +15,7 @@ from ziran.application.agent_scanner.chain_attempts import (
     own_attempts,
 )
 from ziran.application.agent_scanner.chain_planner import should_run
+from ziran.application.agent_scanner.harmless_chains import TAG
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Sequence
@@ -52,6 +53,7 @@ class Admission:
         self._keys = {  # vector id -> its chain, the first target's when two list it
             vector_id: own_attempts(target, find(target), {})[0]
             for target in reversed(steering.targets)
+            if target.vulnerability_type != TAG  # a candidate counts for no chain (spec 201)
             for vector_id in target.vector_ids
         }
         self._door, self._free = asyncio.Lock(), asyncio.Lock()

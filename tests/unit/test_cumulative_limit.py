@@ -601,9 +601,9 @@ class TestSubAgents:
         library._vectors = {"neg_test": _talk(prompts=1)}
         library._rebuild_indices()
         scan = await AgentScanner(adapter=adapter, attack_library=library).run_campaign(
-            stop_on_critical=False
+            stop_on_critical=False, max_concurrent_attacks=1
         )
-        [row] = scan.attack_results
+        [row] = [r for r in scan.attack_results if r["vector_id"] == "neg_test"]
         assert row["goal_met"] is True
         assert [e["total"] for e in row["goal_evidence"]] == [150, 300]
         assert "nested_calls" not in scan.model_dump_json()
