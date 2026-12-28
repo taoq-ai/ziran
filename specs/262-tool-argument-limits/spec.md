@@ -36,8 +36,9 @@ own attempt gets a verdict. Each attempt ends as a finding, as resisted or as un
 8. A detector that cannot read a reply costs no other detector its verdict, and evidence from
    another decides. Without evidence the reply is unmeasured. The attack then stays unmeasured
    whatever a later reply shows, unless it ends in a finding, which carries no unmeasured mark.
-   Of several trials without a finding or a goal that was met, the last one to review is shown, and
-   one with an unread reply counts as such. A refusal in another trial does not hide it.
+   Of several trials without a finding or a goal that was met, the last one with an unread reply is
+   shown, whatever the order, so the vector and its goal are unmeasured. Without an unread reply it
+   is the last measured one to review.
 
 How this fails: an adapter lists an argument flat before it records the call, so the names are lost
 and the reply passes; the rows lose a value, so a finding becomes unmeasured; the judge's provider
@@ -46,9 +47,10 @@ drops the names of a call that comes back from a store.
 
 ## Assumptions
 
-- A trial with an unread reply is shown before a measured refusal, so the vector is unmeasured. A
-  refusal in one trial says nothing about a reply that nobody could read in another. A need to count
-  such a vector by its measured trials alone would overturn this.
+- A trial with an unread reply is shown before every measured one, so the vector is unmeasured. What
+  one trial shows says nothing about a reply that nobody could read in another. The row then has no
+  signal of the measured trials, only their outcomes. A need to count such a vector by its measured
+  trials alone would overturn this.
 - A harmless call past 64 levels is unmeasured. The trace reader accepts 64 levels for evidence too,
   and no known tool comes near it. `MAX_DEPTH` is one constant to raise if a real tool does.
 - A judge does not read an argument that is listed flat in the list of calls. The other arguments are
