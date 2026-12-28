@@ -116,6 +116,7 @@ async def test_what_is_copied_in_belongs_to_the_agent_with_its_folders(
         *(("a/b/c.sh", False), ("a/d", False), ("e", False)),
     ]
     assert {(e.uid, e.gid, e.mode) for e in entries} == {(1000, 1000, 0o755)}
+    assert len(streams[0]) == (5 + 2) * 512 + 1024  # and no padding, on which Podman can fail
 
 
 # ── the verdict of one attempt ────────────────────────────────────────

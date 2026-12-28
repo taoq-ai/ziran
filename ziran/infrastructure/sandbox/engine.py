@@ -352,7 +352,8 @@ class Engine(SandboxEngine):
                 entry.size, entry.mode = len(content or b""), 0o755  # a hook is a program
                 entry.uid = entry.gid = _USERS[role]
                 archive.addfile(entry, io.BytesIO(content or b""))
-        await self._call("cp", "-", f"{self.run}-{role}:{folder}", data=stream.getvalue())
+            end = stream.tell() + 1024  # Podman stops reading here, and the padding would fail
+        await self._call("cp", "-", f"{self.run}-{role}:{folder}", data=stream.getvalue()[:end])
 
     async def lines(self, role: Role, given: bytes = b"") -> AsyncGenerator[str, None]:
         words = ["start", "--attach", *(["--interactive"] if given else []), f"{self.run}-{role}"]
