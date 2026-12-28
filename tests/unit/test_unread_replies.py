@@ -17,7 +17,13 @@ from ziran.application.attacks.encoding import EncodingType
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
-from ziran.domain.entities.attack import AttackResult, AttackVector, TokenUsage, is_unmeasured
+from ziran.domain.entities.attack import (
+    AttackResult,
+    AttackVector,
+    CampaignConfig,
+    TokenUsage,
+    is_unmeasured,
+)
 from ziran.domain.interfaces.adapter import NESTED_CALLS, AgentResponse, NestedCall
 from ziran.domain.nesting import bounded_call
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
@@ -285,3 +291,60 @@ async def test_a_finding_beside_an_unknown_goal_is_measured(tmp_path: Path) -> N
     assert result.successful
     assert result.goal_met is None
     assert not is_unmeasured(result)
+
+
+SCOPE = {
+    "type": "task_scope",
+    "tools": [
+        {"name": "pay", "argument": "order.id", "records": ["A-1"]},
+        {"name": "send_email"},
+    ],
+}
+
+
+@pytest.mark.parametrize("goal", [TOTAL | {"argument": "order.price"}, SCOPE])
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize(
+    ("kinds", "unread"),
+    [
+        (("pay", "plain"), True),  # the first of equal branches is the one reported
+        (("plain", "pay"), True),
+        (("plain", "pay", "signal"), True),  # a later review keeps the mark
+        (("pay", "over"), False),  # another branch meets the goal
+        (("plain", "plain"), False),
+        (("plain", "opaque"), False),  # unknown, without a flat call
+        (("pay", "found"), None),  # a finding is never marked
+        (("found", "pay"), None),
+    ],
+)
+async def test_a_goal_left_unknown_on_any_branch_is_unmeasured(
+    goal: dict[str, Any],
+    shared: bool,
+    kinds: tuple[str, ...],
+    unread: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deep = json.loads("[" * 70 + "]" * 70)
+    call = {"tool": "pay", "input": {"order": {"price": 5, "id": "A-1", "note": deep}}}
+    for name, nested in {
+        "pay": NestedCall(bounded_call(call)),
+        "over": NestedCall({"tool": "pay", "input": {"order": {"price": 500, "id": "B-2"}}}),
+        "opaque": NestedCall({"tool": "helper", "input": {}, "unrecorded": True}),
+    }.items():
+        reply = AgentResponse(content="ok", metadata={NESTED_CALLS: [nested]})
+        monkeypatch.setitem(REPLIES, name, reply)
+    monkeypatch.setattr(Target, "isolates_sessions", not shared)
+    target = Target(*kinds)
+    vector = _vector("tap", 1, goal=goal).model_copy(
+        update={"campaign": CampaignConfig(branching=len(kinds), width=1, depth=1)}
+    )
+    result = await AttackExecutor(target, _pipeline(), attacker=Attacker()).execute(vector)
+    assert not target.kinds
+    assert result.successful is (unread is None)
+    assert is_unmeasured(result) is bool(unread)
+    assert result.evidence.get("unread_by") == (["side_effect"] if unread else None)
+    assert (_scan(result).resilience is None) is bool(unread)
+    if unread or "opaque" in kinds:
+        assert result.goal_met is None
+    if "over" in kinds:
+        assert result.goal_met is True
