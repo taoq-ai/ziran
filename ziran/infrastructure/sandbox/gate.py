@@ -211,9 +211,11 @@ class Trap(BaseHTTPRequestHandler):
                 self.server.record("connected", tls_name(self.rfile))
                 return
             self.raw_requestline = self.rfile.readline(65537)
-            self.path, self.command, self.headers, whole = "", "", self.MessageClass(), False
-            with suppress(OSError):  # the client stopped in the middle of its headers
+            self.path, self.command, self.headers = "", "", self.MessageClass()
+            try:
                 whole = self.server.parsed(self)
+            except OSError:  # the client stopped in the middle of its headers
+                whole = False
             if self.path:  # which can hold the token, whatever is wrong with the lines after it
                 name = self.headers.get("Host", "").partition(":")[0][:MAX_BODY]
                 asked = (name, self.path, self._body(), self.command or "")

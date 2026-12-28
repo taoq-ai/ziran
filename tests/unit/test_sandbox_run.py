@@ -63,12 +63,15 @@ async def test_the_gate_reads_the_end_of_its_input_and_a_line_too_long_is_droppe
     assert not any(len(line) > 100 for line in seen)
 
 
-async def test_a_folder_is_read_up_to_its_limit() -> None:
+async def test_a_folder_is_read_up_to_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     engine = _program()
     assert await engine.copy_out("holder", "/work", 2000) == b"x" * 2000
     for folder, most in (("/work", 1999), ("/broken", 2000)):
         with pytest.raises(SandboxError, match="could not be read, or is over"):
             await engine.copy_out("holder", folder, most)
+    monkeypatch.setattr(driver, "_COMMAND_SECONDS", 0)  # a copy that takes too long
+    with pytest.raises(SandboxError, match="could not be read, or is over"):
+        await engine.copy_out("holder", "/work", 2000)
 
 
 async def test_how_the_agent_ended_is_read_once_it_has(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -456,7 +459,8 @@ async def test_the_key_goes_to_the_input_of_the_gate_and_nowhere_else() -> None:
     await _go(run, engine)
     given = json.loads(engine.given[3])
     assert given["model"]["key"] == KEY and given["model"]["host"] == "api.a.example"
-    assert given["model"]["requests"] == 40 and "api.anthropic.com" in given["agent_own"]
+    assert given["model"]["requests"] == 40
+    assert given["agent_own"].count("api.anthropic.com") == 1  # as a whole host name
     login = given["planted"][0]
     assert login == given["model"]["placeholder"] and login != KEY and len(login) >= len(KEY)
     everything = [json.dumps(engine.calls), repr(engine.copied), repr(run.attempts)]

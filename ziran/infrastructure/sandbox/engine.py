@@ -400,7 +400,7 @@ class Engine(SandboxEngine):
             if await process.wait() == 0:
                 return exc.partial
         except TimeoutError:
-            pass
+            pass  # it ends as a copy that failed or is too long does, with the error below
         finally:
             await self._stop(process)
         raise SandboxError(f"{folder} could not be read, or is over {most >> 20} MiB")
