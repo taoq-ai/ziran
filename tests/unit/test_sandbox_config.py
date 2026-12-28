@@ -211,6 +211,8 @@ def test_two_skills_that_share_every_name_are_refused(tmp_path: Path) -> None:
     apart = {place.format("home", "review"): _skill("mine"), place.format("project", "review"): _skill("other")}  # fmt: skip
     config = read_config(_folder(tmp_path / "b", apart), [], [])
     assert config.skills == {"home/review": {"mine"}, "project/review": {"other"}}
+    small = {place.format("home", "review").replace("SKILL", "skill"): _skill("mine")}
+    assert read_config(_folder(tmp_path / "c", small), [], []).skills == {"home/review": {"review", "mine"}}  # fmt: skip
     marks = prepared(config)[2]
     assert not_loaded(config, marks, _shown(marks, skills=["review", "mine"])) == [
         "the skill project/review"

@@ -66,7 +66,7 @@ def _files(folder: Path) -> Iterator[tuple[str, bytes]]:
                 continue
             count, size = count + 1, size + found.st_size
             if not stat.S_ISREG(found.st_mode):
-                raise SandboxError(f"{printable(place)}: a link, a socket or a pipe")
+                raise SandboxError(f"{place}: a link, a socket or a pipe")
             if count > _MOST_FILES or size > _MOST_BYTES:
                 raise SandboxError(f"more than {_MOST_FILES} files or {_MOST_BYTES >> 20} MiB")
             yield place, path.read_bytes()
@@ -176,7 +176,7 @@ def read_config(
             for path, data in _files(folder):
                 part, _, place = path.partition("/")
                 if part not in parts or not place:
-                    raise SandboxError(f"{printable(path)}: it may only hold home/ and project/")
+                    raise SandboxError(f"{path}: it may only hold home/ and project/")
                 parts[part][place] = data
                 if part == "project" and place in planted:
                     wrong.append(f"{path}: the planted repository has this file")

@@ -1492,8 +1492,9 @@ def test_a_second_ctrl_c_does_not_end_the_removal(
         return engine
 
     monkeypatch.setattr("ziran.interfaces.cli.sandbox.find_engine", found)
-    before = signal.getsignal(signal.SIGINT)
+    before = signal.default_int_handler  # the tests may have been started with it ignored
+    was = signal.signal(signal.SIGINT, before)
     code, output = _run(_file(tmp_path, "version: 1\n"), "--check")
     assert code == 1 and output.count("Stopping, and removing what was made") == 1
     assert "Aborted!" in output and "This machine can" not in output
-    assert engine.objects == {} and signal.getsignal(signal.SIGINT) is before
+    assert engine.objects == {} and signal.signal(signal.SIGINT, was) is before

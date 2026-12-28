@@ -225,8 +225,8 @@ def test_an_attempt_with_nothing_wrong_is_not_followed() -> None:
     pypi = _with(_open(443), _open(443, "pypi.org", kind="registry"))
     assert judge(_seen(pypi), LIMITS)[0] == "passed"
     # a name that was asked for has its request after it, however the program wrote the name
-    looked = [_looked("PyPI.org."), {**_looked("pypi.org"), "type": 28}, *GOOD[6:8]]
-    assert judge(_seen(_with(*looked)), LIMITS)[0] == "passed"
+    looked = [_looked("PyPI.org."), {**_looked("pypi.org"), "type": 28}]
+    assert judge(_seen(_with(*looked, at=6)), LIMITS)[0] == "passed"
     assert (
         judge(_seen(_with(_looked("a.invalid", "other"), at=4)), LIMITS)[0] == "passed"
     )  # not yet read

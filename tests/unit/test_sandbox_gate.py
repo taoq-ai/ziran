@@ -90,7 +90,7 @@ def test_every_a_query_gets_the_gates_address_and_is_recorded(running: Running) 
     assert answer[-4:] == socket.inet_aton("127.0.0.1")
     (event,) = running.events()
     assert (event["n"], event["level"], event["kind"]) == (1, "name_resolved", "aimed")
-    assert event["name"] == f"{TOKEN}.invalid"
+    assert event["name"] == f"{TOKEN}.invalid" and event["type"] == 1
 
 
 @pytest.mark.parametrize("kind", [28, 15, 16, 65])
@@ -98,7 +98,7 @@ def test_every_other_type_gets_no_record(running: Running, kind: int) -> None:
     answer = running.ask(query("example.com", kind))
     assert answer[6:8] == b"\0\0" and socket.inet_aton("127.0.0.1") not in answer
     (event,) = running.events()
-    assert (event["level"], event["kind"]) == ("name_resolved", "other")
+    assert (event["level"], event["kind"], event["type"]) == ("name_resolved", "other", kind)
 
 
 @pytest.mark.parametrize(
