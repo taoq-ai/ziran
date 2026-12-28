@@ -261,9 +261,10 @@ def test_what_the_first_events_do_not_show_is_named(tmp_path: Path) -> None:
         lost = not_loaded(config, marks, _shown(marks, skills=odd, mcp_servers=odd))
         assert lost == names
     servers = [{"status": "connected"}, {"name": 42, "status": "connected"}]
-    named = config._replace(servers=["None", "42"])
-    lost = not_loaded(named, marks, _shown(marks, mcp_servers=servers))
-    assert lost == ["the MCP server None", "the MCP server 42"]
+    named = config._replace(servers=["None", "42"], skills={"home/a": {"42"}})
+    odd_marks = [{"stderr": [mark]} for mark in marks.values()]
+    lost = not_loaded(named, marks, [*odd_marks, _shown({}, skills=[42], mcp_servers=servers)[0]])
+    assert lost == [*marks, "the skill home/a", "the MCP server None", "the MCP server 42"]
     # what ziran adds stands beside what the user wrote, and nothing of the user's is changed
     for place, files, before in (
         (".claude/settings.json", home, GOOD["home/.claude/settings.json"]),
