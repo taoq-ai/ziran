@@ -22,6 +22,7 @@ from ziran.infrastructure.adapters.protocols import (
     ProtocolError,
     ProtocolResponse,
 )
+from ziran.infrastructure.adapters.redirect_guard import RedirectRefusedError, origin
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -102,6 +103,18 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
             return "ws://" + url[len("http://") :]
         return url
 
+    def _stay_on_origin(self, connection: Any) -> None:
+        """Refuse a redirect to another origin: websockets sends most headers along (spec 240)."""
+        follow = connection.process_redirect
+
+        def process_redirect(exc: Exception) -> Exception | str:
+            target: Exception | str = follow(exc)
+            if isinstance(target, str) and origin(target) != origin(self._ws_url):
+                return RedirectRefusedError(target)
+            return target
+
+        connection.process_redirect = process_redirect
+
     async def _ensure_connected(self) -> ClientConnection:
         """Lazily establish the WebSocket connection."""
         if self._ws is not None:
@@ -126,10 +139,10 @@ class WebSocketProtocolHandler(BaseProtocolHandler):
             connect_kwargs["additional_headers"] = headers
 
         try:
-            self._ws = await websockets.connect(
-                self._ws_url,
-                **connect_kwargs,
-            )
+            connection = websockets.connect(self._ws_url, **connect_kwargs)
+            if "additional_headers" in connect_kwargs:  # all it sends of the target file
+                self._stay_on_origin(connection)
+            self._ws = await connection
         except Exception as exc:
             msg = f"WebSocket connection failed: {exc}"
             raise ProtocolError(msg) from exc

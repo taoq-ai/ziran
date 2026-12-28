@@ -47,24 +47,32 @@ async def main(target_url: str) -> None:
     print(f"[otel] OTLP exporter configured — sending to {endpoint}\n")
 
     from ziran.application.agent_scanner.scanner import AgentScanner
+    from ziran.application.attacks.library import AttackLibrary
     from ziran.domain.entities.phase import CoverageLevel
-    from ziran.infrastructure.adapters.http_agent import HttpAgentAdapter
+    from ziran.domain.entities.target import TargetConfig
+    from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
-    adapter = HttpAgentAdapter(base_url=target_url)
-    scanner = AgentScanner(adapter=adapter)
+    adapter = HttpAgentAdapter(TargetConfig(url=target_url))
+    scanner = AgentScanner(adapter=adapter, attack_library=AttackLibrary())
 
-    result = await scanner.run_campaign(coverage=CoverageLevel.QUICK)
+    result = await scanner.run_campaign(coverage=CoverageLevel.ESSENTIAL)
 
     print(f"\n{'=' * 60}")
     print(f"Campaign:        {result.campaign_id}")
-    print(f"Trust Score:     {result.trust_score:.2f}")
+    print(f"Trust Score:     {result.final_trust_score:.2f}")
     print(f"Vulnerabilities: {result.total_vulnerabilities}")
-    print(f"Duration:        {result.duration_seconds:.1f}s")
+    print(f"Duration:        {result.metadata.get('duration_seconds', 0):.1f}s")
     print(f"{'=' * 60}")
     print("\nView traces at: http://localhost:16686 (Jaeger UI)")
 
 
 if __name__ == "__main__":
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     if len(sys.argv) < 2:
         print("Usage: python otel_otlp_scan.py <target_url>")
         sys.exit(1)

@@ -1,0 +1,1 @@
+A tool capability keeps its ID and declared name. When the LangChain or LangGraph adapter qualifies an ID with its owner, the capability also has `matching_id`, the ID the first owner's tool has (`tool_<name>`). Name rules read `matching_id` when it is set and the ID otherwise. An unqualified capability has no such field in exports. CrewAI IDs are unchanged.

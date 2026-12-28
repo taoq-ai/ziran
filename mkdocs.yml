@@ -82,10 +82,13 @@ nav:
     - Scan:
       - Scan an agent: guides/scanning-agents.md
       - Remote agents: guides/remote-agents.md
+      - TypeScript agents: guides/typescript-agents.md
       - Browser agents: guides/browser-agents.md
       - Framework adapters: guides/adapters.md
       - Custom attacks: guides/custom-attacks.md
+      - Extensions: guides/extensions.md
       - Hostile MCP server: guides/mcp-hostile-server.md
+      - Coding-agent sandbox: guides/coding-agent-sandbox.md
       - Long-running campaigns: guides/long-running-campaigns.md
       - Incremental scanning: guides/incremental-scanning.md
       - Interpreting results: guides/interpreting-results.md

@@ -2,6 +2,14 @@
 
 **Applies to:** the first release that holds spec 167. Not breaking: it removes typed findings only.
 
+!!! note "Changed again by spec 268"
+    An `mcp__` tool beside an unscoped shell no longer makes the shell a send, and `WebSearch` is no longer an
+    evidenced send. Both pairs are now possible chains, listed in `possible_findings`. A web tool beside the shell
+    counts as described here. See [tool chains](../concepts/tool-chains.md).
+
+    An audit that exited `1` only for such a pair can exit `0` now. `--tier all` counts possible findings too. With
+    `--judge-model`, `ziran audit` can ask a model about the shell pair and make it a finding again.
+
 ## What changed
 
 This changes what `ziran audit --typed-chains` and the hybrid audit report. The default `ziran audit` is unchanged.
@@ -19,6 +27,11 @@ Most agents that build and test code declare a read tool and an unscoped `Bash`,
 - A shell scoped to a send command keeps the egress role whatever the agent's other tools: `curl`, `wget`, `gh`,
   `ssh`, `scp`, `rsync`, `npx`, bare `git` or `npm`, or `npm run` (for example `Bash(curl:*)`, `Bash(gh *)`,
   `PowerShell(curl:*)`).
+
+`npx` stays on that list when the grant names a local check such as `Bash(npx tsc *)`. The wildcard leaves the
+arguments free, and the compiler's own options write files (`--outDir`, `--outFile`, `--build`), the compiler
+that `npx` runs next among them. Spec 203 tried to move that row to the possible tier and closed without a
+rule. A fixed command such as `Bash(npx tsc --noEmit)` has no `typed_data_exfiltration` row.
 
 ## What you will see
 

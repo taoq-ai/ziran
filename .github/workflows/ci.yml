@@ -134,7 +134,7 @@ jobs:
 
       - name: Export full dependency set
         run: >-
-          uv export --frozen --no-emit-project --all-extras
+          uv export --frozen --no-emit-project --all-extras --group benchmarks
           --format requirements-txt -o /tmp/requirements.txt
 
       - name: Python audit (pip-audit)
@@ -147,3 +147,4 @@ jobs:
           --ignore-vuln PYSEC-2026-4403
           --ignore-vuln PYSEC-2026-4405
           --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9

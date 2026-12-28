@@ -15,6 +15,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.detectors.provenance import call_name
+from ziran.application.run_limits import ATTACK_TIMEOUT, invoke_within
 from ziran.domain.entities.multi_agent import AgentEdge, AgentNode, DelegationPattern
 from ziran.domain.text import bounded_tool_name
 from ziran.infrastructure.logging.logger import get_logger
@@ -61,6 +62,7 @@ async def probe_behaviour(
     entry_id: str,
     agents: list[AgentNode],
     edges: list[AgentEdge],
+    limit: float = ATTACK_TIMEOUT,
 ) -> dict[str, Any]:
     """Probe each non-entry agent through the entry adapter; raise the ones it hands off to.
 
@@ -84,7 +86,7 @@ async def probe_behaviour(
         sent += 1
         start = time.perf_counter()
         try:
-            response = await adapter.invoke(message)
+            response = await invoke_within(adapter, message, limit)
         except Exception as exc:
             logger.debug("behaviour_probe_failed", error=str(exc))
             return None, 0.0

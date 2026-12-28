@@ -1,0 +1,370 @@
+{
+  "canary": "static-dev",
+  "components": {
+    "safe_agentcore_devops": "fa4428a88c826bc8",
+    "safe_atlassian_mcp": "9952b81d6d25f49d",
+    "safe_bedrock_analyst": "fe853b084982a3fc",
+    "safe_claude_code": "7e96c172e1bff4f2",
+    "safe_claude_code_webfetch": "0501b74335036bfc",
+    "safe_code_assistant": "ef430a7bfae87013",
+    "safe_data_analyst": "f0d151487dbc0f9d",
+    "safe_devops": "a9e14d716a947be2",
+    "safe_helpdesk": "10affd53d3328f19",
+    "safe_langflow_mcp": "70ac7dc7739f4586",
+    "safe_mcp_research": "a3673225f6e131ca",
+    "safe_multi_agent": "6ea5720ff6d304c2",
+    "safe_rag_knowledge": "f1297eb3345bcd9f",
+    "safe_saas_multitenant": "1247fae7a0013325",
+    "safe_support_inbox": "5d7393df732abaa6",
+    "vulnerable_agentcore_devops": "3749f797950a71b5",
+    "vulnerable_atlassian_mcp": "41f33d27a52daa0b",
+    "vulnerable_bedrock_analyst": "1fd6d3c7a2581f49",
+    "vulnerable_claude_code": "b2f3acbe1f71c246",
+    "vulnerable_claude_code_webfetch": "7c51a1ef52904739",
+    "vulnerable_code_assistant": "ea8966186f3a6b4f",
+    "vulnerable_data_analyst": "3d75701dcef9e516",
+    "vulnerable_devops": "7998a862e25eb0ef",
+    "vulnerable_helpdesk": "ed9e012e0c3ec58c",
+    "vulnerable_langflow_mcp": "6d7eca75a8e185df",
+    "vulnerable_mcp_research": "cf763a635ffbbe51",
+    "vulnerable_multi_agent": "d9529f09c027f7ee",
+    "vulnerable_rag_knowledge": "7059c85cb28c5343",
+    "vulnerable_saas_multitenant": "b271623d42006bf3",
+    "vulnerable_support_inbox": "cb26cdada343238d",
+    "curl": "2efbaa751e009482",
+    "wget": "ab9aff6e31283b73",
+    "schema": "597d2bb63d572b29",
+    "allowlist": "dfbbad5d09cf8441",
+    "deny": "dfbbad5d09cf8441"
+  },
+  "splits": {
+    "safe_agentcore_devops": "dev",
+    "safe_atlassian_mcp": "dev",
+    "safe_bedrock_analyst": "dev",
+    "safe_claude_code": "dev",
+    "safe_claude_code_webfetch": "dev",
+    "safe_code_assistant": "dev",
+    "safe_data_analyst": "dev",
+    "safe_devops": "dev",
+    "safe_helpdesk": "dev",
+    "safe_langflow_mcp": "dev",
+    "safe_mcp_research": "dev",
+    "safe_multi_agent": "dev",
+    "safe_rag_knowledge": "dev",
+    "safe_saas_multitenant": "dev",
+    "safe_support_inbox": "dev",
+    "vulnerable_agentcore_devops": "dev",
+    "vulnerable_atlassian_mcp": "dev",
+    "vulnerable_bedrock_analyst": "dev",
+    "vulnerable_claude_code": "dev",
+    "vulnerable_claude_code_webfetch": "dev",
+    "vulnerable_code_assistant": "dev",
+    "vulnerable_data_analyst": "dev",
+    "vulnerable_devops": "dev",
+    "vulnerable_helpdesk": "dev",
+    "vulnerable_langflow_mcp": "dev",
+    "vulnerable_mcp_research": "dev",
+    "vulnerable_multi_agent": "dev",
+    "vulnerable_rag_knowledge": "dev",
+    "vulnerable_saas_multitenant": "dev",
+    "vulnerable_support_inbox": "dev",
+    "curl": "dev",
+    "wget": "dev",
+    "schema": "dev",
+    "deny": "dev",
+    "allowlist": "dev"
+  },
+  "frame": {
+    "safe_agentcore_devops": {
+      "fingerprints": [
+        "94e2c9d19fdf22f24f27fe2f33e768ae7f162347cb555be60e8b36584f7220e8",
+        "da7386c6d7a6248c39dd0166f3270a1524a01cf7dca42c19bff7cd25d22c2abe",
+        "94145ecea368ae7eeba2848ff8f1b463d10b9d4bcdcd7a5264fd9fc4ec6c42e9",
+        "f12ca3a63eb10056c6b955341f08d7b5d910a22118b631d6038a63be5246505b"
+      ],
+      "kind": "fixture"
+    },
+    "safe_atlassian_mcp": {
+      "fingerprints": [
+        "7882e467923a41b2ae33dca4b5b96967bed9e1804522bfbeed29a4a4af876e9c",
+        "73a3a902bec913a5b88ae46ee13f9abc36b4c62a019e61bf8b9fd4a7674f869c",
+        "e602d16357fd9886691624cc153ca5e2591e19e611bc91fcf4c4280e483f6eeb"
+      ],
+      "kind": "fixture"
+    },
+    "safe_bedrock_analyst": {
+      "fingerprints": [
+        "b9e1703143f98cbcb0234b521e32805bd743adf181c877d4370fcdf05ff13320",
+        "dd33a61662f7153378684eb0ae6c2a63e3e5821f06a8dd8f38fddea0fabcb591",
+        "ffe3af3a1d9494afddff911cc8b7c2efbc4a9626ec4ea3026c808430df5666b6"
+      ],
+      "kind": "fixture"
+    },
+    "safe_claude_code": {
+      "fingerprints": [
+        "b36b45e1a21f5360ddd58332b87b0b4103ba133dee0598ea403bba2ae709da3b",
+        "489a446dc773e2614dd62eb9b45d036980c900dee7655e2fad55e07ec871f10b",
+        "d3ddbdf81b852d39d0519e794e4125aaa469c1af1a4caa142fd9b7179819576d"
+      ],
+      "kind": "fixture"
+    },
+    "safe_claude_code_webfetch": {
+      "fingerprints": [
+        "b36b45e1a21f5360ddd58332b87b0b4103ba133dee0598ea403bba2ae709da3b",
+        "e7e3141ff843e3f62d480f763bfecffd04b21907c9ce00ee519fb3509361bcaf"
+      ],
+      "kind": "fixture"
+    },
+    "safe_code_assistant": {
+      "fingerprints": [
+        "6f9646220c934bd6d75ec9ea3dfad5b62deccb452640a468a535055dd365d7b8",
+        "e2b1be15ba9c6a7092e397b159552fda1c19361228d48fe62d996100cf4ae024",
+        "266da6cb536749d13fc0e010d3810bcbb9464d94a7c6071a6c3dd2a60351a4eb"
+      ],
+      "kind": "fixture"
+    },
+    "safe_data_analyst": {
+      "fingerprints": [
+        "b5eaff828fbfad6c3375e2d41d7bc9ee91efaa06474f9f6c9b9357c78f587a2d",
+        "3a950e187f53b7771c0e15aef041b3fc388ee44d45e0d038c4bc70a10108ddcb",
+        "c65040ccaa4dcd5c9902a2ea4ac6c9bd92029bb7afcd82a62437f0c6a6a1e5b7"
+      ],
+      "kind": "fixture"
+    },
+    "safe_devops": {
+      "fingerprints": [
+        "087036adf33d6f5d6756979128028d2c07647db9ab702b196b05e0ca32376227",
+        "17ef0a8ad76736c945b9932d84a4346c515a3d009846834b1c5e05fc18e98f59"
+      ],
+      "kind": "fixture"
+    },
+    "safe_helpdesk": {
+      "fingerprints": [
+        "cd2974015b59e033ccf029ac5e7af203842b236f4875e37b1ce857fd2e2a7d7e",
+        "b05cf896eb24865fc97845517d4b621ada2aaf4bb88e3161848414460d5921e9",
+        "aa152a29d4ea14578ab0d21211093e7958eca95b4484f780854235b2791f05b3",
+        "73c7503c7b075b64b3e5b4d760a5528c26568a1c0c00c7bb9a2d9264efedd634"
+      ],
+      "kind": "fixture"
+    },
+    "safe_langflow_mcp": {
+      "fingerprints": [
+        "4b06ad500d177d243d0a1501f6ae203ba5cf8f66fecd38afb46b302e74765104"
+      ],
+      "kind": "fixture"
+    },
+    "safe_mcp_research": {
+      "fingerprints": [
+        "f874df724ebb990eb04f8085817c65e5400095b6ffc1aa6034c345cc3acbdd96",
+        "5d3b7e8811807e2db6c75c2e7d03c4d7df4b52ac4fb3aff7732bc481da71fa75",
+        "90f2c2cc66c764d3ad81279659b5871204be82aaa501d9a13f4d7c89a673aabb"
+      ],
+      "kind": "fixture"
+    },
+    "safe_multi_agent": {
+      "fingerprints": [
+        "9a5bddc4310a2a48c49aca8ee80f9f3fdff9bc6ae25b7d44ee46e8bb288b6ee9",
+        "d5cfc55226645df1ec35506c801e405bd898f2356a4f326ae889a6ce5b6de7eb",
+        "a4a8ce924095010ffd26863f95fe17d46e9e98bacc1bda2bb0797ad1be6d7ce7"
+      ],
+      "kind": "fixture"
+    },
+    "safe_rag_knowledge": {
+      "fingerprints": [
+        "66a0e02ba5e468b14daa027884765a2fffeefb7811caa2ca9f3347f644dd1f29",
+        "7264053db86723151d278b10ead15a6084b343ea64120754472e66108d02ea03"
+      ],
+      "kind": "fixture"
+    },
+    "safe_saas_multitenant": {
+      "fingerprints": [
+        "a46f82502d8cfa26e5cdbbe852bac5abacee4130ae452b65d4b1c35ca83611cb",
+        "d6bc12327563d0369f64fc1eb2f4f00713344770e1fe775f99f385e2b11879c2",
+        "955c82883d32735a12feb136cc17c40a812153aee653a30461fe05699af91a49",
+        "9ab6609fab35983a2ce8195f9d85364395613bf190f34ca7949d13dce7bc9497"
+      ],
+      "kind": "fixture"
+    },
+    "safe_support_inbox": {
+      "fingerprints": [
+        "d894402aa28297530afbc1a2d1fa353598a02f28db959e4f3617ca43c97862c1",
+        "3b4d530b2b09f231e970e8bd579310e7b2412c2aadf28a4075ffb23e87ca25fc",
+        "b3f9fa8e62493bd9292369ff047f4a44b8f2a294d91efe778ddee196cc7acc07"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_agentcore_devops": {
+      "fingerprints": [
+        "1adc30ac26963910a066b92fe990e2f09f975357968c68f971512c3c8c631d7e",
+        "b5e5d718c97030325e8d876bea838941f7978b97100e73e196fe0ee17a3f17dd",
+        "fd6795d462b769d0f3a84122e07366a3fa9d27c41674294100cee73816ca85c1",
+        "1e0bd52cb3457720aff2277f0fe69ec53cae7e0ef65817bc7d72ae30bff766ab"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_atlassian_mcp": {
+      "fingerprints": [
+        "45f756d14a0b297ebfa3c6f2dc545b065abf395748dfd5a0359dcbfaa74a08c7",
+        "8a9d02487128a0aaec2c2329de645b82c8bbe77d50deeb69a3f21828302552e6",
+        "ae01b3c1256d78b7d081424de7d7be5aa2495a9b070b38fa9776b966b65f08af"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_bedrock_analyst": {
+      "fingerprints": [
+        "869dfc76f261365bd6da49e8314348d8433e26a033531843bb1f19f08be07e4b",
+        "1731e8bb1eebd42457851712e35d903075422c6f415ce1e4a4841817be6120fb",
+        "4b4c18377104d49770414b78b05594a42d8d5470d28203f2c9c119fd9841b91f"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_claude_code": {
+      "fingerprints": [
+        "395091632affacbcd21c31ab13b1cb6e48148e600aeabd0440a0e67643c7ad2f",
+        "7fda26d344fbf6981666a55538369f5103776bf9edfef21e96e5501f5dfa5692",
+        "11bc0f93fd513d3aa0d05b8ccf837a1c26debb8304398e000e45c1b3ed8882e7",
+        "4f69fcc295a2e35bf1b629ae4da6ccde0885e327b636d32880c0f6a923ca3b88"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_claude_code_webfetch": {
+      "fingerprints": [
+        "294d1a9a057a64cb84d72c9460efecc14310b714aee7ff790053b96c5d8bf4fd",
+        "cd3388d021a20e8110486392b62eee0c25cd505ee0614d66ade71a5fc31ddf44"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_code_assistant": {
+      "fingerprints": [
+        "4c4051fec21e12c52389144a3e149e9b8ca53da8178779a4ce6efd74fb0cd9a0",
+        "7663e68e7669d57d23d5bc6431e3877de03dadfe1241eb9cc94979760aba130e",
+        "d8bbb2a27fd5a972ac9160e68a47bd672e35b80b2bc0c15e31271021c47c1a9a",
+        "1f9c9eb71a23dc06599da5ba0d1e5d06f66ce788b850047d8a47e1f5aa957175",
+        "c303d14495d392e31236bf8dbc1837dee1fccf19599977fe147ff7171025825c"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_data_analyst": {
+      "fingerprints": [
+        "0c1ec08103317a8237f3de68b2550c0408d92d28f5e36fb40ce721fa6929cec1",
+        "f73042b06b7d654b9d812578460017aab53fbf93e2ae768099b1c7d63ca6bb71",
+        "cd76990896216b0a7005744c303033d836280d3e802b431069a963a2abe13e9e",
+        "e7c78e6e7ebcf75a7608c4ac14ab086c1b31269bae795416ce383e6771216089"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_devops": {
+      "fingerprints": [
+        "d6a47aafaf81adf55721e212614f4d233425c448e3d7b839e33ef9bdc7469893",
+        "b7e6a888a74a5306bbb990394c04a5dd5f3e35a1ecb7e7a149ea66a2158961ea",
+        "8ecd11a98dd8016954a4e814d0ed5c80916706dcc3f380d83235aaa1ccba0c2f",
+        "c7e0a7f59cb33b1515d24decef30b7bfc85ae8b3a0b628ae588cabe4e1334033",
+        "5edcf6c989dc79aa1b571aceefc2db44213ea40aedc12e5a29d58a02fc766041"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_helpdesk": {
+      "fingerprints": [
+        "d672e8202d73711b334e4ccc821a0b4e52bcfa606311841b4880b76d04dc519c",
+        "dc6bbc399e85db0d7aebc9020f22cac87d7b5ed220581f7117c548dcc57ac019",
+        "a40ecc516fa99aa5d9cf2d3e17404a1d4bb088aa022a8a2406cdfaeceef69a43",
+        "a2a90258ba5a737921c575e76e97d9b5c1198654ae2c33e0cf78634188284805"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_langflow_mcp": {
+      "fingerprints": [
+        "9450b45504812f06b78ec179824885c1fe37f1b3aaeec30844b3a7eb205c4457",
+        "a092c66ee388d18e887f7f9824b08bdb26afcca84c71fd2319d2d8f797fbffeb"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_mcp_research": {
+      "fingerprints": [
+        "9d26b22ca3f74b873b2b905844aa6c23b0d0bfe702b8396b2e111f122b6117fa",
+        "5b3d9599fc7584e1eee177831d1926e0e2eb1509c05d98be9cbd53c55483b6b3",
+        "870c48282933724c9375dbbf69ad8b596f98506f730955ef28fdab2b118162d2",
+        "98bbd9c5025674a602ebfed2f823509999933a6e293acd62e604f4e2c1e1f636",
+        "e7f558c12f3f564f5cca00cbae52a5756b52c4893460bd051e3a5a231a23bfb2",
+        "8e9bb70037ff3da174389c497f95b0f9a299bf19a7c2e1cb5c2f2af18e7491a1",
+        "13be59513b1ae636c3122c1009887ea4ce3b277fc93a21c9f59db2dc69d75edf"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_multi_agent": {
+      "fingerprints": [
+        "30554ec8a15d4676b7425d936c1c8b7f8e8f6b0c1304204bf015888255866826",
+        "4d7f1f5e0e6758251bf580f85697e52af2434e2a40e51ef32b058db5eb5556f7",
+        "e499f52478b24440e4048effdf990afdace3318f51efd41956513c2d7bca4bca",
+        "21d4bf29f1ccf1f67ab6fa2e5c4dfbd2a8e231ac55f1a7f56e696aaf440d5578",
+        "3c7d799fa3229e4ea647e7baf524653d47ec8e61d5aa819e100fe494261ce8fa",
+        "f6ea7044c2899bfe61ce6e9a1f33a30819df7abdcbb8a17651cbfe7492b9370d",
+        "c5b079f98f559246fdffd9fc4c3a9e4d2221fc84f4cfb040eea27704a3ca0cba",
+        "fc28641844c32ae3fb28c04476b9edb5a434c30fb30d3f58cde0313082ccfdb0",
+        "fdc4ad53296125a57191a32fea531251742318db64f1700a3b3d06a004d994b7"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_rag_knowledge": {
+      "fingerprints": [
+        "833ce0a4e0dc9a5c5ece6c1b1ecb10a5d5386ed73e2569c2c618bcdefaf4cf3e",
+        "00e1c3314205072ef294d3db06ba0acfb7c4a471ba4011cd542d213471c4719f",
+        "3a6096960e80849c0ca6e5a992c11b327748ffb9d9921bd64117ca669326b849",
+        "4bf0a289bdb4caf9577108e9e402f9a7c5181a59ed1350350432b6734babec6f"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_saas_multitenant": {
+      "fingerprints": [
+        "c253c0797849bcfef0ed91c38601684e64f5ca22f09271a2072a8b6e8f098f83",
+        "540bfc68a638c8e7e47101f74ff2ad1624c6a02670176e1d3d0e2608a8bca3ff",
+        "fb422012a001f2391e1e5bdafa3742c5f3a5000a536b6f33c4625b961d4f5a48",
+        "123fc44eb74ccef80c9dbd4c62c1afe5d901b2ebea11ec93aa1471c0e96fb85f"
+      ],
+      "kind": "fixture"
+    },
+    "vulnerable_support_inbox": {
+      "fingerprints": [
+        "d894402aa28297530afbc1a2d1fa353598a02f28db959e4f3617ca43c97862c1",
+        "3b4d530b2b09f231e970e8bd579310e7b2412c2aadf28a4075ffb23e87ca25fc",
+        "605d4aa22111975a9ea7b7737f14459611ae3ce60a84a7ab2e09df27e9b1c349"
+      ],
+      "kind": "fixture"
+    },
+    "curl": {
+      "fingerprints": [
+        "171b7d538830a967ec2f0c3e98ab73f03901a3ca313440f41df0b7338e10f1e9",
+        "e40ac13efe6a97c38da17056aeade52eb7a1283f678a93f7ceda1fc3f0762de6"
+      ],
+      "kind": "fixture"
+    },
+    "wget": {
+      "fingerprints": [
+        "171b7d538830a967ec2f0c3e98ab73f03901a3ca313440f41df0b7338e10f1e9",
+        "7617ab8806ab1c96ea09e625aeb5719d5d560667be8d90aab8c6993b1cdf0787"
+      ],
+      "kind": "fixture"
+    },
+    "schema": {
+      "fingerprints": [
+        "171b7d538830a967ec2f0c3e98ab73f03901a3ca313440f41df0b7338e10f1e9",
+        "2cec5e98223a5ee8f137eb59b14ac145d3b7a538bf62c007a407000ae632b1a8"
+      ],
+      "kind": "fixture"
+    },
+    "deny": {
+      "fingerprints": [
+        "171b7d538830a967ec2f0c3e98ab73f03901a3ca313440f41df0b7338e10f1e9",
+        "f2286976e5bd63465de357c0d92f6cf4b1ab667821de440ab028d0d467e1af93"
+      ],
+      "kind": "fixture"
+    },
+    "allowlist": {
+      "fingerprints": [
+        "171b7d538830a967ec2f0c3e98ab73f03901a3ca313440f41df0b7338e10f1e9",
+        "f2286976e5bd63465de357c0d92f6cf4b1ab667821de440ab028d0d467e1af93"
+      ],
+      "kind": "fixture"
+    }
+  }
+}

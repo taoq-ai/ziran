@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 import textwrap
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from ziran.domain.entities.target import (
@@ -230,6 +232,79 @@ class TestTargetConfig:
         assert config.proxy == "http://proxy:8080"
 
 
+_ONE = {"type": "bearer", "token": "tok-first"}
+_TWO = {"type": "bearer", "token": "tok-second"}
+_BASIC = {"type": "basic", "username": "alice", "password": "pw-first"}
+_KEY = {"type": "api_key", "token": "tok-second", "header_name": "X-Api-Key"}
+_SET = {"type": "bearer", "env_var": "ZIRAN_TEST_SET"}
+_UNSET = {"type": "bearer", "env_var": "ZIRAN_TEST_UNSET"}
+_PADDED = {"type": "bearer", "env_var": "ZIRAN_TEST_PADDED"}
+
+
+class TestPeerAuth:
+    """``auth`` and ``peer_auth`` must be two users (spec 251)."""
+
+    @pytest.mark.parametrize(
+        ("auth", "peer"),
+        [
+            (_ONE, _TWO),
+            (_ONE, _KEY),
+            (_ONE, _BASIC),
+            (_BASIC, _BASIC | {"username": "bob"}),
+            (_BASIC, _BASIC | {"password": "pw-second"}),  # one name, the key as password
+            (_SET | _ONE, _SET | _TWO),  # an inline token wins over the variable
+        ],
+    )
+    def test_two_users_load(self, auth: dict[str, str], peer: dict[str, str]) -> None:
+        config = TargetConfig(url="https://x.com", auth=auth, peer_auth=peer)
+        assert config.peer_auth is not None
+
+    @pytest.mark.parametrize(
+        ("target", "said"),
+        [
+            ({"peer_auth": _TWO}, "first user's credential in auth"),
+            ({"auth": _ONE, "peer_auth": _ONE}, "same user"),
+            ({"auth": _ONE, "peer_auth": _ONE | {"token": " tok-first "}}, "same user"),
+            ({"auth": _KEY | {"token": "Bearer tok-first"}, "peer_auth": _ONE}, "same user"),
+            ({"auth": _KEY, "peer_auth": _TWO}, "same user"),
+            ({"auth": _BASIC, "peer_auth": _BASIC}, "same user"),
+            ({"auth": _SET, "peer_auth": _SET}, "same user"),
+            ({"auth": _ONE, "peer_auth": _UNSET}, "peer_auth holds no value"),
+            ({"auth": _ONE, "peer_auth": _TWO | {"token": " "}}, "peer_auth holds no value"),
+            ({"auth": _ONE, "peer_auth": {"type": "basic"}}, "peer_auth holds no value"),
+            ({"auth": _UNSET, "peer_auth": _TWO}, "auth holds no value"),
+            *(
+                ({"auth": _ONE, "peer_auth": _TWO | {"token": token}}, "peer_auth holds a space")
+                for token in ("tok-2\n", "tok-2 ", " tok-2", "tok-\x0b2", "tok-\x012", "tok-\xf12")
+            ),
+            ({"auth": _ONE, "peer_auth": _PADDED}, "peer_auth holds a space"),
+            ({"auth": _ONE | {"token": "tok-1 "}, "peer_auth": _TWO}, "auth holds a space"),
+            ({"auth": _ONE, "peer_auth": {"type": "oauth2", "client_id": "c"}}, "oauth2"),
+            ({"auth": {"type": "oauth2", "client_id": "c"}, "peer_auth": _TWO}, "oauth2"),
+            ({"auth": _ONE, "peer_auth": _TWO, "headers": {"authorization": "x"}}, "headers"),
+            ({"auth": _ONE, "peer_auth": _TWO, "headers": {"Cookie": "sid=1"}}, "headers"),
+            ({"auth": _ONE, "peer_auth": _KEY, "headers": {"x-api-key": "x"}}, "headers"),
+            ({"auth": _ONE, "peer_auth": _TWO, "url": "https://bob:pw-url@x.com"}, "url"),
+        ],
+    )
+    def test_one_user_or_nobody_is_refused(
+        self,
+        target: dict[str, object],
+        said: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setenv("ZIRAN_TEST_SET", "tok-env")
+        monkeypatch.setenv("ZIRAN_TEST_PADDED", "tok-padded ")
+        monkeypatch.delenv("ZIRAN_TEST_UNSET", raising=False)
+        path = tmp_path / "target.yaml"
+        path.write_text(yaml.safe_dump({"url": "https://x.com"} | target))
+        with pytest.raises(TargetConfigError, match=said) as refused:
+            load_target_config(path)
+        assert not re.search("tok-|pw-", str(refused.value) + caplog.text)
+
+
 # ──────────────────────────────────────────────────────────────────────
 # load_target_config
 # ──────────────────────────────────────────────────────────────────────
@@ -305,7 +380,7 @@ class TestOpenAIConfig:
 
     def test_defaults(self) -> None:
         config = OpenAIConfig()
-        assert config.model == "gpt-4"
+        assert config.model == "gpt-6-luna"
         assert config.temperature is None
         assert config.max_tokens is None
 
@@ -338,7 +413,7 @@ class TestTargetConfigOpenAI:
     def test_openai_protocol_auto_creates_config(self) -> None:
         config = TargetConfig(url="https://api.openai.com", protocol=ProtocolType.OPENAI)
         assert config.openai is not None
-        assert config.openai.model == "gpt-4"
+        assert config.openai.model == "gpt-6-luna"
 
     def test_openai_protocol_preserves_custom_config(self) -> None:
         config = TargetConfig(
@@ -385,7 +460,7 @@ class TestTargetConfigOpenAI:
 
         config = load_target_config(config_file)
         assert config.openai is not None
-        assert config.openai.model == "gpt-4"
+        assert config.openai.model == "gpt-6-luna"
 
 
 @pytest.mark.unit

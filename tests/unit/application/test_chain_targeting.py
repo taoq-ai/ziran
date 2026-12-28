@@ -10,15 +10,18 @@ import pytest
 
 from tests.conftest import MockAgentAdapter
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
-from ziran.application.agent_scanner.chain_targeting import (
+from ziran.application.agent_scanner.chain_rendering import (
     DEFAULT_RESOURCE,
     ENDPOINT,
     MAX_RESOURCE_CHARS,
-    MAX_VECTORS_PER_CHAIN,
-    ChainSteering,
     _names_secret,
     _render,
     _resource,
+)
+from ziran.application.agent_scanner.chain_rungs import Reach
+from ziran.application.agent_scanner.chain_targeting import (
+    MAX_VECTORS_PER_CHAIN,
+    ChainSteering,
     plan,
     plan_steering,
     steer,
@@ -900,8 +903,8 @@ class TestStrategies:
                 return type("R", (), {"content": '{"phase": "execution"}'})()
 
         strategy = LLMAdaptiveStrategy(llm_client=Client())  # type: ignore[arg-type]
-        strategy._llm_select_phase(_context(self.STEERING))
-        strategy._llm_select_phase(_context())
+        strategy.select_next_phase(_context(self.STEERING, discovered_tools=[READ, HTTP]))
+        strategy.select_next_phase(_context())
         assert f"{READ} -> {HTTP} (data_exfiltration)" in prompts[0]
         assert "Dangerous tool chains: none found" in prompts[1]
 
@@ -1031,7 +1034,10 @@ class TestReplaySteering:
 
     @staticmethod
     async def _steer(
-        library: AttackLibrary, guard: dict[str, Any] | None = None, **config: Any
+        library: AttackLibrary,
+        guard: dict[str, Any] | None = None,
+        reach: Reach | None = None,
+        **config: Any,
     ) -> ChainSteering:
         from ziran.domain.entities.guard import Guard
 
@@ -1039,7 +1045,7 @@ class TestReplaySteering:
         if guard is not None:
             graph.add_guards([Guard.model_validate(guard)])
         return plan_steering(
-            graph, caps, library, list(ScanPhase), CoverageLevel.STANDARD, config=config
+            graph, caps, library, list(ScanPhase), CoverageLevel.STANDARD, (), config, reach
         )
 
     @staticmethod
@@ -1101,20 +1107,22 @@ class TestReplaySteering:
         target = self._exfil(attacked)
         assert target.vector_ids and target.replay is not None and target.replay.attacked
 
+    @pytest.mark.parametrize("asked", [False, True])
+    async def test_a_possible_chain_is_an_arm_only_when_asked_for(
+        self, shared_attack_library: AttackLibrary, asked: bool
+    ) -> None:
+        settings: dict[str, Any] = {"include_possible": asked, "attack_blocked": True}
+        steering = await self._steer(shared_attack_library, ALLOW_OTHER_HOST, Reach(), **settings)
+        arms = {t.vulnerability_type: t.rungs for t in steering.targets if t.vector_ids}
+        assert ("data_exfiltration" in arms) == asked
+        assert None not in arms.values()  # planned for a scheduler
+
     async def test_a_chain_moving_between_tiers_keeps_a_diagnostic(
         self, shared_attack_library: AttackLibrary
     ) -> None:
         for guard in (ALLOW_OTHER_HOST, None, ALLOW_OTHER_HOST):
             steering = await self._steer(shared_attack_library, guard, include_possible=True)
             assert self._exfil(steering).replay is not None
-
-    async def test_forced_without_an_isolated_adapter_says_so(
-        self, shared_attack_library: AttackLibrary
-    ) -> None:
-        steering = await self._steer(shared_attack_library, chain_replay="forced")
-        replay = self._exfil(steering).replay
-        assert replay is not None and replay.forced_unavailable
-        assert replay.mode is None  # still guard evaluation's answer
 
     def test_two_chains_sharing_a_sink_keep_separate_outcomes(self) -> None:
         from ziran.domain.entities.capability import ReplayOutcome, chain_key

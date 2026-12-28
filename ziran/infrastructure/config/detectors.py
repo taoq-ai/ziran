@@ -19,11 +19,13 @@ loader, for parity with other ZIRAN config files.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
 
+from ziran.application.calibration.inputs import InputError, read_operator_file
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.domain.entities.guard import Guard, GuardRule
 from ziran.infrastructure.config.env_yaml import EnvVarError, load_yaml_with_env
@@ -56,9 +58,9 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
         return DetectorThresholds(), []
 
     try:
-        text = config_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise DetectorConfigError(f"{config_path}: cannot read file ({exc})") from exc
+        text = read_operator_file(config_path)
+    except InputError as exc:  # it names the file
+        raise DetectorConfigError(f"cannot read file: {exc}") from exc
 
     try:
         doc = yaml.compose(text, Loader=yaml.SafeLoader)
@@ -99,6 +101,10 @@ def _load_config(config_path: Path) -> tuple[DetectorThresholds, list[int]]:
         raise DetectorConfigError(f"{config_path}: {_format_validation_error(exc)}") from exc
 
 
+# A single colon suggests a port. IPv6 literals and wildcards have at least two.
+_SUSPICIOUS_HOST_PATTERN = re.compile(r"^$|[\s/%\[]|^[^:]*:[^:]*$")
+
+
 def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule], list[int]]:
     if section is None:
         return [], []
@@ -115,9 +121,20 @@ def _guard_rules(path: Path, section: yaml.Node | None) -> tuple[list[GuardRule]
             logger.warning(
                 "%s:%d: invalid guard skipped (%s)", path, line, _format_validation_error(exc)
             )
-        except (yaml.YAMLError, ValueError, RecursionError):
+        except Exception:  # bad values and tags raise KeyError, IndexError etc.
             logger.warning("%s:%d: invalid guard YAML skipped", path, line)
         else:
+            patterns = rule.scope.hosts + rule.scope.except_hosts
+            for pattern in dict.fromkeys(patterns):
+                if _SUSPICIOUS_HOST_PATTERN.search(pattern):
+                    logger.warning(
+                        "%s:%d: host pattern %.120r may not match as intended. "
+                        "Use a host name, a wildcard such as *.example.com, or a plain IP "
+                        "address without brackets, port, path or range.",
+                        path,
+                        line,
+                        pattern,
+                    )
             rules.append(rule)
             lines.append(line)
     return rules, lines

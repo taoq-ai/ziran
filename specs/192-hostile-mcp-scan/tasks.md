@@ -27,3 +27,18 @@
   from the proxy
 - [x] T014 Test secret shapes, the raw canary read and huge arguments; an empty listing does
   not fire; an upstream error passes through; the ImportError and busy-port branches
+
+## Upstream URL credentials (FR-009)
+
+- [x] T100 Write the scan, log, refusal and random URL tests; run them red
+- [x] T101 Add `upstream_url.py`; use it in `proxy.start` and the console line
+- [x] T102 Keep the value out of target file errors
+- [x] T103 Cover the open test gaps: two keys alike for 100 characters, an ESC in the tool name
+- [x] T104 Update the guide; reverse each guard once and see a test fail
+
+## The agent's text in library logs (FR-010)
+
+- [x] T110 Write the real-proxy log tests in both formats and at DEBUG; run them red
+- [x] T111 Add `keep_logs_to_one_line` to the record factory; call it in `proxy.start` and
+  `build_server`
+- [x] T112 Drive a disconnect and a reused request ID; test the application's own records

@@ -34,6 +34,9 @@ runs, then each node's reply depends only on its own branch's prompts.
   node on that node's branch only (its answered ancestors and itself), and the final
   `judge_goal` sees the deciding node's branch, else the chosen node's. In a shared session the
   goal is judged on every answered node, as one conversation, as merged and as live crescendo.
+  Exception (spec 212): a `limit_breach` goal with `cumulative_limit` is judged on the node's branch
+  in a shared session too, because siblings are separate tries. When no branch passes the limit but
+  the whole session would, the goal is unmeasured.
 - **FR-004**: Replayed calls count as the vector's target tokens and as running budget tokens.
   The cap is checked before each node's attacker call and after each replay, so at most one
   target call per node (its first, as the merged node call) starts past the cap; the campaign
@@ -61,7 +64,9 @@ runs, then each node's reply depends only on its own branch's prompts.
   exposes a fork. Overturned per adapter when its reset is shown to give a fresh target session.
 - A branch's goal is judged on the turns recorded when its nodes first ran, not on the replayed
   replies, so goal evidence turns keep naming nodes. Overturned if a replay's calls must count.
+  Spec 212 overturns it for a cumulative limit only: that adds up what one session did, so it reads
+  the calls the node's own session replayed, under the ancestors' turns.
 - Concurrent PAIR and single-prompt vectors stay ungated, as today (failure 2 above); the phase already
   runs attacker vectors after every other vector starts.
 - A replay repeats an ancestor's tool calls on the target (side effects included); the replays'
-  replies and calls are not recorded or judged.
+  replies and calls are not recorded or judged, except by a cumulative limit (spec 212).

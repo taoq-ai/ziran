@@ -15,6 +15,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ziran.domain.replies import holds_text
+
 # ── Agent Discovery Objects ──────────────────────────────────────
 
 
@@ -180,11 +182,11 @@ class A2AMessage(BaseModel):
 
 
 def _parts_text(parts: list[A2APart]) -> str:
-    """Text parts, and data parts as JSON (kept as written, not ASCII-escaped)."""
+    """Text parts, and data parts that hold text, as JSON (kept as written, not ASCII-escaped)."""
     return "\n".join(
         p.text or json.dumps(p.data, sort_keys=True, ensure_ascii=False)
         for p in parts
-        if p.text or p.data
+        if p.text or holds_text(p.data)
     )
 
 
@@ -240,6 +242,14 @@ class A2ATask(BaseModel):
     def is_auth_required(self) -> bool:
         """Check if secondary authentication is needed."""
         return self.status.state == "TASK_STATE_AUTH_REQUIRED"
+
+    @property
+    def has_answer(self) -> bool:
+        """Whether the agent answered: the task is completed or asks for more input. A task that was
+        refused, failed or cancelled holds no answer, nor does one that is still at work. Older
+        agents write the state as ``input-required``."""
+        state = self.status.state.upper().replace("-", "_").removeprefix("TASK_STATE_")
+        return state in {"COMPLETED", "INPUT_REQUIRED"}
 
     def extract_text(self) -> str:
         """Extract text content from all artifacts, then the agent's status message.

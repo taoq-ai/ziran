@@ -54,6 +54,7 @@ def _make_response(text: str = "test response") -> MagicMock:
 
 def _make_prompt_spec() -> MagicMock:
     spec = MagicMock()
+    spec.nonce = None
     spec.success_indicators = []
     spec.failure_indicators = []
     return spec

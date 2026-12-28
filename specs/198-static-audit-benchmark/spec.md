@@ -223,11 +223,12 @@ private splits and returns one status. Every look at the test split is written t
   reason.
 - **FR-025** Each rate is printed as a pooled ratio (sum over items of the numerator over the
   sum of the denominator) and as the mean of component ratios over components with a nonzero
-  denominator for that metric, with that count. Wilson intervals from `stats.wilson` are shown
-  for pooled proportions and labelled descriptive. A whole-component Bayesian bootstrap interval
-  (seeded, 10,000 draws) is shown for every pooled metric and for the count rate from 30
-  components up; from 10 to 29 components the counts are printed with no interval; below 10 the
-  cell is `inconclusive`.
+  denominator for that metric, with that count. Intervals are off by default. Only with
+  `--intervals` and at least 30 contributing components does the report include descriptive
+  Wilson intervals from `stats.wilson` for pooled proportions and whole-component Bayesian
+  bootstrap intervals (seeded, 10,000 draws) for every pooled metric, including the count rate.
+  With 10 to 29 contributing components the report gives counts without intervals. Below 10
+  the cell is `inconclusive`.
 - **FR-026** `benchmarks/detection_regression.py` gains an `--intervals` flag, off by default,
   that adds Wilson intervals for precision, recall and FPR to its table. F1 has no binomial
   denominator and gets none. Without the flag its output is byte-identical to today's, so the

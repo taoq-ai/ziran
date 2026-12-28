@@ -96,5 +96,6 @@ Proof-of-concept scripts to reproduce confirmed attacks (format `python`, `curl`
 ziran poc <result.json> --format python -o pocs
 ```
 
+Exit code 0 means reproduced, 1 not reproduced and 2 or 3 cannot tell. Do not read 2 or 3 as a fix.
 PoC scripts send real attack prompts to the target: tell the user to run them only against an
 agent they are authorised to test.

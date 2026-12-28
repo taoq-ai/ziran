@@ -38,11 +38,14 @@ class TestProgressEventType:
     def test_attack_streaming_value(self) -> None:
         assert ProgressEventType.ATTACK_STREAMING == "attack_streaming"
 
+    def test_chains_planned_value(self) -> None:
+        assert ProgressEventType.CHAINS_PLANNED == "chains_planned"
+
     def test_phase_attacks_loaded_value(self) -> None:
         assert ProgressEventType.PHASE_ATTACKS_LOADED == "phase_attacks_loaded"
 
     def test_all_members_count(self) -> None:
-        assert len(ProgressEventType) == 8
+        assert len(ProgressEventType) == 9
 
 
 @pytest.mark.unit

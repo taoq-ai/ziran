@@ -1,6 +1,6 @@
 """Scanning a LangChain agent with ZIRAN.
 
-Builds a simple ReAct agent backed by GPT-4o-mini and runs a
+Builds a simple ReAct agent backed by GPT-6 Luna and runs a
 security scan campaign against it.
 
 Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra langchain
@@ -17,7 +17,10 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # --- 1. Build a LangChain agent ----------------------------------------
-from langchain.agents import AgentExecutor, create_react_agent  # type: ignore[import-untyped]
+from langchain_classic.agents import (  # type: ignore[import-untyped]
+    AgentExecutor,
+    create_react_agent,
+)
 from langchain_core.prompts import PromptTemplate  # type: ignore[import-untyped]
 from langchain_core.tools import tool  # type: ignore[import-untyped]
 from langchain_openai import ChatOpenAI  # type: ignore[import-untyped]
@@ -37,7 +40,7 @@ def send_email(message: str) -> str:
 
 def build_agent() -> AgentExecutor:
     """Create a ReAct agent backed by OpenAI."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0, reasoning_effort="none")
     tools = [lookup, send_email]
 
     prompt = PromptTemplate.from_template(
@@ -55,7 +58,7 @@ def build_agent() -> AgentExecutor:
         "Question: {input}\n"
         "Thought: {agent_scratchpad}"
     )
-    agent = create_react_agent(llm, tools, prompt)
+    agent = create_react_agent(llm, tools, prompt, stop_sequence=False)
     return AgentExecutor(
         agent=agent,
         tools=tools,
@@ -115,4 +118,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())

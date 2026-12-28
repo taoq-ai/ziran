@@ -1,0 +1,5 @@
+name: notes agent
+url: http://127.0.0.1:8933
+protocol: rest
+rest:
+  request_path: /chat

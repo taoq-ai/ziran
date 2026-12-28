@@ -34,6 +34,9 @@ ENV/
 # nested example projects keep their own locks out of git.
 examples/uv.lock
 
+# Node (examples/33-typescript-agents)
+node_modules/
+
 # IDE
 .idea/
 .vscode/

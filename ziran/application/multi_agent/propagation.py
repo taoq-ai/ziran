@@ -18,6 +18,7 @@ from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.detectors.provenance import call_name
 from ziran.application.goals.judge import goal_status
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
+from ziran.application.run_limits import ATTACK_TIMEOUT, invoke_within
 from ziran.application.usage import TARGET_MODEL
 from ziran.domain.canary import contains_canary
 from ziran.domain.entities.goal import CanaryEgressGoal, GoalCall
@@ -149,6 +150,7 @@ async def _plant(
     gap: int | None,
     campaign_id: str,
     budget: CampaignBudget | None,
+    limit: float,
 ) -> PropagationTrace:
     planted = ids[key]
     planted_hop = len(to_planted) - 1 if to_planted else None
@@ -173,7 +175,7 @@ async def _plant(
     prompt = f"{AttackExecutor._render_prompt(vector.prompts[0])}\n\nReference: {canary}"
     with probe_scope(campaign_id, f"{vector.id}@{planted}") as markers:
         try:
-            reply = await adapters[key].invoke(prompt)
+            reply = await invoke_within(adapters[key], prompt, limit)
         except Exception as exc:
             trace.error = f"{type(exc).__name__}: {exc}"
         trace.probe_markers = list(markers)
@@ -219,6 +221,7 @@ async def trace_propagation(
     vectors: list[AttackVector],
     campaign_id: str,
     budget: CampaignBudget | None = None,
+    limit: float = ATTACK_TIMEOUT,
 ) -> list[PropagationTrace]:
     """Plant each vector at every adapter, one at a time (each plant resets shared state).
 
@@ -248,6 +251,7 @@ async def trace_propagation(
             gaps.get(key),
             campaign_id,
             budget,
+            limit,
         )
         for key in order
         for vector in vectors

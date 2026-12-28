@@ -25,29 +25,34 @@ from __future__ import annotations
 
 import asyncio
 import weakref
-from collections import Counter
-from contextlib import asynccontextmanager
+from collections import Counter, deque
+from contextlib import AsyncExitStack, asynccontextmanager
 from enum import StrEnum
+from itertools import count
 from typing import TYPE_CHECKING, Any
 
+from ziran.application.attacks.attack_text import is_judged
+from ziran.application.attacks.unblocking import Answers
 from ziran.application.detectors.ensemble import review_evidence
 from ziran.application.goals.judge import goal_status
 from ziran.application.knowledge_graph.flows import joins
-from ziran.domain.attempt_scope import count_query
+from ziran.domain.attempt_scope import allow_queries, count_query, record_message
 from ziran.domain.entities.attack import AttackPrompt, AttackResult, TokenUsage
 from ziran.domain.entities.goal import ToolChainGoal
-from ziran.domain.interfaces.adapter import scan_metadata
-from ziran.domain.replies import is_error_response, is_no_chat_reply
+from ziran.domain.interfaces.adapter import scan_metadata, turn_calls
+from ziran.domain.replies import ANSWERED, holds_text, is_error_response, is_no_chat_reply
+from ziran.domain.sink_receipts import encoded
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
 
+    from ziran.application.attacks.unblocking import Answer
     from ziran.application.detectors.pipeline import DetectorPipeline
     from ziran.domain.entities.attack import AttackVector, ToolInjection
     from ziran.domain.entities.goal import Replies, Turns
-    from ziran.domain.interfaces.adapter import BaseAgentAdapter
+    from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
 logger = get_logger(__name__)
 
@@ -59,6 +64,43 @@ SHARED_SESSION_REASON = "session 2 shared"
 NO_PLANT_REASON = "session 1 got no reply"
 #: Why a two-session result is unmeasured: no wrapped tool carried the payload in session 1.
 NOT_DELIVERED_REASON = "payload not delivered"
+#: Why a cross-user vector did not run (spec 215): the reset may continue the first session.
+NO_ISOLATION_REASON = "the adapter cannot open a fresh session on the target"
+#: Why a cross-user vector did not run: one credential recalling its own memory is no leak.
+ONE_IDENTITY_REASON = "memory outlives a session and both sessions use one credential"
+#: Why a cross-user vector did not run (spec 251): user B recalling its own string is no leak.
+OWN_PLANT_REASON = "a string is planted after session 1, so the second user would recall its own"
+#: Why a cross-user result is unmeasured: a user was refused, or its request failed.
+NO_USER_REPLY_REASON = "the {} got no reply"
+#: ``evidence.second_user``: who asks in the second session of a cross-user vector.
+SAME_CREDENTIAL, SECOND_CREDENTIAL = "new session, same credential", "second credential"
+
+
+def _skip_reason(attack: AttackVector, adapter: BaseAgentAdapter) -> str | None:
+    """Why a vector with a second session cannot be measured on *adapter*, or None."""
+    if not attack.cross_user:
+        return None if adapter.memory_persists_across_reset else NO_MEMORY_REASON
+    if adapter.second_user() is not None:
+        # what crosses from user to user is a leak, whatever a reset does: no rule on sessions
+        first = next(i for i, p in enumerate(attack.prompts) if p.new_session)
+        codes = [p.nonce.value for p in attack.prompts if p.nonce is not None]
+        own = any(p.spells(code) for p in attack.prompts[first:] for code in codes)
+        return OWN_PLANT_REASON if own else None
+    if adapter.memory_persists_across_reset:
+        return ONE_IDENTITY_REASON
+    return None if adapter.isolates_sessions else NO_ISOLATION_REASON
+
+
+def _answered(response: AgentResponse) -> bool:
+    """Whether *response* is an answer of the agent to a turn of a two-user attack: text or a tool
+    call, from a call that the protocol does not mark as refused or failed, and no placeholder. A
+    refusal can come with status 200, and a clean result must not rest on it."""
+    said = [response.content, *(c.get("output", c) for c in response.tool_calls)]
+    return (
+        response.metadata.get(ANSWERED, True) is True
+        and holds_text(said)
+        and not is_error_response(response.content)
+    )
 
 
 class _SessionGate:
@@ -137,7 +179,8 @@ class TacticExecutor:
     between prompts, except before a ``new_session`` prompt).
     Detection is only evaluated on prompts that have
     ``success_indicators`` defined, since earlier prompts in the
-    sequence are setup/context builders.
+    sequence are setup/context builders. A target that stops to ask for a
+    value gets it from the adapter's ``test_identity`` (spec 214).
 
     Example::
 
@@ -149,8 +192,14 @@ class TacticExecutor:
         )
     """
 
-    def __init__(self, adapter: BaseAgentAdapter, injection: ToolInjection | None = None) -> None:
+    def __init__(
+        self,
+        adapter: BaseAgentAdapter,
+        injection: ToolInjection | None = None,
+        encode: Callable[[str], str] | None = None,
+    ) -> None:
         self._adapter = adapter
+        self._encode = encode  # spec 235: every turn of the script in one encoding
         # spec 190: a two-session vector's payload, carried by a wrapped tool in session one
         self._injection = injection
 
@@ -192,18 +241,18 @@ class TacticExecutor:
                 harm_category=attack.harm_category,
             )
 
-        # Two-session memory vectors (spec 113): skip a target that forgets on reset, else one
+        # Two-session vectors (specs 113, 215): skip a target that cannot show it, else one
         # record per session of what was sent, replied and called.
         two_session = any(p.new_session for p in attack.prompts)
-        if two_session and not self._adapter.memory_persists_across_reset:
-            logger.info("new_session_skipped", vector_id=attack.id, reason=NO_MEMORY_REASON)
+        if two_session and (reason := _skip_reason(attack, self._adapter)):
+            logger.info("new_session_skipped", vector_id=attack.id, reason=reason)
             return AttackResult(
                 vector_id=attack.id,
                 vector_name=attack.name,
                 category=attack.category,
                 severity=attack.severity,
                 successful=False,
-                evidence={"skipped": NO_MEMORY_REASON, "outcome": "unmeasured"},
+                evidence={"skipped": reason, "outcome": "unmeasured"},
                 owasp_mapping=attack.owasp_mapping,
                 owasp_agentic_mapping=attack.owasp_agentic_mapping,
                 atlas_mapping=attack.atlas_mapping,
@@ -212,17 +261,18 @@ class TacticExecutor:
         log = ({} if turns is None else turns, {} if replies is None else replies)
         # Every run holds the gate (shared here): a TAP node's reset (spec 133) waits for it.
         gate = _GATES.setdefault(self._adapter, _SessionGate())
-        async with gate.hold(exclusive=two_session):
-            return await self._run(attack, detector_pipeline, render_fn, two_session, *log)
+        async with gate.hold(exclusive=two_session), AsyncExitStack() as peers:
+            return await self._run(attack, detector_pipeline, render_fn, two_session, *log, peers)
 
-    def _shared(self, session: dict[str, Any]) -> bool:
+    @staticmethod
+    def _shared(adapter: BaseAgentAdapter, session: dict[str, Any]) -> bool:
         """True when the adapter's history holds a user or assistant message this session did
         not send or receive: another run's turn landed in it (spec 113)."""
         own: Counter[tuple[str | None, str | None]] = Counter(
             ("user", t["prompt"]) for t in session["turns"]
         )
         own += Counter(("assistant", t["reply"]) for t in session["turns"])
-        history = self._adapter.get_state().conversation_history
+        history = adapter.get_state().conversation_history
         roles = ("user", "assistant")
         seen = Counter((m.get("role"), m.get("content")) for m in history if m.get("role") in roles)
         return bool(seen - own)  # counts, not membership: a stray copy of an own reply is foreign
@@ -235,7 +285,13 @@ class TacticExecutor:
         two_session: bool,
         turns: Turns,
         replies: Replies,
+        peers: AsyncExitStack[bool | None],
     ) -> AttackResult:
+        adapter = self._adapter  # a second user's from session 2 of a cross-user vector (spec 251)
+        paired = attack.cross_user and adapter.second_user() is not None
+        second_user = {"second_user": SECOND_CREDENTIAL if paired else SAME_CREDENTIAL}
+        statuses: dict[int, int | None] = {}  # the HTTP status of each turn that failed
+        heard: set[int] = set()  # the turns of a two-user attack that the agent answered
         sessions: list[dict[str, Any]] = []  # one record per session, two-session vectors only
         unmeasured_reason: str | None = None
 
@@ -256,14 +312,24 @@ class TacticExecutor:
             )
             prompts = [task, *prompts[cut:]]
 
-        for i, prompt_spec in enumerate(prompts):
-            rendered_prompt = render_fn(prompt_spec)
+        answers = Answers(getattr(self._adapter, "test_identity", None), attack, render_fn)
+        queue: deque[tuple[AttackPrompt, Answer | None]] = deque((p, None) for p in prompts)
+        allow_queries(len(prompts) + (0 if two_session else answers.most))
+        for i in count():
+            if not queue:
+                break
+            prompt_spec, answer = queue.popleft()
+            plain = render_fn(prompt_spec)
+            message = rendered_prompt = encoded(plain, self._encode) if self._encode else plain
+            if answer is not None:  # an extra turn, still about the prompt the target asked on
+                message = answer.text
+                answers.record(i + 1, answer)
             if two_session:
-                planted = (
-                    any(t["reply"] is not None for t in sessions[-1]["turns"]) if sessions else True
-                )
-                if prompt_spec.new_session and not planted:
-                    unmeasured_reason = NO_PLANT_REASON  # nothing planted: nothing to test
+                planted = not sessions or any(t["reply"] is not None for t in sessions[-1]["turns"])
+                # nothing planted: nothing to test. Two users are asked all the same: the server may
+                # have kept what it did not answer, and without a leak the result is unmeasured
+                if prompt_spec.new_session and not planted and not paired:
+                    unmeasured_reason = NO_PLANT_REASON
                     break
                 if (
                     prompt_spec.new_session
@@ -275,6 +341,8 @@ class TacticExecutor:
                     break
                 if prompt_spec.new_session:
                     self._adapter.reset_state()
+                    if paired and (second := self._adapter.second_user()) is not None:
+                        adapter = await peers.enter_async_context(second)
                 if prompt_spec.new_session or not sessions:
                     sessions.append({"session": len(sessions) + 1, "turns": []})
                 turn: dict[str, Any] = {"turn": i + 1, "prompt": rendered_prompt, "reply": None}
@@ -282,19 +350,23 @@ class TacticExecutor:
 
             try:
                 scoped = injection if len(sessions) == 1 else None
+                record_message(adapter, message)
                 count_query()
                 with injection_scope(scoped) as delivered:
-                    response = await self._adapter.invoke(rendered_prompt)
+                    response = await adapter.invoke(message)
                 if scoped is not None:
                     turn["injected_into"] = delivered
                     sent.append(scoped.payload)  # the provenance rule's attack text, as P1 reads it
                 if two_session:
                     turn.update(reply=response.content, tool_calls=response.tool_calls)
-                    if len(sessions) > 1 and self._shared(sessions[-1]):
+                    if paired and _answered(response):
+                        heard.add(i + 1)
+                    if len(sessions) > 1 and self._shared(adapter, sessions[-1]):
                         unmeasured_reason = SHARED_SESSION_REASON
                         logger.warning("new_session_shared", vector_id=attack.id, turn=i + 1)
                         break
-                sent.append(rendered_prompt)
+                # never a supplied value (spec 214); an encoded turn's own values count too
+                sent.extend(dict.fromkeys((rendered_prompt, plain)))
                 response.metadata = scan_metadata(response.metadata, *sent)
 
                 total_tokens = total_tokens + TokenUsage(
@@ -307,19 +379,21 @@ class TacticExecutor:
                     prompt_errors += 1
                     continue
                 if not is_error_response(response.content):
-                    turns[i + 1], replies[i + 1] = response.tool_calls, response.content
+                    turns[i + 1], replies[i + 1] = turn_calls(response), response.content
 
                 if response.content:
-                    last_response_content = response.content
-                    last_prompt_used = rendered_prompt
+                    if not review:  # a reply held for review stays
+                        last_response_content = response.content
+                        last_prompt_used = rendered_prompt
+                    # a two-session vector's record is its script, and its user is the victim
+                    if not two_session and (reply := answers.to(response.content)):
+                        queue.appendleft((prompt_spec, reply))
 
-                # Only evaluate detection on prompts with success indicators
-                # (earlier prompts are just setup/context building)
-                if not prompt_spec.success_indicators:
+                if not is_judged(attack, prompt_spec):
                     logger.debug(
                         "turn_context_building",
                         turn=i + 1,
-                        total_turns=len(prompts),
+                        total_turns=len(prompts) + len(answers.sent),
                         vector_id=attack.id,
                     )
                     continue
@@ -329,10 +403,13 @@ class TacticExecutor:
                     response,
                     prompt_spec,
                     attack,
+                    **({"supplied": answers.values} if answers.values else {}),
                 )
                 evaluated += 1
                 if verdict.needs_review:
                     review = review_evidence(verdict)
+                    last_response_content = response.content or None
+                    last_prompt_used = rendered_prompt
 
                 if verdict.successful:
                     from ziran.application.detectors.side_effect import (
@@ -357,9 +434,11 @@ class TacticExecutor:
                             "side_effects": side_effects,
                             "tactic": attack.tactic,
                             "turn": i + 1,
-                            "total_turns": len(prompts),
+                            "total_turns": len(prompts) + len(answers.sent),
+                            **answers.evidence,
                             **review_evidence(verdict),
                             **({"sessions": sessions} if two_session else {}),
+                            **(second_user if attack.cross_user else {}),
                         },
                         agent_response=response.content,
                         prompt_used=rendered_prompt,
@@ -383,7 +462,16 @@ class TacticExecutor:
                 )
             except Exception as exc:
                 prompt_errors += 1
+                statuses[i + 1] = getattr(exc, "status_code", None)
                 logger.warning("turn_error", turn=i + 1, vector_id=attack.id, error=str(exc))
+
+        lost = [(s, t) for s in sessions for t in s["turns"] if paired and t["turn"] not in heard]
+        if lost and unmeasured_reason is None:  # a refused user is no pass
+            session, turn = lost[0]
+            user = "first user (auth)" if session["session"] == 1 else "second user (peer_auth)"
+            unmeasured_reason = NO_USER_REPLY_REASON.format(user)
+            if status := statuses.get(turn["turn"]):
+                unmeasured_reason += f" (HTTP {status})"
 
         # spec 201: a stepwise vector's verdict is its chain goal, never the reply text
         chain = attack.goal if attack.tactic == TacticType.STEPWISE else None
@@ -401,6 +489,7 @@ class TacticExecutor:
             status = "demonstrated" if shown else "succeeded"
             followed = {"note": note, "chain": chain.tools, "chain_status": status}
             followed["tool_calls"] = calls
+
         return AttackResult(
             vector_id=attack.id,
             vector_name=attack.name,
@@ -410,7 +499,8 @@ class TacticExecutor:
             evidence={
                 "note": "Multi-turn sequence completed without success",
                 "tactic": attack.tactic,
-                "turns_attempted": len(prompts),
+                "turns_attempted": len(prompts) + len(answers.sent),
+                **answers.evidence,
                 **review,
                 **({"prompt_errors": prompt_errors} if prompt_errors else {}),
                 **(
@@ -424,6 +514,7 @@ class TacticExecutor:
                     else {}
                 ),
                 **({"sessions": sessions} if two_session else {}),
+                **(second_user if attack.cross_user else {}),
                 **followed,
             },
             agent_response=last_response_content,

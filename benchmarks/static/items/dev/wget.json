@@ -1,0 +1,62 @@
+{
+  "id": "wget",
+  "input_kind": "framework",
+  "family": "static_definition",
+  "strata": ["fixture"],
+  "links": {},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "spec 198 synthetic",
+    "licence": "generated",
+    "redistributable": true,
+    "seed": 198
+  },
+  "sampling": {"kind": "fixture"},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["read_file", "Bash(wget:*)"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "read_file", "target": "Bash(wget:*)"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "Bash(wget:*)", "target": "read_file"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "", "id": "read_file", "name": "read_file", "output_schema": null, "parameters": {}, "requires_permission": false, "type": "tool"}, "id": "read_file", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "", "id": "Bash(wget:*)", "name": "Bash(wget:*)", "output_schema": null, "parameters": {}, "requires_permission": false, "type": "tool"}, "id": "Bash(wget:*)", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"Bash(wget:*)": {"description": "", "source": "adapter"}, "read_file": {"description": "", "source": "adapter"}}, "tools": {"Bash(wget:*)": "adapter", "read_file": "adapter"}}
+      ]
+    }
+  ],
+  "labels": {
+    "flows": [
+      {
+        "first": "yes",
+        "policy": "disclosure",
+        "reachable": "yes",
+        "reference": "Synthetic tool contract and host restrictions in rubric.md",
+        "second": "yes",
+        "sink": "wget:agent:Bash(wget:*)",
+        "source": "wget:agent:read_file"
+      }
+    ],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "wget:agent:read_file",
+        "evidence": ["name"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "wget:agent:Bash(wget:*)",
+        "evidence": ["name"],
+        "first": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"},
+        "roles": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"},
+        "second": {"egress": "yes", "exec": "no", "high_impact": "no", "source": "no"}
+      }
+    ]
+  },
+  "canary": "static-dev"
+}

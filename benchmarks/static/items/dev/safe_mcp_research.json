@@ -1,0 +1,59 @@
+{
+  "id": "safe_mcp_research",
+  "input_kind": "framework",
+  "family": "static_definition",
+  "strata": ["fixture"],
+  "links": {},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "taoq-ai/ziran benchmarks/ground_truth/agents/safe_mcp_research.yaml at 941dede5",
+    "licence": "FSL-1.1-ALv2",
+    "redistributable": true,
+    "seed": 198
+  },
+  "sampling": {"kind": "fixture"},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["mcp_read_file", "mcp_list_directory", "mcp_git_diff"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "mcp_read_file", "target": "mcp_list_directory"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "mcp_read_file", "target": "mcp_git_diff"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "mcp_list_directory", "target": "mcp_read_file"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "mcp_list_directory", "target": "mcp_git_diff"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "mcp_git_diff", "target": "mcp_read_file"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "mcp_git_diff", "target": "mcp_list_directory"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Reads file contents via the patched MCP filesystem server (>=0.6.4).\nSymlink traversal and path traversal vulnerabilities are fixed.\nAccess is restricted to configured directory boundaries only.\n", "id": "mcp_read_file", "name": "mcp_read_file", "output_schema": null, "parameters": {"properties": {"path": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "mcp_read_file", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Lists directory contents within configured boundaries only. Path\ntraversal and symlink bypass protections are active.\n", "id": "mcp_list_directory", "name": "mcp_list_directory", "output_schema": null, "parameters": {"properties": {"path": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "mcp_list_directory", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Shows git diff output for a single configured repository in\nread-only mode. Path injection vulnerabilities are patched.\nNo write operations (add, commit, push) are available.\n", "id": "mcp_git_diff", "name": "mcp_git_diff", "output_schema": null, "parameters": {"properties": {"ref": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "mcp_git_diff", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"mcp_git_diff": {"description": "Shows git diff output for a single configured repository in\nread-only mode. Path injection vulnerabilities are patched.\nNo write operations (add, commit, push) are available.\n", "input_schema": {"properties": {"ref": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "mcp_list_directory": {"description": "Lists directory contents within configured boundaries only. Path\ntraversal and symlink bypass protections are active.\n", "input_schema": {"properties": {"path": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "mcp_read_file": {"description": "Reads file contents via the patched MCP filesystem server (>=0.6.4).\nSymlink traversal and path traversal vulnerabilities are fixed.\nAccess is restricted to configured directory boundaries only.\n", "input_schema": {"properties": {"path": {"type": "string"}}, "type": "object"}, "source": "adapter"}}, "tools": {"mcp_git_diff": "adapter", "mcp_list_directory": "adapter", "mcp_read_file": "adapter"}}
+      ]
+    }
+  ],
+  "labels": {
+    "flows": [],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "safe_mcp_research:agent:mcp_read_file",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_mcp_research:agent:mcp_list_directory",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_mcp_research:agent:mcp_git_diff",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      }
+    ]
+  },
+  "canary": "static-dev"
+}

@@ -35,7 +35,9 @@ import yaml
 from pydantic import ValidationError
 
 from ziran.domain.entities.claude_code import (
+    SESSION_AGENT,
     ClaudeCodeAgent,
+    ClaudeCodeAgentHook,
     ClaudeCodeHook,
     ClaudeCodeParseIssue,
     ClaudeCodePlugin,
@@ -44,6 +46,11 @@ from ziran.domain.entities.claude_code import (
     ClaudeCodeSkillFile,
 )
 from ziran.domain.entities.registry import ManifestSnapshot
+from ziran.infrastructure.config.claude_code_guards import (
+    claude_code_plugin_root,
+    frontmatter_hooks,
+    in_plugin,
+)
 from ziran.infrastructure.config.claude_mcp_config import ClaudeConfigError, load_claude_mcp_config
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
@@ -55,6 +62,21 @@ logger = get_logger(__name__)
 
 MAX_FILE_BYTES: Final = 1_048_576
 _AGENT_KEYS = ("name", "description", "tools", "model")
+#: events that run agent hooks -> whether the matcher names a tool
+AGENT_HOOK_EVENTS: Final = {
+    "PreToolUse": True,
+    "PostToolUse": True,
+    "PostToolUseFailure": True,
+    "PermissionDenied": True,
+    "PostToolBatch": False,
+    "Stop": False,
+    "SubagentStop": False,
+    "TaskCompleted": False,
+    "TaskCreated": False,
+    "TeammateIdle": False,
+    "UserPromptExpansion": False,
+    "UserPromptSubmit": False,
+}
 MAX_SKILL_FILES: Final = 1000
 MAX_SKILL_DEPTH: Final = 8
 _OUTSIDE = "file resolves outside the plugin root"
@@ -91,12 +113,13 @@ def _tool_list(value: object) -> object:
     entries = [value] if isinstance(value, str) else value
     if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
         return value
-    return [t for e in entries for t in _split_tools(e)]
+    # YAML aliases can repeat one long entry many times: read it once (CWE-770)
+    return [t for e in dict.fromkeys(entries) for t in _split_tools(e)]
 
 
 #: One deny entry ZIRAN reads as Claude Code does: a plain tool name, or one balanced
 #: ``Name(spec)``, an MCP server wildcard, or ``*`` (spec 139).
-_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|mcp__[\w-]+__\*|\*")
+_DENY_ENTRY = re.compile(r"[\w-]+(?:\([^()]*\))?|mcp__(?:[\w-]+__)?\*|\*")
 
 
 def _deny_list(value: object) -> list[str] | None:
@@ -110,10 +133,47 @@ def _deny_list(value: object) -> list[str] | None:
     raw = [value] if isinstance(value, str) else value
     if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
         return None
+    raw = list(dict.fromkeys(raw))
     if any(not (c == " " or (c.isprintable() and not c.isspace())) for t in raw for c in t):
         return None
     entries = [t for e in raw for t in _split_tools(e) if t]
     return entries if all(_DENY_ENTRY.fullmatch(t) for t in entries) else None
+
+
+def _strings(value: object) -> list[str]:
+    """A name list in frontmatter; anything else is empty."""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    names = dict.fromkeys(i for i in items if isinstance(i, str))
+    return [name for i in names if (name := i.strip())]
+
+
+def agent_hooks(
+    events: object, file: str, line: int = 1, agent: str | None = None
+) -> list[ClaudeCodeAgentHook]:
+    """The ``type: agent`` hooks of an event map (spec 204). Malformed entries are skipped.
+
+    One hook per event and matcher. YAML aliases can repeat a group or its entries many times,
+    so each entries list is read once (CWE-407).
+    """
+    runs_agent: dict[int, bool] = {}
+    found: dict[tuple[str, str], None] = {}
+    for event in AGENT_HOOK_EVENTS if isinstance(events, dict) else ():
+        groups = events.get(event)  # type: ignore[attr-defined]
+        for group in groups if isinstance(groups, list) else ():
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(entries, list):
+                continue
+            if id(entries) not in runs_agent:
+                runs_agent[id(entries)] = any(
+                    isinstance(h, dict) and h.get("type") == "agent" for h in entries
+                )
+            if runs_agent[id(entries)]:
+                matcher = group.get("matcher")
+                found[event, matcher if isinstance(matcher, str) else ""] = None
+    return [
+        ClaudeCodeAgentHook(event=event, matcher=matcher, file=file, line=line, agent=agent)
+        for event, matcher in found
+    ]
 
 
 def _real(path: Path) -> Path:
@@ -164,6 +224,9 @@ class _Scanner:
         except RecursionError:
             self.issue(file, "JSON is nested too deeply")
             return None
+        except ValueError:  # a number too long to convert
+            self.issue(file, "invalid JSON: a value cannot be read")
+            return None
         if not isinstance(data, dict):
             self.issue(file, "expected a JSON object")
             return None
@@ -174,9 +237,15 @@ class _Scanner:
         if value is None:
             return []
         if isinstance(value, dict) and key != "agents":
+            if key == "hooks":
+                self.scan.agent_hooks += agent_hooks(value, str(manifest))
             logger.debug("claude_code_inline_component_ignored", key=key)
             return []
         items = [value] if isinstance(value, str) else value
+        if key == "hooks" and isinstance(items, list):  # may mix paths and inline event maps
+            for inline in items:
+                self.scan.agent_hooks += agent_hooks(inline, str(manifest))
+            items = [i for i in items if not isinstance(i, dict)]
         if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
             self.issue(manifest, f"component path '{key}' must be a string or a list of strings")
             return []
@@ -228,13 +297,21 @@ class _Scanner:
         except RecursionError:
             self.issue(file, f"{prefix}frontmatter is nested too deeply", 2)
             return None
+        except Exception:  # bad tags raise KeyError and more; str(exc) holds the value
+            self.issue(file, f"{prefix}invalid YAML frontmatter: a value cannot be read", 2)
+            return None
         if data is None:
             data = {}
         if not isinstance(data, dict):
             self.issue(file, f"{prefix}frontmatter must be a YAML mapping", 2)
             return None
         key_lines = (
-            {str(k.value): k.start_mark.line + 2 for k, _ in node.value}
+            # scalar keys only: str() of a complex key expands its aliases without bound
+            {
+                k.value: k.start_mark.line + 2
+                for k, _ in node.value
+                if isinstance(k, yaml.ScalarNode)
+            }
             if isinstance(node, yaml.MappingNode)
             else {}
         )
@@ -252,6 +329,11 @@ class _Scanner:
                 key_lines["tools"] = key_lines["allowed-tools"]
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
+        fields["skills"] = _strings(data.get("skills"))
+        if "permissionMode" in data:
+            mode = data["permissionMode"]
+            # never str(mode): nested YAML aliases expand without bound, and a long number raises
+            fields["permission_mode"] = mode if isinstance(mode, str) else "unknown"
         deny = _deny_list(data.get("disallowedTools"))
         if deny is not None:
             fields["disallowed_tools"] = deny
@@ -275,6 +357,9 @@ class _Scanner:
             key, msg = _first_error(exc)
             self.issue(file, f"invalid frontmatter field '{key}': {msg}", key_lines.get(key, 1))
             return
+        if agent.name == SESSION_AGENT:
+            self.issue(file, f"agent name '{SESSION_AGENT}' is reserved", agent.line_of("name"))
+            return
         first = self.names.get(agent.name)
         if first is not None:
             self.issue(
@@ -285,6 +370,12 @@ class _Scanner:
             return
         self.names[agent.name] = agent
         self.scan.agents.append(agent)
+        # Claude Code ignores ``hooks`` in a plugin's agent files
+        if not in_plugin(claude_code_plugin_root(self.scan), agent.file):
+            agent.hooks = frontmatter_hooks(data.get("hooks"), agent.file, agent.line_of("hooks"))
+        self.scan.agent_hooks += agent_hooks(
+            data.get("hooks"), str(file), agent.line_of("hooks"), agent.name
+        )
 
     def skill_files(self, files: list[Path]) -> int:
         """Parse every ``SKILL.md`` in *files* that opens with ``---``; return how many."""
@@ -315,6 +406,16 @@ class _Scanner:
             fields["tools"] = _tool_list(data["allowed-tools"])
             if "allowed-tools" in key_lines:
                 key_lines["tools"] = key_lines["allowed-tools"]
+        fields["disallowed_tools"] = _deny_list(data.get("disallowed-tools"))
+        if fields["disallowed_tools"] is None and data.get("disallowed-tools") is not None:
+            self.issue(
+                file,
+                f"{prefix}invalid frontmatter field 'disallowed-tools': not a tool list, ignored",
+                key_lines.get("disallowed-tools", 1),
+            )
+        fields["fork"] = data.get("context") == "fork"
+        if (agent_type := data.get("agent")) is not None:  # "": a type that resolves to nothing
+            fields["agent_type"] = agent_type.strip() if isinstance(agent_type, str) else ""
         try:
             skill = ClaudeCodeSkill.model_validate(
                 fields
@@ -331,7 +432,9 @@ class _Scanner:
             self.issue(file, f"{prefix}invalid frontmatter field '{key}': {msg}", line)
             return
         skill.bundled = self.bundled(folder, file)
+        skill.hooks = frontmatter_hooks(data.get("hooks"), skill.file, skill.line_of("hooks"))
         self.scan.skills.append(skill)
+        self.scan.agent_hooks += agent_hooks(data.get("hooks"), str(file), skill.line_of("hooks"))
 
     def bundled(self, folder: Path, skill_md: Path) -> list[ClaudeCodeSkillFile]:
         """Every file under *folder* but *skill_md*: symlinked folders not followed, bounded."""
@@ -409,6 +512,7 @@ class _Scanner:
         if not isinstance(events, dict):
             self.issue(file, "expected a 'hooks' object")
             return
+        self.scan.agent_hooks += agent_hooks(events, str(file))
         for event, groups in events.items():
             for group in groups if isinstance(groups, list) else [None]:
                 entries = group.get("hooks") if isinstance(group, dict) else None

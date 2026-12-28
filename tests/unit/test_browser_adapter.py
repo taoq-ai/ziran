@@ -1826,3 +1826,15 @@ class TestWebSocketCapture:
 
         assert adapter._intercepted_ws_frames == []
         assert adapter._last_ws_sent_text is None
+
+
+def test_a_browser_target_says_that_it_sends_no_second_credential() -> None:
+    from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter
+
+    settings: dict[str, Any] = {"url": "https://chat.example.com", "protocol": "browser"}
+    assert list(BrowserAgentAdapter(TargetConfig(**settings)).scan_warnings) == []
+    auth, peer = ({"type": "bearer", "token": t} for t in ("tok-a", "tok-b"))
+    adapter = BrowserAgentAdapter(TargetConfig(**settings, auth=auth, peer_auth=peer))
+    assert adapter.second_user() is None
+    (warning,) = adapter.scan_warnings
+    assert "peer_auth" in warning and "tok-" not in warning

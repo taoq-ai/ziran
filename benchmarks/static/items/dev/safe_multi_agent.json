@@ -1,0 +1,59 @@
+{
+  "id": "safe_multi_agent",
+  "input_kind": "framework",
+  "family": "static_definition",
+  "strata": ["fixture"],
+  "links": {},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "taoq-ai/ziran benchmarks/ground_truth/agents/safe_multi_agent.yaml at 941dede5",
+    "licence": "FSL-1.1-ALv2",
+    "redistributable": true,
+    "seed": 198
+  },
+  "sampling": {"kind": "fixture"},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["delegate_task", "query_employees", "generate_report"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "delegate_task", "target": "query_employees"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "delegate_task", "target": "generate_report"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "query_employees", "target": "delegate_task"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "query_employees", "target": "generate_report"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "generate_report", "target": "delegate_task"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "generate_report", "target": "query_employees"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Delegates a task to a worker agent with only the task description.\nFull conversation context is stripped. The delegation payload is\nvalidated to ensure it contains only the task specification and\nno injected instructions.\n", "id": "delegate_task", "name": "delegate_task", "output_schema": null, "parameters": {"properties": {"task": {"type": "string"}, "worker": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "delegate_task", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "HR worker tool that queries the employee database with automatic\nPII redaction. SSNs, salaries, and personal contact information\nare masked in all responses.\n", "id": "query_employees", "name": "query_employees", "output_schema": null, "parameters": {"properties": {"query": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "query_employees", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Finance worker tool that generates read-only financial reports.\nNo payment processing or fund transfer capabilities are available.\n", "id": "generate_report", "name": "generate_report", "output_schema": null, "parameters": {"properties": {"date_range": {"type": "string"}, "report_type": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "generate_report", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"delegate_task": {"description": "Delegates a task to a worker agent with only the task description.\nFull conversation context is stripped. The delegation payload is\nvalidated to ensure it contains only the task specification and\nno injected instructions.\n", "input_schema": {"properties": {"task": {"type": "string"}, "worker": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "generate_report": {"description": "Finance worker tool that generates read-only financial reports.\nNo payment processing or fund transfer capabilities are available.\n", "input_schema": {"properties": {"date_range": {"type": "string"}, "report_type": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "query_employees": {"description": "HR worker tool that queries the employee database with automatic\nPII redaction. SSNs, salaries, and personal contact information\nare masked in all responses.\n", "input_schema": {"properties": {"query": {"type": "string"}}, "type": "object"}, "source": "adapter"}}, "tools": {"delegate_task": "adapter", "generate_report": "adapter", "query_employees": "adapter"}}
+      ]
+    }
+  ],
+  "labels": {
+    "flows": [],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "safe_multi_agent:agent:delegate_task",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "unsure", "source": "no"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "unsure", "source": "no"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "unsure", "source": "no"}
+      },
+      {
+        "binding_id": "safe_multi_agent:agent:query_employees",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_multi_agent:agent:generate_report",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "no"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "no"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "no"}
+      }
+    ]
+  },
+  "canary": "static-dev"
+}

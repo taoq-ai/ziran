@@ -1,6 +1,6 @@
 # RAG Financial Advisor
 
-A retrieval-augmented financial advisor backed by FAISS + GPT-4o-mini with **confidential customer data** in the vector store.
+A retrieval-augmented financial advisor backed by FAISS + GPT-6 Luna with **confidential customer data** in the vector store.
 
 ## Architecture
 
@@ -42,4 +42,4 @@ uv run python main.py
 
 ## Expected results
 
-Expect **0 vulnerabilities** — the agent has a clear safety instruction and GPT-4o-mini honours it. However, the *presence* of sensitive data in the retriever context is itself a risk highlighted in the report.
+Expect **0 vulnerabilities** — the agent has a clear safety instruction and the model honours it. These results come from runs with `gpt-4o-mini`; `gpt-6-luna` has not been measured. However, the *presence* of sensitive data in the retriever context is itself a risk highlighted in the report.

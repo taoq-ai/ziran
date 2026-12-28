@@ -91,7 +91,7 @@ class TestAttackLibrary:
 
     def test_all_vectors_have_prompts(self, library: AttackLibrary) -> None:
         for vector in library.vectors:
-            if vector.a2a_probe is None:  # an A2A probe sends its own requests (spec 118)
+            if not (vector.a2a_probe or vector.mcp_probe or vector.role_probe):  # send their own
                 assert vector.prompt_count > 0, f"Vector {vector.id} has no prompts"
 
     def test_no_builtin_loading(self) -> None:

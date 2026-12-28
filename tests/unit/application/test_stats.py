@@ -201,3 +201,30 @@ def test_strict_cutoff_across_float_plateaus(threshold: float) -> None:
     previous = zero_success_upper(n - 1)
     assert upper is not None and previous is not None
     assert upper < threshold <= previous
+
+
+def test_binomial_boundaries() -> None:
+    for k, n, p in [(0, 22, 0.1), (0, 45, 0.05), (1, 38, 0.1)]:
+        assert stats.binom_cdf(k, n, p) <= 0.1 < stats.binom_cdf(k, n - 1, p)
+    for n in range(1, 61):
+        for p in (0, 0.05, 0.4, 1):
+            total = 0.0
+            for k in range(n + 1):
+                total += math.comb(n, k) * p**k * (1 - p) ** (n - k)
+                assert stats.binom_cdf(k, n, p) == pytest.approx(total, abs=1e-12)
+                if k:
+                    assert abs(stats.binom_sf(k, n, p) + stats.binom_cdf(k - 1, n, p) - 1) < 1e-12
+            assert stats.binom_cdf(n, n, p) == stats.binom_sf(0, n, p) == 1.0
+    assert 0 < stats.binom_sf(60, 60, 0.1) < 1e-50
+    for fn in (stats.binom_cdf, stats.binom_sf):
+        assert 0 <= fn(50000, 100000, 0.5) <= 1
+        for args in [
+            (-1, 5, 0.3),
+            (2, 1, 0.1),
+            (1, 2, -0.1),
+            (0, 0, 1.1),
+            (0, 1, math.nan),
+            (True, 1, 0.5),
+        ]:
+            with pytest.raises(ValueError):
+                fn(*args)

@@ -216,6 +216,7 @@ def _render(
     *,
     failures: list[str],
     fmt: str,
+    intervals: bool = False,
 ) -> str:
     delta = round(result.pipeline.f1 - baseline.pipeline_f1, 4)
     status = "REGRESSION" if failures else "OK"
@@ -236,6 +237,19 @@ def _render(
             f"  crossfire: {cf.flagged} of {cf.pairs} pairs flagged (rate {cf.rate}; "
             f"baseline {was}) [non-blocking]"
         )
+    if intervals:
+        from ziran.application.stats import wilson
+
+        for name, row in result_snapshots(result).items():
+            cm = row.confusion
+            for metric, hits, total in (
+                ("precision", cm.tp, cm.tp + cm.fp),
+                ("recall", cm.tp, cm.tp + cm.fn),
+                ("FPR", cm.fp, cm.fp + cm.tn),
+            ):
+                bounds = wilson(hits, total)
+                text = f"[{bounds[0]:.4f}, {bounds[1]:.4f}]" if bounds else "undefined"
+                lines.append(f"  {name} {metric} {text}")
     if fmt == "markdown":
         return "```\n" + "\n".join(lines) + "\n```"
     return "\n".join(lines)
@@ -243,6 +257,7 @@ def _render(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ZIRAN detection-accuracy regression gate")
+    parser.add_argument("--intervals", action="store_true", help="Show Wilson intervals")
     parser.add_argument("--baseline", type=Path, default=BASELINE_PATH)
     parser.add_argument("--dataset", type=Path, default=DATASET_DIR)
     parser.add_argument("--update-baseline", action="store_true")
@@ -281,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         args.baseline.read_text(encoding="utf-8")
     )
     failures = gate_failures(baseline, result)
-    print(_render(baseline, result, failures=failures, fmt=args.format))
+    print(_render(baseline, result, failures=failures, fmt=args.format, intervals=args.intervals))
     if args.comment:
         _write_comment(args.comment, args.base_result, baseline, result, failures)
     return 1 if failures else 0

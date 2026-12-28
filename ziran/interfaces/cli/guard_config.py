@@ -6,8 +6,9 @@ from pathlib import Path
 
 import click
 
+from ziran.application.knowledge_graph.scope_hosts import outside_hosts
 from ziran.domain.entities.capability import BlastRadiusConfig
-from ziran.domain.entities.exploitation import ExploitScope, named_hosts
+from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.entities.guard import Guard
 from ziran.domain.entities.stage import StateCheck
 from ziran.infrastructure.config.detectors import (
@@ -64,13 +65,20 @@ def scoped_state_checks(checks: list[StateCheck], scope: ExploitScope | None) ->
     targets' origins or one of its sinks. Raises before any adapter loads otherwise."""
     for check in checks:
         url = check.request.url.replace("{marker}", "m")
-        hosts = named_hosts(url)
-        inside = scope is not None and (
-            scope.allows_url(url) or (bool(hosts) and all(map(scope.allows_sink, hosts)))
-        )
-        if not inside:
+        if scope is None:
             raise click.UsageError(
-                f"state check {check.id} names a host outside the exploitation scope; "
-                "a state check needs --exploit-scope with that host as a target or a sink"
+                f"state check {check.id} needs --exploit-scope with the host of its URL as a "
+                "target or a sink"
+            )
+        if scope.allows_url(url):
+            continue
+        # a url argument with no host at all is unreadable, so an empty answer means a sink
+        outside = outside_hosts({"url": url}, scope)
+        if outside:
+            raise click.UsageError(
+                f"state check {check.id} names a host outside the exploitation scope: "
+                f"{', '.join(outside)}; "
+                "a state check needs --exploit-scope with that host as a target or a sink, and "
+                "a plain URL that every client reads alike"
             )
     return checks

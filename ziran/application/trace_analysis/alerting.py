@@ -11,6 +11,7 @@ from ziran.domain.entities.alerting import (
     severity_rank,
     trace_fingerprint,
 )
+from ziran.domain.text import printable
 
 if TYPE_CHECKING:
     from ziran.domain.entities.attack import Severity
@@ -101,7 +102,7 @@ def build_digest(findings: list[AlertableFinding]) -> AlertableFinding:
         if severity_rank(finding.severity) > severity_rank(top_severity):
             top_severity = finding.severity
 
-    lines = [f"- {f.title}" for f in findings]
+    lines = [f"- {printable(f.title)}" for f in findings]
     return AlertableFinding(
         fingerprint=digest_fingerprint(fingerprints),
         kind="dangerous_chain",

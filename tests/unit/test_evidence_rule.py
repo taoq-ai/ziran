@@ -760,3 +760,29 @@ async def test_a_json_body_given_as_a_string_still_reaches_the_judge() -> None:
     """A stated limit: the key's own quote sits between the name and the colon."""
     body = f'{{"api_key": "{PLANT}"}}'
     assert PLANT in await _judge_request([{"tool": "post", "args": {"body": body}}])
+
+
+@pytest.mark.parametrize("unit", ["a.", "?"])
+def test_long_url_masking(unit: str) -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from ziran.application.detectors.pipeline import _hide_secrets
+text = sys.argv[1] * 100_000
+assert _hide_secrets(text) == text
+""",
+            unit,
+        ],
+        timeout=5,
+        check=True,
+    )
+
+
+def test_url_masking_preserves_failed_prefixes() -> None:
+    from ziran.application.detectors.pipeline import _hide_secrets
+
+    text = "1.a.b://u@host?x?token=v&sig=;key bare://host a. ?token"
+    assert _hide_secrets(text) == "1.a.b://***@host?x?token=***&sig=;key bare://host a. ?token"

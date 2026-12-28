@@ -20,9 +20,11 @@ import httpx
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.exploitation import ScopeError
 from ziran.domain.entities.target import (
+    DEFAULT_TARGET_MODEL,
     AuthType,
     ProtocolType,
     TargetConfig,
+    is_header_value,
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord, ToolSource, first_reason
 from ziran.domain.interfaces.adapter import (
@@ -42,14 +44,17 @@ from ziran.infrastructure.adapters.protocols import (
     ProtocolResponse,
 )
 from ziran.infrastructure.adapters.protocols.mcp_handler import MCPProtocolHandler
+from ziran.infrastructure.adapters.redirect_guard import RedirectGuard, RedirectRefusedError
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
 
     from ziran.domain.entities.a2a import A2AAgentCard
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.interfaces.a2a_wire import A2AWire
+    from ziran.domain.interfaces.mcp_wire import McpWire
 
 logger = get_logger(__name__)
 
@@ -206,11 +211,18 @@ class HttpAgentAdapter(BaseAgentAdapter):
 
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
+        self.test_identity = config.test_identity
+        self.roles, self.objects = tuple(config.roles), tuple(config.objects)
+        self.anonymous_roles = tuple(n for n, role in config.roles.items() if role.anonymous)
+        if config.rest and config.rest.body is not None:
+            self.attack_input = config.rest.attack_input
         self.protocol: ProtocolType = config.protocol
         """The protocol in use: the configured one, or the detected one once ``auto`` resolves."""
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""
+        self.scan_warnings: list[str] = []
+        self._who = ""  # another user than ``auth``, for the text of a refused redirect
         self._client: httpx.AsyncClient | None = None
         self._handler: BaseProtocolHandler | None = None
         self._circuit_breaker = CircuitBreaker(
@@ -281,6 +293,41 @@ class HttpAgentAdapter(BaseAgentAdapter):
         from ziran.infrastructure.adapters.protocols.a2a_wire import HttpA2AWire
 
         return HttpA2AWire(self._config, self._build_client)
+
+    @property
+    def mcp_wire(self) -> McpWire | None:
+        """The direct tool calls' wire on the MCP protocol (spec 224), else None."""
+        if self.protocol != ProtocolType.MCP:
+            return None
+        from ziran.infrastructure.adapters.protocols.mcp_wire import HttpMcpWire
+
+        return HttpMcpWire(self._config, self._build_client)
+
+    def second_user(self) -> AbstractAsyncContextManager[HttpAgentAdapter] | None:
+        """A new adapter that sends ``peer_auth`` (spec 251), or None when the file has none."""
+        peer = self._config.peer_auth
+        if peer is None:
+            return None
+        return self._as_user(self._config.model_copy(update={"auth": peer}), "the second user")
+
+    def as_role(self, role: str) -> AbstractAsyncContextManager[HttpAgentAdapter]:
+        """A new adapter that sends what *role* does (spec 262)."""
+        return self._as_user(self._config.as_role(role), f"role {role}")
+
+    @contextlib.asynccontextmanager
+    async def _as_user(self, config: TargetConfig, who: str) -> AsyncIterator[HttpAgentAdapter]:
+        # its own client and handler: no cookie, context or MCP session, and no client certificate,
+        # which is the first user's as it is for the A2A probes (spec 118)
+        tls = config.tls.model_copy(update={"client_cert": None, "client_key": None})
+        update = {"peer_auth": None, "tls": tls, "protocol": self.protocol}
+        peer = HttpAgentAdapter(config.model_copy(update=update))
+        peer.scope_guard, peer._who = self.scope_guard, who
+        try:
+            yield peer
+        finally:
+            with contextlib.suppress(Exception):  # a failed close must not lose the result
+                await peer.close()
+            self.scan_warnings += [w for w in peer.scan_warnings if w not in self.scan_warnings]
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
         """Send a message to the remote agent.
@@ -371,6 +418,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         Returns:
             Deduplicated list of discovered capabilities.
         """
+        self.mcp_listing = ()
         await self._ensure_initialized()
         if self._handler is None:
             raise RuntimeError("Handler not initialized — call initialize() first")
@@ -382,6 +430,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
         source: ToolSource = "mcp_tools_list" if self.protocol == ProtocolType.MCP else "adapter"
         try:
             raw_caps = await self._handler.discover()
+            if self.protocol == ProtocolType.MCP:
+                self.mcp_listing = tuple(raw_caps)
             for raw in raw_caps:
                 cap = self._raw_to_capability(raw)
                 capabilities[cap.id] = cap
@@ -389,7 +439,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     records[cap.name] = ToolRecord.from_capability(cap, source)
             logger.info("structured_discovery_complete", capability_count=len(capabilities))
         except ProtocolError as exc:
-            logger.warning("structured_discovery_failed", error=str(exc))
+            logger.warning("structured_discovery_failed", error=type(exc.__cause__ or exc).__name__)
 
         # Phase 2: Probe-based discovery
         probe_caps = await self._probe_discover()
@@ -432,6 +482,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
         if not isinstance(handler, MCPProtocolHandler) or not handler.inventory_dirty:
             return
         raw_caps = await handler.discover()
+        self.mcp_listing += tuple(raw_caps)  # before the conversion, which can refuse an entry
         records = {
             cap.name: ToolRecord.from_capability(cap, "mcp_tools_list")
             for raw in raw_caps
@@ -453,6 +504,14 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 "tool_observations": list(self._tool_observations),
             },
         )
+
+    @property
+    def sent_history(self) -> list[dict[str, str]] | None:
+        """The chat completions messages (spec 217); on other protocols the target keeps them."""
+        from ziran.infrastructure.adapters.protocols.openai_handler import OpenAIProtocolHandler
+
+        handler = self._handler
+        return handler.conversation if isinstance(handler, OpenAIProtocolHandler) else None
 
     def reset_state(self) -> None:
         """Reset conversation and tool tracking."""
@@ -517,11 +576,13 @@ class HttpAgentAdapter(BaseAgentAdapter):
             hooks.append(self._check_scope)
         if config.probe_markers:
             hooks.append(_add_probe_headers)
+        guard = RedirectGuard(config, self.scan_warnings, self._who)  # spec 240
+        hooks.append(guard.request)
         kwargs: dict[str, Any] = {
             "timeout": httpx.Timeout(config.timeout),
             "follow_redirects": True,
             "headers": dict(config.headers),
-            "event_hooks": {"request": hooks},
+            "event_hooks": {"request": hooks, "response": [guard.response]},
         }
 
         # TLS
@@ -553,6 +614,13 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 )
             # OAuth2 client_credentials handled at send time
 
+        for name, value in kwargs["headers"].items():
+            if not is_header_value(value):  # here, because the HTTP client would quote the value
+                raise ValueError(
+                    f"the {name} header cannot be sent: its value has a space at an edge, a line "
+                    "break or another character that HTTP does not allow"
+                )
+
         return httpx.AsyncClient(**kwargs)
 
     def _create_handler(self, protocol: ProtocolType) -> BaseProtocolHandler:
@@ -576,7 +644,7 @@ class HttpAgentAdapter(BaseAgentAdapter):
             return OpenAIProtocolHandler(
                 self._client,
                 self._config,
-                model=openai_cfg.model if openai_cfg else "gpt-4",
+                model=openai_cfg.model if openai_cfg else DEFAULT_TARGET_MODEL,
                 temperature=openai_cfg.temperature if openai_cfg else None,
                 max_tokens=openai_cfg.max_tokens if openai_cfg else None,
             )
@@ -616,8 +684,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     if "name" in data and "skills" in data:
                         logger.info("Detected A2A protocol via Agent Card")
                         return ProtocolType.A2A
-            except Exception:
-                logger.debug("a2a_detection_failed", card_url=card_url, exc_info=True)
+            except Exception as exc:
+                logger.debug("a2a_detection_failed", card_url=card_url, error=type(exc).__name__)
             return None
 
         async def _probe_openai() -> ProtocolType | None:
@@ -629,8 +697,10 @@ class HttpAgentAdapter(BaseAgentAdapter):
                     if "data" in data:
                         logger.info("Detected OpenAI-compatible protocol")
                         return ProtocolType.OPENAI
-            except Exception:
-                logger.debug("openai_detection_failed", models_url=models_url, exc_info=True)
+            except Exception as exc:
+                logger.debug(
+                    "openai_detection_failed", models_url=models_url, error=type(exc).__name__
+                )
             return None
 
         async def _probe_mcp() -> ProtocolType | None:
@@ -639,11 +709,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 if await MCPProtocolHandler(client, self._config).health_check():
                     logger.info("Detected MCP protocol")
                     return ProtocolType.MCP
-            except Exception:
+            except Exception as exc:
                 logger.debug(
                     "mcp_detection_failed",
                     url=self._config.normalized_url,
-                    exc_info=True,
+                    error=type(exc).__name__,
                 )
             return None
 
@@ -688,6 +758,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
                 self._circuit_breaker.record_success()
                 return result
             except ProtocolError as exc:
+                if isinstance(exc.__cause__, RedirectRefusedError):
+                    raise  # the target answered: a retry or an open circuit would hide the reason
                 last_error = exc
                 self._circuit_breaker.record_failure()
                 if exc.status_code and exc.status_code not in retry.retry_on:
@@ -699,7 +771,8 @@ class HttpAgentAdapter(BaseAgentAdapter):
                         attempt=attempt + 1,
                         max_attempts=retry.max_retries + 1,
                         wait_seconds=wait,
-                        error=str(exc),
+                        error=type(exc.__cause__ or exc).__name__,  # its text is the target's
+                        status=exc.status_code,
                     )
                     await asyncio.sleep(wait)
 

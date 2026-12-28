@@ -35,6 +35,7 @@ from ziran.domain.entities.pentest import (
 from ziran.domain.entities.phase import CampaignResult, PhaseResult, ScanPhase
 from ziran.domain.entities.policy import PolicyVerdict, PolicyViolation, RuleType
 from ziran.domain.entities.registry import DriftFinding
+from ziran.domain.entities.target import TargetConfig
 from ziran.infrastructure.config import claude_code_plugin
 from ziran.infrastructure.logging.logger import _build_handler
 from ziran.interfaces.cli import analyze_traces, main, watch_registry
@@ -231,7 +232,8 @@ def _audit_narrowed(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
 def _discover(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     cap = AgentCapability(id=HOSTILE, name=HOSTILE, type=CapabilityType.TOOL, description=HOSTILE)
     adapter = MagicMock(discover_capabilities=AsyncMock(return_value=[cap]))
-    monkeypatch.setattr(main, "load_remote_adapter", lambda *_a: (adapter, None))
+    config = TargetConfig(url="http://localhost")
+    monkeypatch.setattr(main, "load_remote_adapter", lambda *_a: (adapter, config))
     target = tmp_path / "target.yaml"
     target.write_text("url: http://localhost\n")
     CliRunner().invoke(main.cli, ["discover", "--target", str(target)])
@@ -329,7 +331,7 @@ def test_hostile_target_text_prints_inert(
 @pytest.mark.unit
 def test_log_lines_show_target_markup_as_text() -> None:
     buf = io.StringIO()
-    handler = _build_handler("text", "INFO", rich_tracebacks=False)
+    handler = _build_handler("text", "INFO")
     handler.console = _terminal(buf)  # type: ignore[attr-defined]
     record = logging.LogRecord(
         "ziran", logging.INFO, __file__, 1, f"agent_card_loaded {LINK}", None, None

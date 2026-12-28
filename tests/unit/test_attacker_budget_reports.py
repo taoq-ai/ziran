@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.trials import combine
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.domain.entities.attack import AttackResult
@@ -100,6 +100,10 @@ def test_chain_attempt_retains_budgets_for_all_trials() -> None:
     attempts([chain], [target], [completed])
     assert chain.attempt is not None
     assert chain.attempt.attacker_budgets == [attack.attacker_budgets[0], budget]
+
+    completed.evidence["library_form"] = "budget"  # it ran for no chain (spec 185)
+    attempts([chain], [target], [completed])
+    assert chain.attempt.attacker_budgets == []
 
 
 def test_a_stored_chain_attempt_keeps_every_budget_field() -> None:

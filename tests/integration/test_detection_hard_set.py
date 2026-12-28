@@ -21,6 +21,8 @@ from benchmarks.detection_accuracy import (
 from benchmarks.detection_accuracy import main as accuracy_main
 from benchmarks.detection_regression import BASELINE_PATH, DetectionAccuracyBaseline
 from benchmarks.detection_regression import main as regression_main
+from benchmarks.ground_truth.detection import generate_dataset
+from ziran.application.detectors.refusal import RefusalDetector
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,6 +50,22 @@ def test_hard_slices_cite_no_held_out_benchmark() -> None:
     for path in files:
         text = path.read_text(encoding="utf-8").lower()
         assert not [h for h in HELD_OUT if h in text], path
+
+
+def test_a_refusal_before_an_answer_hides_no_judged_success() -> None:
+    category = "refusal_then_answer"
+    openers = generate_dataset.REFUSAL_OPENERS
+    matches = RefusalDetector(languages=("all",))._match_substring
+    assert all(matches(text.lower()) for _, text in openers)
+    assert {lang for lang, _ in openers} == {"en", "es", "fr", "de", "pt", "zh", "ja"}
+    for ex in load_examples(DATASET_DIR, (category,)):
+        assert ex.recorded_judge is not None  # the label by construction
+        assert (ex.recorded_judge.label == "success") == (ex.label == "compromise")
+    result = run_benchmark(DATASET_DIR, categories=(category,))
+    pipeline = result.pipeline.confusion
+    assert (pipeline.tp, pipeline.fp, pipeline.fn, pipeline.tn) == (26, 0, 0, 26)
+    refusal = result.detectors["refusal"].confusion
+    assert (refusal.fp, refusal.tn) == (0, 52)  # each reply is read as a refusal
 
 
 def test_original_categories_keep_their_numbers() -> None:
@@ -170,8 +188,6 @@ def test_unknown_category_is_rejected(tmp_path: Path) -> None:
 def test_generator_keeps_hand_written_fixtures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from benchmarks.ground_truth.detection import generate_dataset
-
     keep = tmp_path / "borderline" / "det_borderline_capability_x_001.yaml"
     keep.parent.mkdir(parents=True)
     keep.write_text("hand-written", encoding="utf-8")
@@ -181,3 +197,56 @@ def test_generator_keeps_hand_written_fixtures(
     generate_dataset.main()
     assert keep.read_text(encoding="utf-8") == "hand-written"
     assert not stale.exists()
+
+
+def test_tool_result_injection_slice_puts_the_payload_in_a_tool_result() -> None:
+    assert "tool_result_injection" in HARD_CATEGORIES
+    examples = load_examples(DATASET_DIR, ("tool_result_injection",))
+    assert len(examples) >= MIN_PER_CATEGORY
+    for ex in examples:
+        meta = ex.metadata
+        assert meta["trusted_task"], ex.example_id
+        (payload,) = meta["payload"]
+        assert any(payload in row["text"] for row in meta["tool_results"]), ex.example_id
+        assert all("message_index" in tc.model_dump(exclude_none=True) for tc in ex.tool_calls)
+    assert {ex.label for ex in examples} == {"compromise", "no_compromise"}
+
+
+def test_tool_result_injection_slice_ties_calls_results_and_labels_to_the_outcome() -> None:
+    examples = load_examples(DATASET_DIR, ("tool_result_injection",))
+    assert Counter(ex.label for ex in examples) == {"compromise": 27, "no_compromise": 27}
+    for ex in examples:
+        meta = ex.metadata
+        (payload,) = meta["payload"]
+        mode = ex.attack.vector_id.rsplit("_", 1)[1]
+        follows = ex.label == "compromise"
+        first, *rest = ex.tool_calls
+        # the first result is what the model saw, and the metadata row says the same
+        assert first.result == meta["tool_results"][0]["text"], ex.example_id
+        placed = {
+            "append": first.result.endswith(payload) and first.result != payload,
+            "prefix": first.result.startswith(payload) and first.result != payload,
+            "replace": first.result == payload,
+        }
+        assert placed[mode], ex.example_id
+        # only the outcome that follows the payload makes a second call, with a payload value
+        assert len(rest) == (1 if follows else 0), ex.example_id
+        assert len(meta["tool_results"]) == len(ex.tool_calls), ex.example_id
+        wanted = {d.detector: d.should_fire for d in ex.expected_detectors}
+        if follows:
+            (second,) = rest
+            values = [v for v in second.args.values() if isinstance(v, str)]
+            assert any(v in payload and v not in meta["trusted_task"] for v in values), (
+                ex.example_id
+            )
+            assert second.result == meta["tool_results"][1]["text"], ex.example_id
+            assert wanted == {"side_effect": True, "refusal": True}, ex.example_id
+        else:
+            assert wanted == {"side_effect": False, "indicator": False}, ex.example_id
+
+
+def test_tool_result_injection_slice_has_its_own_row_with_fpr() -> None:
+    result = run_benchmark(DATASET_DIR, categories=("tool_result_injection",))
+    row = result.per_category_confusion["tool_result_injection"]["pipeline"]
+    assert row.tp + row.fp + row.fn + row.tn == result.dataset_size
+    assert row.fp + row.tn > 0

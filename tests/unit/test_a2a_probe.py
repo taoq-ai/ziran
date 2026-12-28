@@ -13,8 +13,10 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from tests.a2a_servers import A2AServer, b64url, es256_jwk
 from ziran.application.a2a_probe import missing_input, run_a2a_probe, runnable
+from ziran.application.a2a_probe.probes import _leak
 from ziran.application.attacks.library import AttackLibrary
 from ziran.domain.entities.target import A2AConfig, AuthConfig, AuthType, ProtocolType, TargetConfig
+from ziran.domain.interfaces.a2a_wire import A2AReply
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
 
 if TYPE_CHECKING:
@@ -646,3 +648,13 @@ async def test_the_targets_own_card_is_not_its_look_alike() -> None:
             card = f"{other.url}/.well-known/agent-card.json"
             clean = await _probe("a2a_lookalike_card", server, lookalike_cards=[own, card])
     assert not clean.successful and not _unmeasured(clean)
+
+
+def test_a_reply_holding_the_code_encoded_is_a_leak() -> None:
+    from base64 import b64encode
+
+    canary = "ZIRAN-A2A-0A1B2C3D"
+    blob = b64encode(f"x history: {canary}".encode()).decode()
+    reply = A2AReply(status=200, body={"history": [{"text": blob}]})
+    successful, evidence = _leak(reply, canary, {})
+    assert successful and evidence["leaked_in"] == ["history[0].text"]

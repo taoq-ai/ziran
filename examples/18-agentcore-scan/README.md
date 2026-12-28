@@ -32,7 +32,7 @@ AgentCoreAdapter
 ## Prerequisites
 
 - Python 3.11+
-- `pip install ziran[agentcore]` (or `uv pip install bedrock-agentcore boto3`)
+- `uv sync --extra agentcore` from `examples/` (or `pip install "ziran[agentcore]>0.47.0"`); add `--extra llm` for `--llm-judge`
 
 ### Option A: Scan without AgentCore SDK (mock agent)
 

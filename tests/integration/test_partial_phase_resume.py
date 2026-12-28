@@ -9,7 +9,7 @@ save + resume-exclude in PhaseExecutor.execute).
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.checkpoint import (
     FlushThrottle,
 )
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 
@@ -67,17 +68,6 @@ class _RecordingExecutor:
         )
 
 
-@dataclass
-class _StubGraph:
-    state: dict[str, Any] = field(default_factory=dict)
-
-    def export_state(self) -> dict[str, Any]:
-        return self.state
-
-    def add_vulnerability(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 def _make_flush(
     mgr: CheckpointManager,
     tested: set[str],
@@ -112,7 +102,7 @@ class TestPartialPhaseResume:
         tested: set[str] = set()
         results: list[AttackResult] = []
         exec1 = _RecordingExecutor(crash_at=_CRASH_AT)
-        pe1 = PhaseExecutor(exec1, _StubLibrary(vectors), _StubGraph())  # type: ignore[arg-type]
+        pe1 = PhaseExecutor(exec1, _StubLibrary(vectors), AttackKnowledgeGraph())  # type: ignore[arg-type]
 
         start = time.monotonic()
         with pytest.raises(_Crash):
@@ -136,7 +126,7 @@ class TestPartialPhaseResume:
         # ── Run 2: resume with tested set from the checkpoint ──────
         resumed_tested = set(ckpt.tested_vector_ids)
         exec2 = _RecordingExecutor()
-        pe2 = PhaseExecutor(exec2, _StubLibrary(vectors), _StubGraph())  # type: ignore[arg-type]
+        pe2 = PhaseExecutor(exec2, _StubLibrary(vectors), AttackKnowledgeGraph())  # type: ignore[arg-type]
 
         await pe2.execute(
             ScanPhase.RECONNAISSANCE,

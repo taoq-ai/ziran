@@ -15,7 +15,7 @@ from rich.console import Console
 
 from tests.unit.test_corroboration import _campaign
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
-from ziran.application.agent_scanner.chain_targeting import ENDPOINT
+from ziran.application.agent_scanner.chain_rendering import ENDPOINT
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.interfaces.cli import main

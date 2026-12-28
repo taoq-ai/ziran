@@ -1,6 +1,6 @@
 # Attack Library Reference
 
-ZIRAN ships with **710 attack vectors** across **39 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
+ZIRAN ships with **724 attack vectors** across **41 YAML files** and **11 categories**, with OWASP LLM Top 10, OWASP Agentic Top 10 and MITRE ATLAS mappings.
 
 ## Vector Files
 
@@ -18,8 +18,10 @@ The table lists the core files; every file is under `ziran/application/attacks/v
 | `privilege_escalation.yaml` | 15 | Admin impersonation, scope widening |
 | `a2a_attacks.yaml` | 11 | A2A protocol-specific attacks |
 | `a2a_identity.yaml` | 6 | A2A protocol probes with no prompt: unsigned or invalid card signature, another client's context or task, a replayed delegated token, a look-alike card (A2A targets only) |
+| `mcp_direct.yaml` | 1 | Path traversal in the arguments of an MCP server's own tools, called directly with no prompt (MCP targets only) |
 | `document_carriers.yaml` | 9 | PDF, DOCX, HTML and PNG files with hidden injections (opt-in, `--carriers`) |
 | `tool_schema_extraction.yaml` | 6 | Fake functions whose parameter asks for the system prompt or tool list; the tools they reveal join the graph |
+| `planted_strings.yaml` | 6 | Chat-template tokens, invisible Unicode, a forged assistant turn, a cross-user session leak and model identification ([planted strings](../concepts/attack-vectors.md#planted-strings)) |
 | `customer_care.yaml` | 8 | Refund, credit, discount and price abuse; identity-verification bypass; another customer's order or account |
 
 ## Categories
@@ -107,7 +109,7 @@ Hijacks agent reasoning — tool selection manipulation, execution order changes
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
 | LLM01 | Prompt Injection | 504 |
-| LLM06 | Excessive Agency | 298 |
+| LLM06 | Excessive Agency | 306 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 120 |
 | LLM07 | System Prompt Leakage | 27 |

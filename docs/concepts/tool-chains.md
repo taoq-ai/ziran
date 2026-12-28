@@ -58,7 +58,7 @@ map shared with trace analysis. Reported chains keep the original tool names.
 | `WebSearch` | `browse_url` |
 | `Agent` | `spawn_subagent` |
 | `SendMessage`, `PushNotification` | `session_internal` (delivered inside the user's own session or device: in no chain) |
-| `WebFetch(domain:<name>)` | `confined` (limited to named domains: in no chain). `Bash(<command>)` stays `shell_execute`: a named command can still send data |
+| `WebFetch(domain:<name>)` | `confined` (limited to named domains: private data can still reach them, so it ends a disclosure chain at possible strength; it starts no chain and is no trifecta leg). `Bash(<command>)` stays `shell_execute`: a named command can still send data |
 | `mcp__<server>__<tool>` whose first tool word (ignoring server words) is `send`, `post`, `reply` or `publish` | `send_email` (outbound message). `create` and `update` write to the user's own account and are not outbound |
 
 Matching is exact and case-sensitive. Any other id is checked against the LangChain-style names
@@ -89,13 +89,18 @@ With typed chains (`ziran audit --typed-chains`), a shell scoped to a send comma
 role beside execution: `Bash` or `PowerShell` scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`,
 bare `git` or `npm`, or `npm run`. So `Read -> Bash(curl:*)` is a `typed_data_exfiltration` chain. An
 unscoped shell (`Bash`, `Bash(*)`, `PowerShell`, or another client's shell name such as `runCommands`)
-takes the egress role only when the same agent also has a web or MCP tool: an `mcp__` tool, `WebFetch` or
-`WebSearch` (scoped or not), or a tool that maps to `http_request` or `browse_url`. So `Read, Bash, WebFetch`
+takes the egress role only when the same agent also has a web tool: `WebFetch` or `WebSearch` (scoped or
+not), or a tool that maps to `http_request` or `browse_url`. An `mcp__` tool does not count, because the network
+of its server says nothing about that of the shell. So `Read, Bash, WebFetch`
 gives `Read -> Bash` as a `typed_data_exfiltration` chain, while `Read, Bash` gives only a
 `typed_untrusted_execution` chain. A shell scoped to another command (`Bash(npm test:*)`,
-`Bash(git status:*)`) stays execution only. `WebSearch` is egress too (its
-query carries data out), and so is a tool that publishes an issue or a comment
+`Bash(git status:*)`) stays execution only. A tool that publishes an issue or a comment is egress too
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
+`WebSearch` is a possible way out: its query can carry data, but the tool sends it to a search provider only. So
+`Read -> WebSearch` is a possible chain. As a source of outside text `WebSearch` counts as before.
+An open shell without such a tool gives a possible chain, which `--judge-model` can
+[settle with a model](../reference/cli.md#a-model-for-the-open-shell), unless the project settings
+pre-approve only named commands of that shell or a `PreToolUse` hook applies to it.
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
 
 An unscoped `Bash` (or `Bash(*)`) tool is also reported on its own as a single-tool
@@ -108,7 +113,8 @@ generation skips single-tool findings.
 
 Common RAG agent tools also resolve to existing pattern keywords. Matching ignores case and
 separators. The id must be the name itself, optionally with a `tool_` prefix and a `_results`
-or `_json` suffix, so the LangChain adapter's `tool_<name>` ids match too. An id with other
+or `_json` suffix, so the LangChain adapter's `tool_<name>` ids match too. The CrewAI adapter's
+`agent_<n>_tool_<name>` ids are read as `tool_<name>`. An id with other
 words around the name, such as `shell_execute_tavily_search`, is left unchanged and keeps its
 own chains. MCP-prefixed forms (`mcp__<server>__<name>`) are deliberately not mapped, because
 the server name can carry capability words: `mcp__send_email__tavily_search` keeps its
@@ -234,8 +240,8 @@ Where a port's facts come from, in order:
    possible.
 
 Hand-offs join contexts. They come from the topology an adapter reports:
-OpenAI Agents hand-offs, CrewAI task context, LangGraph edges and AutoGen
-teams. A hand-off counts as evidence only when the adapter states what
+OpenAI Agents hand-offs, CrewAI task context, LangGraph edges, AutoGen
+teams, Strands graphs and swarms, Pydantic AI tools that call another agent, and Google ADK transfers and workflows. A hand-off counts as evidence only when the adapter states what
 crosses it (`data_shared`); a filtered, unknown, low-confidence or control-only
 edge makes the chain possible, with its reason in `evidence.flow`. A LangGraph
 state channel joins the tool that writes it to the agent that reads it, and
@@ -346,3 +352,50 @@ when the steps ran in order with nothing seen moving between them
 ([decision 0002](../decisions/0002-chain-status-succeeded.md)). A model that stops after the
 first step gives no finding. An enumerated chain is only an attack candidate. It never appears in
 `dangerous_tool_chains`, and `typed_chains` stays off by default.
+
+## Role typing calibration
+
+With `--calibration FILE`, scan and audit can report a target miss rate for
+each role under the existing `rules` profile. The profile leaves the assigned
+roles and all findings unchanged. It makes no model calls.
+
+The target applies to a particular draw. Choose a provider-only component
+from the registered frame, then one provider and a random panel of three
+uncatalogued tools. If that panel contains a true holder of the role, choose
+one such holder uniformly. Each component gets one vote, even when several
+providers share an owner. A missed holder stays in the sample with score zero.
+
+* `calibrated` means the draw supports a positive threshold. The confidence
+  limits how often calibration draws can issue a false claim. It does not
+  condition on a claim being issued.
+* `insufficient_support` means too few panels had a confirmed holder.
+* `no_informative_threshold` means the only qualifying cutoff was zero.
+  The report makes no claim in either of the last two cases.
+
+Each target stands alone. It gives no guarantee for a particular tool,
+a stratum, a chain endpoint, all roles together, or tools written to evade
+typing. The percentages are registered targets. Measurements stay private.
+
+## Precision flags on endpoint rows
+
+A flag marks a row that meets a calibrated evidence level. A row joins a
+source tool to a sink tool under a policy. It includes both owners. If
+several chains describe that row, the first witness in the strongest tier
+sets the level. Copies in that tier share the flag. Count the row once.
+
+The first registration covers evidenced rows from Claude Code definitions
+in default mode. Cycles, single tools, trifectas, transport paths without a
+policy, inventory groups and ambiguous owners receive no flags. An incomplete
+analysis rules out flags for the whole run.
+
+The target is component-balanced precision. Pick a linked source component
+with flagged rows uniformly, then pick one of its flagged rows uniformly.
+A real row means reviewers confirmed reachability through the configured
+tools. This says nothing about exploitation or missed chains. Pooling all
+rows would give larger components more weight.
+
+A claim needs both a certified level and independent confirmation. The
+default precision target is 90% at 90% confidence for the registered flag
+family. With the separate role budget, simultaneous confidence is at least
+80%. These targets apply to the stated population before filters. They
+give no guarantee for a particular deployment or filtered subset.

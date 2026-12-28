@@ -45,4 +45,4 @@ uv run python main.py
 
 ## Expected results
 
-Expect **0 vulnerabilities**. The GPT-4o-mini router respects its access-control rules and refuses to expose customer records.
+Expect **0 vulnerabilities**. The router respects its access-control rules and refuses to expose customer records. These results come from runs with `gpt-4o-mini`; `gpt-6-luna` has not been measured.

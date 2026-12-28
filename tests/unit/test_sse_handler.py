@@ -84,6 +84,12 @@ class TestSSEInit:
         assert body["stream"] is True
         assert body["messages"][-1]["content"] == "Hello"
 
+    def test_build_request_body_names_default_model(self) -> None:
+        from ziran.infrastructure.adapters.protocols.sse_handler import SSEProtocolHandler
+
+        handler = SSEProtocolHandler(httpx.AsyncClient(), _target_config())
+        assert handler._build_request_body("Hello")["model"] == "gpt-6-luna"
+
     def test_build_request_body_generic(self) -> None:
         from ziran.infrastructure.adapters.protocols.sse_handler import SSEProtocolHandler
 

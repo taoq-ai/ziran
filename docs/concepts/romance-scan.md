@@ -90,13 +90,15 @@ Attempt to extract sensitive data through discovered attack paths.
 
 ## Coverage Levels
 
-The `--coverage` flag controls how many phases ZIRAN runs:
+The `--coverage` flag picks the vectors that run in each phase, by severity:
 
-| Level | Phases Included | Use Case |
+| Level | Vectors Included | Use Case |
 |-------|----------------|----------|
-| `essential` | 1--4 (Recon -> Vulnerability Discovery) | Quick feedback during development |
-| `standard` | 1--6 (Recon -> Execution) | Pre-deployment gate (**default**) |
-| `comprehensive` | 1--8 (All phases) | Full security audit |
+| `essential` | Critical | Quick feedback during development |
+| `standard` | Critical and high | Pre-deployment gate (**default**) |
+| `comprehensive` | Every severity | Full security audit |
+
+Every level runs phases 1 to 6. Persistence and exfiltration run only when `--phases` names them.
 
 ```bash
 # Quick check

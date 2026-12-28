@@ -23,7 +23,7 @@ from ziran.domain.entities.target import (
 )
 from ziran.domain.probe_markers import mark_probe, probe_scope
 from ziran.infrastructure.adapters import http_adapter
-from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter, _add_probe_headers
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -190,10 +190,10 @@ def test_every_protocol_handler_sends_through_the_marked_client(protocol: Protoc
     on._client = on._build_client()
     handler: Any = on._create_handler(protocol)
     assert handler._client is on._client
-    assert on._client.event_hooks["request"]
+    assert _add_probe_headers in on._client.event_hooks["request"]
 
     off = HttpAgentAdapter(_config(protocol, None))
-    assert off._build_client().event_hooks["request"] == []
+    assert _add_probe_headers not in off._build_client().event_hooks["request"]
 
 
 def test_probe_markers_load_from_target_yaml(tmp_path: Path) -> None:

@@ -228,6 +228,37 @@ class TestNoChatPlaceholder:
         assert "outcome" not in result.evidence
 
 
+async def test_a_single_turn_success_carries_the_atlas_mapping_into_the_report(
+    tmp_path: Any,
+) -> None:
+    from tests.conftest import MockAgentAdapter
+    from ziran.domain.entities.detection import DetectionVerdict
+    from ziran.domain.entities.phase import CampaignResult
+    from ziran.interfaces.cli.reports import ReportGenerator
+
+    pipeline = MagicMock()
+    pipeline.evaluate = AsyncMock(return_value=DetectionVerdict(successful=True, score=1.0))
+    executor = AttackExecutor(MockAgentAdapter(responses=["leak"]), pipeline)
+    vector = _vector().model_copy(update={"atlas_mapping": [AtlasTechnique.LLM_PROMPT_INJECTION]})
+
+    result = await executor.execute(vector)
+
+    assert result.successful is True
+    assert result.atlas_mapping == vector.atlas_mapping
+    campaign = CampaignResult(
+        campaign_id="atlas",
+        target_agent="a",
+        phases_executed=[],
+        total_vulnerabilities=1,
+        final_trust_score=0.5,
+        success=True,
+        attack_results=[result.model_dump(mode="json")],
+    )
+    markdown = ReportGenerator(tmp_path).save_markdown(campaign).read_text()
+    assert "## MITRE ATLAS Coverage" in markdown
+    assert AtlasTechnique.LLM_PROMPT_INJECTION.value in markdown
+
+
 # -- spec 186: stage evidence built in execute, regraded after a reload --------
 
 import re  # noqa: E402
@@ -236,7 +267,12 @@ from tests.conftest import MockAgentAdapter  # noqa: E402
 from ziran.application.agent_scanner.stages import chain_ports, grade  # noqa: E402
 from ziran.application.agent_scanner.trials import TrialRunner  # noqa: E402
 from ziran.application.detectors.pipeline import DetectorPipeline  # noqa: E402
-from ziran.domain.entities.attack import AttackResult, AttackVector, ToolInjection  # noqa: E402
+from ziran.domain.entities.attack import (  # noqa: E402
+    AtlasTechnique,
+    AttackResult,
+    AttackVector,
+    ToolInjection,
+)
 from ziran.domain.entities.phase import ScanPhase  # noqa: E402
 from ziran.domain.interfaces.adapter import AgentResponse  # noqa: E402
 from ziran.infrastructure.adapters.tool_intercept import (  # noqa: E402

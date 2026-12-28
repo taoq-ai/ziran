@@ -8,7 +8,7 @@ timeout: 60.0
 
 # OpenAI-specific settings
 openai:
-  model: gpt-4o                   # Override model (default: gpt-4)
+  model: gpt-6-luna               # Override model (also the default)
   temperature: 0.7                # Sampling temperature (optional)
   max_tokens: 4096                # Max response tokens (optional)
 

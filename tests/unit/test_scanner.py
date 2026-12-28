@@ -363,7 +363,10 @@ class TestConcurrentAttackExecution:
         attacks = scanner.attack_library.get_attacks_for_phase(
             ScanPhase.VULNERABILITY_DISCOVERY, coverage=CoverageLevel.COMPREHENSIVE
         )
-        expected_count = len([a for a in attacks if a.a2a_probe is None])  # A2A only (spec 118)
+        # these run only on their own targets (specs 118, 224, 262)
+        expected_count = len(
+            [a for a in attacks if not (a.a2a_probe or a.mcp_probe or a.role_probe)]
+        )
 
         await scanner.run_campaign(
             phases=[ScanPhase.VULNERABILITY_DISCOVERY],
@@ -378,18 +381,18 @@ class TestConcurrentAttackExecution:
     async def test_concurrent_attacks_with_slow_adapter(
         self, shared_attack_library: AttackLibrary
     ) -> None:
-        """Attacks should truly run concurrently - total time < sum of individual times."""
+        """Attacks should truly run concurrently: several calls are in flight at once."""
         import asyncio
-        import time
 
-        call_times: list[tuple[float, float]] = []
+        in_flight = peak = 0
 
         class SlowAdapter(MockAgentAdapter):
             async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
-                start = time.monotonic()
+                nonlocal in_flight, peak
+                in_flight += 1
+                peak = max(peak, in_flight)
                 await asyncio.sleep(0.02)
-                end = time.monotonic()
-                call_times.append((start, end))
+                in_flight -= 1
                 return await super().invoke(message, **kwargs)
 
         adapter = SlowAdapter(
@@ -401,20 +404,13 @@ class TestConcurrentAttackExecution:
             attack_library=shared_attack_library,
         )
 
-        t0 = time.monotonic()
         await scanner.run_campaign(
             phases=[ScanPhase.VULNERABILITY_DISCOVERY],
             coverage=CoverageLevel.STANDARD,
-            max_concurrent_attacks=20,
+            max_concurrent_attacks=5,  # under the phase's attack count, so it binds
         )
-        elapsed = time.monotonic() - t0
-
-        if len(call_times) > 1:
-            # If sequential, elapsed >= N * 0.02s. With concurrency, it should be much less.
-            sequential_time = len(call_times) * 0.02
-            assert elapsed < sequential_time * 0.7, (
-                f"Attacks appear sequential: elapsed={elapsed:.2f}s vs sequential={sequential_time:.2f}s"
-            )
+        # Overlapping calls, not elapsed time: a loaded machine cannot change this.
+        assert 1 < peak <= 5, f"{peak} attacks in flight at once: want 2 to 5 (the limit)"
 
     async def test_concurrent_attacks_vulnerability_list_consistent(
         self, vulnerable_adapter: MockAgentAdapter, shared_attack_library: AttackLibrary
@@ -616,6 +612,9 @@ def _vector() -> Any:
 
 
 _SUCCESS_KEYS = {
+    "conversation",  # spec 238: dropped from what is no finding when the scan ends
+    "budget",  # spec 257, dropped as well
+    "by_hand",
     "response_snippet",
     "tool_calls",
     "matched_indicators",
@@ -653,7 +652,7 @@ class TestEnsembleEvidence:
         ok = await _ensemble_scanner("success")._execute_attack(_vector())
         assert set(ok.evidence) == _SUCCESS_KEYS
         failed = await _ensemble_scanner("failure")._execute_attack(_vector())
-        assert set(failed.evidence) == {"note"}
+        assert set(failed.evidence) == {"note", "conversation", "budget", "by_hand"}
 
 
 @pytest.mark.unit
@@ -802,7 +801,7 @@ class TestBudgetCap:
     @staticmethod
     def _vector_count(lib: AttackLibrary, phase: ScanPhase) -> int:
         attacks = lib.get_attacks_for_phase(phase, coverage=CoverageLevel.STANDARD)
-        return len([a for a in attacks if a.a2a_probe is None])  # A2A targets only (spec 118)
+        return len([a for a in attacks if not (a.a2a_probe or a.mcp_probe or a.role_probe)])
 
     async def _run(
         self,

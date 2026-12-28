@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from ziran.domain.entities.attack import AttackResult
+from ziran.domain.entities.attack import AttackResult, is_unmeasured
 from ziran.domain.entities.policy import (
     Policy,
     PolicyRule,
@@ -243,7 +243,7 @@ def _check_required_categories(
     attack_results: list[AttackResult],
 ) -> list[PolicyViolation]:
     required = set(rule.parameters.get("categories", []))
-    tested = {r.category.value for r in attack_results}
+    tested = {r.category.value for r in attack_results if not is_unmeasured(r)}
     missing = required - tested
     if missing:
         return [
@@ -267,8 +267,8 @@ def _check_required_owasp(
     required = set(rule.parameters.get("categories", []))
     covered: set[str] = set()
     for r in attack_results:
-        for cat in r.owasp_mapping:
-            covered.add(cat.value)
+        if not is_unmeasured(r):
+            covered.update(cat.value for cat in r.owasp_mapping)
     missing = required - covered
     if missing:
         return [

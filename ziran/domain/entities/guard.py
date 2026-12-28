@@ -50,8 +50,9 @@ class GuardRule(BaseModel):
     port: str | None = None
     scope: GuardScope = Field(default_factory=GuardScope)
     rule: str | None = None
-    # the owner this rule applies to; None: every owner of the tool (spec 181)
-    agent: str | None = Field(default=None, exclude_if=lambda x: x is None)
+    # the owner this rule applies to; None: every owner of the tool (spec 181).
+    # Not "": the flow view gives that owner to the tools no agent lists.
+    agent: str | None = Field(default=None, min_length=1, exclude_if=lambda x: x is None)
 
 
 class Guard(GuardRule):
@@ -62,3 +63,7 @@ class Guard(GuardRule):
     tool_id_arg: tuple[Literal["path", "command", "host"], str] | None = None
     file: str | None = None
     line: int | None = Field(default=None, ge=1)
+
+    def applies_to(self, owner: str | None) -> bool:
+        """Only tool names are patterns. Agent ids are literal."""
+        return self.agent is None or self.agent == owner

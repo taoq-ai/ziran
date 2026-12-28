@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import MockAgentAdapter
-from ziran.application.agent_scanner.chain_planner import attempts
+from ziran.application.agent_scanner.chain_status import attempts
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.structure_import import import_adapter_structure
 from ziran.application.knowledge_graph.flows import Demonstration, demonstrations, record_flows

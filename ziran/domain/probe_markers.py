@@ -39,6 +39,11 @@ def _hex(text: str, length: int) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:length]
 
 
+def parent_id(probe_id: str) -> str:
+    """The W3C parent id sent with the turn *probe_id*: the target's first span names it."""
+    return _hex(probe_id, 16)
+
+
 def mark_probe(mode: str | None) -> dict[str, str]:
     """Record the next turn's marker and return its headers; ``{}`` when off or outside an attack."""
     scope = _scope.get()
@@ -51,7 +56,7 @@ def mark_probe(mode: str | None) -> dict[str, str]:
     markers.append(ProbeMarker(probe_id=probe_id, trace_id=trace_id, sent_at=datetime.now(UTC)))
     headers: dict[str, str] = {}
     if mode in ("traceparent", "both"):
-        headers["traceparent"] = f"00-{trace_id}-{_hex(probe_id, 16)}-01"
+        headers["traceparent"] = f"00-{trace_id}-{parent_id(probe_id)}-01"
     if mode in ("header", "both"):
         headers["X-Ziran-Probe"] = quote(probe_id, safe="/:._-")  # a header value is ASCII
     return headers

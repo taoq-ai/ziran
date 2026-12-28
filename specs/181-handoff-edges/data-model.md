@@ -16,9 +16,11 @@ class ToolRecord(BaseModel):
 ```
 
 All five are omitted from the serialised record while they hold their default, so inventory dumps
-of existing fixtures do not change. They live on the record, not on `AgentCapability`, because the
+of existing fixtures do not change. They live on the record because the
 record is per owner: `openai_agents_adapter.py` de-duplicates capabilities by id with `setdefault`
-(line 371) and keeps one record per agent, and LangGraph de-duplicates by id too.
+(line 371) and keeps one record per agent, and LangGraph de-duplicates by id too. `AgentCapability`
+carries `input_state` and `output_state` as well, with `unreadable` as their only value (spec 663):
+a schema that cannot be written is removed there, and `ToolRecord.from_capability` copies the state.
 
 | Field | Set by | Read as when unset |
 |---|---|---|
@@ -29,7 +31,8 @@ record is per owner: `openai_agents_adapter.py` de-duplicates capabilities by id
 
 `closed_empty` is an object schema with no properties and `additionalProperties: false`. An empty
 schema `{}`, or an object schema without that keyword, accepts any value and is `declared` (open).
-`unreadable` is a schema that raised or failed to parse. `tool_summary.schema_state(model)` returns
+`unreadable` is a schema that raised, failed to parse or cannot be written to the report
+(`tool_summary.readable_schema`). `tool_summary.schema_state(model)` returns
 the schema with its state; `model_schema` keeps its signature.
 
 Two further optional fields carry owner and hand-off identity:
@@ -391,7 +394,8 @@ order of the part tuples: it is total, and a chain with no agent sorts before th
 any named agent. Two chains have the same key exactly when the de-duplication of the next table
 treats them as one. The function reads only the chain, so it works on a chain dict loaded from
 JSON and on a result written before this spec (where it is today's tools, type and agent).
-The analyzer also writes the value to `evidence.chain_key`.
+The analyzer also writes the value to `evidence.chain_key`. An owner part `*`, unencoded, stands for
+several owners (spec 254).
 
 | Identity | Scope empty | Scope not empty |
 |---|---|---|
@@ -423,6 +427,7 @@ strongest tier, then the earliest. `occurrence_count` stays the total, and
 | schema nodes visited per tool | 256 | a remainder port |
 | endpoints (source, sink pairs) per agent | 10,000 | keep evidenced first; mark incomplete, `endpoint_cap` |
 | endpoints per analysis | 50,000 | the same |
+| rows added by the split between owners whose guards differ (spec 254) | 50,000 | keep the row whole, drop none; mark incomplete, `endpoint_cap` with `dropped` 0 |
 
 ```python
 # graph.py
@@ -444,5 +449,11 @@ and bases. No schema, description or value. It is never read back.
 `export_state()["flow_observations"]`, present only when observations exist: the list above. It is
 read by `import_state`.
 
-The legacy projection of an export (everything but these two blocks, the `context_sets` list and
+`export_state()["tool_inventories"]` and `["tool_records"]`, present only when the graph has
+inventories: each inventory without `records` and `mcp`, and each record with its `name` and the
+index of its `inventory`. Both are read by `import_state`, which drops an inventory with an unknown
+value and warns. The records are a list of their own so that a schema nests no deeper than in its
+node.
+
+The legacy projection of an export (everything but these blocks, the `context_sets` list and
 the new edge metadata keys of FR-009) is what the tests compare with `develop`.

@@ -14,10 +14,16 @@ Usage:
     ])
 """
 
-from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
+from ziran.infrastructure.llm.base import (
+    DEFAULT_LLM_MODEL,
+    BaseLLMClient,
+    LLMConfig,
+    LLMResponse,
+)
 from ziran.infrastructure.llm.factory import create_llm_client
 
 __all__ = [
+    "DEFAULT_LLM_MODEL",
     "BaseLLMClient",
     "LLMConfig",
     "LLMResponse",

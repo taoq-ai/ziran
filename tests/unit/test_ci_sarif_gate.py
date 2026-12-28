@@ -130,6 +130,20 @@ _RULE_CASES: dict[str, Any] = {
         QualityGateConfig(),
         None,
     ),
+    "attacker_failed": lambda: (
+        _campaign(attacks=[_attack("v1", successful=False)] * 2).model_copy(
+            update={"metadata": {"extensions": [{"point": "attacker", "status": "failed"}]}}
+        ),
+        QualityGateConfig(),
+        None,
+    ),
+    "trace_evidence_incomplete": lambda: (
+        _campaign(attacks=[_attack("v1", successful=False)] * 2).model_copy(
+            update={"metadata": {"trace_evidence": {"status": "partial", "reason": "cut"}}}
+        ),
+        QualityGateConfig(),
+        None,
+    ),
     "policy_violation": lambda: (
         _mixed(),
         QualityGateConfig(

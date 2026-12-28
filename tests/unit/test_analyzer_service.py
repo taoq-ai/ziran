@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -255,6 +256,11 @@ class TestRedactSecrets:
     @pytest.mark.parametrize("text", ["git status", "ls -la /repo", "pytest -q tests/"])
     def test_benign_unchanged(self, text: str) -> None:
         assert redact_secrets(text) == text
+
+    def test_repeated_flag_words_stay_cheap(self) -> None:
+        began = time.monotonic()
+        redact_secrets("-" + "key-" * 2000)  # over a minute without the bound
+        assert time.monotonic() - began < 10
 
 
 # ── Unit: per-session evidence (#421) ────────────────────────────────

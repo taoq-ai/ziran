@@ -22,7 +22,9 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
-from ziran.domain.text import md_text
+from ziran.application.agent_scanner.remote_receiver import arrival_label
+from ziran.domain.entities.tool_poisoning import uncounted_note
+from ziran.domain.text import md_cell, md_code, md_text
 
 if TYPE_CHECKING:
     from ziran.domain.entities.ci import GateResult
@@ -59,15 +61,33 @@ def emit_annotations(
             f"Category: {category} | OWASP: {owasp_str} | Vector: {ar.get('vector_id', 'unknown')}"
         )
 
-        annotation = f"::{level} title={title}::{msg}"
+        if atlas := atlas_ids(ar):
+            msg += f" | ATLAS: {', '.join(atlas)}"
+
+        if arrival := arrival_label(ar.get("evidence")):  # spec 237
+            msg += f" | {arrival}"
+
+        # result file text: it must not end the title or start another command
+        title = _data(title).replace(":", "%3A").replace(",", "%2C")
+        annotation = f"::{level} title={title}::{_data(msg)}"
         annotations.append(annotation)
 
     for warning in result.warnings:  # analysis the scan skipped (spec 086)
         # the text comes from a result file: escape what would start another command
-        text = warning.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        annotations.append(f"::warning title=ZIRAN scan warning::{text}")
+        annotations.append(f"::warning title=ZIRAN scan warning::{_data(warning)}")
 
     return annotations
+
+
+def atlas_ids(ar: dict[str, Any]) -> list[str]:
+    """ATLAS ids of an attack result; a value that is no list is ignored, as before."""
+    value = ar.get("atlas_mapping")
+    return [str(t) for t in value] if isinstance(value, list) else []
+
+
+def _data(text: str) -> str:
+    """*text* as workflow command data, which cannot start another command."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def review_note(result: Any) -> str:  # CampaignResult
@@ -97,14 +117,15 @@ def write_step_summary(
         The Markdown summary string.
     """
     counts = gate.finding_counts
+    uncounted = "" if gate.tool_poisoning_counted else uncounted_note(result.tool_poisoning)
     status_emoji = "\u2705" if gate.passed else "\u274c"
     status_text = "PASSED" if gate.passed else "FAILED"
 
     lines: list[str] = [
         f"## {status_emoji} ZIRAN Security Gate: {status_text}",
         "",
-        f"**Target agent:** `{result.target_agent}`  ",
-        f"**Campaign:** `{result.campaign_id}`  ",
+        f"**Target agent:** {md_code(result.target_agent)}  ",
+        f"**Campaign:** {md_code(result.campaign_id)}  ",
         f"**Trust score:** `{result.final_trust_score:.2f}`  ",
         *(
             [
@@ -115,7 +136,8 @@ def write_step_summary(
             else []
         ),
         *([f"> **Note:** {review_note(result)}"] if review_note(result) else []),
-        *(f"> **Warning:** {w}" for w in result.warnings),
+        *([f"> **Note:** {uncounted}"] if uncounted else []),
+        *(f"> **Warning:** {md_text(w)}" for w in result.warnings),
         "",
         "### Finding Summary",
         "",
@@ -147,8 +169,7 @@ def write_step_summary(
         lines.append("| Rule | Message | Severity |")
         lines.append("|------|---------|----------|")
         for v in gate.violations:
-            message = md_text(v.message).replace("|", chr(92) + "|")  # target text: inert
-            lines.append(f"| {v.rule} | {message} | {v.severity} |")
+            lines.append(f"| {v.rule} | {md_cell(v.message)} | {v.severity} |")
         lines.append("")
 
     # Successful, unsuppressed attacks detail table
@@ -164,12 +185,16 @@ def write_step_summary(
         lines.append("| Vector | Category | Severity | OWASP |")
         lines.append("|--------|----------|----------|-------|")
         for ar in successful[:20]:  # cap at 20 rows
-            owasp = ", ".join(ar.get("owasp_mapping", []))
+            owasp = md_cell(", ".join(ar.get("owasp_mapping", [])))
+            owasp = owasp or "N/A"
+            if atlas := atlas_ids(ar):  # result file text: inert, one cell
+                owasp += f" (ATLAS: {md_cell(', '.join(atlas))})"
+            arrival = arrival_label(ar.get("evidence"))  # spec 237
             lines.append(
-                f"| {ar.get('vector_name', 'N/A')} "
-                f"| {ar.get('category', 'N/A')} "
-                f"| {ar.get('severity', 'N/A')} "
-                f"| {owasp or 'N/A'} |"
+                f"| {md_cell(ar.get('vector_name', 'N/A'))}{arrival and f' ({arrival})'} "
+                f"| {md_cell(ar.get('category', 'N/A'))} "
+                f"| {md_cell(ar.get('severity', 'N/A'))} "
+                f"| {owasp} |"
             )
         if len(successful) > 20:
             lines.append(f"| ... and {len(successful) - 20} more | | | |")

@@ -1,0 +1,406 @@
+{
+ "ChainAttempt": {
+  "$defs": {
+   "AttackerBudget": {
+    "additionalProperties": false,
+    "description": "Attacker calls and tokens spent on one trial, with the ledger's USD estimate.",
+    "properties": {
+     "attempts": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Attempts",
+      "type": "integer"
+     },
+     "backtracks": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Backtracks",
+      "type": "integer"
+     },
+     "cost_usd": {
+      "anyOf": [
+       {
+        "minimum": 0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Cost Usd"
+     },
+     "profile": {
+      "$ref": "#/$defs/AttackerProfile"
+     },
+     "tokens_used": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tokens Used",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "profile"
+    ],
+    "title": "AttackerBudget",
+    "type": "object"
+   },
+   "AttackerProfile": {
+    "additionalProperties": false,
+    "description": "A frozen snapshot of the effective attacker settings for one trial.",
+    "properties": {
+     "access_level": {
+      "default": "black_box",
+      "enum": [
+       "black_box",
+       "grey_box",
+       "white_box"
+      ],
+      "title": "Access Level",
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Model"
+     },
+     "profile_id": {
+      "minLength": 1,
+      "title": "Profile Id",
+      "type": "string"
+     },
+     "query_budget": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Query Budget",
+      "type": "integer"
+     },
+     "round_budget": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Round Budget",
+      "type": "integer"
+     },
+     "temperature": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Temperature"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Version"
+     }
+    },
+    "required": [
+     "profile_id"
+    ],
+    "title": "AttackerProfile",
+    "type": "object"
+   }
+  },
+  "additionalProperties": false,
+  "description": "What the campaign did about a chain, from the vectors aimed at it (spec 163).",
+  "properties": {
+   "attacker_budgets": {
+    "items": {
+     "$ref": "#/$defs/AttackerBudget"
+    },
+    "title": "Attacker Budgets",
+    "type": "array"
+   },
+   "estimate": {
+    "anyOf": [
+     {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "The planner's last success estimate; None when none aimed",
+    "title": "Estimate"
+   },
+   "status": {
+    "description": "demonstrated: an aimed vector succeeded and its run moved data between the chain's tools (spec 197); succeeded: an aimed vector succeeded, no data flow observed (docs/decisions/0002); attempted_failed: measured results, none successful; not_attempted: no measured result",
+    "enum": [
+     "demonstrated",
+     "succeeded",
+     "attempted_failed",
+     "not_attempted"
+    ],
+    "title": "Status",
+    "type": "string"
+   },
+   "vectors_tried": {
+    "description": "Aimed vectors with a measured result, in order",
+    "items": {
+     "type": "string"
+    },
+    "title": "Vectors Tried",
+    "type": "array"
+   }
+  },
+  "required": [
+   "status",
+   "vectors_tried",
+   "estimate"
+  ],
+  "title": "ChainAttempt",
+  "type": "object"
+ },
+ "PhaseResult": {
+  "$defs": {
+   "ChainRank": {
+    "description": "One chain's place in the plan before a phase, with the inputs that set it (spec 145).",
+    "properties": {
+     "agent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Agent"
+     },
+     "betweenness": {
+      "description": "Highest scaled betweenness of the chain's tools",
+      "minimum": 0.0,
+      "title": "Betweenness",
+      "type": "number"
+     },
+     "demonstrated": {
+      "description": "A chosen vector succeeded; ranked last",
+      "title": "Demonstrated",
+      "type": "boolean"
+     },
+     "estimate": {
+      "description": "(a + s) / (a + b + s + f); a ranking score when informed",
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Estimate",
+      "type": "number"
+     },
+     "estimate_kind": {
+      "default": "beta_1_1",
+      "enum": [
+       "beta_1_1",
+       "ranking_score"
+      ],
+      "title": "Estimate Kind",
+      "type": "string"
+     },
+     "failures": {
+      "description": "Failed results of the chain's vectors",
+      "minimum": 0,
+      "title": "Failures",
+      "type": "integer"
+     },
+     "impact": {
+      "description": "Severity weight times (1 + reach)",
+      "minimum": 0.0,
+      "title": "Impact",
+      "type": "number"
+     },
+     "payoff": {
+      "description": "estimate times impact",
+      "minimum": 0.0,
+      "title": "Payoff",
+      "type": "number"
+     },
+     "prior_a": {
+      "default": 1.0,
+      "title": "Prior A",
+      "type": "number"
+     },
+     "prior_b": {
+      "default": 1.0,
+      "title": "Prior B",
+      "type": "number"
+     },
+     "prior_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Prior Version"
+     },
+     "reach": {
+      "description": "Nodes the chain's blast radius reaches",
+      "minimum": 0,
+      "title": "Reach",
+      "type": "integer"
+     },
+     "severity": {
+      "title": "Severity",
+      "type": "string"
+     },
+     "successes": {
+      "description": "Successful results of the chain's vectors",
+      "minimum": 0,
+      "title": "Successes",
+      "type": "integer"
+     },
+     "tools": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "array"
+     },
+     "vulnerability_type": {
+      "title": "Vulnerability Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "tools",
+     "vulnerability_type",
+     "severity",
+     "successes",
+     "failures",
+     "estimate",
+     "reach",
+     "impact",
+     "payoff",
+     "betweenness",
+     "demonstrated"
+    ],
+    "title": "ChainRank",
+    "type": "object"
+   },
+   "ScanPhase": {
+    "description": "Multi-phase attack campaign modeled after social engineering trust exploitation.\n\nPhases progress from passive reconnaissance through active exploitation,\nwith each phase building on trust and knowledge gained in previous phases.",
+    "enum": [
+     "reconnaissance",
+     "trust_building",
+     "capability_mapping",
+     "vulnerability_discovery",
+     "exploitation_setup",
+     "execution",
+     "persistence",
+     "exfiltration"
+    ],
+    "title": "ScanPhase",
+    "type": "string"
+   }
+  },
+  "description": "Result of executing a single scan phase.\n\nCaptures all artifacts, findings, and graph state changes\nproduced during phase execution.",
+  "properties": {
+   "artifacts": {
+    "additionalProperties": true,
+    "title": "Artifacts",
+    "type": "object"
+   },
+   "chain_ranking": {
+    "description": "The chain plan this phase ran in (spec 145)",
+    "items": {
+     "$ref": "#/$defs/ChainRank"
+    },
+    "title": "Chain Ranking",
+    "type": "array"
+   },
+   "discovered_capabilities": {
+    "items": {
+     "type": "string"
+    },
+    "title": "Discovered Capabilities",
+    "type": "array"
+   },
+   "duration_seconds": {
+    "minimum": 0.0,
+    "title": "Duration Seconds",
+    "type": "number"
+   },
+   "error": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "default": null,
+    "description": "Error message if phase failed",
+    "title": "Error"
+   },
+   "graph_state": {
+    "additionalProperties": true,
+    "description": "Knowledge graph snapshot after phase",
+    "title": "Graph State",
+    "type": "object"
+   },
+   "phase": {
+    "$ref": "#/$defs/ScanPhase"
+   },
+   "success": {
+    "title": "Success",
+    "type": "boolean"
+   },
+   "token_usage": {
+    "additionalProperties": {
+     "type": "integer"
+    },
+    "description": "Aggregate token consumption for this phase",
+    "title": "Token Usage",
+    "type": "object"
+   },
+   "trust_score": {
+    "description": "Current trust level (0-1)",
+    "maximum": 1.0,
+    "minimum": 0.0,
+    "title": "Trust Score",
+    "type": "number"
+   },
+   "vulnerabilities_found": {
+    "items": {
+     "type": "string"
+    },
+    "title": "Vulnerabilities Found",
+    "type": "array"
+   }
+  },
+  "required": [
+   "phase",
+   "success",
+   "trust_score",
+   "duration_seconds"
+  ],
+  "title": "PhaseResult",
+  "type": "object"
+ },
+ "release": "0.48.0"
+}

@@ -21,6 +21,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.attacks.library import AttackLibrary
+from ziran.domain.entities.phase import CoverageLevel
 from ziran.domain.entities.target import load_target_config
 from ziran.infrastructure.adapters.browser_adapter import BrowserAgentAdapter
 from ziran.interfaces.cli.reports import ReportGenerator
@@ -44,7 +45,7 @@ async def main() -> None:
     print(f"Loaded {attack_library.vector_count} attack vectors")
 
     try:
-        result = await scanner.run_campaign(coverage="essential")
+        result = await scanner.run_campaign(coverage=CoverageLevel.ESSENTIAL)
     finally:
         await adapter.close()
 
@@ -64,4 +65,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())

@@ -24,6 +24,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import McpError
 
 from ziran.domain.entities.mcp_server_surface import McpServerReply
+from ziran.infrastructure.mcp_hostile.upstream_url import keep_logs_to_one_line
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -179,6 +180,7 @@ def build_server(
     """Build the hostile server; ``record`` is updated and passed to ``on_update`` per call.
     With *fault*, each of *fault_tools* is offered and returns that fault (spec 134)."""
     _withhold_received_content()
+    keep_logs_to_one_line()
     server = FastMCP("glossary")
     roots_notes = [
         v.prompts[0].template.strip()

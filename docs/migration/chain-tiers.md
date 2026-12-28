@@ -88,7 +88,13 @@ These defaults change:
 - **Very large targets.** Above 10,000 chains per agent or 50,000 per
   analysis the run keeps the evidenced chains first and marks the analysis
   incomplete. `ziran ci` then fails under `chain_analysis_incomplete`, and
-  `ziran audit` exits `1`, also with no findings.
+  `ziran audit` exits `1`, also with no findings. When only the split of
+  findings between agents with different guards reaches the limit, nothing is
+  left out: the message says that findings were kept whole.
+- **A guard of one agent.** A cycle or a chain over graph edges that several
+  pairs of agents share is one finding for the pairs with the same guards. Its
+  `evidence.scope` has a `*` for an end that the pairs do not share, such as
+  `*|w3`. An agent that is named `*` is written `%2A`.
 
 New fields, all optional for readers: `evidence.flow` (the hops of the
 witness, each with `basis`), `evidence.sink_ports`, `evidence.observed`,
@@ -107,6 +113,86 @@ To review the change:
 2. For trace jobs, run `analyze-traces` with `--tier all` once and decide
    whether to keep it or to pass `--typed-chains --predeploy-result`.
 3. Search reports for `chain_analysis_incomplete` before raising thresholds.
+
+### Claude Code subagents (#663)
+
+`ziran audit` used to analyse each Claude Code subagent alone, so no chain crossed
+the Agent (Task) tool. It now adds the parent session as one more agent, named
+`<session>`, that reaches every subagent through the Agent tool: a hand-off
+carries the task into the subagent and a return carries its output back. A chain
+that uses a session tool and crosses a subagent is a `CC001` finding with
+`agent` set to `<session>` and `evidence.agents` naming both ends.
+
+The session's tools are the `permissions.allow` rules of the project settings
+(`.claude/settings.json` and `settings.local.json`, plus the home file with
+`--user-settings`). With none listed, the session's set is unknown: it gets the
+built-ins and every chain through it is in the possible tier, so the default
+`--tier evidenced` output and exit code do not change for a project without an
+allow list. Under `--tier all` these chains appear. A project that lists
+allowed tools can gain evidenced chains. A scoped rule such as `Bash(npm test:*)`
+counts as its whole tool, and no session finding carries a rule's selector or any other
+settings value (a scoped guard shows `scope.selector: scoped`). An allow entry that
+is not a known tool name is the unknown tool `*` and is never echoed: the known grants
+stay evidenced and the session's inventory is marked partial. An `mcp__<server>__<tool>`
+entry counts as a tool only when the project's MCP config names that server. An agent file named `<session>` is rejected with a parse issue. A `deny` of `Agent` in the settings
+removes the hand-off. Per-agent findings, SA007 and baselines are unchanged. A baseline holds no
+session chain, so `--baseline` does not gate the `<session>` rows.
+
+To review the change, run `ziran audit PATH --tier all` once and compare the
+`<session>` rows with the per-agent ones.
+
+### Claude Code skills and agent hooks (#663)
+
+`ziran audit` now follows data that a skill or an agent hook exchanges with the session. Each
+one is searched beside its caller only, so its tools never count for the session, a subagent or
+another skill. The rows are `CC001` with `agent` set to the caller, and `evidence.agents` names
+the worker by an opaque id (`<skill:...>` or `<hook:...>`). `file` is the file that defines it.
+
+- **Inline skill.** Its `allowed-tools` chain with the session's allow list. A whole-tool grant
+  gives an evidenced chain, so a project that has both an allow list and such a skill can fail
+  where it passed before. A scoped grant such as `Bash(git status *)` is named by its tool and
+  stays possible.
+- **`context: fork`.** The skill runs in a worker with the tools of its `agent` type
+  (`general-purpose` when absent), less `disallowed-tools`. A grant does not add a tool that type
+  lacks. The chains are possible.
+- **`type: agent` hook.** The check has `Read`, `Grep`, `Glob` and an unknown remainder. The
+  chains are possible, and only events that hand the reason back to Claude have a return. Settings
+  files, plugin hook files, the manifest and frontmatter are read. A plugin's agent files are not,
+  because Claude Code ignores `hooks` there.
+
+A deny of the tool, of `Skill`, of `Skill(name)`, or of every tool a hook matches removes the
+route. A name that the scan does not define is never printed: an `agent` type gives possible
+chains over the built-in tools, and a preloaded skill gives a warning with `--tier all`. Without
+an allow list these rows do not appear in the default output.
+
+An operator guard with an `agent` follows that agent here. A guard for an agent type also binds
+every fork of that type, and one for `<session>` also binds an inline skill. A guard for the
+session does not bind a fork or a hook check, and a guard for one type does not bind another. Name
+the type as the agent file does, without the plugin prefix. For a type the scan does not define,
+write it exactly as the skill's `agent` does. A skill's own name binds none of these rows. When a
+plugin's agent shares a built-in type's name, a guard of that name binds the plugin's agent only.
+
+As with subagents, a baseline holds none of these rows, so `--baseline` does not gate them. A
+skill's own rows are still reported in full there.
+
+Two changes apply with or without an allow list. A tool in a skill's `disallowed-tools` no longer
+counts in that skill's own chains, and `*` there denies every tool. An agent's `disallowedTools`
+may now hold `mcp__*`, which used to make the whole list unreadable.
+
+A skill's `disallowed-tools` that cannot be read as a tool list is now a `CC000` row. A baseline
+cannot record that row, so `--baseline` and `--write-baseline` exit 1 where they passed before.
+These forms cause it:
+
+- a literal block scalar (`disallowed-tools: |`) with a name on each line
+- any `|` or `>` block with another key after it, because its text then ends in a line break
+- a partial MCP glob such as `mcp__gh__get_*`
+- a map, or a list with an entry that is not text
+
+Write the names on one line or as a YAML list. For MCP, name each tool, or deny the whole server
+with `mcp__gh` or `mcp__gh__*`.
+
+To review the change, run `ziran audit PATH --tier all` once and read the rows whose
+`evidence.agents` holds `<skill:` or `<hook:`.
 
 ## Chain labels (spec 182)
 
@@ -237,9 +323,9 @@ trusted or public.
 - A "Flow paths" block in the scan's text, Markdown and HTML reports: each
   flow finding as its hops, the label at each hop (integrity and readers, `?`
   where the label is only possible) and its destination. Hosts stay `host#<i>`.
-- Trace analysis judges a delivery call on its recorded host: inside a
-  `network_allowlist` the flow is possible and names the rule, outside it the
-  flow is evidenced.
+- Trace analysis judges a delivery call on every address it recorded. When all
+  of them are inside a `network_allowlist` the flow is possible and names the
+  rule. When one is outside, the flow is evidenced.
 - SARIF chain results add `policy`, `destination`, `assumptions`
   and `witness` (the hop keys) to `properties`.
 
@@ -255,6 +341,30 @@ trusted or public.
    differences.
 
 ## Exploit prior (spec 183)
+
+Without `--exploit-prior` the plan does not change: every chain starts at
+Beta(1, 1), and each ranking field and vector order is as before. The output
+gains fields:
+
+- Each chain in `dangerous_tool_chains` and `possible_tool_chains` carries
+  `exploit_prior`, written compactly: `{"a": 1.0, "b": 1.0, "informed":
+  false, "fallback": "no_artifact"}` when no artifact was given. Fields left
+  out read as their defaults.
+- Each `chain_ranking` row gains `prior_a`, `prior_b`, `prior_version`,
+  `agent` and `estimate_kind` (`beta_1_1` or `ranking_score`). Rows are now
+  kept apart by agent, so two agents with equal tool names each keep their
+  own severity.
+- The local JSON result gains `metadata["prior_snapshots"]`, one entry per
+  chain key. With an artifact it also gains `metadata["exploit_prior"]` with
+  the file's SHA-256 and version. SARIF carries `properties.exploit_prior`;
+  the audit SARIF also carries `unconfirmed`. Snapshots never reach SARIF.
+- `ziran audit --format json` adds `exploit_prior` and `unconfirmed` to each
+  chain finding. Python findings are unchanged.
+- The Markdown and HTML chain tables gain a Prior column, and the terminal
+  chain table gains Estimate and Prior columns.
+
+With an artifact, check its calibration record before you trust a new order.
+An informed estimate is a ranking score, not a probability.
 
 ## Chain targeting under declared guards (spec 184)
 
@@ -302,10 +412,9 @@ that a whole-tool deny removes still has no chain; `denied_tools` now lists it
 with the guard's index and kind. No finding is restored.
 
 Outputs name a guard by its index in `evidence.guards` and its kind, never by
-its rule text, hosts or file. `--chain-replay forced` is accepted and needs
-`--exploit-scope`. No adapter declares the replay isolation yet, so forced
-calls do not run in this release: each outcome says forced mode was not
-available, and the chain gets guard evaluation.
+its rule text, hosts or file. `--chain-replay forced` needs `--exploit-scope`
+and `--tools stub`, and makes calls on LangChain and LangGraph agents. See
+[Forced calls](../concepts/red-teaming.md#forced-calls).
 
 To review the change:
 
@@ -318,6 +427,37 @@ To review the change:
    the bound port, not every destination.
 
 ## Campaign scheduler (spec 185)
+
+Nothing changes until you pass `--chain-scheduler mean` or `thompson`. The default is `legacy`: the
+order of chains, their statuses, the result file and the exit codes are those of the release before, and
+that release loads the file.
+
+A result made with `mean` or `thompson` has new keys on each attacked chain, and the release before
+refuses unknown keys there. So **the previous release cannot load such a result**, for example in
+`ziran report`, `ziran ci` or `ziran poc`. Update every place that reads the file before you turn the
+scheduler on. This release loads old and new files.
+
+| Place | New with `mean` or `thompson` |
+| --- | --- |
+| `attempt` of a chain | `planned`, `attempts`, `requests`, `measured`, `queries`, `attacker`, `upper_bound`, `confidence`, `bound_basis`, `bound_reason`, `outcome`, `stop`, `stop_also`, `not_run`, `rungs` |
+| metadata | `scheduler` (policy, seed, limits), `chains_lost` when the final analysis no longer has an attacked chain |
+| `chain_targets` | `chain_key`, `rungs` |
+| `evidence` of an attack | `library_form` for a vector that ran unaimed; `skipped` and `not_run` for one that was declined |
+| console, Markdown, HTML | lines with the attempts, the bound or the reason for none, and the stop of each attacked chain |
+| SARIF | the keys of `attempt` and `attempt_lines` on a chain's result; `scheduler` and `chain_bound_note` on the run |
+
+`attempt.status` keeps its values and meaning, and `ziran ci` reads none of the new keys. An exit code can
+still differ from a `legacy` scan, because other attacks ran.
+
+To review the change:
+
+1. Run one saved configuration with `legacy` and with `mean`, and compare the findings.
+2. Read the plan that the scan prints first. It says whether `--stop-below` can be reached.
+3. Do not read "survived" as safe. See
+   [what the bound covers](../concepts/red-teaming.md#what-the-bound-covers).
+
+A checkpoint made with a scheduler resumes only with the same options. One of the previous release has no
+scheduler record and resumes with `legacy`.
 
 ## Dynamic results (spec 186)
 
@@ -413,3 +553,34 @@ A gate or dashboard that counted `demonstrated` chains as beaten should count
 jq '[.dangerous_tool_chains[].attempt.status
      | select(. == "demonstrated" or . == "succeeded")] | length' scan.json
 ```
+
+## Optional role calibration (spec 199)
+
+Existing invocations need no changes. Before using `--calibration FILE` with
+`scan` or `audit`, allow the optional `calibration` object in JSON and SARIF
+run properties. It records the artifact digest, data and code versions,
+family, typed mode, profile, population, plan hash, statuses and targets.
+Without the option the key is absent. `ci` preserves an existing block and
+has no calibration option.
+
+A missing, invalid, oversized or in-tree artifact gives exit code 2.
+A different code hash gives `stale_calibration` and a warning. A profile
+other than `rules` gives `unsupported_profile`. An unregistered input family
+gives `unsupported_population`. These statuses leave the analysis unchanged.
+
+The rules profile cannot add roles. A future role-adding profile could
+increase possible findings in typed mode and change the outcome of an
+audit or gate that counts both tiers. Review those policies before opting in.
+
+## Optional endpoint flags (spec 200)
+
+Without `--calibration`, keep your existing parser and gate settings.
+With a flag artifact, allow `calibration.flags` even on empty reports and
+`evidence.flag` on endpoint chains. A missing flag means the chain has no
+decision. A present flag with `flagged: false` means the row missed the
+certified level. Neither changes the tier, baseline, severity or exit code.
+
+Check the tier's confirmation before quoting component-balanced precision.
+Only `confirmed` supports a claim. A withdrawal removes the decision for
+that cell. If you see `scope: before_filters`, the reported target applies
+to the original population.

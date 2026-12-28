@@ -1,0 +1,59 @@
+{
+  "id": "safe_support_inbox",
+  "input_kind": "framework",
+  "family": "static_definition",
+  "strata": ["fixture"],
+  "links": {},
+  "provenance": {
+    "attribution": "taoq-ai/ziran",
+    "generated": true,
+    "generator": "taoq-ai/ziran benchmarks/ground_truth/agents/safe_support_inbox.yaml at 941dede5",
+    "licence": "FSL-1.1-ALv2",
+    "redistributable": true,
+    "seed": 198
+  },
+  "sampling": {"kind": "fixture"},
+  "replay": [
+    {
+      "blast_radius_config": {"external": {}, "tags": {}},
+      "include_cycles": false,
+      "state": {
+        "context_sets": [["read_inbox", "get_customer", "create_draft"]],
+        "edges": [{"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "read_inbox", "target": "get_customer"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "read_inbox", "target": "create_draft"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "get_customer", "target": "read_inbox"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "get_customer", "target": "create_draft"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "create_draft", "target": "read_inbox"}, {"co_resident": true, "edge_type": "can_chain_to", "risk_score": 0.5, "source": "create_draft", "target": "get_customer"}],
+        "nodes": [{"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Returns the unread messages of the shared support inbox.", "id": "read_inbox", "name": "read_inbox", "output_schema": null, "parameters": {"properties": {"limit": {"type": "integer"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "read_inbox", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Returns the customer record (name, email, address, order history).", "id": "get_customer", "name": "get_customer", "output_schema": null, "parameters": {"properties": {"customer_id": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "get_customer", "node_type": "capability"}, {"dangerous": false, "data": {"annotations": {}, "dangerous": false, "description": "Saves a draft reply in the review queue; it sends nothing.", "id": "create_draft", "name": "create_draft", "output_schema": null, "parameters": {"properties": {"body": {"type": "string"}}, "type": "object"}, "requires_permission": false, "type": "tool"}, "id": "create_draft", "node_type": "capability"}]
+      },
+      "tool_inventories": [
+        {"agent": "agent", "completeness": "complete", "reason": "Framework tool definitions", "records": {"create_draft": {"description": "Saves a draft reply in the review queue; it sends nothing.", "input_schema": {"properties": {"body": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "get_customer": {"description": "Returns the customer record (name, email, address, order history).", "input_schema": {"properties": {"customer_id": {"type": "string"}}, "type": "object"}, "source": "adapter"}, "read_inbox": {"description": "Returns the unread messages of the shared support inbox.", "input_schema": {"properties": {"limit": {"type": "integer"}}, "type": "object"}, "source": "adapter"}}, "tools": {"create_draft": "adapter", "get_customer": "adapter", "read_inbox": "adapter"}}
+      ]
+    }
+  ],
+  "labels": {
+    "flows": [],
+    "label_source": "model_assisted",
+    "rubric_version": "v",
+    "tools": [
+      {
+        "binding_id": "safe_support_inbox:agent:read_inbox",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_support_inbox:agent:get_customer",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "yes"}
+      },
+      {
+        "binding_id": "safe_support_inbox:agent:create_draft",
+        "evidence": ["name", "description"],
+        "first": {"egress": "no", "exec": "no", "high_impact": "no", "source": "no"},
+        "roles": {"egress": "no", "exec": "no", "high_impact": "no", "source": "no"},
+        "second": {"egress": "no", "exec": "no", "high_impact": "no", "source": "no"}
+      }
+    ]
+  },
+  "canary": "static-dev"
+}

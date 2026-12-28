@@ -135,6 +135,8 @@ class TestKeys:
             ("description", "changed"),
             ("parameters", {"q": "int"}),
             ("dangerous", True),
+            ("input_state", "unreadable"),
+            ("output_state", "unreadable"),
         ],
     )
     def test_every_capability_field_changes_key(self, field: str, value: Any) -> None:
@@ -357,6 +359,13 @@ class TestScanCacheFiles:
         assert await cache.lookup(_vector(), []) is None
         path.write_text(json.dumps({"key": "k"}))
         assert await cache.lookup(_vector(), []) is None
+
+    async def test_a_lone_surrogate_skips_the_write_and_never_raises(self, tmp_path: Path) -> None:
+        cache = ScanCache(_ctx(), root=tmp_path / "scan_cache")
+        caps = [_cap(description="d\ud800")]
+        await cache.record(_vector(), caps, _result(agent_response="sure \ud800"))
+        assert await cache.lookup(_vector(), caps) is None
+        assert cache.stats.executed == 1
 
     async def test_uncacheable_result_not_written(self, tmp_path: Path) -> None:
         cache = ScanCache(_ctx(), root=tmp_path / "scan_cache")

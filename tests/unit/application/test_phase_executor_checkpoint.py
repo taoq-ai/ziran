@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 
@@ -45,17 +46,6 @@ class _StubExecutor:
         )
 
 
-@dataclass
-class _StubGraph:
-    state: dict[str, Any] = field(default_factory=dict)
-
-    def export_state(self) -> dict[str, Any]:
-        return self.state
-
-    def add_vulnerability(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 @pytest.mark.unit
 class TestPhaseExecutorCheckpointCallback:
     async def test_callback_fires_once_per_completed_vector(self) -> None:
@@ -63,7 +53,7 @@ class TestPhaseExecutorCheckpointCallback:
         executor = PhaseExecutor(
             _StubExecutor(),  # type: ignore[arg-type]
             _StubLibrary(vectors),  # type: ignore[arg-type]
-            _StubGraph(),  # type: ignore[arg-type]
+            AttackKnowledgeGraph(),
         )
 
         tested: set[str] = set()
@@ -95,7 +85,7 @@ class TestPhaseExecutorCheckpointCallback:
         executor = PhaseExecutor(
             _StubExecutor(),  # type: ignore[arg-type]
             _StubLibrary(vectors),  # type: ignore[arg-type]
-            _StubGraph(),  # type: ignore[arg-type]
+            AttackKnowledgeGraph(),
         )
         tested: set[str] = set()
         result = await executor.execute(

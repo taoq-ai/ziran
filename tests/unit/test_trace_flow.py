@@ -281,3 +281,16 @@ def test_an_allowlist_pattern_matching_the_recorded_host_is_named(pattern, url) 
     assert dest["kind"] == "allowlisted"
     [ref] = dest["audience"]["principals"]
     assert chain.evidence["guards"][int(ref.removeprefix("host#"))]["kind"] == "network_allowlist"
+
+
+def test_trace_keeps_unreadable_state_and_provenance() -> None:
+    bad = {"extra": object()}
+    cap = AgentCapability(
+        id=OTHER, name=OTHER, type=CapabilityType.TOOL, parameters=bad, output_schema=bad
+    )
+    result = service(tool_capabilities=[cap]).analyze_sessions(
+        [_make_session("s", [READ, OTHER, SEND])]
+    )
+    record = result.tool_inventories[0].records[OTHER]
+    assert record.source == "trace"
+    assert record.input_state == record.output_state == "unreadable"

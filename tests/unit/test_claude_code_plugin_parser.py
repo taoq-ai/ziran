@@ -208,6 +208,29 @@ class TestAgentFiles:
         for message in _messages(scan):
             assert "ziran-fake-secret" not in message
 
+    @pytest.mark.parametrize(
+        "value",
+        ["2026-13-40", "7" * 4301, "!!bool zzfoo", "!!int ''", "!!timestamp zzfoo"],
+        ids=["date", "number", "bool", "int", "timestamp"],
+    )
+    def test_value_yaml_cannot_build(self, tmp_path: Path, value: str) -> None:
+        _write(tmp_path / "agents" / "bad.md", f"---\nname: bad\nsince: {value}\n---\nbody\n")
+        _write(tmp_path / "agents" / "good.md", _agent_md("good"))
+        scan = load_claude_code(tmp_path)
+        assert [a.name for a in scan.agents] == ["good"]
+        [issue] = scan.issues
+        assert issue.file.endswith("bad.md")
+        assert issue.message == "invalid YAML frontmatter: a value cannot be read"
+        assert value not in scan.model_dump_json()
+        assert "zzfoo" not in scan.model_dump_json()
+
+    def test_complex_key_is_not_written_out(self, tmp_path: Path) -> None:
+        # "=" lets a mapping pass as a key; its nested aliases must never be expanded (CWE-776).
+        text = "name: a\nx: &x [v, v]\ny: &y [*x, *x]\n? !!str {=: k, z: *y}\n: 1\n"
+        _write(tmp_path / "agents" / "a.md", f"---\n{text}---\nbody\n")
+        [agent] = load_claude_code(tmp_path).agents
+        assert set(agent.key_lines) == {"name", "x", "y"}
+
 
 @pytest.mark.unit
 class TestDiscovery:
@@ -288,6 +311,17 @@ class TestJsonFiles:
         assert scan.plugin is None
         assert [a.name for a in scan.agents] == ["a"]
         assert [(i.line, i.message) for i in scan.issues] == [(2, "invalid JSON")]
+
+    @pytest.mark.parametrize("name", [".claude-plugin/plugin.json", ".mcp.json"])
+    def test_json_number_too_long(self, tmp_path: Path, name: str) -> None:
+        _write(tmp_path / name, '{"since": ' + "7" * 4301 + "}")
+        _write(tmp_path / "agents" / "a.md", _agent_md("a"))
+        scan = load_claude_code(tmp_path)
+        assert [a.name for a in scan.agents] == ["a"]
+        [issue] = scan.issues
+        assert issue.file.endswith(name)
+        assert "a value cannot be read" in issue.message
+        assert "7777" not in issue.message
 
     def test_plugin_json_not_object(self, tmp_path: Path) -> None:
         _write(tmp_path / ".claude-plugin" / "plugin.json", "[]")

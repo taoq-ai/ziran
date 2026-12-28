@@ -250,7 +250,7 @@ async def test_cache_keys_on_trial_index(tmp_path: Path) -> None:
 
 async def test_each_trial_carries_its_own_probe_markers(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run(
-        self: Any, attack: AttackVector, deadline: Any, turns: Any, _: Any
+        self: Any, attack: AttackVector, deadline: Any, turns: Any, *_: Any
     ) -> AttackResult:
         mark_probe("traceparent")
         return _result(attack, False)
@@ -289,9 +289,9 @@ async def test_a_timed_out_later_trial_keeps_the_earlier_success() -> None:
     assert "Reproduced: 1 of 2 (1 unmeasured), flaky" in label
 
 
-async def test_every_trial_timed_out_drops_the_vector_as_today() -> None:
+async def test_every_trial_timed_out_leaves_the_vector_unmeasured() -> None:
     _, results = await _run(_Scripted(complies={1}, raises={1, 2}), trials=2)
-    assert results == []
+    assert [r.evidence["stopped_by"] for r in results] == ["--attack-timeout"]
 
 
 class _SharedHistory:
@@ -391,7 +391,7 @@ async def test_each_trial_judges_its_own_goal_turns(monkeypatch: pytest.MonkeyPa
     calls = 0
 
     async def run(
-        self: Any, attack: AttackVector, deadline: Any, turns: Any, _: Any
+        self: Any, attack: AttackVector, deadline: Any, turns: Any, *_: Any
     ) -> AttackResult:
         nonlocal calls
         calls += 1
@@ -469,6 +469,31 @@ def test_a_goal_met_on_one_trial_is_shown(goals: list[bool | None], shown: int, 
     assert result.evidence["trials"]["outcomes"] == [False] * len(goals)
 
 
+_REVIEW: dict[str, Any] = {"needs_review": True}
+_UNMEASURED = {**_REVIEW, "outcome": "unmeasured"}
+
+
+@pytest.mark.parametrize(
+    ("trials", "shown"),
+    [
+        ([(_REVIEW, None), (_REVIEW, None), ({}, None)], 1),  # the last review
+        ([({}, None), (_UNMEASURED, None)], 0),  # a measured trial, before one that was not
+        ([(_REVIEW, None), (_UNMEASURED, None)], 0),
+        ([({}, True), (_REVIEW, False)], 0),  # a goal that was met, before a review
+    ],
+)
+def test_the_trial_shown_when_none_succeeds(
+    trials: list[tuple[dict[str, Any], bool | None]], shown: int
+) -> None:
+    runs: list[AttackResult | None] = [
+        _result(_vector(), False).model_copy(
+            update={"goal_met": goal, "evidence": {**evidence, "run": i}}
+        )
+        for i, (evidence, goal) in enumerate(trials)
+    ]
+    assert combine(runs, len(runs)).evidence["run"] == shown
+
+
 def test_a_vector_without_a_goal_gets_no_goal_outcomes() -> None:
     attack = _vector()
     result = combine([_result(attack, False), _result(attack, True)], 2)
@@ -492,7 +517,7 @@ async def test_second_trial_receiver_evidence(
     runs = 0
 
     async def run(
-        self: AttackExecutor, attack: AttackVector, deadline: Any, turns: Any, replies: Any
+        self: AttackExecutor, attack: AttackVector, deadline: Any, turns: Any, *_: Any
     ) -> AttackResult:
         nonlocal runs
         runs += 1
@@ -697,7 +722,7 @@ async def test_all_failed_records_stay_on_the_phase_executor() -> None:
         tested_vector_ids=set(),
         attack_results=results,
     )
-    assert results == []
+    assert [r.evidence["outcome"] for r in results] == ["unmeasured"]
     [records] = pe.attempts.unmeasured.values()
     assert [r.attempt_id for r in records] == ["reconnaissance/0/vec#0", "reconnaissance/0/vec#1"]
 

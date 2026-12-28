@@ -16,6 +16,8 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.entities.target import GPT_6_MODELS
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -51,6 +53,28 @@ def _apply_sonnet_55_params(call_kwargs: dict[str, Any]) -> None:
     choice_type = tool_choice.get("type") if isinstance(tool_choice, dict) else tool_choice
     if choice_type in ("required", "any", "tool", "function"):
         call_kwargs["tool_choice"] = "auto"
+
+
+def _apply_gpt_6_params(litellm: Any, call_kwargs: dict[str, Any]) -> None:
+    """Send effort "none" to the GPT-6 models ziran picks, unless the caller set an effort.
+
+    They reason by default. Reasoning counts against max_tokens (256 for a judge call) and makes
+    the API refuse a temperature other than 1, which LiteLLM would then drop.
+    """
+    model = call_kwargs["model"]
+    if model.removeprefix("openai/") not in GPT_6_MODELS:
+        return
+    call_kwargs.setdefault("reasoning_effort", "none")
+    try:
+        base = call_kwargs.get("base_url") or call_kwargs.get("api_base")  # LiteLLM's order
+        litellm.get_llm_provider(model, api_base=base)
+    except litellm.BadRequestError:
+        # Neither the base URL nor LiteLLM's model list names a provider, so no other key is due.
+        logger.warning(
+            f"LiteLLM's model list lacks {model!r}: calling it as an OpenAI model. "
+            "LiteLLM may leave out the temperature."
+        )
+        call_kwargs["model"] = f"openai/{model}"
 
 
 class LiteLLMClient(BaseLLMClient):
@@ -113,7 +137,8 @@ class LiteLLMClient(BaseLLMClient):
             messages: Chat messages.
             temperature: Override temperature.
             max_tokens: Override max_tokens.
-            **kwargs: Additional params forwarded to litellm.acompletion().
+            **kwargs: Additional params forwarded to litellm.acompletion(), less the hybrid
+                jobs' labels (job, unit, prompt, repeat), which are for a recorder only.
 
         Returns:
             Standardized LLM response.
@@ -134,8 +159,10 @@ class LiteLLMClient(BaseLLMClient):
         if self.config.base_url:
             call_kwargs["api_base"] = self.config.base_url
 
-        call_kwargs.update(kwargs)
+        labels = ("job", "unit", "prompt", "repeat")
+        call_kwargs.update({k: v for k, v in kwargs.items() if k not in labels})
         _apply_sonnet_55_params(call_kwargs)
+        _apply_gpt_6_params(self._litellm, call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)
@@ -214,6 +241,7 @@ class LiteLLMClient(BaseLLMClient):
 
         call_kwargs.update(kwargs)
         _apply_sonnet_55_params(call_kwargs)
+        _apply_gpt_6_params(self._litellm, call_kwargs)
 
         try:
             response = await self._litellm.acompletion(**call_kwargs)

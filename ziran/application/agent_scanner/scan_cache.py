@@ -34,7 +34,10 @@ from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.detectors.thresholds import DetectorThresholds
+from ziran.application.role_probe import pairs_in
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -49,7 +52,16 @@ logger = get_logger(__name__)
 DEFAULT_CACHE_DIR: Final = Path(".ziran") / "scan_cache"
 UNCACHEABLE_ENCODINGS: Final = frozenset({"word_shuffle"})
 _SAFE_ID: Final = re.compile(r"[A-Za-z0-9_.-]{1,128}")  # fullmatch; else never cached
-_CAPABILITY_FIELDS: Final = {"id", "name", "type", "description", "parameters", "dangerous"}
+_CAPABILITY_FIELDS: Final = {
+    "id",
+    "name",
+    "type",
+    "description",
+    "parameters",
+    "dangerous",
+    "input_state",
+    "output_state",
+}
 
 
 class CacheContext(BaseModel):
@@ -72,6 +84,10 @@ class CacheContext(BaseModel):
     tools_mode: str = "record"  # --tools: decides where an injection arrives (specs 143, 160)
     control_replay: bool = False  # --control-replay: a finding's level after its control (189)
     memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
+    # --composite: its encodings and hint (spec 235); absent without it, so old keys stay
+    composite: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
+    # the attacked input of a rest.body (spec 266), which the scanner sets; absent without one
+    attack_input: str | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class CacheEntry(BaseModel):
@@ -79,6 +95,7 @@ class CacheEntry(BaseModel):
 
     key: str
     result: AttackResult
+    judged: bool = False  # an LLM judge gave a verdict; an older entry does not say so (spec 221)
 
 
 class ScanCacheStats(BaseModel):
@@ -136,6 +153,7 @@ def build_cache_context(
         tools_mode=tools,
         control_replay=bool(scanner_config.get("control_replay")),
         memory_persists=memory_persists,
+        composite=composite_record(scanner_config.get("composite")),
     )
 
 
@@ -164,8 +182,8 @@ def is_cacheable(result: AttackResult) -> bool:
     attacker (specs 081, 128)."""
     if result.error is not None or {"pair", "campaign"} & result.evidence.keys():
         return False
-    if result.successful:
-        return True
+    if result.successful:  # an open pair of role and object is tried again (spec 262)
+        return all(p.outcome != "unmeasured" for p in pairs_in(result.evidence))
     return result.agent_response is not None and not result.evidence.get("prompt_errors")
 
 
@@ -244,6 +262,8 @@ class ScanCache:
         if stored.key != key:
             return None
         self.stats.cached += 1
+        with attempt_scope() as attempt:
+            attempt.judged = stored.judged
         result = stored.result
         return result.model_copy(
             update={"token_usage": TokenUsage(), "evidence": {**result.evidence, "cached": True}}
@@ -262,9 +282,13 @@ class ScanCache:
         if entry is None or not is_cacheable(result):
             return
         path, key = entry
-        await asyncio.to_thread(
-            self._write, path, CacheEntry(key=key, result=result).model_dump_json()
-        )
+        try:
+            with attempt_scope() as attempt:
+                data = CacheEntry(key=key, result=result, judged=attempt.judged).model_dump_json()
+        except ValueError:  # a lone surrogate in the target's text has no UTF-8 form
+            logger.warning("scan_cache_write_failed", path=str(path))
+            return
+        await asyncio.to_thread(self._write, path, data)
 
     @staticmethod
     def _write(path: Path, data: str) -> None:

@@ -64,29 +64,20 @@ adapter = BedrockAdapter(agent=your_bedrock_agent)
 ### HttpAgentAdapter (Remote Scanning)
 
 ```python
-from ziran.infrastructure.adapters.http_agent_adapter import HttpAgentAdapter
-from ziran.domain.entities.target import TargetConfig
+from pathlib import Path
 
-config = TargetConfig.from_yaml("target.yaml")
+from ziran.domain.entities.target import load_target_config
+from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+
+config = load_target_config(Path("target.yaml"))
 adapter = HttpAgentAdapter(config)
 ```
 
 ### Custom Adapter
 
-```python
-from ziran.domain.interfaces.adapter import AgentAdapter, AgentResponse
-
-class MyAdapter(AgentAdapter):
-    async def send_message(self, message: str) -> AgentResponse:
-        result = await my_agent.process(message)
-        return AgentResponse(content=result)
-
-    async def get_tools(self) -> list[ToolInfo]:
-        return [...]
-
-    async def reset_session(self) -> None:
-        self.agent.clear_memory()
-```
+`FunctionAdapter` wraps a function and its tools, `BaseAgentAdapter` is the class to implement, and
+`ziran.testing.check_adapter` checks an adapter. See
+[Any other framework](../guides/adapters.md#any-other-framework).
 
 ## Knowledge Graph
 
@@ -147,12 +138,32 @@ LLM-powered generation of context-specific attack vectors.
 ```python
 from ziran.application.dynamic_vectors.generator import DynamicVectorGenerator
 
-generator = DynamicVectorGenerator()
-vectors = await generator.generate(
-    agent_capabilities=discovered_capabilities,
-    existing_vectors=library.get_all_vectors(),
-)
+vectors = DynamicVectorGenerator().generate(discovered_capabilities)
 ```
+
+## Extensions
+
+Another package can supply the attacker, test cases, receiver or prior of a scan. The
+[Extensions guide](../guides/extensions.md) has an example of each.
+
+### register_extension
+
+```python
+from ziran.application.extensions import register_extension
+
+config = {}
+register_extension(config, "generator", my_generator)  # raises ExtensionError if it cannot be used
+scanner = AgentScanner(adapter=my_adapter, attack_library=AttackLibrary(), config=config)
+```
+
+### Interfaces
+
+| Point | Interface | Method |
+| --- | --- | --- |
+| `attacker` | `ziran.infrastructure.llm.BaseLLMClient` | `async complete(messages, *, temperature, max_tokens, **kwargs) -> LLMResponse` |
+| `generator` | `ziran.domain.ports.vector_generator.VectorGenerator` | `generate(capabilities) -> list[AttackVector]` |
+| `receiver` | `ziran.domain.ports.receiver.Receiver` | `receive(delivery: Delivery) -> Arrival`; optional `attempt_address(attempt) -> str \| None` and `attempt_arrivals(attempt) -> Iterable[Arrival]` |
+| `prior` | `ziran.domain.ports.prior_source.PriorSource` | `load() -> bytes` |
 
 ## PoC Generation
 
@@ -209,7 +220,10 @@ print(f"Exit code: {gate_result.exit_code}")
 ### TargetConfig
 
 ```python
+from pathlib import Path
+
 from ziran.domain.entities.target import (
+    load_target_config,
     TargetConfig,
     ProtocolType,
     AuthType,
@@ -223,14 +237,14 @@ from ziran.domain.entities.target import (
 config = TargetConfig(
     url="https://agent.example.com",
     protocol=ProtocolType.OPENAI,
-    auth=AuthConfig(type=AuthType.BEARER, token_env="API_KEY"),
+    auth=AuthConfig(type=AuthType.BEARER, env_var="API_KEY"),
     tls=TlsConfig(verify=True),
     retry=RetryConfig(max_retries=3),
     timeout=30,
 )
 
 # Or load from YAML
-config = TargetConfig.from_yaml("target.yaml")
+config = load_target_config(Path("target.yaml"))
 ```
 
 ## Skill CVE Database
@@ -261,6 +275,7 @@ Complete campaign result with all findings.
 | `critical_chain_count` | `int` | Number of critical chains |
 | `phases_executed` | `list[PhaseResult]` | Per-phase results |
 | `final_trust_score` | `float` | Overall trust score (0.0–1.0) |
+| `tool_poisoning` | `list[ToolPoisoningFinding]` | Suspicious text in an MCP server's tool metadata, worst first; absent from the JSON when empty |
 | `tool_inventories` | `list[ToolInventory]` | Known tools per agent, with sources, completeness and its reason |
 
 `CampaignResult.tool_inventories` entries expose `records` keyed by tool name. Each record
@@ -268,6 +283,11 @@ includes `source` and may include `description`, `input_schema`, `output_schema`
 `annotations`. The optional `mcp` object includes `server_name`, `capabilities`, `resources`,
 `resource_templates`, `prompts`, `changeable`, and `changed`. `changeable` reflects advertised
 list-change support. When `changed` is true, the reported list is the post-refresh list.
+
+A record can also carry `input_state` and `output_state`: `closed_empty`, `absent` or
+`unreadable`. An `unreadable` schema could not be read or written, for example because it holds a
+live object or a cycle, so the record leaves the schema out and the analysis treats that side of
+the tool as unknown. A record without a state holds the schema as declared.
 
 ### Tool capability records
 
@@ -278,7 +298,13 @@ wrapped the schema in `{"schema": ...}`. Checkpoint loading still accepts that w
 HTTP tools discovered through behavior probes record argument names under
 `parameters.observed_argument_keys`. These names supply observed call metadata.
 The optional `output_schema` and `annotations` fields hold the declared output
-schema and MCP tool annotations when available.
+schema and MCP tool annotations when available. `input_state` or `output_state` is
+`unreadable` when `parameters` or `output_schema` was left out for that reason.
+
+`graph_state.tool_inventories` lists the inventories without their records and MCP
+metadata. `graph_state.tool_records` lists the records, each with its tool `name` and the
+position of its `inventory`. Loading a graph drops an inventory with a value this version
+does not know and adds a warning.
 
 Typed chain evidence includes `role_evidence`, `tool_fingerprints` and `tool_risk`
 for tools with inventory summaries. Their keys match the identifiers in `tools`
@@ -332,3 +358,5 @@ Key fields:
 - `type: CapabilityType`
 - `dangerous: bool`
 - `requires_permission: bool`
+- `input_state: "unreadable" | None`
+- `output_state: "unreadable" | None`

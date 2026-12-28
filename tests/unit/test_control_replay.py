@@ -402,4 +402,4 @@ class TestPhase:
     @pytest.mark.parametrize(("replay", "kept"), [(False, 0), (True, 3)])
     async def test_the_attack_timeout_covers_the_control(self, replay: bool, kept: int) -> None:
         _, results = await self._phase(replay, delay=0.3, attack_timeout=0.2)
-        assert len(results) == kept
+        assert sum("stopped_by" not in r.evidence for r in results) == kept

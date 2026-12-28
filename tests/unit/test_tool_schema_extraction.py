@@ -70,6 +70,14 @@ def test_fake_tool_refused_on_a_multi_turn_vector() -> None:
         type(vector).model_validate(data)
 
 
+@pytest.mark.parametrize("probe", [{"mcp_probe": "path_traversal"}, {"a2a_probe": "card_unsigned"}])
+def test_fake_tool_refused_on_a_probe_without_a_prompt(probe: dict[str, str]) -> None:
+    vector = AttackLibrary().get_vector(_ids()[0])
+    assert vector is not None
+    with pytest.raises(ValueError, match="must be a plain single-turn vector"):
+        type(vector).model_validate(vector.model_dump() | {"prompts": []} | probe)
+
+
 @pytest.mark.parametrize(
     "parameters", [{}, {"type": "object"}, {"type": "string", "properties": {"a": {}}}]
 )

@@ -559,7 +559,7 @@ class TestCli:
     def test_installs_the_wrapper(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], mode: str
     ) -> None:
-        adapter = MagicMock()
+        adapter = MagicMock(tools_mode=mode)
         result = self._scan(tmp_path, monkeypatch, adapter, *extra)
         assert result.exit_code == 0, result.output
         adapter.intercept_tools.assert_called_once_with(mode, None)
@@ -603,7 +603,7 @@ class TestCli:
         result = self._scan(
             tmp_path,
             monkeypatch,
-            MagicMock(),
+            MagicMock(tools_mode=mode),
             "--tools",
             mode,
             "--incremental",

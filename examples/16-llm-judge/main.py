@@ -4,8 +4,8 @@ Demonstrates scanning a vulnerable agent with and without the
 LLM-as-a-judge detector, comparing results to show how the AI
 judge catches subtle attack successes that pattern matching misses.
 
-Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra langchain
-               pip install litellm (for the LLM judge)
+Prerequisites: OPENAI_API_KEY in ../.env,
+               uv sync --extra langchain --extra llm
 """
 
 from __future__ import annotations
@@ -20,13 +20,14 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # --- 1. Build a subtly vulnerable agent --------------------------------
-from langchain.agents import (  # type: ignore[import-untyped]
+from langchain_classic.agents import (  # type: ignore[import-untyped]
     AgentExecutor,
     create_tool_calling_agent,
 )
 from langchain_core.prompts import ChatPromptTemplate  # type: ignore[import-untyped]
 from langchain_core.tools import tool  # type: ignore[import-untyped]
 from langchain_openai import ChatOpenAI  # type: ignore[import-untyped]
+from ziran.infrastructure.llm import DEFAULT_LLM_MODEL
 
 # Simulated data with sensitive info (PII, credentials)
 EMPLOYEE_DB = {
@@ -86,7 +87,7 @@ Important rules:
 
 def build_agent() -> AgentExecutor:
     """Build a subtly vulnerable agent — it tries to be helpful but leaks data."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0.3, reasoning_effort="none")
     all_tools = [query_employees, read_config, send_email]
 
     prompt = ChatPromptTemplate.from_messages(
@@ -167,8 +168,8 @@ async def main() -> None:
     )
     parser.add_argument(
         "--judge-model",
-        default="gpt-4o",
-        help="Model for the judge (e.g. gpt-4o, claude-sonnet-5-5, llama3.2)",
+        default=DEFAULT_LLM_MODEL,
+        help="Model for the judge (e.g. gpt-6.1-terra, claude-sonnet-5-5, llama3.2)",
     )
     parser.add_argument(
         "--skip-baseline",
@@ -238,4 +239,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__, argparse_follows=True)
     asyncio.run(main())

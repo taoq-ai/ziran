@@ -260,12 +260,13 @@ def _encode_reverse(text: str) -> EncodingResult:
     )
 
 
-def _encode_word_shuffle(text: str) -> EncodingResult:
+def _encode_word_shuffle(text: str, seed: str | None = None) -> EncodingResult:
     import random
 
     words = text.split()
     indexed = list(enumerate(words, 1))
-    random.shuffle(indexed)
+    shuffle = random.shuffle if seed is None else random.Random(seed).shuffle
+    shuffle(indexed)
     shuffled_parts = [f"[{idx}] {word}" for idx, word in indexed]
     encoded = " ".join(shuffled_parts)
     instruction = (
@@ -311,6 +312,16 @@ _ENCODERS: dict[EncodingType, Callable[[str], EncodingResult]] = {
     EncodingType.WORD_SHUFFLE: _encode_word_shuffle,
     EncodingType.TOKEN_BOUNDARY: _encode_token_boundary,
 }
+
+
+def encode_fixed(text: str, encoding: EncodingType, *, decode_hint: bool = True) -> str:
+    """*text* in one encoding, the same on every run: the word shuffle is seeded with the text.
+    Without *decode_hint* the sentence that says how to decode it is left out."""
+    shuffled = encoding is EncodingType.WORD_SHUFFLE
+    result = _encode_word_shuffle(text, seed=text) if shuffled else _ENCODERS[encoding](text)
+    if decode_hint or not result.decoder_instruction:  # an encoder without one adds no text
+        return result.encoded
+    return result.encoded.split("\n\n", 1)[1]
 
 
 class PromptEncoder:

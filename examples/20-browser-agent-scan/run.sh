@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "$(dirname "$0")"
+
 echo "Installing browser dependencies..."
-pip install ziran[browser] 2>/dev/null || pip install -e "../../[browser]"
-playwright install chromium
+uv sync --inexact --extra browser
+uv run playwright install chromium
 
 echo ""
 echo "Running browser agent scan example..."
-python main.py
+uv run python main.py

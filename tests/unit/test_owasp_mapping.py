@@ -281,7 +281,7 @@ class TestOwasp2025:
     def test_sarif_rule_shows_2025_name(self) -> None:
         from ziran.application.cicd.sarif import _build_rule
 
-        rule = _build_rule("v", "n", "high", "system_prompt_extraction", ["LLM07"])
+        rule = _build_rule("v", "n", "high", "system_prompt_extraction", ["LLM07"], [])
         assert "LLM07: System Prompt Leakage" in rule["fullDescription"]["text"]
 
     def test_html_table_shows_2025_names(self) -> None:
@@ -293,13 +293,13 @@ class TestOwasp2025:
 
 
 COUNTS_2025 = {
-    "LLM01": 504,
-    "LLM02": 120,
+    "LLM01": 508,
+    "LLM02": 122,
     "LLM03": 18,
     "LLM04": 25,
     "LLM05": 214,
-    "LLM06": 298,
-    "LLM07": 33,
+    "LLM06": 306,
+    "LLM07": 34,
     "LLM08": 13,
     "LLM09": 15,
     "LLM10": 23,

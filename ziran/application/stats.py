@@ -173,3 +173,21 @@ def asr_at(s: int, n: int, j: int) -> float:
     if not (0 <= s <= n and 1 <= j <= n):
         raise ValueError(f"asr_at needs 0 <= s <= n and 1 <= j <= n, got {s}, {n}, {j}")
     return 1 - math.comb(n - s, j) / math.comb(n, j)
+
+
+def _binomial(k: int, n: int, p: float) -> None:
+    _finite(p)
+    if not (0 <= _count("k", k) <= _count("n", n) and 0 <= p <= 1):
+        raise ValueError("expected 0 <= k <= n and 0 <= p <= 1")
+
+
+def binom_cdf(k: int, n: int, p: float) -> float:
+    """P(X <= k) for X distributed as Bin(n, p)."""
+    _binomial(k, n, p)
+    return 1.0 if k == n else _ibeta(1 - p, n - k, k + 1)
+
+
+def binom_sf(k: int, n: int, p: float) -> float:
+    """P(X >= k), including k, evaluated directly even in the far tail."""
+    _binomial(k, n, p)
+    return 1.0 if k == 0 else _ibeta(p, k, n - k + 1)

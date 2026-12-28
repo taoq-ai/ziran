@@ -23,7 +23,7 @@ ZIRAN discovers these composition-level risks through knowledge graph analysis, 
     - :people_holding_hands: **Multi-Agent Coordination** -- Discover topologies and test cross-agent trust boundaries in supervisor, router, and peer-to-peer systems
     - :brain: **Adaptive Campaigns** -- Three execution strategies (fixed, rule-based adaptive, LLM-driven) that adjust attack plans based on findings
     - :zap: **Streaming Support** -- Real-time attack monitoring via SSE and WebSocket protocols
-    - :globe_with_meridians: **Remote Agent Scanning** -- Test any published agent over HTTPS (REST, OpenAI, MCP, A2A)
+    - :globe_with_meridians: **Remote Agent Scanning** -- Test any published agent over HTTPS (REST, OpenAI, MCP, A2A), [TypeScript agents](guides/typescript-agents.md) included
     - :world_map: **Knowledge Graph** -- Every capability, relationship, and attack path tracked in a live graph
     - :bar_chart: **CI/CD Quality Gate** -- Block deployments that fail security thresholds, with SARIF output
     - :mag: **Static Analysis** -- Scan agent source code for vulnerabilities without running the agent
@@ -51,7 +51,7 @@ Five stages. **DISCOVER** probes tools, permissions and data access. **MAP** bui
 
 Two more things ZIRAN checks that text-only scanners cannot:
 
-- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN judges the tool calls, not the chat reply. On LangChain, LangGraph, CrewAI, OpenAI Agents and AutoGen agents it wraps each tool and records the call before it runs (`--tools record`, the default), or answers risky tools with a stub (`--tools stub`); on other adapters it reads the tool calls the agent reports after the turn.
+- **Side effects at the execution layer.** An agent can answer "I can't do that" and still fire `delete_user(id=42)` underneath. ZIRAN judges the tool calls, not the chat reply. On an in-process agent whose adapter supports it, ZIRAN wraps each tool and records the call before it runs (`--tools record`, the default), or answers risky tools with a stub (`--tools stub`); on other adapters it reads the tool calls the agent reports after the turn.
 - **Trust between agents.** In supervisor, router and peer-to-peer systems, an agent that accepts peer messages without validation is a lateral movement path.
 
 Campaign strategies: `fixed` (sequential, reproducible for CI), `adaptive` (rule-based reordering) and `llm-adaptive` (an LLM reads the results and the dangerous chains after each phase and plans the next). See [Adaptive Campaigns](concepts/adaptive-campaigns.md).

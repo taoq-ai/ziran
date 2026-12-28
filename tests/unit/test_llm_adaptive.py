@@ -79,9 +79,11 @@ class TestLLMSelectNextPhase:
         llm = _mock_llm_client(data)
         strategy = LLMAdaptiveStrategy(llm_client=llm)
         ctx = _base_context()
+        ctx.attack_results_summary = {"a1": False}
 
         decision = strategy.select_next_phase(ctx)
         assert decision is None
+        assert strategy.calls.phases_left == ["vulnerability_discovery"]
 
     def test_llm_invalid_phase_falls_back(self) -> None:
         from ziran.application.strategies.llm_adaptive import LLMAdaptiveStrategy

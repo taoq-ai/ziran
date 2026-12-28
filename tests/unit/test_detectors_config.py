@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,6 +14,7 @@ from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.infrastructure.config.detectors import (
     DetectorConfigError,
     load_detector_thresholds,
+    load_operator_guards,
 )
 
 pytestmark = pytest.mark.unit
@@ -181,12 +183,32 @@ def test_flat_thresholds_leave_prefilter_disabled(tmp_path: Path) -> None:
     assert load_detector_thresholds(cfg).prefilter.enabled is False
 
 
-@pytest.mark.parametrize("kind", ["utf16", "directory"])
+@pytest.mark.parametrize("kind", ["utf16", "directory", "fifo", "large"])
 def test_unreadable_file_raises_config_error(tmp_path: Path, kind: str) -> None:
     path = tmp_path / "detectors.yaml"
     if kind == "directory":
         path.mkdir()
+    elif kind == "fifo":
+        os.mkfifo(path)
+    elif kind == "large":
+        path.write_text("#" * (1 << 20) + "\nhit: 0.8\n")
     else:
         path.write_text("hit: 0.8\n", encoding="utf-16")
     with pytest.raises(DetectorConfigError, match="cannot read file"):
         load_detector_thresholds(path)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "value",
+    ["2026-13-40", "7" * 4301, "!!bool zzfoo", "!!int ''", "!!timestamp zzfoo"],
+    ids=["date", "number", "bool", "int", "timestamp"],
+)
+def test_guard_value_yaml_cannot_build_is_skipped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    cfg = tmp_path / "detectors.yaml"
+    cfg.write_text(f"guards:\n- since: {value}\n")
+    assert load_operator_guards(cfg) == []
+    assert "invalid guard YAML skipped" in caplog.text
+    assert "zzfoo" not in caplog.text

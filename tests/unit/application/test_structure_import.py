@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import linecache
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +36,7 @@ from ziran.domain.entities.multi_agent import (
     StateChannel,
     TrustBoundaryType,
 )
+from ziran.domain.entities.tool_inventory import ToolInventory
 
 if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
@@ -348,6 +351,113 @@ async def test_guard_discovery_failure_logs_and_imports_topology() -> None:
     assert any(entry["event"] == "guard_discovery_failed" for entry in logs)
 
 
+async def test_capability_failure_still_imports_the_structure(
+    shared_attack_library: AttackLibrary, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Broken(_StructureAdapter):
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            if scanner.graph.warnings:
+                raise TimeoutError
+            raise ConnectionError("https://user:secret-token@host.invalid")
+
+    # the scanner's structlog logger is cached by earlier tests
+    monkeypatch.setattr(si_mod, "logger", structlog.get_logger())
+    adapter = Broken(_topology())
+    scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
+    with capture_logs() as logs:
+        assert await scanner._discover_and_map_capabilities() == []
+    [event] = [e for e in logs if e["event"] == "capability_discovery_failed"]
+    assert event["error"] == "ConnectionError"
+    path, _, line = event["at"].rpartition(":")
+    assert path == __file__ and "raise ConnectionError" in linecache.getline(path, int(line))
+    source, target = (_topology().edges[0].source_id, _topology().edges[0].target_id)
+    assert scanner.graph.graph.has_edge(source, target)
+    [inventory] = scanner.graph.tool_inventories
+    assert (inventory.agent, inventory.completeness) == ("Broken", "unresolved")
+    assert scanner.graph.warnings == [
+        "Capability discovery failed (ConnectionError): the tool inventory of the target is incomplete"
+    ]
+    assert "secret-token" not in str([logs, scanner.graph.warnings, inventory])
+    await scanner._discover_and_map_capabilities()  # still nothing listed: not partial
+    assert [i.completeness for i in scanner.graph.tool_inventories] == ["unresolved"]
+    assert [w.split(":")[0] for w in scanner.graph.warnings] == [
+        "Capability discovery failed (TimeoutError)"
+    ]
+    # An adapter that publishes no inventory leaves none behind once it lists its tools.
+    monkeypatch.setattr(Broken, "discover_capabilities", MockAgentAdapter.discover_capabilities)
+    scanner.graph.warnings.append("another warning")
+    await scanner._discover_and_map_capabilities()
+    assert (scanner.graph.tool_inventories, scanner.graph.warnings) == ((), ["another warning"])
+
+
+async def test_a_partial_inventory_names_the_later_failure_too(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    class Broken(_StructureAdapter):
+        tool_inventories = (
+            ToolInventory.from_records("a", {}, "partial", "Some", reason_code="mcp_unlisted"),
+        )
+
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            raise OSError
+
+    scanner = AgentScanner(adapter=Broken(_topology()), attack_library=shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    [inventory] = scanner.graph.tool_inventories
+    assert (inventory.completeness, inventory.reason_code) == ("partial", "refresh_failed")
+    assert inventory.reason == "Some. Capability discovery failed (OSError)"
+
+
+async def test_a_working_listing_leaves_read_only_inventories_alone(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    listed = ToolInventory.from_records("a", {}, "complete", "")
+
+    class ReadOnly(_StructureAdapter):
+        tool_inventories = property(lambda self: (listed,))  # type: ignore[assignment]
+
+    scanner = AgentScanner(adapter=ReadOnly(_topology()), attack_library=shared_attack_library)
+    await scanner._discover_and_map_capabilities()
+    assert scanner.graph.tool_inventories == (listed,)
+
+
+async def test_cancelled_capability_discovery_is_not_swallowed(
+    shared_attack_library: AttackLibrary,
+) -> None:
+    class Cancelled(_StructureAdapter):
+        async def discover_capabilities(self) -> list[AgentCapability]:
+            raise asyncio.CancelledError
+
+    scanner = AgentScanner(adapter=Cancelled(_topology()), attack_library=shared_attack_library)
+    with pytest.raises(asyncio.CancelledError):
+        await scanner._discover_and_map_capabilities()
+
+
+def test_dangling_links_are_named_and_the_others_kept() -> None:
+    graph = AttackKnowledgeGraph()
+    topology = MultiAgentTopology(
+        agents=[AgentNode(id="a", name="a"), AgentNode(id="b", name="b")],
+        edges=[
+            AgentEdge(source_id="a", target_id="b"),
+            *(AgentEdge(source_id="a", target_id=f"gone{n}") for n in range(6)),
+        ],
+    )
+    import_structure(graph, topology)
+    import_structure(graph, topology)
+    assert graph.graph.has_edge("a", "b")
+    assert "gone0" not in graph.graph
+    assert graph.warnings == [
+        "Hand-off links to agents the target did not report were left out (6): "
+        "a -> gone0, a -> gone1, a -> gone2, a -> gone3, a -> gone4, ..."
+    ]
+    token = "ghp_" + "a1B2" * 9
+    topology.edges = [AgentEdge(source_id="a", target_id=f"{token}{n}") for n in range(4)]
+    topology.edges.append(AgentEdge(source_id=f"{token}x", target_id="b"))
+    import_structure(graph, topology)
+    assert "(5)" in graph.warnings[1] and not graph.warnings[1].endswith("...")
+    assert token not in graph.warnings[1]
+
+
 def _build(graph: AttackKnowledgeGraph) -> tuple[Any, list[Any]]:
     return ResultBuilder(graph, "flat").build(
         campaign_id="c",
@@ -400,6 +510,28 @@ def walker_guard(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     for name in _WALKERS:
         guard(name)
     return calls
+
+
+@pytest.fixture
+def graph_reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Counts adjacency rows read on every NetworkX graph created after this fixture."""
+    reads = [0]
+
+    class Counted(dict[Any, Any]):
+        def __getitem__(self, key: Any) -> Any:
+            reads[0] += 1
+            return super().__getitem__(key)
+
+        def __iter__(self) -> Any:
+            reads[0] += len(self)
+            return super().__iter__()
+
+        def items(self) -> Any:
+            reads[0] += len(self)
+            return super().items()
+
+    monkeypatch.setattr(nx.Graph, "adjlist_outer_dict_factory", Counted)
+    return reads
 
 
 class TestCoResidentTools:
@@ -613,7 +745,10 @@ class TestCoResidentTools:
         assert walker_guard["betweenness_centrality"] and walker_guard["all_simple_paths"]
 
     async def test_thousand_tool_mcp_scan_stays_bounded(
-        self, shared_attack_library: AttackLibrary
+        self,
+        shared_attack_library: AttackLibrary,
+        graph_reads: list[int],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         import json
 
@@ -639,16 +774,30 @@ class TestCoResidentTools:
         adapter._client = httpx.AsyncClient(transport=httpx.MockTransport(server))
         adapter._handler = MCPProtocolHandler(adapter._client, config)
         scanner = AgentScanner(adapter=adapter, attack_library=shared_attack_library)
-        start = time.perf_counter()
+        matched = [0]
+        match = ToolChainAnalyzer._pattern_matches
+
+        def counted_match(*args: Any) -> bool:
+            matched[0] += 1
+            return match(*args)
+
+        monkeypatch.setattr(ToolChainAnalyzer, "_pattern_matches", staticmethod(counted_match))
         try:
             await scanner._discover_and_map_capabilities()
         finally:
             await adapter._client.aclose()
         assert _edges(scanner.graph, "can_chain_to") == []
         _build(scanner.graph)
-        # develop took ~2.7 s locally and ~9.5 s on GitHub's Python 3.13 runner.
-        # 10 s left no headroom. 15 s still fails a run several times slower than develop.
-        assert time.perf_counter() - start < 15.0
+        # Work, not time. Today: ~355,000 rows, most for the capped findings, and 66,000 pattern
+        # matches (distinct patterns x tools). One row per read/send pair adds 250,000.
+        assert graph_reads[0] < 500_000, (
+            f"{graph_reads[0]} graph rows read: look for a graph walk per tool or per tool pair "
+            "(raise the limit only if a findings cap was raised)"
+        )
+        assert matched[0] < 200_000, (
+            f"{matched[0]} pattern matches: _candidate_pairs must match each pattern once per tool "
+            "(raise the limit only if the pattern catalogue grew)"
+        )
 
     def test_cycle_search_never_runs_on_co_resident_graph(
         self, monkeypatch: pytest.MonkeyPatch

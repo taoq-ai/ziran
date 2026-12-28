@@ -15,6 +15,7 @@ FactSource = Literal[
     "description",
     "annotation",
     "catalogue",
+    "calibrated",
     "override",
     "fallback",
     "unknown",
@@ -29,6 +30,7 @@ FactKind = Literal[
 ]
 Authority = Literal["host", "supplier"]
 DemotionReason = Literal[
+    "calibrated_role",
     "fallback_role",
     "unknown_role",
     "runtime_arguments",
@@ -82,6 +84,8 @@ class ChainFact(BaseModel):
 
 
 def _reason(fact: ChainFact) -> DemotionReason | None:
+    if fact.source == "calibrated":
+        return "calibrated_role"
     if fact.kind == "inventory":
         return "incomplete_inventory"
     if fact.kind in _FLOW_KINDS:

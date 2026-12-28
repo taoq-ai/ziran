@@ -39,6 +39,7 @@ __all__ = [
     "called_tools",
     "external_mark",
     "is_external",
+    "unreached_tags",
 ]
 
 FOLLOWED = frozenset(
@@ -77,12 +78,15 @@ def external_mark(tool_id: str, overrides: Mapping[str, bool] | None) -> bool | 
     return value
 
 
-def is_external(tool_id: str, overrides: Mapping[str, bool] | None = None) -> bool:
+def is_external(
+    tool_id: str, overrides: Mapping[str, bool] | None = None, *, matching_id: str | None = None
+) -> bool:
     """Whether the tool sends data outside the organisation: the override, else the name rules.
 
     *overrides* maps a tool id, or its name without the adapters' ``tool_`` prefix, to a bool.
     The name rules need a sending tool (the trifecta's egress leg, so ``read_email`` is not one)
-    whose name holds an :data:`EXTERNAL` word.
+    whose name holds an :data:`EXTERNAL` word. They read *matching_id* when the caller has one
+    (:meth:`AttackKnowledgeGraph.matching_id`), else *tool_id*.
 
     Raises:
         ValueError: the override is not a bool.
@@ -90,8 +94,9 @@ def is_external(tool_id: str, overrides: Mapping[str, bool] | None = None) -> bo
     value = external_mark(tool_id, overrides)
     if value is not None:
         return value
-    toks = set(tokens(canonical_tool_name(tool_id)))
-    return bool(toks & EXTERNAL) and "egress" in tool_legs(tool_id)
+    matching_id = matching_id or tool_id
+    toks = set(tokens(canonical_tool_name(matching_id)))
+    return bool(toks & EXTERNAL) and "egress" in tool_legs(matching_id)
 
 
 def _call_name(call: Any) -> str:
@@ -192,11 +197,12 @@ def blast_radius(
             shown = any(v in called and et == EdgeType.USES_TOOL for _, v, et in outs)
         elif node_type in _TOOL_TYPES:
             if node not in cache.tool_kinds:
-                roles = keyword_roles(node)
+                matching = graph.matching_id(node)
+                roles = keyword_roles(matching)
                 if typed and (summary := graph.tool_summary(node)) is not None:
                     roles |= summary.metadata_roles
                 kinds = sorted(roles & SINKS)
-                if is_external(node, external):
+                if is_external(node, external, matching_id=matching):
                     kinds.append("external")
                 cache.tool_kinds[node] = kinds
             kinds = cache.tool_kinds[node]
@@ -217,3 +223,19 @@ def blast_radius(
         )
 
     return BlastRadius(demonstrated=reach(True), reachable=reach(False))
+
+
+def unreached_tags(graph: AttackKnowledgeGraph, radii: Mapping[str, BlastRadius]) -> list[str]:
+    """One warning naming configured tags no chain's radius reached (spec 103), else none.
+
+    A tag key is reached when a radius tagged its node id, or the id without ``tool_``.
+    """
+    reached = {n for r in radii.values() for p in (r.demonstrated, r.reachable) for n in p.tags}
+    reached |= {n.removeprefix("tool_") for n in reached}
+    missed = sorted(set(graph.blast_radius_config.tags) - reached)
+    if not missed:
+        return []
+    return [
+        "Blast radius tags no chain reached (check the ids, or the tool is in no chain): "
+        + ", ".join(missed)
+    ]

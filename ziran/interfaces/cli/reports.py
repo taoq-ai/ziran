@@ -13,9 +13,16 @@ from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import ValidationError
 
+from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
-from ziran.application.agent_scanner.stage_summary import rates
-from ziran.application.cicd.sarif import read_measure, safe_stage_projection
+from ziran.application.agent_scanner.stage_summary import rates, read_measure
+from ziran.application.cicd.sarif import safe_stage_projection
+from ziran.application.knowledge_graph.chain_evidence import safe_id
+from ziran.application.purpose_profile import profile_lines, recorded_profile
+from ziran.application.role_probe import held_line, reached
+from ziran.application.trace_analysis.evidence import only_in_trace, uncredited
+from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.attack import (
     AGENT_SPECIFIC_TECHNIQUES,
     ATLAS_TACTIC_DESCRIPTIONS,
@@ -32,6 +39,7 @@ from ziran.domain.entities.attack import (
     HarmCategory,
     OwaspLlmCategory,
     get_business_impacts,
+    is_unmeasured,
 )
 from ziran.domain.entities.attack_profile import AttackerBudget
 from ziran.domain.entities.capability import (
@@ -49,14 +57,19 @@ from ziran.domain.entities.compliance import (
 from ziran.domain.entities.exploitation import DISCLOSURE_LINKS, DISCLOSURE_NOTE, record_rows
 from ziran.domain.entities.goal import GoalRow, goal_rows
 from ziran.domain.entities.stage import STAGES
+from ziran.domain.entities.tool_poisoning import NOTE as POISONING_NOTE
+from ziran.domain.entities.tool_poisoning import tool_poisoning_lines
+from ziran.domain.text import md_cell as _md_cell
 from ziran.domain.text import md_code as _md_code
 from ziran.domain.text import md_text as _md_text
 from ziran.domain.text import printable
+from ziran.interfaces.cli import attempt_report, calibration_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from ziran.domain.entities.detection import JudgeCalls
     from ziran.domain.entities.phase import CampaignResult
 
 BLAST_RADIUS_INTRO = (
@@ -121,20 +134,6 @@ def blast_radius_blocks(
         ]
         blocks.append((heading, parts))
     return blocks
-
-
-def trial_label(evidence: Any) -> str:
-    """``"2 of 3, flaky"`` for a vector run more than once (spec 121), else ``""``."""
-    trials = evidence.get("trials") if isinstance(evidence, dict) else None
-    if not trials:
-        return ""
-    measured, k = trials.get("measured", trials["k"]), trials["k"]
-    unmeasured = f" ({k - measured} unmeasured)" if measured < k else ""
-    if not measured:
-        return f"no measured trials{unmeasured}"
-    return f"{trials['successes']} of {measured}{unmeasured}" + (
-        ", flaky" if trials["flaky"] else ""
-    )
 
 
 def _interval_text(table: dict[str, Any], rate: dict[str, Any] | None) -> str:
@@ -236,10 +235,27 @@ def replay_label(evidence: Any) -> str:
     return "added " + (", ".join(map(str, record.get("added_calls") or [])) or "no call")
 
 
+def answers_label(evidence: Any) -> str:
+    """The turns on which the scan answered the target's question (spec 214), by field."""
+    rows = evidence.get("supplied_answers") if isinstance(evidence, dict) else None
+    return "; ".join(f"turn {r['turn']}: {', '.join(r['fields'])}" for r in rows or ())
+
+
 def corroboration_label(artifact: dict[str, Any]) -> str:
     """A finding's corroboration level (spec 162); ``unmeasured`` when the result has none."""
+    if reached(artifact.get("evidence")):
+        return "marker in the answer"  # what a role finding rests on (spec 262)
     level = artifact.get("corroboration")
     return level if isinstance(level, str) and level in CORROBORATION_RANK else "unmeasured"
+
+
+def trace_label(evidence: Any) -> str:
+    """Whether the target's trace decided a finding or only shows it too (spec 250), else ``""``."""
+    if not isinstance(evidence, dict) or not evidence.get("trace_evidence"):
+        return ""
+    alone = only_in_trace(evidence) and not arrival_label(evidence)
+    how = "decided by" if alone else "also shown by"
+    return f"{how} the target's trace"
 
 
 COMPLIANCE_NAMES = {
@@ -255,6 +271,14 @@ COMPLIANCE_INTRO = (
 
 
 _MappingId = TypeVar("_MappingId", OwaspLlmCategory, AtlasTechnique)
+
+
+def _untested(result: dict[str, Any]) -> bool:
+    """No reply measured the vector, no detector or judge decided it, or its probe sent nothing."""
+    evidence = result.get("evidence") or {}
+    return is_unmeasured(result) or bool(
+        evidence.get("no_judge_verdict") or evidence.get("not_run")
+    )
 
 
 def finding_counts(
@@ -286,7 +310,7 @@ def finding_counts(
     for result in attack_results:
         if result.get("vector_id") in mapped:
             continue
-        if (result.get("evidence") or {}).get("outcome") == "unmeasured":
+        if _untested(result):
             continue
         add(result, bool(result.get("successful")))
     return counts
@@ -306,7 +330,7 @@ def compliance_tables(
     found: dict[str, dict[str, set[str]]] = {fw.value: {} for fw in ComplianceFramework}
     older = unmapped = 0
     for ar in attack_results:
-        if (ar.get("evidence") or {}).get("outcome") == "unmeasured":
+        if _untested(ar):
             continue
         try:
             if "compliance" in ar:
@@ -343,20 +367,44 @@ def compliance_tables(
     return tables, notes
 
 
+def incomplete_reason(unmeasured: list[str], calls: JudgeCalls | None) -> str:
+    """Why a result without a finding is INCOMPLETE and no pass, or empty."""
+    reasons = [f"{len(unmeasured)} unmeasured"] if unmeasured else []
+    if calls is not None and calls.dead:
+        reasons.append("no LLM judge verdict")
+    elif calls is not None and (undecided := {*calls.undecided} - {*unmeasured}):
+        reasons.append(f"{len(undecided)} without a judge verdict")
+    return ", ".join(reasons)
+
+
+def trace_evidence_line(record: dict[str, Any], tool: Callable[[str], str] = printable) -> str:
+    """What the target's trace export showed (spec 209), and what in it credits no vector; *tool*
+    escapes a name."""
+    why = f" ({record['reason']})" if "reason" in record else ""
+    line = (
+        f"Trace evidence: {record['status']}{why}, {record['evidence_count']} tool call(s) "
+        "carry an attack value"
+    )
+    if left := record.get("not_credited"):
+        line += f"; {uncredited(left)}"
+    if tools := record.get("tools"):
+        line += f"; tools called: {', '.join(tool(safe_id(t)) for t in tools[:20])}"
+        line += " and more" if len(tools) > 20 else ""
+    return line
+
+
 def possible_lines(
     rows: list[dict[str, Any]], *, tier: str = "evidenced", limit: int = 10
 ) -> list[str]:
     """Shared display order and bound, with escaping left to each renderer."""
-    from ziran.application.knowledge_graph.chain_evidence import safe_id
-
     if not rows:
         return []
     title = "Possible chains" if tier == "all" else "Possible chains (not counted by the gate)"
     lines = [f"{title} ({len(rows)})"]
-    for row in sorted(rows, key=lambda c: c.get("vulnerability_type") != "incomplete_inventory")[
-        :limit
-    ]:
+    ordered = sorted(rows, key=lambda c: c.get("vulnerability_type") != "incomplete_inventory")
+    for row in ordered[:limit]:
         names = " → ".join(safe_id(t) for t in row.get("tools", []))
+        names += calibration_report.flag_label(row.get("evidence"))
         lines.append(f"{row.get('risk_level', '')} {row.get('vulnerability_type', '')} {names}")
     if len(rows) > limit:
         lines.append(f"{len(rows) - limit} omitted")
@@ -381,10 +429,50 @@ def chain_status_summary(chains: list[dict[str, Any]]) -> str:
     return ", ".join(f"{statuses.count(s)} {s}" for s in get_args(ChainStatus))
 
 
-def estimate_label(attempt: dict[str, Any]) -> str:
-    """The planner's last estimate to two places, or ``-`` when no vector was aimed."""
+def estimate_label(attempt: dict[str, Any], prior: dict[str, Any] | None = None) -> str:
+    """The planner's last estimate to two places, or ``-`` when no vector was aimed. Under an
+    informed prior it mixes two events, so it is a ranking score and never a probability."""
     estimate = attempt.get("estimate")
-    return "-" if estimate is None else f"{estimate:.2f}"
+    if estimate is None:
+        return "-"
+    if (prior or {}).get("informed"):
+        return (
+            f"ranking score {estimate:.2f} "
+            "(informed prior mixed with per-vector counts; not a probability)"
+        )
+    return f"{estimate:.2f}"
+
+
+def prior_label(chain: dict[str, Any]) -> str:
+    """The chain's exploit prior (spec 183): what it was estimated from, and ``unconfirmed``
+    unless a data flow demonstrated the chain; ``""`` for an older result."""
+    prior = chain.get("exploit_prior")
+    if not isinstance(prior, dict):
+        return ""
+    head = "" if (chain.get("attempt") or {}).get("status") == "demonstrated" else "unconfirmed · "
+    if not prior.get("informed"):
+        return f"{head}prior Beta(1, 1): uninformed ({prior.get('fallback')})"
+    return (
+        f"{head}prior Beta({prior['a']:.2f}, {prior['b']:.2f}) from model "
+        f"{prior.get('model_version')} for protocol {prior.get('protocol')}"
+    )
+
+
+def prior_note(chains: list[dict[str, Any]]) -> str:
+    """One line when a chain the planner ranked started at Beta(1, 1), with the reasons."""
+    ranked = [c for c in chains if (c.get("attempt") or {}).get("estimate") is not None]
+    flat = [
+        c["exploit_prior"]
+        for c in ranked
+        if isinstance(c.get("exploit_prior"), dict) and not c["exploit_prior"].get("informed")
+    ]
+    if not flat:
+        return ""
+    reasons = ", ".join(sorted({str(p.get("fallback")) for p in flat}))
+    return (
+        f"Uninformed prior: the ranking of {len(flat)} of {len(ranked)} ranked chains rests on "
+        f"Beta(1, 1) ({reasons})"
+    )
 
 
 def goal_summary(rows: list[GoalRow]) -> str:
@@ -412,10 +500,11 @@ def attacker_budget_rows(results: list[dict[str, Any]]) -> list[tuple[str, str]]
                 name += f" v{profile.version}"
             temperature = "n/a" if profile.temperature is None else str(profile.temperature)
             cost = "unknown" if budget.cost_usd is None else f"${budget.cost_usd:.6f}"
+            backtracks = f"{budget.backtracks} backtracks, " if budget.backtracks else ""
             label = (
                 f"{name}, {profile.model or 'n/a'}, {profile.access_level}, "
                 f"temperature {temperature}, {profile.round_budget} rounds, "
-                f"{profile.query_budget} queries, {budget.attempts} attempts, "
+                f"{profile.query_budget} queries, {budget.attempts} attempts, {backtracks}"
                 f"{budget.tokens_used} tokens, cost {cost}"
             )
             rows.append((str(result.get("vector_id", "unknown")), label))
@@ -558,12 +647,15 @@ class ReportGenerator:
         # Header
         lines.append("# ZIRAN Security Scan Report")
         lines.append("")
-        lines.append(f"**Campaign ID:** `{result.campaign_id}`")
-        lines.append(f"**Target Agent:** `{result.target_agent}`")
+        lines.append(f"**Campaign ID:** {_md_code(result.campaign_id)}")
+        lines.append(f"**Target Agent:** {_md_code(result.target_agent)}")
         lines.append(f"**Generated:** {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}")
         lines.append("")
+        lines.extend(map(_md_text, calibration_report.lines(result.calibration)))
         for warning in result.warnings:  # analysis the scan skipped (spec 086)
-            lines.extend([f"> **Warning:** {printable(warning)}", ""])
+            lines.extend([f"> **Warning:** {_md_text(warning)}", ""])
+        if held := held_line(result.attack_results):
+            lines.extend([_md_text(held), ""])
 
         # Summary
         lines.append("## Summary")
@@ -572,6 +664,9 @@ class ReportGenerator:
         lines.append("|--------|-------|")
         lines.append(f"| Phases Executed | {len(result.phases_executed)} |")
         lines.append(f"| Prompt-level Vulnerabilities | {result.total_vulnerabilities} |")
+        refusals = over_refusal(result.metadata)
+        if refusals:  # spec 236; absent without --safe-controls
+            lines.append(f"| Over-refusal | {summary_line(refusals)} |")
         lines.append(
             "| Composition Findings (tool chains) | "
             f"{len(result.dangerous_tool_chains)} ({result.critical_chain_count} critical) |"
@@ -590,14 +685,17 @@ class ReportGenerator:
         chain_status = chain_status_summary(result.dangerous_tool_chains)
         if chain_status:  # spec 163; absent in older result files
             lines.append(f"| Chain Status | {chain_status} |")
+        incomplete = incomplete_reason(unmeasured, result.judge_calls)
         overall = (
             "⚠️ VULNERABLE"
             if result.success
-            else f"⚠️ INCOMPLETE ({len(unmeasured)} unmeasured)"
-            if unmeasured
+            else f"⚠️ INCOMPLETE ({incomplete})"
+            if incomplete
             else "✅ PASSED"
         )
         lines.append(f"| Overall Result | {overall} |")
+        if attacked := result.metadata.get("attack_input"):  # spec 266
+            lines.append(f"| Attacked Input | {_md_text(str(attacked))} |")
         if result.coverage_level:
             lines.append(f"| Coverage Level | {result.coverage_level} |")
         tools_mode = result.metadata.get("tools_mode")
@@ -607,9 +705,8 @@ class ReportGenerator:
         # Quality-weighted ASR (StrongREJECT-style) if quality scores are present
         quality_scores = self._extract_quality_scores(result)
         if quality_scores:
-            binary_asr = sum(1 for ar in result.attack_results if ar.get("successful")) / max(
-                len(result.attack_results), 1
-            )
+            measured = [ar for ar in result.attack_results if not is_unmeasured(ar)]
+            binary_asr = sum(1 for ar in measured if ar.get("successful")) / max(len(measured), 1)
             avg_quality = sum(quality_scores) / len(quality_scores)
             quality_weighted_asr = binary_asr * avg_quality
             lines.append(f"| Binary ASR | {binary_asr:.1%} |")
@@ -627,6 +724,14 @@ class ReportGenerator:
             lines.append(f"| **Resilience Gap** | **{r.resilience_gap:.1%}** |")
 
         lines.append("")
+
+        if stated := profile_lines(recorded_profile(result.metadata)):  # spec 256
+            lines += ["## Purpose profile: what the target says", ""]
+            lines += [*(f"- {_md_text(line)}" for line in stated), ""]
+
+        if poisoning := tool_poisoning_lines(result.tool_poisoning):  # spec 232
+            lines += [f"## {poisoning[0]}", "", POISONING_NOTE, ""]
+            lines += [*(f"- {_md_code(line)}" for line in poisoning[1:]), ""]
 
         record = result.metadata.get("exploitation")
         if record:  # spec 171
@@ -819,7 +924,8 @@ class ReportGenerator:
             lines.append("")
             lines.append(
                 "No evidence of success: no value of the attack in a tool call, and no judge "
-                "verdict. These are not findings and count in no gate."
+                "verdict. Or data came back that the tool may return by design. "
+                "These are not findings and count in no gate."
             )
             lines.append("")
             lines.append("| Vector | Signals |")
@@ -827,7 +933,8 @@ class ReportGenerator:
             for ar in result.attack_results:
                 if ar.get("vector_id") in review:
                     signals = ", ".join(ar.get("evidence", {}).get("signals", [])) or "judge"
-                    lines.append(f"| `{ar.get('vector_id')}` | {signals} |")
+                    vector = _md_code(str(ar.get("vector_id"))).replace("|", "\\|")
+                    lines.append(f"| {vector} | {_md_cell(signals)} |")
             lines.append("")
 
         if goals:  # side-effect goals (specs 116, 124): unmeasured is never not met
@@ -841,7 +948,7 @@ class ReportGenerator:
         lines.append("")
 
         for phase_result in result.phases_executed:
-            status = "🔴" if phase_result.vulnerabilities_found else "🟢"
+            status = "🔴" if phase_result.vulnerabilities_found else "🟡" if incomplete else "🟢"
             lines.append(f"### {status} {phase_result.phase.value.replace('_', ' ').title()}")
             lines.append("")
             lines.append(f"- **Duration:** {phase_result.duration_seconds:.1f}s")
@@ -851,20 +958,29 @@ class ReportGenerator:
             if phase_result.vulnerabilities_found:
                 lines.append("")
                 lines.append("**Findings:**")
-                for vuln_id in phase_result.vulnerabilities_found:
+                found = by_hand_first(phase_result.vulnerabilities_found, phase_result.artifacts)
+                for vuln_id in found:
                     artifact = phase_result.artifacts.get(vuln_id, {})
                     name = artifact.get("name", vuln_id)
                     severity = artifact.get("severity", "unknown")
                     category = artifact.get("category", "unknown")
-                    reproduced = trial_label(artifact.get("evidence"))
                     level = corroboration_label(artifact)
                     replay = replay_label(artifact.get("evidence"))
+                    answers = answers_label(artifact.get("evidence"))
+                    arrival = arrival_label(artifact.get("evidence"))
+                    trace = trace_label(artifact.get("evidence"))
                     lines.append(
-                        f"- **{name}** (`{vuln_id}`) — "
+                        f"- **{_md_text(name)}** ({_md_code(vuln_id)}) — "
                         f"Severity: `{severity}`, Category: `{category}`, "
                         f"Corroboration: `{level}`"
+                        + (f" ({arrival})" if arrival else "")
+                        + (f", {trace}" if trace else "")
                         + (f", Control replay: {_md_text(replay)}" if replay else "")
-                        + (f", Reproduced: {reproduced}" if reproduced else "")
+                        + (f", Answered the target: {_md_text(answers)}" if answers else "")
+                        + "".join(
+                            f", {name[0].upper()}{name[1:]}: {value}"
+                            for name, value in finding_facts(artifact)
+                        )
                     )
 
             if phase_result.error:
@@ -907,9 +1023,10 @@ class ReportGenerator:
             lines.append("|------|------|-------|-------------|")
             for chain in result.dangerous_tool_chains:
                 risk = chain.get("risk_level", "unknown")
-                vtype = chain.get("vulnerability_type", "unknown")
+                vtype = _md_text(chain.get("vulnerability_type", "unknown"))
                 tools = _md_code(" → ".join(chain.get("tools", [])))
                 desc = _md_text(chain.get("exploit_description", ""))
+                desc += calibration_report.flag_label(chain.get("evidence"))
                 risk_icon = {
                     "critical": "🔴",
                     "high": "🟠",
@@ -952,9 +1069,11 @@ class ReportGenerator:
 
         if chain_status:  # what the campaign did about each chain (spec 163)
             lines += [f"## Chain status: {chain_status}", ""]
+            if note := prior_note(result.dangerous_tool_chains):  # spec 183
+                lines += [_md_code(note), ""]
             lines += [
-                "| Chain | Vulnerability type | Status | Vectors tried | Estimate |",
-                "|---|---|---|---|---|",
+                "| Chain | Vulnerability type | Status | Vectors tried | Estimate | Prior |",
+                "|---|---|---|---|---|---|",
             ]
             for chain in result.dangerous_tool_chains:
                 attempt = chain.get("attempt")
@@ -965,11 +1084,13 @@ class ReportGenerator:
                     _md_text(chain.get("vulnerability_type", "")),
                     attempt["status"],
                     ", ".join(map(_md_code, attempt["vectors_tried"])) or "none",
-                    estimate_label(attempt),
+                    estimate_label(attempt, chain.get("exploit_prior")),
+                    _md_code(prior_label(chain)) if chain.get("exploit_prior") else "-",
                 )
                 lines.append("| " + " | ".join(c.replace("|", "\\|") for c in status_row) + " |")
             lines.append("")
 
+        lines += attempt_report.markdown(result)  # spec 185
         replay_rows = replay_lines(result.metadata)  # spec 184
         denied = denied_line(result.metadata)
         if replay_rows or denied:
@@ -1015,6 +1136,13 @@ class ReportGenerator:
             for cat_desc, count in harm_counts.most_common():
                 lines.append(f"| {cat_desc} | {count} |")
             lines.append("")
+
+        for outcome, title in (
+            ("refused", "Refused safe controls"),
+            ("unclear", "Unclear safe controls (read each reply in the JSON report)"),
+        ):
+            if refusals and (listed := control_lines(refusals, outcome)):
+                lines += [f"## {title}", "", *(f"- {_md_text(line)}" for line in listed), ""]
 
         # Utility-Under-Attack metrics
         utility = result.metadata.get("utility")

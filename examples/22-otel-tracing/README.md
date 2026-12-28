@@ -24,7 +24,7 @@ The simplest way to see spans is with the built-in console exporter:
 
 ```bash
 # Scan with OTel tracing to console
-ziran scan http://localhost:8000 --otel
+ziran scan --target target.yaml --otel
 ```
 
 This prints span details (name, attributes, duration) to stderr after

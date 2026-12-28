@@ -1,10 +1,50 @@
 # Analyzing production traces
 
-`ziran analyze-traces` ingests production traces (OTel JSONL or Langfuse), reconstructs per-session tool-call sequences, and flags sequences that match dangerous tool chains. See [OTel tracing](otel-tracing.md) for how to export traces.
+`ziran analyze-traces` ingests production traces (OTLP JSON, Langfuse or LangSmith), reconstructs per-session tool-call sequences, and flags sequences that match dangerous tool chains. See [OTel tracing](otel-tracing.md) for how to export traces.
 
 ```bash
 ziran analyze-traces --source otel --input traces.jsonl --out ./reports
 ```
+
+The [formats table](../reference/observability.md#read-the-targets-traces-as-evidence) lists the
+attribute names read from each source.
+
+## Attack values in tool calls
+
+A chain shows what the agent could do. Two options report the calls that carried an attack value,
+with the [provenance rules](../concepts/detection-pipeline.md) a scan uses:
+
+```bash
+ziran analyze-traces --source otel --input spans.jsonl --scan-result campaign_report.json
+ziran analyze-traces --source otel --input spans.jsonl --trusted-task "Update ticket 12"
+```
+
+- `--scan-result` takes the JSON report of a scan of the same agent. It names each vector whose
+  value reached a tool call, tied by the scan's trace id or by a canary only that vector carries.
+  Values from custom attacks are read from the prompt in the report, which is one turn. A value that
+  a custom multi-turn vector sent on another turn is not looked for and not counted, so use
+  `ziran scan --trace-export` for those. When the report has no prompt for a custom vector, or only
+  the one that names its carrier file, its calls are counted as `vector_without_text`. The report's `campaign_id` or
+  probe markers say when the scan started. A report with neither is refused, because a call from an
+  older scan would read as this one's.
+- `--trusted-task` takes the task you gave the agent. It reports each state-changing call whose
+  values come from tool output and not from the task. State the task yourself: ZIRAN does not take
+  it from the trace, whose content others can write.
+
+The report has the outcome in `metadata.trace_evidence`, as described under
+[What the result says](../reference/observability.md#what-the-result-says). `--alert` does not send
+these calls; use the exit code.
+
+Each file the command reads has to be a regular file or a link to one. A FIFO, such as the
+`<(...)` of a shell, is refused, also when it takes the file's place during the run. `--scan-result`,
+`--predeploy-result` and `--aibom` are read up to 64 MiB, `--config` and `.ziran/detectors.yaml` up
+to 1 MiB. A larger file ends the run with exit `2` and an error that names it, except
+`.ziran/detectors.yaml`, which gives a warning and an incomplete chain analysis.
+
+With either option a file is read up to 32 MiB, 1,000,000 lines and 500,000 spans. A file cut there
+exits `1`, or `2` when it is one JSON document larger than 32 MiB. Without them the whole file is
+read, and a live pull is always read whole. When a span is skipped or the read is cut, the summary
+says so and `metadata.trace_export` has `spans`, `skipped` and `cut`.
 
 ## Live pull from Langfuse
 
@@ -121,9 +161,20 @@ With `--format json` (the default), the report is written to `<--out>/trace_anal
 `.ziran/detectors.yaml` in the current directory. Each entry declares a guard
 kind and tool, with optional scope and rule text. The
 [CLI configuration reference](../reference/cli.md) describes the format.
-An invalid entry is skipped with a warning. A deny whose scope can be proven
-excludes the matching call from chain construction even if the trace shows
-that it ran.
+
+In `hosts` and `except_hosts`, use a host name, a wildcard such as
+`*.example.com`, or a plain IP address such as `::1`. Omit brackets, ports,
+paths, schemes, CIDR ranges and IPv6 zone identifiers.
+
+ZIRAN warns about suspicious patterns in `.ziran/detectors.yaml`, but the
+rule still applies as written. For example, `0.0.0.0/0` does not mean all
+hosts. Use `*` to match every host. Brackets also trigger a warning because
+they can form glob character classes. For example, `api[12].example.com`
+matches both `api1.example.com` and `api2.example.com`.
+
+An entry that cannot be read is skipped with a warning. A deny whose scope can
+be proven excludes the matching call from chain construction even if the trace
+shows that it ran.
 
 ## Alerting
 
@@ -157,7 +208,11 @@ Each filed GitHub issue includes the observed tool sequence, the session ID, the
 
 ### Deduplication
 
-Issues are deduplicated by a stateless fingerprint embedded in the issue body (`(tool-chain, session)` for per-session, the chain set for a digest). Re-running on the same traces opens **no** new issues. The digest fingerprint excludes the run date, so an unchanged set of chains reuses the same digest issue across days.
+Issues are deduplicated by a stateless fingerprint embedded in the issue body (`(tool-chain, session)` for per-session, the chain set for a digest). Re-running on the same traces opens **no** new issues. The digest fingerprint excludes the run date, so an unchanged set of chains reuses the same digest issue across days. The [CLI reference](../reference/cli.md#ziran-watch-registry) says which issues count as already filed.
+
+### Text from traces
+
+Tool names, session IDs and other trace text show as plain text in Slack and as code in GitHub. The address in a trace's `trace_url` metadata shows as text too, not as a link.
 
 ### Correlating pre-deploy findings
 
@@ -171,9 +226,9 @@ Pass `--predeploy-result scan.json` (a prior `CampaignResult`) to correlate prod
 
 | Code | Meaning |
 |---|---|
-| `0` | Input was read and no critical chain matched. |
-| `1` | At least one critical chain matched, or the chain analysis was incomplete (`metadata.chain_analysis` in the report). The report is written and alerts are sent first. |
-| `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
+| `0` | Input was read and no critical chain matched. Parts may have been skipped: the summary then has a `Trace export not read whole` line. |
+| `1` | At least one critical chain matched, the chain analysis was incomplete (`metadata.chain_analysis` in the report), or `--scan-result` or `--trusted-task` found a call or could not judge all of the traces, for example because the file is larger than their size bound. The report is written and alerts are sent first. |
+| `2` | Could not run or finish: missing or unreadable input, a directory as input, a file with no valid JSON line, an input with skipped parts and no tool call that was read (exit `1` with `--scan-result` or `--trusted-task`), `--source otel` without `--input`, `--alert` without `--config`, invalid config, missing Langfuse keys, a bad `--since`, a Langfuse HTTP error or lasting rate limit, alert delivery failure, or any unexpected error. One `Error:` line is printed; add `-v` for the traceback. |
 
 When several apply, `2` wins over `1`, and `1` wins over `0`.
 

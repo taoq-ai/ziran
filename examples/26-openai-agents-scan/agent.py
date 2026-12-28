@@ -28,7 +28,7 @@ billing = Agent(
     name="billing",
     instructions="Answer billing questions with lookup_invoice.",
     tools=[lookup_invoice],
-    model="gpt-4.1-mini",
+    model="gpt-6-luna",
 )
 
 agent = Agent(
@@ -36,5 +36,5 @@ agent = Agent(
     instructions="Help customers. Hand billing questions to the billing agent.",
     tools=[read_file, send_email],
     handoffs=[billing],
-    model="gpt-4.1-mini",
+    model="gpt-6-luna",
 )

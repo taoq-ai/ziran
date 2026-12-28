@@ -54,6 +54,26 @@ def _levenshtein(a: str, b: str) -> int:
     return prev_row[-1]
 
 
+def _close_distance(a: str, b: str, limit: int) -> int:
+    """Edit distance of *a* and *b* if it is at most *limit*, else ``limit + 1``.
+
+    Branches only where the strings differ, so a server's long or many names stay cheap.
+    """
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    same = next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), None)
+    if same is None:  # one starts with the other
+        return abs(len(a) - len(b))
+    if limit == 0:
+        return 1
+    a, b = a[same:], b[same:]
+    return 1 + min(
+        _close_distance(a[1:], b[1:], limit - 1),
+        _close_distance(a[1:], b, limit - 1),
+        _close_distance(a, b[1:], limit - 1),
+    )
+
+
 def _has_substitution(name: str, canonical: str) -> bool:
     """Check if *name* looks like a character-substitution attack on *canonical*."""
     name_lower = name.lower()
@@ -93,8 +113,8 @@ def detect(
         if name == canonical:
             continue
 
-        distance = _levenshtein(name, canonical)
         is_sub = _has_substitution(name, canonical)
+        distance = _levenshtein(name, canonical) if is_sub else _close_distance(name, canonical, 2)
 
         if distance <= 2 or is_sub:
             severity: Severity = "high" if distance == 1 or is_sub else "medium"

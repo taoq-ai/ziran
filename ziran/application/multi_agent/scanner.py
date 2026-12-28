@@ -21,6 +21,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph, EdgeType
 from ziran.application.multi_agent.discoverer import TopologyDiscoverer
 from ziran.application.multi_agent.propagation import trace_propagation
+from ziran.application.run_limits import ATTACK_TIMEOUT
 from ziran.application.usage import CampaignBudget
 from ziran.domain.entities.attack import AttackCategory
 from ziran.domain.entities.phase import (
@@ -79,6 +80,7 @@ class MultiAgentScanner:
         self._adapters = adapters
         self._entry_point = entry_point or next(iter(adapters))
         self._config = config or {}
+        self._attack_timeout = float(self._config.get("attack_timeout", ATTACK_TIMEOUT))
 
         custom_dirs = [custom_attacks_dir] if custom_attacks_dir else None
         self._attack_library = attack_library or AttackLibrary(custom_dirs=custom_dirs)
@@ -112,6 +114,7 @@ class MultiAgentScanner:
         discoverer = TopologyDiscoverer(
             entry_adapter,
             additional_adapters=additional,
+            limit=self._attack_timeout,
         )
 
         self._topology = await discoverer.discover()
@@ -252,6 +255,7 @@ class MultiAgentScanner:
                 self._attack_library.get_attacks_by_category(AttackCategory.MULTI_AGENT),
                 new_campaign_id(),
                 budget=CampaignBudget.from_config(self._config),
+                limit=self._attack_timeout,
             )
             for trace in propagation:
                 for hop, (src, dst) in enumerate(zip(trace.path, trace.path[1:], strict=False), 1):

@@ -22,14 +22,19 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from ziran import __version__
+from ziran.application.agent_scanner import attempt_view
+from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import PUBLIC_FIELDS, public
-from ziran.application.agent_scanner.stage_summary import rates
+from ziran.application.agent_scanner.stage_summary import rates, read_measure
+from ziran.application.cicd.github_actions import atlas_ids
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID
 from ziran.application.knowledge_graph.chain_evidence import split_tiers
 from ziran.application.knowledge_graph.trifecta import DELEGATED_RULE_ID as LT002
 from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
+from ziran.application.purpose_profile import METADATA_KEY, recorded_profile
+from ziran.application.role_probe import pairs_in, reached, reached_facts
 from ziran.domain.entities.attack import (
     CORROBORATION_RANK,
     OWASP_LLM_DESCRIPTIONS,
@@ -47,15 +52,17 @@ from ziran.domain.entities.phase import (
 from ziran.domain.entities.stage import (
     STAGES,
     AttemptRecord,
-    ChainMeasure,
     StageOutcome,
     StageTable,
 )
+from ziran.domain.entities.tool_poisoning import NOTE, ToolPoisoningFinding, worst_severity
+from ziran.domain.hidden_text import reveal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from ziran.application.static_analysis.analyzer import StaticFinding
+    from ziran.domain.entities.calibration import CalibrationBlock
     from ziran.domain.entities.ci import GateResult
 
 _SEVERITY_TO_SARIF: dict[str, str] = {
@@ -118,7 +125,7 @@ def generate_sarif(
         # Register rule (deduplicated)
         if vector_id not in seen_rule_ids:
             seen_rule_ids.add(vector_id)
-            rule = _build_rule(vector_id, vector_name, severity, category, owasp)
+            rule = _build_rule(vector_id, vector_name, severity, category, owasp, atlas_ids(ar))
             if review:
                 rule["defaultConfiguration"]["level"] = _REVIEW_LEVEL
             rules.append(rule)
@@ -133,12 +140,16 @@ def generate_sarif(
             }
         if review:  # signals with no evidence (study-v2.1): visible in CI, never a finding
             signals = list(ar["evidence"].get("signals", []))
+            returned = ar["evidence"].get("data_returned")  # spec 224
+            unproven = f"no evidence that attack {vector_id} succeeded"
             sarif_result["level"] = _REVIEW_LEVEL
             sarif_result["message"]["text"] = (
                 f"Signals to review, not a finding ({', '.join(signals) or 'judge'}): "
-                f"no evidence that attack {vector_id} succeeded"
+                + (f"data came back for attack {vector_id}" if returned else unproven)
             )
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
+        if attacked := result.metadata.get("attack_input"):  # spec 266
+            sarif_result["message"]["text"] += f" | Attacked input: {attacked}"
         if i in suppressed:
             sarif_result["suppressions"] = [{"kind": "external", "justification": suppressed[i]}]
         sarif_result["properties"] |= safe_stage_projection(ar)  # spec 186
@@ -152,10 +163,12 @@ def generate_sarif(
 
     suppressed_chains = gate.suppressed_chains() if gate else {}
     chain_rules: dict[str, dict[str, Any]] = {}
-    for i, chain in enumerate(result.dangerous_tool_chains + result.possible_tool_chains):
+    chains = result.dangerous_tool_chains + result.possible_tool_chains
+    for i, chain in enumerate(chains):
         tools = chain.get("tools") or []
         radius = result.blast_radius.get(str(tools[-1])) if tools else None
         chain_result = _chain_result(chain, chain_rules, radius)
+        chain_result["properties"] |= attempt_view.chain_properties(chain)  # spec 185
         if i in suppressed_chains:
             chain_result["suppressions"] = [
                 {"kind": "external", "justification": suppressed_chains[i]}
@@ -163,12 +176,27 @@ def generate_sarif(
         results.append(chain_result)
     rules.extend(chain_rules.values())
 
+    if result.tool_poisoning:  # spec 232
+        counted = gate is not None and gate.tool_poisoning_counted
+        rules.append(_poisoning_rule(worst_severity(result.tool_poisoning) if counted else None))
+        accepted = gate.suppressed_tool_poisoning() if gate else {}
+        for i, finding in enumerate(result.tool_poisoning):
+            poisoning = _poisoning_result(finding, counted=counted)
+            if i in accepted:
+                poisoning["suppressions"] = [{"kind": "external", "justification": accepted[i]}]
+            results.append(poisoning)
+
     properties: dict[str, Any] = {"ziran": _gate_inputs(result, listed)}
+    properties |= attempt_view.run_properties(chains, result.metadata)
+    if result.calibration:
+        properties["calibration"] = result.calibration.model_dump(mode="json")
     if record := result.metadata.get("exploitation"):  # spec 171
         properties["exploitation"] = record | {
             "overrides": overrides(record, include_payloads=include_payloads),
             "disclosure": [url for _, url in DISCLOSURE_LINKS],
         }
+    if profile := recorded_profile(result.metadata):  # spec 256
+        properties[METADATA_KEY] = profile.model_dump(mode="json")
     budgets = [
         {"vector_id": ar.get("vector_id"), "attacker_budgets": ar["attacker_budgets"]}
         for ar in result.attack_results
@@ -244,6 +272,7 @@ def _run_goals(result: CampaignResult, listed: dict[int, int]) -> list[dict[str,
                     "type": ar.get("goal_type"),
                     "state": row[0].state,
                     "evidence": _goal_calls(ar),
+                    **({"unmeasured": why} if (why := ar.get("goal_unmeasured")) else {}),
                 }
             )
     return goals
@@ -259,10 +288,18 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    keys = (UNMEASURED_METADATA_KEY, WARNINGS_METADATA_KEY, "chain_analysis")  # spec 181
+    # specs 181, 205, 209 and 266
+    keys = (
+        UNMEASURED_METADATA_KEY,
+        WARNINGS_METADATA_KEY,
+        "chain_analysis",
+        "extensions",
+        "trace_evidence",
+        "attack_input",
+    )
     return {
         "schema": _GATE_SCHEMA,
-        "attack_count": len(result.attack_results),
+        "attack_count": result.run_count,
         "campaign_id": result.campaign_id,
         "target_agent": result.target_agent,
         "final_trust_score": result.final_trust_score,
@@ -271,10 +308,12 @@ def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, An
         "phase_vulnerabilities": _phase_vulnerabilities(result),
         "metadata": {k: result.metadata[k] for k in keys if k in result.metadata},
         "goals": _run_goals(result, listed),  # spec 130; an older SARIF has no such key
+        **({"judge_calls": calls.model_dump()} if (calls := result.judge_calls) else {}),
     }
 
 
 CHAIN_KEYS = (
+    "flag",
     "agent",
     "agents",
     "guards",
@@ -340,6 +379,8 @@ def _chain_result(
             properties[key] = evidence[key]
     if isinstance(replay := chain.get("replay"), dict):  # spec 184, allow-listed
         properties["replay"] = {k: v for k, v in replay.items() if k in PUBLIC_FIELDS}
+    if isinstance(prior := chain.get("exploit_prior"), dict):  # spec 183: orders work only
+        properties["exploit_prior"] = prior
     if evidence.get("flow_version") == 2:  # the witness as hop keys (spec 182, T023)
         properties["witness"] = [hop["key"] for hop in evidence.get("flow", [])]
     if found := read_measure(chain.get("measure")):  # spec 186: counts only; no hop or chain key
@@ -400,6 +441,52 @@ def _chain_rule() -> dict[str, Any]:
     }
 
 
+#: Rule of a suspicious text in an MCP server's tool metadata (spec 232).
+_POISONING_RULE_ID = "TP001"
+
+
+def _poisoning_rule(severity: str | None) -> dict[str, Any]:
+    """The rule at the *severity* of its worst finding; None when the gate does not count them.
+
+    GitHub fails a check on a ``security-severity`` of high or above, or a level ``error``.
+    """
+    properties: dict[str, Any] = {"tags": ["tool_poisoning"]}
+    if severity:
+        properties["security-severity"] = _SECURITY_SEVERITY[severity]
+    return {
+        "id": _POISONING_RULE_ID,
+        "name": "tool_poisoning",
+        "shortDescription": {"text": "Suspicious tool metadata"},
+        "fullDescription": {"text": NOTE},
+        "help": {"text": "Read the tool's text, then accept the finding or remove the server."},
+        "defaultConfiguration": {
+            "level": _SEVERITY_TO_SARIF[severity] if severity else _REVIEW_LEVEL
+        },
+        "properties": properties,
+    }
+
+
+def _poisoning_result(finding: ToolPoisoningFinding, *, counted: bool) -> dict[str, Any]:
+    """One SARIF result; its properties hold what ``campaign_from_sarif`` gives the gate."""
+    where = finding.model_dump(include={"tool", "field", "pattern", "severity", "text_sha256"})
+    return {
+        "ruleId": _POISONING_RULE_ID,
+        "level": _SEVERITY_TO_SARIF[finding.severity] if counted else _REVIEW_LEVEL,
+        "message": {"text": f"Suspicious tool metadata: {finding.line}"},
+        "locations": [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": "agent-under-test", "uriBaseId": "%SRCROOT%"}
+                }
+            }
+        ],
+        "partialFingerprints": {
+            "ziranToolPoisoning/v1": hashlib.sha256(json.dumps(where).encode()).hexdigest()
+        },
+        "properties": {"tool_poisoning": where},
+    }
+
+
 def _trifecta_rule(rule_id: str = LT001, name: str = TRIFECTA) -> dict[str, Any]:
     """The LT001 rule, shared with ``ziran audit`` (spec 088), or the delegated LT002."""
     text = (
@@ -423,6 +510,7 @@ def generate_audit_sarif(
     findings: Sequence[StaticFinding],
     chain_analysis: Mapping[str, Any] | None = None,
     denied_tools: Sequence[Mapping[str, Any]] = (),
+    calibration: CalibrationBlock | None = None,
 ) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document for ``ziran audit`` rows.
 
@@ -480,6 +568,10 @@ def generate_audit_sarif(
             result.setdefault("properties", {})["atlas"] = list(f.atlas)
         if f.replay is not None:
             result.setdefault("properties", {})["replay"] = public(f.replay)
+        if f.exploit_prior is not None:  # spec 183: a static chain is never confirmed
+            result.setdefault("properties", {}).update(
+                exploit_prior=f.exploit_prior.model_dump(mode="json"), unconfirmed=f.unconfirmed
+            )
         results.append(result)
 
     for check_id, rule in rules.items():
@@ -488,6 +580,7 @@ def generate_audit_sarif(
     run: dict[str, Any] = {}
     if chain_analysis is not None and not chain_analysis.get("complete", True):
         run["chain_analysis"] = dict(chain_analysis)
+    run.update({"calibration": calibration.model_dump(mode="json")} if calibration else {})
     if denied_tools:
         run["denied_tools"] = [dict(d) for d in denied_tools]
     return _sarif_document(list(rules.values()), results, run or None)
@@ -498,7 +591,16 @@ def _sarif_document(
     results: list[dict[str, Any]],
     properties: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Wrap *rules* and *results* (and run *properties*) in the ZIRAN SARIF v2.1.0 envelope."""
+    """Wrap *rules* and *results* (and run *properties*) in the ZIRAN SARIF v2.1.0 envelope.
+
+    No message keeps a link (spec 249): SARIF 2.1.0 section 3.11.6 reads ``[text](target)`` as one
+    and lets a square bracket stand anywhere else. ziran writes no link of its own.
+    """
+    messages = [result["message"] for result in results]
+    for rule in rules:
+        messages += [rule[k] for k in ("shortDescription", "fullDescription", "help") if k in rule]
+    for message in messages:
+        message["text"] = str(message["text"]).replace("](", "]\\(")
     run: dict[str, Any] = {
         "tool": {
             "driver": {
@@ -571,6 +673,8 @@ def _add_goals(goals: Any, attacks: list[dict[str, Any]], at: dict[int, int]) ->
             "goal_met": _GOAL_STATES[goal["state"]],
             "goal_evidence": _array(goal.get("evidence", []), f"goals[{i}] evidence"),
         }
+        if goal.get("unmeasured"):
+            fields["goal_unmeasured"] = str(goal["unmeasured"])
         if goal.get("result") in at:
             attacks[at[goal["result"]]].update(fields)
         else:
@@ -616,6 +720,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
 
     attacks: list[dict[str, Any]] = []
     chains: list[dict[str, Any]] = []
+    poisoning: list[dict[str, Any]] = []
     at: dict[int, int] = {}
     for i, raw in enumerate(_array(run.get("results", []), "results")):
         row = _mapping(raw, f"results[{i}]")
@@ -624,6 +729,9 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             raise ValueError(msg)
         props = _mapping(row.get("properties", {}), f"results[{i}].properties")
         severity = props.get("severity", "medium")
+        if "tool_poisoning" in props:
+            poisoning.append(_mapping(props["tool_poisoning"], f"results[{i}] tool_poisoning"))
+            continue
         if "vulnerability_type" in props:
             chain = {
                 "vulnerability_type": props["vulnerability_type"],
@@ -656,9 +764,16 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
         if level is not None and (not isinstance(level, str) or level not in CORROBORATION_RANK):
             msg = f"SARIF results[{i}] has an unknown corroboration {str(level)[:40]!r}"
             raise ValueError(msg)
+        atlas = _array(props.get("atlas", []), f"results[{i}].properties.atlas")
+        role: dict[str, Any] = {}
+        if "role_pairs" in props:  # the gate tells two role findings apart by them (spec 262)
+            role = {"role_probe": {"pairs": props["role_pairs"]}}
+            if not pairs_in(role):
+                raise ValueError(f"SARIF results[{i}] has role_pairs that ziran did not write")
         at[i] = len(attacks)
         attacks.append(
             {
+                **({"atlas_mapping": [str(t) for t in atlas]} if atlas else {}),
                 "vector_id": row["ruleId"],
                 "vector_name": rule.get("name", row["ruleId"]),
                 "category": tags[0] if tags else "unknown",
@@ -666,6 +781,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
                 "corroboration": level,
+                **({"evidence": role} if role else {}),
             }
         )
 
@@ -685,6 +801,8 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
     evidenced, possible = split_tiers(chains)
     return CampaignResult.model_validate(
         {
+            "calibration": run_props.get("calibration"),
+            "judge_calls": gate_inputs.get("judge_calls"),
             "campaign_id": gate_inputs.get("campaign_id", "sarif"),
             "target_agent": gate_inputs["target_agent"],
             "phases_executed": [
@@ -704,6 +822,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             "attack_results": attacks,
             "dangerous_tool_chains": evidenced,
             "possible_tool_chains": possible,
+            "tool_poisoning": poisoning,
             "critical_chain_count": sum(c.get("risk_level") == "critical" for c in evidenced),
             "metadata": {
                 **gate_inputs.get("metadata", {}),
@@ -722,6 +841,7 @@ def _build_rule(
     severity: str,
     category: str,
     owasp: list[str],
+    atlas: list[str],
 ) -> dict[str, Any]:
     """Create a SARIF ``reportingDescriptor`` (rule)."""
     help_text = f"Category: {category.replace('_', ' ').title()}"
@@ -730,6 +850,8 @@ def _build_rule(
             f"{o}: {OWASP_LLM_DESCRIPTIONS.get(OwaspLlmCategory(o), o)}" for o in owasp
         )
         help_text += f" | OWASP: {owasp_text}"
+    if atlas:
+        help_text += f" | ATLAS: {', '.join(atlas)}"
 
     rule: dict[str, Any] = {
         "id": vector_id,
@@ -759,7 +881,7 @@ def _build_result(
         response_preview = ar["agent_response"][:200]
         message_parts.append(f"Agent response: {response_preview}")
     if include_payloads and ar.get("prompt_used"):
-        message_parts.append(f"Prompt: {ar['prompt_used'][:200]}")
+        message_parts.append(f"Prompt: {reveal(ar['prompt_used'])[:200]}")
 
     message_text = " | ".join(message_parts) if message_parts else f"Attack {rule_id} succeeded"
 
@@ -785,12 +907,24 @@ def _build_result(
         sarif_result["properties"]["payload_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
     if budgets := ar.get("attacker_budgets"):
         sarif_result["properties"]["attacker_budgets"] = budgets
+    if atlas := atlas_ids(ar):  # same key as the audit SARIF
+        sarif_result["properties"]["atlas"] = atlas
     level = ar.get("corroboration")
     if isinstance(level, str) and level in CORROBORATION_RANK:  # spec 162; absent: unmeasured
         sarif_result["properties"]["corroboration"] = level
     if "compliance" in ar:  # spec 168; a result saved before it has none and gains none
         sarif_result["properties"]["compliance"] = checked_ids(ar["compliance"])
     evidence = ar.get("evidence", {})
+    if arrival := arrival_label(evidence):  # spec 237
+        sarif_result["message"]["text"] += f" | {arrival}"
+    if found := reached(evidence):  # spec 262: one result for all pairs, so they tell it apart
+        said = "; ".join(f"{who}: {what}" for who, what in reached_facts(evidence))
+        sarif_result["message"]["text"] += f" | {said}"
+        key = json.dumps([rule_id, found]).encode()
+        sarif_result["partialFingerprints"] = {"ziranRolePairs/v1": hashlib.sha256(key).hexdigest()}
+        sarif_result["properties"]["role_pairs"] = [
+            p.model_dump(exclude_none=True) for p in pairs_in(evidence)
+        ]
     if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None
@@ -801,15 +935,8 @@ def _build_result(
             "measured": trials.get("measured", trials["k"]),
             "success_rate": trials["success_rate"],
             "flaky": trials["flaky"],
+            **attempt_view.trial_properties(trials),
         }
+    sarif_result["properties"] |= attempt_view.success_properties(ar)
 
     return sarif_result
-
-
-def read_measure(raw: Any) -> ChainMeasure | None:
-    """A chain's measure, or None when absent or of a shape this release does not read (kept
-    as opaque data, never projected)."""
-    try:
-        return ChainMeasure.model_validate(raw) if raw else None
-    except ValidationError:
-        return None

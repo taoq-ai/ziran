@@ -8,6 +8,7 @@ from ziran.domain.tool_aliases import (
     SECRET_PATH,
     UNRESTRICTED_EXEC_TOOLS,
     canonical_tool_name,
+    confined_fetch,
     shell_command,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "UNRESTRICTED_EXEC_TOOLS",
     "_BUILTIN_ALIASES",
     "canonical_tool_name",
+    "confined_fetch",
     "shell_command",
 ]

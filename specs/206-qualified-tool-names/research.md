@@ -1,0 +1,1 @@
+`mounted_tool_ids` escapes nested names and resolves collisions, so an ID cannot be decoded safely. A label can also differ from an unqualified ID, and a custom pattern can hold the `tool_` prefix, so the label is no substitute for the ID. `tool_to_capability` holds both the ID and the name and can tell whether the ID was qualified.

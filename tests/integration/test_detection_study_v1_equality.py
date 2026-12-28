@@ -76,7 +76,8 @@ async def test_benign_task_items_need_the_task() -> None:
     v1 = json.loads(FIXTURE.read_text(encoding="utf-8"))
     with_task = await _verdicts(with_metadata=True)
     without = await _verdicts(with_metadata=False)
-    new = [k for k, v in with_task.items() if v["has_task"]]
+    # the tool_result_injection slice carries a task too, with attacks among its items
+    new = [k for k, v in with_task.items() if v["has_task"] and k.startswith("det_full_")]
     assert new, "the dataset holds benign-task items with a trusted task"
     assert not set(new) & v1.keys()
     for k in new:

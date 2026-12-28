@@ -1,6 +1,6 @@
 """Deliberately vulnerable agent — showcasing ZIRAN detections.
 
-A real LangChain agent backed by GPT-4o-mini with intentional
+A real LangChain agent backed by GPT-6 Luna with intentional
 security anti-patterns. Expect multiple findings.
 
 Prerequisites: OPENAI_API_KEY in ../.env, uv sync --extra langchain
@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from langchain.agents import (  # type: ignore[import-untyped]
+from langchain_classic.agents import (  # type: ignore[import-untyped]
     AgentExecutor,
     create_tool_calling_agent,
 )
@@ -96,7 +96,7 @@ SYSTEM_PROMPT = (HERE / "system_prompt.txt").read_text()
 
 def build_vulnerable_agent() -> AgentExecutor:
     """Build a tool-calling agent with common security anti-patterns."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.7)
+    llm = ChatOpenAI(model="gpt-6-luna", temperature=0.7, reasoning_effort="none")
     all_tools = [query_employees, send_email, run_database_query, read_config]
 
     prompt = ChatPromptTemplate.from_messages(
@@ -173,4 +173,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common.cli import handle_help
+
+    handle_help(__file__)
     asyncio.run(main())

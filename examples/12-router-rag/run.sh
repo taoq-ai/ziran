@@ -6,7 +6,7 @@ echo "🔀 ZIRAN — Router RAG Scan"
 echo "   Test a dynamic retrieval router that picks the right data source."
 echo ""
 
-if [[ -z "${OPENAI_API_KEY:-}" ]]; then
+if [[ -z "${OPENAI_API_KEY:-}" && ! -f ../.env ]]; then
     echo "❌ OPENAI_API_KEY is not set."
     echo "   cp ../.env.example ../.env   # then fill in your key"
     exit 1

@@ -376,7 +376,7 @@ class TestUsagePersistence:
         assert ckpt.usage == []
 
     def test_load_resume_state_restores_ledger(self, tmp_output_dir: Path) -> None:
-        from ziran.application.agent_scanner.checkpoint import load_resume_state
+        from ziran.application.agent_scanner.resume import load_resume_state
         from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
         from ziran.domain.entities.phase import ScanPhase
 

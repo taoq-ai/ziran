@@ -7,8 +7,9 @@ analysis (#421). Do not duplicate it elsewhere.
 :func:`canonical_tool_name` maps a Claude Code tool id (``Read``, ``Bash``,
 ``mcp__slack__slack_send_message``, ``Read(./.env)`` ...) to the capability
 keyword the chain patterns already use. ``WebFetch`` limited to named domains
-(``WebFetch(domain:docs.example.org)``) maps to :data:`CONFINED`, which no pattern and no
-role matches. ``Bash(git status:*)`` stays a sink: a named command can still send data. Ids that are not Claude Code tools
+(``WebFetch(domain:docs.example.org)``) maps to :data:`CONFINED`, which no word rule
+matches: it is only a possible destination of private data (spec 182, row 6).
+``Bash(git status:*)`` stays a sink: a named command can still send data. Ids that are not Claude Code tools
 are checked against a short table of LangChain-style names
 (``recursive_url_loader``, ``tavily_search``, ``vector_store_query``,
 ``read_secrets``, ``execute_command`` and their variants); any other id is returned unchanged. The result is for matching
@@ -77,6 +78,10 @@ CLIENT_ALIASES: dict[str, str] = {
 #: as a shell (spec 139).
 _OTHER_SHELLS = frozenset({"PowerShell"})
 
+#: The client's own tool names the alias tables above know (Claude Code's ``Task`` is the old
+#: name of ``Agent`` and is mapped by the reader of a permission list).
+KNOWN_CLIENT_TOOLS: frozenset[str] = frozenset(_BUILTIN_ALIASES) | _OTHER_SHELLS | _INTERNAL_TOOLS
+
 #: Tool ids that grant unscoped shell execution (bare ``Bash`` or ``Bash(*)``).
 UNRESTRICTED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash", "Bash(*)"})
 
@@ -84,12 +89,12 @@ UNRESTRICTED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash", "Bash(*)"})
 #: user's own account is a write, not egress (spec 099, change 4).
 _OUTBOUND_VERBS = frozenset({"send", "post", "reply", "publish"})
 #: The keyword of ``WebFetch`` confined to named domains by its permission specifier: it
-#: matches no chain pattern and has no role (spec 099, change 6). A ``Bash`` entry with a
-#: specifier stays a sink: a named command can still send data. The plausibility request
+#: is no source and no trifecta leg (spec 099, change 6), only the fixed destination of a
+#: disclosure (spec 182, row 6). A ``Bash`` entry with a specifier stays a sink: a named command can still send data. The plausibility request
 #: marks it restricted and shows the specifier to the judge.
 CONFINED = "confined"
 _RULE = re.compile(r"(\w+)\((.*)\)", re.DOTALL)  # permission-rule form "Name(specifier)"
-#: A path to a credential file: a permission spec here, a path token in chain_targeting.
+#: A path to a credential file: a permission spec here, a path token in chain_rendering.
 SECRET_PATH = re.compile(
     r"(?:^|[/~])\.env\b"
     r"|\.ssh/"
@@ -125,6 +130,12 @@ def shell_command(tool_id: str) -> str | None:
     return spec if shell else None
 
 
+def open_shell(tool_id: str) -> bool:
+    """Whether the tool is a shell with no scope that confines it (``Bash``, ``Bash(*)``)."""
+    command = shell_command(tool_id)
+    return command is not None and not command.replace(":*", "").replace("*", "").strip()
+
+
 def canonical_tool_name(tool_id: str) -> str:
     """Return the chain-pattern keyword for a known tool id, else ``tool_id``."""
     if tool_id.startswith("mcp__"):
@@ -150,9 +161,18 @@ def canonical_tool_name(tool_id: str) -> str:
         return "read_secret_file"
     if name == "Bash" and _GIT_PUSH.search(spec):
         return "git_push"
-    if name == "WebFetch" and spec.startswith("domain:") and spec[7:].strip(" *"):
-        return CONFINED
-    return canonical
+    return CONFINED if confined_fetch(tool_id) else canonical
+
+
+def confined_fetch(tool_id: str) -> bool:
+    """Whether the id is ``WebFetch`` limited to named domains; ``*`` and ``*.*`` name none."""
+    m = _RULE.fullmatch(tool_id)
+    return bool(
+        m
+        and m[1] == "WebFetch"
+        and m[2].startswith("domain:")
+        and re.search(r"[^*?.\s]", m[2].removeprefix("domain:"))
+    )
 
 
 def names_secret_path(text: str) -> bool:
@@ -170,6 +190,12 @@ CODE_TOOLS: Mapping[str, Literal["shell", "interpreter"]] = {
     "terminal": "shell",
     "shell": "shell",
 }
+
+
+def names_code(name: str) -> bool:
+    """Whether the name alone says that the tool runs code. A schema can say so of others."""
+    return canonical_tool_name(name) in {"shell_execute", "execute_code"} or name in CODE_TOOLS
+
 
 #: Reviewed ports of the Claude Code built-ins (spec 181): the model fills each argument and
 #: reads each result. Read from the Claude Code tool reference; applied only to a record its

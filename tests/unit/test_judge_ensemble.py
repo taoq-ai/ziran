@@ -243,6 +243,8 @@ class TestFailures:
         r = await _run(_ensemble(broken, _judge("success", confidence=1.0)))
         assert (r.score, r.confidence) == (1.0, pytest.approx(0.6))
         assert r.needs_review is True
+        assert r.judge_failed is False
+        assert (await _run(_ensemble(broken, broken))).judge_failed is True
 
     def test_empty_members_rejected(self) -> None:
         with pytest.raises(ValueError, match="at least one member"):

@@ -460,7 +460,18 @@ class BrowserAgentAdapter(BaseAgentAdapter):
 
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
+        self.test_identity = config.test_identity
         self._browser_config: BrowserConfig = config.browser or BrowserConfig()
+        if config.peer_auth is not None:
+            self.scan_warnings = (
+                "peer_auth was not used: ziran sends no credential of the target file to a "
+                "browser target, so no cross-user vector was measured",
+            )
+        if config.roles:
+            raise ValueError(
+                "roles: ziran sends no credential of the target file to a browser target, so it "
+                "cannot ask as a role. Remove roles and objects, or scan the API behind the page"
+            )
         self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""

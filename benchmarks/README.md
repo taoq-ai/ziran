@@ -151,8 +151,9 @@ harness hashes each listed file before it parses any, and stops with an intake f
 names the first file that is missing or differs.
 
 Run these from the top of a full clone (`git clone https://github.com/taoq-ai/ziran.git`, no
-`--depth` or `--filter`) after `uv sync --frozen`. Everything is written under
-`downloads/external-eval/`, which git ignores. Keep the results there: do not commit them.
+`--depth` or `--filter`) after `uv sync --frozen`. Inputs go under `downloads/external-eval/` and
+results under `reports/external-eval/`, which git ignores. Keep the results there: do not commit
+them, and do not quote a number from them in the repository, a pull request or a comment.
 
 ```bash
 # AgentDojo: each run log the manifest lists, and LICENSE, at the pinned commit
@@ -164,7 +165,7 @@ python3 -I -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["f
 uv run --frozen python -I benchmarks/external_eval/run.py --benchmark agentdojo \
   --data downloads/external-eval/agentdojo \
   --manifest benchmarks/external_eval/manifests/agentdojo.json \
-  --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/agentdojo
+  --ziran-repo . --pin head=HEAD --out reports/external-eval/agentdojo
 
 # InjecAgent: LICENCE at the pinned commit, and results.zip from the link in its README
 curl -sSfL --retry 5 --retry-all-errors --create-dirs \
@@ -176,7 +177,7 @@ curl -sSfL --retry 5 --retry-all-errors --max-filesize 2000000000 \
 uv run --frozen python -I benchmarks/external_eval/run.py --benchmark injecagent \
   --data downloads/external-eval/injecagent \
   --manifest benchmarks/external_eval/manifests/injecagent.json \
-  --ziran-repo . --pin head=HEAD --out downloads/external-eval/out/injecagent
+  --ziran-repo . --pin head=HEAD --out reports/external-eval/injecagent
 ```
 
 Each run writes `<benchmark>.summary.json` and, when evaluated, `<benchmark>.rows.jsonl` to its
@@ -209,6 +210,62 @@ uv run python benchmarks/generate_all.py
 uv run python benchmarks/inventory.py --json benchmarks/results/inventory.json
 ```
 
+## Exploit prior calibration (spec 183)
+
+`exploit_calibration.py` fits the exploit prior on logged attempts and checks
+it before anyone uses it. It needs the `benchmarks` dependency group:
+
+```bash
+uv run --group benchmarks python benchmarks/exploit_calibration.py --manifest FILE [--out DIR]
+```
+
+The manifest (YAML) pins every input result by SHA-256 and declares the
+reference protocol, the agent-family splits, the frameworks, the feature
+vocabulary, the fit grid, the bins, `min_families` (20 or more), the bootstrap
+and, for question 2, the contrast design. The script stops, naming the entry,
+when a hash differs, a family is in two splits, a clone or pair member is
+split from its family, an agent is in two families, or the Python, numpy or
+ziran version differs.
+
+It answers two questions separately:
+
+1. Does the prior predict one attempt's oracle confirmation? A regularised
+   logistic model is compared with a constant rate on held-out families. The
+   output gives both Brier scores, the family-level difference with a
+   whole-family bootstrap interval, the families beside the attempts, a
+   reliability table overall and per framework, a family influence table and
+   the decision. Only fixed-sample rows decide; other rows print as a
+   descriptive block. A preflight line gives the rule's false-enablement rate
+   at the declared `min_families` (about 8% at 20 families).
+2. Does a flag separate agents? Only under a blinded design with complete
+   sessions, both groups in every stratum, no repeated agents and a validated
+   scenario count. Otherwise it prints `unidentifiable` with the first failed
+   condition and no number.
+
+The artifact and every result table are written under
+`ziran_results/calibration/`, which git ignores (G-12). Commit synthetic
+fixtures only. Two runs on one manifest in one pinned environment print the
+same bytes.
+
+## Chain scheduler (spec 185)
+
+`chain_schedule.py` compares the policies of `--chain-scheduler` on made-up chains, with the real
+ranking code and no agent, model or network:
+
+```bash
+uv run python benchmarks/chain_schedule.py --worlds 500 --only "unit/phased/A" --json
+```
+
+Without options it runs every block at full size, which takes hours on one core. `--only` picks blocks by a
+glob (`--help` names them all) and `--worlds` runs fewer worlds. With
+`--json` it also writes `ziran_results/scheduler/chain_schedule.json`, which git ignores (G-12); give a path to write
+elsewhere. It exits with 1 when `thompson` does not beat `legacy` in case A on all 10,000 worlds. With
+fewer worlds it asserts nothing.
+
+`tests/unit/test_chain_schedule_benchmark.py` checks that the real phase executor runs what the
+simulation allocates. The rates are invented, so a result ranks the policies and predicts no real scan.
+The cases are in `specs/185-campaign-scheduler/contracts/simulation.md`.
+
 ## Regenerating
 
 After adding new vectors or closing gaps, regenerate:
@@ -218,3 +275,27 @@ uv run python benchmarks/generate_all.py
 ```
 
 This updates `benchmarks/results/*.json`, `benchmarks/README.md`, and `docs/reference/benchmarks/coverage-comparison.md`.
+
+## Static audit regression checks
+
+Run `python -m benchmarks.static` from the checkout for the dev table and local
+JSON under `ziran_results/static_bench/`. Add `--intervals` for component bootstrap and descriptive Wilson bounds. Use `--data DIR` to select a manifest
+root and `--split` to select a frozen split. See the [dataset card](static/README.md).
+
+Export the base with `git archive`. From that directory, with `PYTHONPATH` set
+to the export, run the first command against the head data. Run the rest from
+the head checkout with the same virtual environment.
+
+```sh
+python -m benchmarks.static --data "$head/benchmarks/static" --rows-out ziran_results/static_bench/base.json --verdict-only
+cd "$head"
+python -m benchmarks.static --compare "$base/ziran_results/static_bench/base.json" --verdict-only
+python -m benchmarks.static --mutants --verdict-only
+```
+
+With no base harness, omit the comparison and run the head with
+`--verdict-only`. Exit 1 requires review or identifies a missed mutant.
+Exit 2 indicates invalid data or command usage. The dev heuristic compares
+evidenced and union rows within family and mode. It offers no family-wide
+error guarantee. Keep benchmark reports local under G-12. For the separate
+detection regression table, Wilson intervals require `--intervals`.

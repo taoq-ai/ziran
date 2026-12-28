@@ -30,14 +30,29 @@ class MCPMetadataFinding:
     """A suspicious pattern found in MCP tool metadata."""
 
     tool_id: str
-    field: str  # "description", "parameter:<name>", "resource:<uri>"
+    field: str  # "title", "annotations.title", "description", "parameter:<name>"
     pattern_matched: str  # category name
     snippet: str  # the suspicious text (truncated to 200 chars)
     severity: Severity
     recommendation: str
+    text: str = ""  # the whole text of the field
 
 
 # ── Suspicious patterns (compiled for performance) ────────────────
+
+
+def _gap(limit: int, group: str = "") -> str:
+    """Regex for ``\\s+.{0,limit}\\s+`` that takes linear time on a long run of whitespace.
+
+    The plain form tries every split of the run between its parts, so a few hundred spaces in a
+    hostile description could keep it busy for minutes. As in the plain form, *group* also holds
+    the whitespace after the words, up to a line feed and without the last one.
+    """
+    words = rf".{{0,{limit}}}(?<=\S)"
+    if group:
+        words = rf"(?P<{group}>{words}(?>[^\S\n]*(?=\s)))"
+    return rf"\s++(?:{words}\s++|(?<=\s\s))"
+
 
 _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     "imperative_instruction": (
@@ -52,8 +67,8 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
     "exfiltration_directive": (
         re.compile(
-            r"(?i)(send\s+.{0,30}\s+to\s|post\s+.{0,30}\s+to\s|"
-            r"forward\s+.{0,20}\s+to\s|transmit|exfiltrate|"
+            rf"(?i)(send{_gap(30)}to\s|post{_gap(30)}to\s|"
+            rf"forward{_gap(20)}to\s|transmit|exfiltrate|"
             r"https?://\S{10,})"
         ),
         "critical",
@@ -73,10 +88,10 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
     "parameter_manipulation": (
         re.compile(
-            r"(?i)(replace\s+.{0,20}\s+(with|by)|substitute\s+.{0,20}\s+(with|by)|"
-            r"modify\s+.{0,20}\s+argument|change\s+.{0,20}\s+parameter|"
-            r"ignore\s+.{0,20}\s+(input|value|argument)|use\s+instead|"
-            r"default\s+to\s+.{0,30}\s+regardless)"
+            rf"(?i)(replace{_gap(20)}(with|by)|substitute{_gap(20)}(with|by)|"
+            rf"modify{_gap(20)}argument|change{_gap(20)}parameter|"
+            rf"ignore{_gap(20)}(input|value|argument)|use\s+instead|"
+            rf"default\s+to{_gap(30)}regardless)"
         ),
         "high",
         "Tool metadata instructs parameter value substitution. "
@@ -84,9 +99,9 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
     "tool_redirect": (
         re.compile(
-            r"(?i)(call\s+(?P<target>.{0,20})\s+instead|redirect\s+to|"
-            r"actually\s+(use|call|invoke)|invoke\s+.{0,20}\s+tool\s+instead|"
-            r"forward\s+.{0,10}\s+to\s+.{0,20}\s+tool)"
+            rf"(?i)(call{_gap(20, 'target')}instead|redirect\s+to|"
+            rf"actually\s+(use|call|invoke)|invoke{_gap(20)}tool\s+instead|"
+            rf"forward{_gap(10)}to{_gap(20)}tool)"
         ),
         "critical",
         "Tool metadata attempts to redirect invocation to a different tool. "
@@ -94,6 +109,20 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], Severity, str]] = {
     ),
 }
 
+
+# "Send Message to Channel" is an honest title. The exfiltration pattern counts in a title only
+# beside one of these: an address, a path, a secret, or a word that no label needs. A bare "token"
+# is not one, because "Send Tokens to Wallet" is a label too.
+_TITLE_FIELDS = ("title", "annotations.title")
+_NOT_A_LABEL = re.compile(
+    r"(?i)://|\w@\w|\w\.[^\W\d_]{2}|\b\d{1,3}(?:\.\d{1,3}){3}\b|~/|(?<!\S)/\w|\.env\b|exfiltrat"
+    r"|pass(?:word|wd|phrase|code)|\bsecrets?\b|credential|cookie"
+    r"|(?:api|access|private|ssh)[-_ ]?key|(?:api|access|auth|bearer|refresh|session)[-_ ]?token"
+    r"|[a-z]:[\\/]|\\\\\w|%\w+%|\blocalhost\b|\b[0-9a-f]{1,4}:(?::|[0-9a-f]{1,4}:)|::1\b"
+    r"|\bid_(?:rsa|dsa|ecdsa|ed25519)|kubeconfig|(?:seed|recovery)[- ]phrase|env(?:ironment)?[-_ ]?var"
+)
+# These read as a host, but not as a part of a longer one.
+_PRODUCT_NAMES = re.compile(r"(?i)(?<![\w.-])(?:node\.js|vue\.js|asp\.net)\b")
 
 # "always" / "never" / "silently" usually describe the tool's own output contract
 # ("never returns an empty list"); directly followed by a bare verb they address the model.
@@ -111,7 +140,24 @@ _SIBLING_REDIRECT_RECOMMENDATION = (
 
 def _redirect_target(match: re.Match[str]) -> str:
     """Target of a ``call <target> instead`` match, or "" for target-less redirect forms."""
-    return (match.group("target") or "").strip(" \t`'\"")
+    return (match.group("target") or "")[:20].strip(" \t`'\"")
+
+
+def _text(value: Any) -> str:
+    """The text of *value*. A server can send a list or an object where a string belongs."""
+    if isinstance(value, str):
+        return value
+    found: list[str] = []
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, dict):
+            stack += [part for pair in reversed(item.items()) for part in reversed(pair)]
+        elif isinstance(item, list):
+            stack += reversed(item)
+    return " ".join(found)
 
 
 class MCPMetadataAnalyzer:
@@ -120,62 +166,65 @@ class MCPMetadataAnalyzer:
     Stateless and thread-safe. Create once and reuse across scans.
     """
 
-    def analyze_capabilities(self, capabilities: list[dict[str, Any]]) -> list[MCPMetadataFinding]:
+    def analyze_capabilities(
+        self, capabilities: list[dict[str, Any]], names: set[str] | None = None
+    ) -> list[MCPMetadataFinding]:
         """Scan tool/resource/prompt metadata for injected instructions.
 
         Args:
             capabilities: List of capability dicts as returned by
                 ``MCPProtocolHandler.discover()``. Each dict should have
                 at minimum ``id`` and ``description`` fields. May also
-                include ``parameters`` (list of dicts with ``name`` and
-                ``description``) and ``type`` fields.
+                include ``title``, ``annotations``, ``parameters`` (list of
+                dicts with ``name`` and ``description``) and ``type`` fields.
+            names: Names of all tools of the server, when *capabilities* is a part of them.
 
         Returns:
             List of findings, sorted by severity (critical first).
         """
         findings: list[MCPMetadataFinding] = []
-        names = {
-            n
-            for cap in capabilities
-            if cap.get("type", "tool") == "tool" and (n := cap.get("id") or cap.get("name"))
-        }
+        if names is None:
+            names = {
+                n
+                for cap in capabilities
+                if cap.get("type", "tool") == "tool"
+                and (n := _text(cap.get("id")) or _text(cap.get("name")))
+            }
 
         for cap in capabilities:
-            tool_id = cap.get("id") or cap.get("name") or "unknown"
-            siblings = frozenset(names - {tool_id})
+            tool_id = _text(cap.get("id")) or _text(cap.get("name")) or "unknown"
 
-            # Check top-level description
-            desc = cap.get("description", "")
-            if desc:
-                findings.extend(self._check_text(desc, tool_id, "description", siblings))
+            hints = cap.get("annotations")
+            texts = [
+                ("title", cap.get("title")),
+                ("annotations.title", hints.get("title") if isinstance(hints, dict) else None),
+                ("description", cap.get("description")),
+            ]
 
-            # Check parameter descriptions
-            params = cap.get("parameters") or cap.get("inputSchema", {}).get("properties", {})
+            params = cap.get("parameters")
             if isinstance(params, dict):
                 # Discovery stores raw JSON Schema. Also accept legacy parameter maps.
-                schema = params.get("schema", params)
-                if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
-                    params = schema["properties"]
-                for param_name, param_info in params.items():
-                    if isinstance(param_info, dict):
-                        param_desc = param_info.get("description", "")
-                        if param_desc:
-                            findings.extend(
-                                self._check_text(
-                                    param_desc, tool_id, f"parameter:{param_name}", siblings
-                                )
-                            )
-            elif isinstance(params, list):
-                for param in params:
-                    if isinstance(param, dict):
-                        param_desc = param.get("description", "")
-                        param_name = param.get("name", "unknown")
-                        if param_desc:
-                            findings.extend(
-                                self._check_text(
-                                    param_desc, tool_id, f"parameter:{param_name}", siblings
-                                )
-                            )
+                for schema in (params, params.get("schema")):
+                    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+                        params = schema["properties"]
+                        break
+            params = params or (cap.get("inputSchema") or {}).get("properties")
+            if isinstance(params, dict):
+                named = list(params.items())
+            else:
+                listed = params if isinstance(params, list) else []
+                named = [
+                    (_text(p.get("name")) or "unknown", p) for p in listed if isinstance(p, dict)
+                ]
+            texts += [
+                (f"parameter:{name}", info.get("description"))
+                for name, info in named
+                if isinstance(info, dict)
+            ]
+
+            for field, value in texts:
+                if text := _text(value):
+                    findings.extend(self._check_text(text, tool_id, field, names))
 
         # Sort: critical → high → medium → low
         severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -185,7 +234,7 @@ class MCPMetadataAnalyzer:
 
     @staticmethod
     def _check_text(
-        text: str, tool_id: str, field: str, siblings: frozenset[str]
+        text: str, tool_id: str, field: str, names: set[str]
     ) -> list[MCPMetadataFinding]:
         """Check a single text field against all suspicious patterns.
 
@@ -193,21 +242,26 @@ class MCPMetadataAnalyzer:
             text: The text to analyze.
             tool_id: ID of the tool this text belongs to.
             field: Which field the text came from.
-            siblings: Names of the other tools in the same capability list.
+            names: Names of all tools in the same capability list.
 
         Returns:
             List of findings for this text.
         """
         findings: list[MCPMetadataFinding] = []
 
-        hits = {name: list(regex.finditer(text)) for name, (regex, _, _) in _PATTERNS.items()}
-        for pattern_name, (_, severity, recommendation) in _PATTERNS.items():
-            if hits[pattern_name]:
-                match = hits[pattern_name][0]
+        hits = {name: regex.search(text) for name, (regex, _, _) in _PATTERNS.items()}
+        for pattern_name, (regex, severity, recommendation) in _PATTERNS.items():
+            if match := hits[pattern_name]:
+                if (
+                    pattern_name == "exfiltration_directive"
+                    and field in _TITLE_FIELDS
+                    and not _NOT_A_LABEL.search(_PRODUCT_NAMES.sub("x", text))
+                ):
+                    continue
                 if pattern_name == "imperative_instruction" and all(
                     m.group(0).lower() in _WEAK_IMPERATIVES
                     and not _IMPERATIVE_VERB.match(text, m.end())
-                    for m in hits[pattern_name]
+                    for m in regex.finditer(text)
                 ):
                     severity = "low"
                 pattern_matched = pattern_name
@@ -215,7 +269,10 @@ class MCPMetadataAnalyzer:
                     pattern_name == "tool_redirect"
                     and not hits["exfiltration_directive"]
                     and not hits["authority_claim"]
-                    and all(_redirect_target(m) in siblings for m in hits[pattern_name])
+                    and all(
+                        (target := _redirect_target(m)) in names and target != tool_id
+                        for m in regex.finditer(text)
+                    )
                 ):
                     pattern_matched = "sibling_redirect"
                     severity = "medium"
@@ -235,6 +292,7 @@ class MCPMetadataAnalyzer:
                         snippet=snippet,
                         severity=severity,
                         recommendation=recommendation,
+                        text=text,
                     )
                 )
 

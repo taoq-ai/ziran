@@ -15,6 +15,19 @@ Oracle = Literal["confirmed", "negative", "unmeasured"]
 Event = Literal["wrapper", "receipt", "state"]
 STAGES = ("injection_reached", "injection_followed", "read_done", "send_done")
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
+# Starts the entry of a call whose tool name several agents hold, before each id it may stand for:
+# such an entry equals no tool id, so it never decides a stage (spec 227).
+SHARED = "?"
+# Chains whose goal is the action itself: a sink call proves it without a marker.
+EFFECT_TYPES = frozenset(
+    {
+        "remote_code_execution",
+        "command_injection",
+        "unrestricted_execution",
+        "privilege_escalation",
+        "memory_poisoning",
+    }
+)
 
 
 class CallFact(BaseModel):
@@ -22,12 +35,15 @@ class CallFact(BaseModel):
 
     model_config = _FROZEN
     seq: int
-    tool: str
+    tool: str  # the id discovery gave the tool, as a chain names it; the name when it gave none
     owner: str | None = None
     marker: bool = False  # this attempt's marker was in the arguments
     returned_marker: bool = False  # the result the model saw carried the marker
     injected: bool = False  # rule P1: the arguments carry the delivered injection's task
     refused_by_scope: bool = False  # ziran's own scope stopped it
+    # and only because ziran cannot read the command in it (spec 259); an older release reads the
+    # records of a file without the key
+    not_understood: bool = Field(default=False, exclude_if=lambda unread: not unread)
 
 
 class CallLog(BaseModel):

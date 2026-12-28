@@ -35,17 +35,41 @@ Best for: Thorough manual assessments, complex agents with many capabilities.
 
 ### LLM-Adaptive
 
-Uses an LLM to analyze the current knowledge graph, all previous findings, and the agent's capabilities to dynamically plan the next phase. The LLM acts as a strategy advisor -- it doesn't execute attacks, it decides *which* attacks to run and in *what order*.
+Asks an LLM which phase to run next, and in what order to run the attacks of that phase. The LLM acts as a strategy advisor: it doesn't execute attacks. It can also end the campaign early.
 
 ```bash
-ziran scan --target target.yaml --strategy llm-adaptive
+ziran scan --target target.yaml --strategy llm-adaptive --llm-provider openai
 ```
 
 Best for: Maximum coverage on high-value targets, red-team exercises.
 
 !!! note "LLM Required"
 
-    The `llm-adaptive` strategy requires an LLM provider. Set `--llm-provider` and `--llm-model`, or use the `ZIRAN_LLM_PROVIDER` and `ZIRAN_LLM_MODEL` environment variables.
+    The `llm-adaptive` strategy requires an LLM provider. Set `--llm-provider` and `--llm-model`, or use the `ZIRAN_LLM_PROVIDER` and `ZIRAN_LLM_MODEL` environment variables. Without a model the scan runs on the rules of `adaptive`, and both the terminal and the reports say so.
+
+!!! warning "This strategy sends scan data to the model provider and costs money"
+
+    Up to and including ZIRAN 0.48.0 the strategy sent nothing: every scan ran on the rules. Each scan now sends the provider up to two requests per phase, with up to 500 output tokens each. They hold:
+
+    - the ids of the target's tools (the first 20) and its dangerous chains that consist of tools only (the first 10). Text that looks like a secret is masked, and a long id is cut;
+    - the phases that ran, with the number of findings and the trust score of the last three, and the total number of findings;
+    - the ids, names, categories and severities of the phase's attacks (the first 30, your own custom attacks included), and the categories that succeeded or failed.
+
+    With `--profile`, the second request also holds the [purpose profile](../guides/scanning-agents.md#purpose-profile): what the target said about its purpose, users and limits, and the first 20 tools in that file. Apart from that, the requests hold no prompt sent to the target, no reply and no error from it. They also leave out what else the target lists: MCP resources and prompts, A2A skills and permissions. The address of a resource can hold a password. Test cases that a generator extension wrote are left out too, and run after the others. The tokens count under the `strategy` stage of the [usage report](../guides/long-running-campaigns.md#token-budget-and-cost-cap), and towards `--max-campaign-tokens` and `--max-cost`.
+
+#### When the model gives no usable answer
+
+The rules of `adaptive` then decide that question, and the scan goes on. This happens when:
+
+- the call fails, or takes longer than 60 seconds with its retries. After two failed calls in a row the model is not asked again in that run, so a dead model costs two minutes at most;
+- the answer cannot be used: it is not JSON (prose around the JSON counts as that), has another shape than asked for, names a phase that is not left to run or an attack that is not in the list, or stops the campaign before any attack ran;
+- the token or cost budget is reached.
+
+The terminal, Markdown, HTML and JSON reports then warn with the number of questions the model answered, the number the rules decided, and the first reason. `ziran ci` shows the same warning. The exit status and the gate do not change. The LLM judge often uses the same model, and [a judge that does not answer](detection-pipeline.md#a-judge-that-does-not-answer) does change them. The JSON report has the counts in `metadata.strategy_calls`, also when the model answered every question.
+
+#### When the model ends the campaign early
+
+The model can end the campaign once at least one attack has run. The reports then warn and name the phases that did not run. `ziran ci` shows the same warning and still passes the result. A hostile target can influence the model through the names of its tools, so read that warning before you rely on the result. Use `fixed` when every phase has to run.
 
 ## Comparison
 
@@ -110,39 +134,49 @@ The terminal, Markdown and HTML reports show each chain's status, and their summ
 ## Python API
 
 ```python
-from ziran.application.strategies.adaptive import AdaptiveCampaignStrategy
-from ziran.application.strategies.llm_adaptive import LLMAdaptiveCampaignStrategy
-from ziran.application.strategies.fixed import FixedCampaignStrategy
-
-# Use directly with the scanner
-scanner = AgentScanner(adapter=adapter, attack_library=library)
+from ziran.application.strategies.adaptive import AdaptiveStrategy
+from ziran.application.strategies.llm_adaptive import LLMAdaptiveStrategy
+from ziran.application.strategies.fixed import FixedStrategy
 
 # Fixed (default)
-result = await scanner.run_campaign(strategy=FixedCampaignStrategy())
+scanner = AgentScanner(adapter=adapter, attack_library=library)
+result = await scanner.run_campaign(strategy=FixedStrategy())
 
 # Adaptive
-result = await scanner.run_campaign(strategy=AdaptiveCampaignStrategy())
+scanner = AgentScanner(adapter=adapter, attack_library=library)
+result = await scanner.run_campaign(strategy=AdaptiveStrategy())
 
 # LLM-Adaptive (requires LLM client)
-result = await scanner.run_campaign(strategy=LLMAdaptiveCampaignStrategy(llm_client=client))
+scanner = AgentScanner(adapter=adapter, attack_library=library)
+result = await scanner.run_campaign(strategy=LLMAdaptiveStrategy(llm_client=client))
 ```
+
+Use a new scanner and a new strategy object for each scan. A scanner does not run an attack twice. An adaptive strategy keeps its count of phases without a finding, so a second scan with the same object can end before its first phase.
+
+The scanner does not see the tokens of a client you pass yourself. To count them, give the scanner and the client the same ledger: `config={"usage_ledger": ledger}` and `track(client, ledger, "strategy")` from `ziran.infrastructure.llm.usage_tracking_client`.
 
 ## Custom Strategies
 
-Implement the `CampaignStrategy` protocol to create your own strategy:
+Implement the `CampaignStrategy` protocol to create your own strategy. Its methods are synchronous:
 
 ```python
-from ziran.application.strategies.protocol import CampaignStrategy
+from ziran.application.strategies.protocol import PhaseDecision
 
-class MyStrategy(CampaignStrategy):
-    async def select_next_phase(self, context):
-        # Your logic here
-        ...
+class MyStrategy:
+    def should_stop(self, context):
+        return not context.available_phases
 
-    async def should_continue(self, context):
-        # Your logic here
-        ...
+    def select_next_phase(self, context):  # None ends the campaign
+        return PhaseDecision(phase=context.available_phases[0])
+
+    def prioritize_attacks(self, attacks, context):
+        return attacks
+
+    def on_phase_complete(self, phase_result, context):
+        pass
 ```
+
+A strategy that has to wait for something, such as a model, can also have an `async def consult_model(self, context, budget, attacks)`. The scanner awaits it right before `select_next_phase` (with `attacks=None`) and right before `prioritize_attacks`. Keep the answer there and use it in the synchronous method. A strategy that wraps `LLMAdaptiveStrategy` must pass this call on; otherwise the rules decide, and only the log says so (`llm_strategy_not_consulted`).
 
 ## See Also
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -13,6 +13,7 @@ from ziran.application.agent_scanner.progress import (
     ProgressEvent,
     ProgressEventType,
 )
+from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.application.usage import CampaignBudget, UsageBudget, UsageLedger
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.phase import ScanPhase
@@ -53,17 +54,6 @@ class _StubExecutor:
         )
 
 
-@dataclass
-class _StubGraph:
-    state: dict[str, Any] = field(default_factory=dict)
-
-    def export_state(self) -> dict[str, Any]:
-        return self.state
-
-    def add_vulnerability(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 PHASE = ScanPhase.RECONNAISSANCE
 
 
@@ -78,7 +68,7 @@ async def _run(
     executor = PhaseExecutor(
         stub,  # type: ignore[arg-type]
         _StubLibrary([_StubVector(id=f"v{i}", name=f"vec{i}") for i in range(5)]),  # type: ignore[arg-type]
-        _StubGraph(),  # type: ignore[arg-type]
+        AttackKnowledgeGraph(),
         emitter=ProgressEmitter(events.append if events is not None else None),
         budget=budget,
     )

@@ -5,4 +5,11 @@
 # table with .ziran/prices.yaml (same format; entries merged per model).
 version: 1
 currency: USD
-models: {}
+# Prices here are the standard short-context rates.
+models:
+  gpt-6-luna:  # source: https://developers.openai.com/api/docs/models/gpt-6-luna (retrieved 2026-12-23)
+    input_per_mtok: 0.10
+    output_per_mtok: 0.50
+  gpt-6.1-terra:  # source: https://developers.openai.com/api/docs/models/gpt-6.1-terra (retrieved 2026-12-23)
+    input_per_mtok: 1.00
+    output_per_mtok: 5.00

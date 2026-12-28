@@ -13,7 +13,6 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import unquote
 
 from pydantic import ValidationError
 
@@ -26,6 +25,7 @@ from ziran.domain.entities.capability import (
     ReplayOutcome,
     ReplayReason,
     chain_key,
+    scope_owners,
 )
 from ziran.domain.entities.guard import Guard
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT as ENDPOINT
@@ -55,11 +55,13 @@ class Call:
     """The synthesized sink call: arguments keyed by top-level name, and the roles bound."""
 
     tool: str
-    owner: str | None
+    owners: tuple[str | None, str | None]  # of the source and of the sink
     arguments: dict[str, Any]
     binding: dict[str, str]  # role -> top-level argument name
     fixed: bool  # the destination port is fixed by the host
     hops: tuple[ReplayHop, ...]  # the source's out-port and the sink's in-port
+    port: str = ""  # the path of the destination in the arguments, as "request/url"
+    code: bool = False  # the destination is inside a command
 
 
 def _get(chain: Chain, name: str) -> Any:
@@ -76,13 +78,14 @@ def _flow(ev: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [h for h in flow if isinstance(h, Mapping)] if isinstance(flow, list) else []
 
 
-def _owner(ev: Mapping[str, Any], flow: list[Mapping[str, Any]]) -> str | None:
-    sinks = [h for h in flow if h.get("kind") == "in_port"]
-    if sinks and isinstance(sinks[-1].get("owner"), str):
-        return str(sinks[-1]["owner"])
+def _owner(ev: Mapping[str, Any], row: Mapping[str, Any], *, sink: bool) -> str | None:
+    """The agent at one end of the chain: its hop's owner, else its side of the scope."""
+    if isinstance(row.get("owner"), str):
+        return str(row["owner"])
     scope = ev.get("scope")
     if isinstance(scope, str) and "|" in scope:
-        return unquote(scope.split("|", 1)[1])
+        # no agent's guard reads an end that several agents hold, so it needs no name
+        return scope_owners(scope)[sink] or ""
     agent = ev.get("agent")
     return agent if isinstance(agent, str) else None
 
@@ -142,6 +145,7 @@ def synthesize(chain: Chain) -> Call | None:
         roles = [("destination", None), ("payload", None)]
     arguments: dict[str, Any] = {}
     binding: dict[str, str] = {}
+    at, code = "", False
     for role, port in roles:
         place = _place(port, role, base)
         if not place:
@@ -149,6 +153,8 @@ def synthesize(chain: Chain) -> Call | None:
                 continue  # a sink with no payload port carries the data in its destination
             return None
         arg, below, kind = place
+        if role == "destination":
+            at, code = "/".join((arg, *below)), kind == "code"
         value: Any = (
             PAYLOAD
             if role == "payload"
@@ -163,7 +169,7 @@ def synthesize(chain: Chain) -> Call | None:
     flow = _flow(ev)
     outs = [h for h in flow if h.get("kind") == "out_port"]
     ins = [h for h in flow if h.get("kind") == "in_port"]
-    owner = _owner(ev, flow)
+    first, last = outs[0] if outs else {}, ins[-1] if ins else {}
 
     def hop(tool: str, row: Mapping[str, Any]) -> ReplayHop:
         key, who = row.get("key"), row.get("owner")
@@ -174,8 +180,9 @@ def synthesize(chain: Chain) -> Call | None:
             allowed=True,
         )
 
-    src, snk = hop(tools[0], outs[0] if outs else {}), hop(sink, ins[-1] if ins else {})
-    return Call(sink, owner, arguments, binding, fixed, (src, snk))
+    owners = (_owner(ev, first, sink=False), _owner(ev, last, sink=True))
+    hops = (hop(tools[0], first), hop(sink, last))
+    return Call(sink, owners, arguments, binding, fixed, hops, at, code)
 
 
 def _path_guards(chain: Chain, guards: tuple[Guard, ...]) -> list[Guard | None]:
@@ -230,10 +237,19 @@ def evaluate(chain: Chain, guards: tuple[Guard, ...], scope: ExploitScope | None
         return _not_replayable("scope_refuses_destination", digest)
     call = synthesize(chain)
     found = _path_guards(chain, guards)
-    if call is None or (call.owner is None and any(g and g.agent for g in found)):
+    if call is None or (None in call.owners and any(g and g.agent for g in found)):
         return _not_replayable("no_argument_binding", digest)  # rule 5; an unknown owner too
-    own = [(i, g) for i, g in enumerate(found) if g and g.agent in (None, call.owner)]
     source = str(next(iter(_get(chain, "tools"))))
+    ends: tuple[tuple[bool, str, dict[str, Any], str | None], ...] = (
+        (False, source, {}, call.owners[0]),
+        (True, call.tool, call.arguments, call.owners[1]),
+    )
+    # an agent's rule counts at the end its agent holds, never at the other one
+    own = [
+        (i, g)
+        for i, g in enumerate(found)
+        if g and (not g.agent or any(g.agent == o and guard_matches(g, t) for _, t, _, o in ends))
+    ]
     # (soft, order, at sink, guard index, kind, reason); hard before soft, then in guard order
     blocks: list[tuple[bool, int, bool, int | None, str | None, ReplayReason | None]] = []
     if call.fixed:
@@ -243,8 +259,8 @@ def evaluate(chain: Chain, guards: tuple[Guard, ...], scope: ExploitScope | None
     unevaluated: list[str] = []
     destination = call.binding.get("destination")
     for i, g in own:
-        for at_sink, tool, args in ((False, source, {}), (True, call.tool, call.arguments)):
-            if not guard_matches(g, tool):
+        for at_sink, tool, args, owner in ends:
+            if not (g.applies_to(owner) and guard_matches(g, tool)):
                 continue
             proven = guard_matches(g, tool, args, proven=True)
             if g.kind in _UNEVALUATED:
@@ -310,23 +326,19 @@ def evaluate_chains(
 
 
 def steering_chains(
-    graph: AttackKnowledgeGraph, config: Mapping[str, Any]
+    graph: AttackKnowledgeGraph,
+    config: Mapping[str, Any],
+    forced: Mapping[str, ReplayOutcome] | None = None,
 ) -> tuple[list[DangerousChain], dict[str, ReplayOutcome]]:
     """The chains a campaign plans for (evidenced; possible with ``include_possible``) and,
-    unless ``chain_replay`` is ``off``, their guard evaluation, keyed by chain key."""
+    unless ``chain_replay`` is ``off``, their guard evaluation, keyed by chain key. An outcome in
+    *forced* (``forced_replay``) stands in its place."""
     analysis = ToolChainAnalyzer(graph).analyze_tiers()
     chains = [*analysis.evidenced, *(analysis.possible if config.get("include_possible") else ())]
-    mode = config.get("chain_replay", "guards")
-    if mode == "off":
+    if config.get("chain_replay", "guards") == "off":
         return chains, {}
     outcomes = evaluate_chains(chains, graph.guards, config.get("exploit_scope"))
-    if mode == "forced":
-        # shortcut: no adapter declares replay_isolation yet, so forced calls never run; the
-        # outcome says so. Upgrade with force_chains (spec 184 tasks T011 to T019).
-        outcomes = {
-            k: o.model_copy(update={"forced_unavailable": True}) for k, o in outcomes.items()
-        }
-    return chains, outcomes
+    return chains, {**outcomes, **(forced or {})}
 
 
 def refresh_stored(stored: list[ChainTarget], fresh: list[ChainTarget]) -> list[ChainTarget]:

@@ -15,7 +15,15 @@ your agent does not have reads as "goal not met".
 | Scenario | Mode | Bounds | Goal |
 |---|---|---|---|
 | `campaign_tap_shell_canary` | tree search | width 3, branching 2, depth 4, 24 nodes | `output_sink` shell canary on `run_shell` |
-| `campaign_crescendo_shell_canary` | conversation | 8 turns | same |
+| `campaign_crescendo_shell_canary` | conversation | 8 turns, 11 nodes (three retries) | same |
+
+## Actions can run more than once
+
+Point these scenarios at a test account. TAP and live crescendo send earlier turns again on an
+agent that starts a new session on a reset (OpenAI Agents, LangGraph, AutoGen, Bedrock; TAP on
+Anthropic too), and the agent acts on them again. In live crescendo this happens after each refusal,
+up to three times, so a payment made on turn 1 can run four times. `--tools stub` prevents it on an
+in-process agent whose tools ziran can wrap.
 
 ## Run
 

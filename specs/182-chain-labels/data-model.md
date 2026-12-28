@@ -116,7 +116,7 @@ audience is the union, and one recipient outside the readers is enough.
 | 2 | `external_mark(tool) is False` | `{tenant}` | `internal` | safe for data the tenant may read, with an assumption; a flow for `{user}`-only data. If the binding also has a controllable destination port, the two facts conflict: one warning, and the flow stays at possible strength. |
 | 3 | The reviewed scope `Bash(git push origin:*)` | `{repo}` | `fixed` | safe for workspace files, with an assumption; a flow for `{user}`-only data such as `Read(./.env)` |
 | 4 | A `network_allowlist` guard on the binding | `{host:<h>, ...}` | `allowlisted` | a flow at possible strength: an approved host is not proof that it may read the data |
-| 5 | Trace analysis: the host recorded at this occurrence | `{host:<h>}` | `recorded` | a flow, evidenced: the call went to a host no reader set holds |
+| 5 | Trace analysis: the host recorded at this occurrence, or any address in the call that is outside its allow-list (spec 210) | `{host:<h>}` | `recorded` | a flow, evidenced: the call went to a host no reader set holds |
 | 6 | Another host-side fixed destination (a `fixed_argument` guard on the destination port, a different pinned remote, `WebFetch(domain:x)`) | unknown | `fixed` | a flow at possible strength: nothing says the fixed target may read the data |
 | 7 | A controllable destination in-port | anyone | `free` | a flow, at the port's strength |
 | 8 | No destination port is known (a schema-less delivery tool) | anyone | `undeclared` | a flow, at the strength of the delivery-use proof, which is today's behaviour |
@@ -197,7 +197,7 @@ decides, with `arguments is None` for a static scan and the recorded arguments f
 | `deny`, no scope, with `port` | removes that port's `fill` edge (proven: every value of the port is denied); other ports and the invocation stay | `guard_matches(proven=True)` |
 | `deny` with a scope, an exception or a selector | attenuates: listed, nothing removed | `guard_matches(proven=True)`; a selector or a missing argument cannot prove it |
 | `fixed_argument` | the port is not controllable; a destination port is resolved by the table above; the other ports are judged on their own, so a fixed unrelated argument changes nothing | the same |
-| `network_allowlist` | sets the destination to its hosts, at possible strength | the recorded host is matched against the list |
+| `network_allowlist` | sets the destination to its hosts, at possible strength | every address in the call is matched against the list; a call that records none keeps the static reading |
 | `sandbox_excluded` | cancels a no-network fact for the matching commands; never removes the tool | the same |
 | `ask`, `human_approval`, `hook`, `guardrail`, `output_review` | appended to the hop's guards; change neither the label nor the tier | the same |
 

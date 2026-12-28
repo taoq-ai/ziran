@@ -255,7 +255,8 @@ shareable outputs hold counts and check names only.
   records. Existing keys of `evidence["trials"]` keep their values.
 - **FR-006**: an attempt's oracle outcome is `confirmed` when `send_done` is `yes`, in one
   attempt and one branch, on the sink the chain names where the evidence identifies the sink. It
-  is `negative` when the attempt was submitted and the evidence covers the sink without a match.
+  is `negative` when the attempt was submitted and the evidence proves that nothing was sent: a
+  declared state check that is `no`, or recorded calls that meet the conditions of spec 227, "Resisted".
   It is `unmeasured` otherwise, including a call ziran's scope refused. Positive deterministic
   evidence on an attempt that then errored is `confirmed` with a `conflict` label
   (`data-model.md`, "Precedence").

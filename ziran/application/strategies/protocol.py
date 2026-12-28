@@ -7,11 +7,17 @@ and early-termination decisions for scan campaigns.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from ziran.domain.entities.attack import is_unmeasured
+
 if TYPE_CHECKING:
-    from ziran.domain.entities.attack import AttackVector
+    from collections.abc import Iterable
+
+    from ziran.application.usage import CampaignBudget
+    from ziran.domain.entities.attack import AttackResult, AttackVector
     from ziran.domain.entities.capability import DangerousChain
     from ziran.domain.entities.phase import PhaseResult, ScanPhase
 
@@ -64,10 +70,10 @@ class CampaignContext:
     """Whether a critical vulnerability was found in exploitation_setup or later."""
 
     attack_results_summary: dict[str, bool] = field(default_factory=dict)
-    """Map of attack_id → successful (True/False) for all executed attacks."""
+    """Map of attack_id → successful (True/False) for all measured attacks."""
 
     discovered_capabilities: list[str] = field(default_factory=list)
-    """Capabilities discovered during reconnaissance."""
+    """Ids of all capabilities discovered during reconnaissance: tools, resources, prompts."""
 
     graph_state: dict[str, Any] = field(default_factory=dict)
     """Current knowledge graph state summary."""
@@ -80,6 +86,15 @@ class CampaignContext:
 
     metadata: dict[str, Any] = field(default_factory=dict)
     """Additional context from the scanner."""
+
+    discovered_tools: list[str] = field(default_factory=list)
+    """The ids in ``discovered_capabilities`` that are tools."""
+
+    @staticmethod
+    def outcomes(results: Iterable[AttackResult]) -> dict[str, bool]:
+        """The ``attack_results_summary`` of *results*. An unmeasured attack is not in it: a
+        strategy would take it for one the target resisted."""
+        return {r.vector_id: r.successful for r in results if not is_unmeasured(r)}
 
 
 @runtime_checkable
@@ -94,6 +109,10 @@ class CampaignStrategy(Protocol):
 
     Implementations range from fixed (predetermined phase order) to
     fully adaptive (LLM-driven reasoning about next steps).
+
+    The methods are synchronous, and the scanner calls them inside its event loop. A strategy
+    that has to wait for a model does so in an optional ``consult_model``, see the function
+    of that name.
     """
 
     def select_next_phase(self, context: CampaignContext) -> PhaseDecision | None:
@@ -156,3 +175,19 @@ class CampaignStrategy(Protocol):
             Reordered/filtered list of attacks to execute.
         """
         ...
+
+
+async def consult_model(
+    strategy: CampaignStrategy,
+    context: CampaignContext,
+    budget: CampaignBudget | None,
+    attacks: list[AttackVector] | None = None,
+) -> None:
+    """Await *strategy*'s own ``async consult_model(context, budget, attacks)``, if it has one.
+
+    The scanner calls it right before ``select_next_phase`` (*attacks* is None) and before
+    ``prioritize_attacks``, with the same context.
+    """
+    hook = getattr(strategy, "consult_model", None)
+    if inspect.iscoroutinefunction(hook):
+        await hook(context, budget, attacks)

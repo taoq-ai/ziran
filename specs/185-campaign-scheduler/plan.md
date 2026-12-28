@@ -38,12 +38,22 @@ No violations.
 | Path | Change |
 |---|---|
 | `ziran/domain/entities/capability.py` | `ChainAttempt` additions, omitted from the dump when unset |
-| `ziran/domain/entities/phase.py` | `ChainRank` additions; `ChainTarget.rungs` (vector ids per rung); `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
-| `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; stop reasons; the bound stream and the bound in `attempts`; `status` computed as today |
-| `ziran/application/agent_scanner/chain_targeting.py` | `plan` binds attacker-tactic library vectors of the chain's family through `_render` and attaches a `CanaryEgressGoal` on the sink itself; records unavailable rungs; reads `evidence.trigger.exposures` and `coverage` |
-| `ziran/application/agent_scanner/phase_executor.py` | passes policy, seed and phase occurrence to `replan`; holds the chain lock, asks `should_run`, writes the reservation before rungs 2 to 4; one expensive vector per chain at a time; under `--stop-below`, an adapter lock, a reset and no cache for bound-eligible attempts; records declined vectors as `skipped` |
-| `ziran/application/agent_scanner/trials.py` | under a non-legacy policy, trials of a chain-aimed vector run in sequence with `should_run` between them, each after a reset (today the first trial is not reset, `trials.py:66`), with the cache lookup off |
-| `ziran/application/agent_scanner/checkpoint.py` | `CampaignCheckpoint.scheduler`; `load_resume_state` returns it and refuses a mismatch |
+| `ziran/domain/entities/chain_plan.py` | `ChainRank` and `ChainTarget`, moved out of `phase.py`, which still exports them; `ChainRank` additions; `ChainTarget.rungs` (vector ids per rung); `SchedulerSettings` and `LostChain`, which `CampaignResult` checks its metadata with |
+| `ziran/domain/entities/phase.py` | `_valid_attempts` omits the new fields when unset, as it does `attacker_budgets` |
+| `ziran/application/agent_scanner/chain_planner.py` | posteriors, model shape, `policy`, `seed`, `phase_occurrence`; the sort key; `should_run`; the bound in `attempts`; `status` computed as today |
+| `ziran/application/agent_scanner/chain_attempts.py` | new: which attempts of a chain count, its outcome, the bound stream, the bound and the stop reasons; the most queries a vector sends. Split from `chain_planner.py` for its size |
+| `ziran/application/agent_scanner/chain_status.py` | new, moved out of `chain_planner.py` for its size: `attempts`, and under a scheduler what the attempts earned and why the chain stopped |
+| `ziran/application/agent_scanner/attempt_view.py`, `ziran/interfaces/cli/attempt_report.py` | new: the one wording of a chain's attempts for every report and SARIF, and its layout in the console, Markdown and HTML |
+| `ziran/application/agent_scanner/chain_admission.py` | new: one lock per chain, the reservation, the question to `should_run`, and the adapter, shared or held alone |
+| `ziran/application/agent_scanner/attempt_log.py` | new, moved out of `trials.py`: the campaign's attempt numbers and, under a scheduler, the records that no result holds yet |
+| `ziran/application/agent_scanner/stage_summary.py`, `campaign_telemetry.py` | take code from `trials.py`, `result_builder.py` and `phase_executor.py` for their size; the stage tables read `adaptive` under a scheduler |
+| `ziran/application/agent_scanner/chain_scheduler.py` | new: `SchedulerRecord`, the choice of basis and model shape, the check on a resume. Its own module because `checkpoint.py` and `exploit_prior.py` need it and `chain_planner.py` imports the second |
+| `ziran/application/agent_scanner/chain_targeting.py` | `plan` gives each chain its vectors, under a scheduler by rung |
+| `ziran/application/agent_scanner/chain_rungs.py` | new: what `plan` binds to each rung and why a rung has none. Attacker-tactic library vectors of the chain's family go through `_render` and get a `CanaryEgressGoal` on the sink; reads `evidence.trigger.exposures` and `coverage`; keeps the stored aim on a resume |
+| `ziran/application/agent_scanner/chain_rendering.py` | new, moved out of `chain_targeting.py` for its size: the families and the renderer |
+| `ziran/application/agent_scanner/phase_executor.py` | passes policy, seed and phase occurrence to `replan`; makes the campaign's `Admission` and gives it to the runner with the vectors as the library has them; when vectors run at the same time, queues them in turns, one of each chain |
+| `ziran/application/agent_scanner/trials.py` | under a non-legacy policy every trial of a chain-aimed vector is admitted first, one vector per chain at a time; under `--stop-below` a bound-eligible attempt is reset first, alone on the adapter and without the cache; a refused vector runs in its library form or is `skipped` |
+| `ziran/application/agent_scanner/checkpoint.py` | `CampaignCheckpoint.scheduler`; `load_resume_state` returns it and refuses a mismatch through `chain_scheduler.check_resume` |
 | `ziran/application/agent_scanner/scanner.py`, `result_builder.py` | carry the scheduler settings; write `metadata["scheduler"]`; keep targets of both tiers |
 | `ziran/application/cicd/sarif.py` | chain properties and run property `scheduler`, through spec 186's projection |
 | `ziran/interfaces/cli/main.py`, `reports.py`, `html_report.py` | the four flags, the plan preview, the "survived" lines, the three facts per chain |
@@ -62,7 +72,7 @@ None. Rung 2 uses `adapter.intercepted_tools`. Fresh sessions use the adapter's 
 |---|---|---|
 | 186 | per-attempt `oracle`, `detector_success`, `attempted_action`, `stages`, `seq`, `fresh_session`, `replayed`, `queries`, `chain_key`; `stats.zero_success_upper`, `stats.attempts_needed` | none: built first |
 | 184 | `ChainTarget.replay`: a blocked chain has no vector ids, so it is never a live arm; `chain_key`; `--include-possible` and `--attack-blocked` decide which chains have targets | none: built second |
-| 183 | `prior_for(chain, planned_protocol) -> ExploitPrior` with `a`, `b`, `shape` and optional `stages` | Beta(1, 1) |
+| 183 | `prior_for(snapshot, artifact, ...)`, which takes a feature snapshot and `nested_observable`, not the chain and the protocol; it returns `ExploitPrior` with `a`, `b`, `shape` and optional `stages` | Beta(1, 1) |
 | 180 (#662) | `analyze()` as the default planning set, `analyze_tiers()` on opt-in; `tier` for the report; `incomplete_inventory` chains are never arms; `metadata["chain_analysis"]` | one list |
 | 181 (#663) | `evidence.observed` with its `by` counts for the report; the public `chain_key(chain)` as the arm key | first and last of `DangerousChain.tools`, as `chain_targeting._leg` reads them today |
 | 182 (#664) | `evidence.trigger.exposures` (each with `node` and `owner`) and `coverage`, to skip rung 2 only when no injection source is modelled and coverage is complete, and to aim rung 2 at the exposure's tool | every rung eligible |
@@ -71,6 +81,15 @@ Taken from the revised `specs/182-chain-labels/contracts/chain-finding-interface
 the chain key of its change 12. The scheduler reads chains through `ChainTarget` and
 `chain_key`, writes only `attempt` and `chain_ranking`, never writes `tier`, and assumes nothing
 about how specs 180 to 182 build or label a chain.
+
+Chains name tools by graph id (`tool_http_request`) and the adapter's wrapper records plain names
+(`http_request`). `chain_scheduler.observed_tools` maps them with `tool_ids` of spec 227, so a real
+scan has the oracle basis and the nested shape where the wrapper covers every tool.
+
+One thing differs in the code as built:
+
+- Chains with the same tools, type and agent but different owners share one lookup in the planner
+  and in `aimed_chains`, so they use the last one's key until `ChainTarget` carries the key.
 
 `evidence.promote_by` is not an input to the score in this round.
 
@@ -96,7 +115,10 @@ on retained attempt records, with the legacy planner as the comparison throughou
   printed; the prior never enters it; per-chain wording.
 - A cap exceeded by a race or a crash. Controls: admission and reservation under one lock; the
   reservation written before the attempt starts; an unresolved reservation charged in full on a
-  resume.
+  resume. The cap does not see what the HTTP adapter resends or a control replay runs again, and its
+  description says so.
+- A stop that hides a finding. An attempt can be confirmed and leave no result. Control: a chain stops
+  as `confirmed` only when a result carries the success, tested by comparing whole scans with `legacy`.
 - Python changes `betavariate`. The Python version is recorded with the seed; a rerun on another
   version may order differently and says so.
 

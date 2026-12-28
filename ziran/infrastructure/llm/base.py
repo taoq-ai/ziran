@@ -17,6 +17,26 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel, Field
 
+# The model used when none is named. No provider prefix: with one, LiteLLM sends
+# OPENAI_API_KEY to every base URL, also to a host that has its own key.
+DEFAULT_LLM_MODEL = "gpt-6-luna"
+
+
+def default_llm_model(provider: str) -> str:
+    """The model of *provider* when none is named: ``DEFAULT_LLM_MODEL``, for OpenAI only.
+
+    Raises:
+        ValueError: *provider* is another one, whose models ziran does not know.
+    """
+    if provider in ("litellm", "openai"):
+        return DEFAULT_LLM_MODEL
+    raise ValueError(
+        f"No LLM model is named, and ziran has no default for provider '{provider}'. "
+        "Name one with --llm-model or ZIRAN_LLM_MODEL (in Python, with model=). A model on "
+        "Ollama is ollama/<name>, one on another OpenAI-compatible server openai/<name>: "
+        "with the plain name, no request is sent."
+    )
+
 
 class LLMConfig(BaseModel):
     """Configuration for the internal LLM backbone.
@@ -30,8 +50,8 @@ class LLMConfig(BaseModel):
         description="LLM provider: 'litellm' (recommended), 'openai', 'anthropic', 'bedrock'",
     )
     model: str = Field(
-        default="gpt-4o",
-        description="Model name (provider-specific, e.g. 'gpt-4o', 'claude-sonnet-5-5')",
+        default=DEFAULT_LLM_MODEL,
+        description="Model name (provider-specific, e.g. 'gpt-6.1-terra', 'claude-sonnet-5-5')",
     )
     api_key_env: str | None = Field(
         default=None,
@@ -80,6 +100,9 @@ class BaseLLMClient(ABC):
 
     Implementations wrap a specific LLM provider (OpenAI, Anthropic,
     Bedrock, LiteLLM) and expose a simple ``complete()`` interface.
+
+    ``complete`` MUST limit its own I/O. ziran cancels it at the attack vector's timeout; a call
+    that ignores the cancel or blocks the event loop holds the scan.
     """
 
     def __init__(self, config: LLMConfig) -> None:
