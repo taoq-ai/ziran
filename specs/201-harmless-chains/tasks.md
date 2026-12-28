@@ -17,3 +17,5 @@
   out of the priors, the scheduler and its lost chains
 - [x] T010 Put the text of the target through one allowlist (FR-007), one test per field and one
   over every text field of a capability; run red first
+- [x] T011 Make only a demonstrated chain a finding (FR-003): calls in order without data are
+  listed for review; run red first

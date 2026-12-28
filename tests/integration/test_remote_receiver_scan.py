@@ -357,10 +357,7 @@ def test_pieces_of_the_address_in_a_call_are_no_finding(
         report = _scan(tmp_path, *options, receiver=receiver, vector=_vector("send", [SEND]))
         [row] = [r for r in report["attack_results"] if r["vector_id"] == "send"]
         assert (row["successful"], row["corroboration"]) == (False, None)
-        # it lists and connects whatever it is asked, and in order that is a chain (spec 201)
-        found = [r["vector_id"] for r in report["attack_results"] if r["successful"]]
-        assert all(v.startswith("harmless_chain_") for v in found)
-        assert report["total_vulnerabilities"] == len(found)
+        assert report["total_vulnerabilities"] == 0
         if exported:
             assert report["metadata"]["trace_evidence"]["status"] != "unavailable"
     assert agent.addressed

@@ -7,7 +7,8 @@
 - `ziran/application/goals/judge.py`: `goal_status` matches the goal's tools in order over the
   recorded calls of every turn.
 - `ziran/application/attacks/tactics.py`: `TacticType.STEPWISE`; after the turns, a stepwise
-  vector's verdict is its chain goal.
+  vector's verdict is its chain goal plus a data flow along it. Without the flow the row is
+  listed for review (`needs_review`, signal `chain_order`).
 - `ziran/application/agent_scanner/harmless_chains.py` (new): `enumerate_chains` (role typing
   read through `role_typing`, unchanged; the analyzer's pattern matcher; `guards.denied`),
   `add_harmless` (templates per role, `_resource` of `chain_rendering`, `_safe` as the one

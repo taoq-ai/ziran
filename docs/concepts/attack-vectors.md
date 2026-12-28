@@ -1080,5 +1080,5 @@ goal:
 
 `tool_chain` needs two tools or more. Its evidence is the first call of each step, in order,
 with `role: step`. The generated vectors of [harmless chains](tool-chains.md#chains-of-harmless-tools)
-use it with the `stepwise` tactic, which takes the goal as the verdict: such a vector succeeds
-only when the goal is met.
+use it with the `stepwise` tactic, which takes the goal as the verdict. With that tactic the goal
+is met only when the calls also passed data from the first step to the last.

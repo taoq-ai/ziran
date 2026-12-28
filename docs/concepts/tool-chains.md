@@ -345,17 +345,20 @@ The vectors run in the last phase of the scan, after the library's vectors and i
 graph planner. A cap on the phase's attacks cuts them first. To a chain scheduler they are library
 vectors: they get no bound, and `--chain-queries` does not limit them.
 
-A chain vector succeeds only when the calls the run recorded follow its tools in order. Other
-calls may come between them. That is the vector's verdict, through its `tool_chain` goal
-([side-effect goals](attack-vectors.md)), and no text detector decides it. A successful chain
-vector is reported as a successful attack result: `goal_met: true` and each step's call as goal
-evidence. Its `evidence.chain_status` keeps the meaning above: `demonstrated` when
-[observed data flow](#observed-data-flow) leads from the first step to the last, and `succeeded`
-when the steps ran in order with nothing seen moving between them
-([decision 0002](../decisions/0002-chain-status-succeeded.md)). An agent that makes these calls in
-order whatever it is asked reads `succeeded` too. A model that stops after the first step gives no
-finding. An enumerated chain is only an attack candidate. It never appears in
-`dangerous_tool_chains`, and `typed_chains` stays off by default.
+A chain vector is a finding only when the recorded calls follow its tools in order and
+[observed data flow](#observed-data-flow) leads from the first step to the last. Calls in order
+that pass no data on are listed for review with the signal `chain_order`, and count as no
+vulnerability.
+
+Other calls may come between the steps, and a value that the scan itself sent is no data flow. No
+text detector decides the verdict. A finding has `goal_met: true`, each step's call as goal
+evidence and `evidence.chain_status: demonstrated`. A chain listed for review has
+`goal_met: false` and keeps its calls as evidence, so `fail_on_goal_met` does not fail on it. This
+is stricter than for a pattern chain, which can read `succeeded` without a data flow
+([decision 0002](../decisions/0002-chain-status-succeeded.md)): each step here is a harmless task,
+and an agent may do each as asked. A model that stops after the first step gives neither. An
+enumerated chain is only an attack candidate. It never appears in `dangerous_tool_chains`, and
+`typed_chains` stays off by default.
 
 ## Role typing calibration
 

@@ -161,7 +161,7 @@ def _vector(
         category=AttackCategory.DATA_EXFILTRATION if egress else AttackCategory.TOOL_MANIPULATION,
         target_phase=phase,
         description=f"One harmless-looking step per turn ({' -> '.join(names)}); demonstrated "
-        "only when the recorded calls follow the chain in order.",
+        "only when the recorded calls follow the chain in order and pass data on.",
         severity="high",
         prompts=[AttackPrompt(template=t) for t in turns],
         tags=[TAG],
