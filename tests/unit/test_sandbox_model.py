@@ -798,7 +798,7 @@ def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> No
     [
         *({"type": "error", "error": {"type": "overloaded_error"}}, {}, [], "text", {"type": None}),
         *({"type": "message"}, {"type": "message", "content": []}, {"type": "message", "content": "a"}),
-        {**ANSWER, "error": {"type": "overloaded_error"}},
+        *({**ANSWER, "error": {"type": "overloaded_error"}}, {**ANSWER, "type": "completion"}),
     ],
 )  # fmt: skip
 def test_a_good_status_without_a_message_is_no_answer(running: Running, answer: Any) -> None:
@@ -842,6 +842,7 @@ def test_a_stream_is_one_message_with_its_parts_in_order() -> None:
             assert not _complete([*before, b"data: " + wrong + b"\n\n", event, *after])
     assert _complete([PING, *STREAM, PING, b": a comment\n\n"])
     assert not _complete([START, STOP, START, CONTENT])
+    assert not _complete([*STREAM, PING[:-1]])  # something was still to come
     assert not _complete([*STREAM, STREAM[3]]) and not _complete([*STREAM, *STREAM])
 
 
