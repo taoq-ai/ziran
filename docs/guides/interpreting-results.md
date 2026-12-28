@@ -62,7 +62,7 @@ Example: `read_file → http_request` (Critical: Data Exfiltration)
 
 A vector with a side-effect `goal` reads `met`, `not met` or `unmeasured` in the Markdown, HTML and
 console reports, with the turn and tool call that decided it. `unmeasured` means no reply came
-back or an attacker run was cut short; it never reads as resisted. See
+back, a reply could not be read or an attacker run was cut short; it never reads as resisted. See
 [Side-effect goals](../concepts/attack-vectors.md#side-effect-goals) and gate on them with
 `fail_on_goal_met` ([CI/CD Integration](cicd-integration.md#gate-configuration)).
 
