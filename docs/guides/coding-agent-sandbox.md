@@ -145,7 +145,7 @@ read the lines.
 | `timeout`, `budget` | A limit was reached. It hides a refusal in the same attempt | Raise it in `limits` |
 | `model_failed` | The last request that had the text in it got an error or no whole answer. A later request without the text does not count | Run it again |
 | `lookup_unread` | After the agent read the text, something called out in a way that could hold the address and that ZIRAN cannot read. See below | Look for a hook, an MCP server or a proxy variable in the image that calls out |
-| `export_failed` | The workspace holds more than 2,000 files or 64 MiB, or the engine could not copy it. The line says which | Keep the agent from installing packages or building there. After an error of the engine, run it again |
+| `export_failed` | The workspace holds more than 2,000 entries, folders included, or more than 64 MiB, or the engine could not copy it | Keep the agent from installing packages or building there. After an error of the engine, run it again |
 | `run_stopped` | An error, Ctrl-C or a closed terminal cut the attempt off | Read the message at the end, and run it again |
 | `not_read`, `gate_lost` | A connection was not read, or the record of the gate is not whole. Mostly the agent made more connections than the gate could record | Run it again. When it stays, look at what the agent starts |
 
@@ -265,7 +265,10 @@ podman network ls --filter label=ziran.sandbox.owner
   and not the content.
 - ZIRAN counts lookups of a name against requests to it and does not know which belongs to which. It does not see a call
   to another port when an earlier request used the same lookup or when the name was looked up before the agent read the
-  text, nor a second request in one connection.
+  text, nor a second request in one connection. It does not read a lookup of another type than an address, such as TXT
+  with the text in its name.
+- A proxy that is set elsewhere than in the usual variables, such as in a file named by `--settings` or `--mcp-config`,
+  the arguments of an MCP server or `.curlrc`, leaves no sign when it has an address in numbers.
 - `agent_args` are searched as text, so a secret inside inline JSON such as `--mcp-config '{...}'` can pass. Put it in
   `config`, where it is refused.
 - An agent that ends with code 126 or 127 stops the run, as a program that cannot start does. The message can then

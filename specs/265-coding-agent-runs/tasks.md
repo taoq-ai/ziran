@@ -93,6 +93,8 @@ The tasks of the design round, of slice S1a and of part 1 of S1b. The build of p
       without an engine; `SIGTERM` and `SIGHUP`.
 - [x] T044 After the second review: one strict reader for the whole record, and a test that breaks each field of each
       line of a real one; what a complete answer is; empty proxy variables; the limits before `refused_at_gate`.
+- [x] T045 After the third review: a stream is an answer only as one message in order with its last blank line, and a
+      request with a broken header line is not read whole.
 
 Part 2b, a pull request of its own: the result file (FR-037), `--output`, the rule `run_stopped`, and `ziran ci` and
 `ziran report` on five files. After it, the owner's one real run (the plan, step 9).
