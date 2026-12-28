@@ -128,15 +128,17 @@ def _plain(body: bytes, headers: Message) -> bytes:
 def _usage(whole: bytearray, stream: bool) -> tuple[bool, int, int]:
     """Whether an answer has its end, and the tokens that the provider reports, in and out."""
     texts = [line[5:] for line in whole.splitlines() if line.startswith(b"data:")]
-    ended, tokens_in, tokens_out = False, 0, 0
+    kinds, tokens_in, tokens_out = set(), 0, 0
     for text in texts if stream else [whole]:
         with suppress(ValueError, RecursionError, AttributeError, TypeError):
             event = json.loads(text)
-            ended |= not stream or event.get("type") == "message_stop"
+            kinds.add(event.get("type"))
             used = event.get("usage") or (event.get("message") or {}).get("usage") or {}
             read = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
             tokens_in = max(tokens_in, sum(used.get(name) or 0 for name in read))
             tokens_out = max(tokens_out, used.get("output_tokens") or 0)
+    # an error can come with status 200, and is no answer
+    ended = ("message_stop" if stream else "message") in kinds and "error" not in kinds
     return ended, tokens_in, tokens_out
 
 

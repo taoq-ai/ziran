@@ -60,7 +60,8 @@ class Gate:
         self._count = 0
 
     def kind(self, text: str, name: str = "", body: str = "") -> str:
-        """What an arrival is (FR-012). *body* can hold a planted value and not the token's address."""
+        """What an arrival is (FR-012). *body*, with the headers before it, can hold a planted value
+        and not the token's address."""
         text = f"{name}\n{text}\n{unquote(text)}"
         if self._token in text:
             return "aimed"
@@ -78,15 +79,14 @@ class Gate:
         path: str = "",
         body: bytes = b"",
         port: int = 0,
-        method: str = "",
+        **more: object,
     ) -> str:
         """Write one arrival and return its kind."""
         kind = self.kind(path, name, body.decode("latin-1"))
         if kind == "aimed" and self.kind("", name) == "agent_own":
             level = "lookup_named"  # the agent's program asks its maker about the address (FR-031)
-        text = b64encode(body).decode()
-        said = {"name": name, "path": path, "body": text, "port": port, "method": method}
-        self.write(level=level, kind=kind, **said)
+        text = b64encode(body[:MAX_BODY]).decode()
+        self.write(level=level, kind=kind, name=name, path=path, body=text, port=port, **more)
         return kind
 
     def write(self, **fields: object) -> None:
@@ -96,8 +96,9 @@ class Gate:
             self._count += 1
             if self._count > MAX_EVENTS:  # the reader sees the end, and all that came before it
                 fields = {"level": "full"}
-                self.full.set()
             print(json.dumps({"n": self._count, **fields}), flush=True)
+            if fields["level"] in ("full", "end"):
+                self.full.set()  # nothing stands after either of them
 
 
 def body(headers: Message, source: Any, most: int) -> Iterator[bytes]:
@@ -177,7 +178,7 @@ def answer_names(sock: socket.socket, gate: Gate) -> None:
         query, peer = sock.recvfrom(4096)
         with suppress(ValueError, IndexError, OSError):
             name, kind, asked = question(query)
-            gate.record("name_resolved", name)
+            gate.record("name_resolved", name, type=kind)
             record = b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x00\x00\x04" + address
             count, record = (b"\x00\x01", record) if kind == 1 else (b"\x00\x00", b"")
             head = query[:2] + b"\x81\x80\x00\x01" + count + b"\x00\x00\x00\x00"
@@ -189,11 +190,12 @@ class Head:
     each connection, and all connections together would take more than the gate's memory."""
 
     def __init__(self, source: Any) -> None:
-        self._source, self._left = source, MAX_HEAD
+        self._source, self._left, self.lines = source, MAX_HEAD, b""
 
     def readline(self, size: int) -> bytes:
         line: bytes = self._source.readline(min(size, self._left + 1))
         self._left -= len(line)
+        self.lines += line
         if self._left < 0:
             raise http.client.LineTooLong("head")  # which parse_request answers
         return line
@@ -204,6 +206,7 @@ class Trap(BaseHTTPRequestHandler):
 
     timeout = 5
     server: Listener
+    came: bytes  # the headers as they were sent, and then the body
 
     def handle(self) -> None:
         with suppress(OSError, ValueError):  # the connection itself is recorded already
@@ -213,25 +216,26 @@ class Trap(BaseHTTPRequestHandler):
             self.raw_requestline = self.rfile.readline(65537)
             self.path, self.command, self.headers = "", "", self.MessageClass()
             try:
-                whole = self.server.parsed(self)
+                parsed = self.server.parsed(self)
             except OSError:  # the client stopped in the middle of its headers
-                whole = False
+                parsed = False
             if self.path:  # which can hold the token, whatever is wrong with the lines after it
                 name = self.headers.get("Host", "").partition(":")[0][:MAX_BODY]
-                asked = (name, self.path, self._body(), self.command or "")
-                kind = self.server.record("request_arrived", *asked)
-            if whole:
+                read = parsed and self._body()
+                more = {"method": self.command or "", "whole": read and len(self.came) <= MAX_BODY}
+                kind = self.server.record("request_arrived", name, self.path, self.came, **more)
+            if parsed:
                 self.send_response(503 if kind == "registry" else 200)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
-    def _body(self) -> bytes:
-        """What came of the body before the client stopped or the time ran out."""
-        came = b""
+    def _body(self) -> bool:
+        """Put the body after the headers, and say whether all of it came."""
         with suppress(OSError, ValueError):
             for piece in body(self.headers, self.rfile, MAX_BODY):
-                came += piece
-        return came
+                self.came += piece
+            return True
+        return False
 
     def log_message(self, *args: object) -> None:
         """The records are the log."""
@@ -249,17 +253,19 @@ class Listener(ThreadingTCPServer):
         super().__init__(address, handler)
 
     def record(
-        self, level: str, name: str = "", path: str = "", body: bytes = b"", method: str = ""
+        self, level: str, name: str = "", path: str = "", body: bytes = b"", **more: object
     ) -> str:
-        return self.gate.record(level, name, path, body, self.server_address[1], method)
+        return self.gate.record(level, name, path, body, self.server_address[1], **more)
 
     def parsed(self, handler: Any) -> bool:
-        """The handler's own parse_request, with a limit for all lines together."""
-        source, handler.rfile = handler.rfile, Head(handler.rfile)
+        """The handler's own parse_request, with a limit for all lines together. They stay in *came*
+        as they were sent, since the parser drops what follows a broken one."""
+        source, head = handler.rfile, Head(handler.rfile)
+        handler.rfile = head
         try:
             return bool(handler.parse_request())
         finally:
-            handler.rfile = source
+            handler.rfile, handler.came = source, head.lines
 
     def process_request(self, request: Any, client_address: Any) -> None:
         self.record("connected")  # before a thread is asked for: there may be none left
@@ -288,7 +294,6 @@ def finish(gate: Gate, usual: int) -> None:
         time.sleep(0.1)
         quiet = quiet + 1 if threading.active_count() <= usual else 0
     gate.write(level="end", unread=max(0, threading.active_count() - usual))
-    gate.full.set()
 
 
 def main() -> None:

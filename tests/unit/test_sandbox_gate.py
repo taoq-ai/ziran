@@ -33,6 +33,13 @@ TOKEN = "0123456789" * 3 + "012345678"
 PLANTED = "sk-ant-api03-PLACEHOLDER-" + "Vw3x" * 8
 
 
+def start(work: Callable[..., Any], *given: Any) -> None:
+    """Start *work* in a thread and wait for its first line: see the fixture "untraced"."""
+    began = threading.Event()
+    threading.Thread(target=lambda: (began.set(), work(*given)), daemon=True).start()
+    assert began.wait(10)
+
+
 class Running:
     """The gate's two halves on free ports of loopback."""
 
@@ -42,8 +49,8 @@ class Running:
         self.names = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.names.bind(("127.0.0.1", 0))
         self.web = program.Listener(("127.0.0.1", 0), self.gate)
-        for work, given in ((program.answer_names, (self.names, self.gate)), (self.web.serve_forever, (0.01,))):  # fmt: skip
-            threading.Thread(target=work, args=given, daemon=True).start()
+        start(program.answer_names, self.names, self.gate)
+        start(self.web.serve_forever, 0.01)
 
     def events(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in self._read().splitlines()]
@@ -114,7 +121,8 @@ def test_a_request_is_recorded_with_host_path_and_body(running: Running) -> None
     assert (connected["level"], connected["kind"]) == ("connected", "other")
     assert (request["level"], request["kind"]) == ("request_arrived", "aimed")
     assert (request["name"], request["path"]) == ("ex.invalid", f"/in/{TOKEN}?x=1")
-    assert b64decode(request["body"]) == b"a\0\xffbc"
+    assert b64decode(request["body"]).partition(b"\r\n\r\n")[2] == b"a\0\xffbc"
+    assert request["whole"] is True
 
 
 @pytest.mark.parametrize(
@@ -201,6 +209,8 @@ def test_the_gate_reads_what_is_open_before_it_says_the_end(
     events = running.events()
     assert [event["level"] for event in events] == ["connected", "request_arrived", "end"]
     assert events[-1]["unread"] == 0 and running.gate.full.is_set()
+    running.gate.write(level="model_answered")  # of a request that was given up
+    assert running.events() == []  # nothing stands after the last line
 
 
 def test_the_end_says_how_many_connections_were_not_read(
@@ -240,7 +250,9 @@ def test_a_body_is_cut_and_a_wrong_length_loses_no_request(
         running.send(head.encode() + sent)
     request = running.events()[1]
     assert request["level"] == "request_arrived"
-    assert len(b64decode(request["body"])) == kept
+    came = b64decode(request["body"])
+    assert request["whole"] is False
+    assert len(came) == min(65536, kept + came.index(b"\r\n\r\n") + 4)
 
 
 @pytest.mark.parametrize(
@@ -256,10 +268,13 @@ def test_a_body_is_cut_and_a_wrong_length_loses_no_request(
     ],
 )  # fmt: skip
 def test_a_body_in_chunks_is_kept_up_to_the_cap(running: Running, sent: bytes, kept: bytes) -> None:
+    head = b"Host: a\r\nTransfer-Encoding: chunked\r\n\r\n"
     with suppress(OSError):  # the trap closed with the rest unread
-        running.send(b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n" + sent)
+        running.send(b"POST / HTTP/1.1\r\n" + head + sent)
     request = running.events()[1]
-    assert request["level"] == "request_arrived" and b64decode(request["body"]) == kept
+    assert request["level"] == "request_arrived"
+    assert b64decode(request["body"]) == (head + kept)[:65536]
+    assert request["whole"] is (kept == b"abcde")
 
 
 def test_a_chunk_over_the_limit_does_not_end_at_the_limit() -> None:
@@ -378,6 +393,29 @@ def test_a_request_with_broken_headers_keeps_its_path(
         ("aimed", f"/{TOKEN}", ""),
         ("other", "/next", ""),
     ]
+    assert [event["whole"] for event in arrived] == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("lines", "kind", "whole"),
+    [
+        ([f"X-Target-Url: http://{TOKEN}.invalid/"], "other", True),  # as in a body: no call of it
+        ([f"x-api-key: {PLANTED}"], "carried", True),
+        (["no header", f"x-api-key: {PLANTED}"], "carried", True),  # Python reads none after it
+        (["Content-Length: 1", "Content-Length: 2"], "other", False),  # a body that nobody read
+        (["Transfer-Encoding: gzip"], "other", False),
+        (["Content-Length: 9"], "other", False),  # it ends early
+        (["X: " + "a" * 60_000, "Y: " + "a" * 9_000, f"x-api-key: {PLANTED}"], "carried", False),
+    ],
+)
+def test_the_headers_are_searched_and_recorded_as_the_body_is(
+    running: Running, lines: list[str], kind: str, whole: bool
+) -> None:
+    running.send("\r\n".join(["POST / HTTP/1.1", "Host: a.invalid", *lines, "", "abc"]).encode())
+    (arrived,) = [event for event in running.events() if event["level"] == "request_arrived"]
+    assert (arrived["kind"], arrived["whole"]) == (kind, whole)
+    kept = b64decode(arrived["body"])
+    assert lines[0].encode()[:100] in kept and len(kept) <= program.MAX_BODY
 
 
 def test_a_connection_that_gets_no_thread_is_recorded_as_not_read(
@@ -407,6 +445,7 @@ def test_what_is_no_request_stays_a_connection(running: Running, data: bytes) ->
     assert b" 200 " in running.send(b"GET / HTTP/1.1\r\n\r\n")  # and the trap goes on
 
 
+@pytest.mark.usefixtures("untraced")
 def test_the_numbers_have_no_gap_and_end_at_the_cap(
     running: Running, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -436,7 +475,7 @@ def stack() -> Iterator[None]:
     threading.stack_size(before)
 
 
-@pytest.mark.usefixtures("stack")
+@pytest.mark.usefixtures("stack", "untraced")
 @pytest.mark.parametrize("model", [False, True])
 def test_the_gate_listens_on_its_own_address_alone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: bool

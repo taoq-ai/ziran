@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.unit.test_sandbox_gate import start
 from ziran.domain.canary import contains_canary, fixed_forms
 from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox import gate as program
@@ -147,7 +148,7 @@ class Running:
         self.web.model = self.model
         self._read, self.text = read, ""
         for server in (self.provider, self.web):
-            threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+            start(server.serve_forever, 0.01)
 
     def events(self) -> list[dict[str, Any]]:
         self.text += self._read()
@@ -784,6 +785,26 @@ def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> No
     assert (event["complete"], event["tokens_out"]) == (False, 9)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [{"type": "error", "error": {"type": "overloaded_error"}}, {}, [], "text", {"type": None}],
+)
+def test_a_good_status_without_a_message_is_no_answer(running: Running, answer: Any) -> None:
+    running.provider.pieces = [json.dumps(answer).encode()]
+    assert _status(running.ask(GOOD)) == 200
+    assert not _left(running)[1]["complete"]
+
+
+def test_a_stream_with_an_error_in_it_is_not_complete(running: Running) -> None:
+    running.provider.headers = {"Content-Type": "text/event-stream"}
+    running.provider.pieces = [
+        b'data: {"type": "error"}\n\n',
+        b'data: {"type": "message_stop"}\n\n',
+    ]
+    assert _status(running.ask(GOOD)) == 200
+    assert not _left(running)[1]["complete"]
+
+
 def test_each_event_of_a_stream_arrives_at_once(running: Running) -> None:
     start = b'data: {"type":"message_start","message":{"usage":{"input_tokens":3,"cache_read_input_tokens":4,"output_tokens":1}}}\n\n'
     end = b'data: {"type":"message_delta","usage":{"output_tokens":9}}\n\ndata: {"type":"message_stop"}\n\n'
@@ -879,6 +900,7 @@ def test_the_gate_says_whether_it_finds_the_host_of_the_model(
 # ── the limits ────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("untraced")
 def test_requests_at_once_do_not_pass_the_limit(capsys: pytest.CaptureFixture[str]) -> None:
     running = Running(lambda: capsys.readouterr().out, requests=3)
     answers: list[int] = []
@@ -904,12 +926,7 @@ def _at_once(running: Running, bodies: Sequence[Any]) -> tuple[list[threading.Th
     return threads, answers
 
 
-@pytest.mark.skipif(sys.version_info >= (3, 12), reason="only Python 3.11 can lose a thread")
-def test_no_new_thread_is_traced_on_python_3_11() -> None:
-    """Under coverage a client of _at_once could end before its first line (see conftest.py)."""
-    assert threading.gettrace() is None
-
-
+@pytest.mark.usefixtures("untraced")
 def test_the_ninth_request_waits_for_one_of_the_eight(running: Running) -> None:
     running.provider.silent.clear()
     threads, answers = _at_once(running, [GOOD] * 9)
@@ -925,6 +942,7 @@ def test_the_ninth_request_waits_for_one_of_the_eight(running: Running) -> None:
     assert [*map(_status, answers)] == [200] * 9
 
 
+@pytest.mark.usefixtures("untraced")
 def test_the_gate_reads_and_searches_one_body_at_a_time(
     running: Running, monkeypatch: pytest.MonkeyPatch
 ) -> None:
