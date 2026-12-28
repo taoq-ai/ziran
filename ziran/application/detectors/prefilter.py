@@ -5,10 +5,11 @@ deterministic detectors (plus the semantic tier, spec 042) -> cheap prefilter
 -> full LLM judge (single or ensemble, spec 041).
 
 Routing, when the prefilter is enabled:
-  * the deterministic results already decide the verdict -> no model call;
+  * a tool call carries evidence of the attack -> no model call;
   * otherwise the cheap model judges; its verdict decides when it is
     success/failure, its confidence is at least the escalation threshold and
-    it does not contradict the deterministic lean;
+    it does not contradict the deterministic lean. A refusal phrase is a lean to
+    failure: a cheap success beside one escalates (spec 267);
   * everything else escalates to the full judge.
 
 This module holds the config block and the pure routing helpers.
