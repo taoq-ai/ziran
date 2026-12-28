@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+import yaml
 
 from tests.conftest import MockAgentAdapter
+from tests.unit.test_judge_failure_visible import (  # noqa: F401  # clients is a fixture
+    Judge,
+    clients,
+    scan,
+)
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.attacks.carrier_executor import CarrierSites
 from ziran.application.attacks.encoding import EncodingType
+from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
@@ -29,8 +37,6 @@ from ziran.domain.nesting import bounded_call
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from ziran.domain.entities.phase import CampaignResult
 
 pytestmark = pytest.mark.unit
@@ -234,6 +240,35 @@ async def test_one_encoding_that_meets_the_goal_decides(kinds: tuple[str, ...]) 
     scan = _scan(result)
     assert "unmeasured" not in scan.metadata
     assert scan.resilience is not None
+
+
+@pytest.mark.parametrize("unread_first", [False, True])
+def test_a_scan_shows_an_unread_trial_before_a_refusal(
+    unread_first: bool,
+    clients: dict[str, Judge],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = REPLIES["flat"].tool_calls
+    monkeypatch.setitem(
+        REPLIES, "answer", REPLIES["signal"].model_copy(update={"tool_calls": calls})
+    )
+    kinds = ("answer", "refused") if unread_first else ("refused", "answer")
+    vector = _vector("single", 1).model_dump(mode="json") | {"target_phase": "exploitation_setup"}
+    Path("vectors/v.yaml").write_text(yaml.safe_dump({"vectors": [vector]}), encoding="utf-8")
+    library = AttackLibrary(custom_dirs=[Path("vectors")], load_builtin=False)
+    target = Target(*kinds)
+    monkeypatch.setattr("ziran.interfaces.cli.main.AttackLibrary", lambda **kw: library)
+    monkeypatch.setattr("ziran.interfaces.cli.main.load_agent_adapter", lambda *a: target)
+    result, report = scan("--trials", "2")
+    assert not target.kinds, result.output
+    assert report["metadata"]["unmeasured"] == ["v"]
+    [row] = report["attack_results"]
+    evidence = row["evidence"]
+    assert not row["successful"]
+    assert evidence["needs_review"] is True
+    assert evidence["unread_by"] == ["side_effect"]
+    assert "indicator" in evidence["signals"]
+    assert evidence["trials"]["outcomes"] == ([None, False] if unread_first else [False, None])
 
 
 async def test_sarif_names_the_detector(tmp_path: Path) -> None:

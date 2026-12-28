@@ -5,6 +5,7 @@
 - [x] The walk, and its use where a call is recorded or a value is written as text
 - [x] Every adapter in each tool mode: the reply and the attempt's record name what is flat
 - [x] Detector isolation, `unread_by`, one rule for five executors, and the cache rule
+- [x] Of several trials, one with an unread reply is shown before a refusal
 - [x] The scope check, the goals and each text that shows arguments
 - [x] The text of an answer that is an object: every value, and the text of the base when each argument
       fits
