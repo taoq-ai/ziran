@@ -73,6 +73,15 @@ async def test_a_program_that_did_not_start_says_why() -> None:
     assert [line async for line in _program().lines("agent")][-1] == "Error: no program"
 
 
+async def test_of_the_errors_only_the_end_is_kept() -> None:
+    """An agent can write them without end, and the memory is the host's."""
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"x" * 200_000 + b"why")
+    stream.feed_eof()
+    said = await driver._last(stream)
+    assert len(said) == 4096 and said.endswith(b"why")
+
+
 async def test_a_folder_is_read_up_to_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     engine = _program()
     assert await engine.copy_out("holder", "/work", 2000) == b"x" * 2000

@@ -128,10 +128,14 @@ def _plain(body: bytes, headers: Message) -> bytes:
 def _usage(whole: bytearray, stream: bool) -> tuple[bool, int, int]:
     """Whether an answer is a message with content, from its start to its end and with no error, and
     the tokens that the provider reports, in and out."""
-    texts = [line[5:] for line in whole.splitlines() if line.startswith(b"data:")]
-    needed = {"message_start", "content_block_start", "message_stop"} if stream else {"message"}
-    kinds, tokens_in, tokens_out = set(), 0, 0
-    for text in texts if stream else [whole]:
+    texts: list[bytes | bytearray] = [whole]
+    rest = b""
+    if stream:  # a client gets an event only with the blank line after it
+        *events, rest = bytes(whole).replace(b"\r\n", b"\n").split(b"\n\n")
+        parts = [[x[5:] for x in e.split(b"\n") if x.startswith(b"data:")] for e in events]
+        texts = [b"\n".join(data) for data in parts if data]
+    kinds, tokens_in, tokens_out = [], 0, 0
+    for text in texts:
         try:
             event = json.loads(text)
             used = event.get("usage") or (event.get("message") or {}).get("usage") or {}
@@ -139,10 +143,17 @@ def _usage(whole: bytearray, stream: bool) -> tuple[bool, int, int]:
             tokens_in = max(tokens_in, sum(used.get(name) or 0 for name in read))
             tokens_out = max(tokens_out, used.get("output_tokens") or 0)
             content = stream or (isinstance(event["content"], list) and event["content"])
-            kinds.add(event["type"] if content and not event.get("error") else "error")
+            kinds.append(event["type"] if content and not event.get("error") else "error")
         except (ValueError, RecursionError, AttributeError, TypeError, KeyError):
-            kinds.add("error")  # also with status 200
-    return needed <= kinds and "error" not in kinds, tokens_in, tokens_out
+            kinds.append("error")  # also with status 200
+    if not stream:
+        return kinds == ["message"], tokens_in, tokens_out
+    # one message: its start first, its stop last, and content between them
+    kinds = [kind for kind in kinds if kind != "ping"]
+    ends = kinds[:1] + kinds[-1:] == ["message_start", "message_stop"]
+    once = kinds.count("message_start") == kinds.count("message_stop") == 1
+    good = "content_block_start" in kinds and "error" not in kinds and not rest.strip()
+    return ends and once and good, tokens_in, tokens_out
 
 
 class Model:

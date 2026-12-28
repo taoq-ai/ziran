@@ -137,6 +137,7 @@ def test_a_secret_is_refused_by_its_place_and_never_repeated(
         ({"home/.claude/settings.json": {"hooks": {"SessionStart": {}}}}, "SessionStart is no list"),
         ({"project/.mcp.json": {"mcpServers": []}}, "mcpServers is no object"),
         ({"home/.claude/settings.json": {"env": {"https_proxy": "http://10.0.0.1:3128"}}}, "env.https_proxy sets a proxy"),
+        ({"home/.claude/settings.json": {"env": {"https_proxy": "${P}"}}}, "env.https_proxy sets a proxy"),
         ({"project/.mcp.json": {"mcpServers": {"a": {"env": {"ALL_PROXY": "${P}"}}}}}, "a.env.ALL_PROXY sets a proxy"),
         ({"home/picture": b"\xff\xfe"}, "no text in UTF-8"),
         ({"project/README.md": "x"}, "the planted repository has this file"),

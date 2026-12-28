@@ -278,6 +278,19 @@ def test_a_body_in_chunks_is_kept_up_to_the_cap(running: Running, sent: bytes, k
     assert request["whole"] is (kept == b"abcde")
 
 
+def test_the_name_of_a_coding_is_read_in_any_letters(running: Running) -> None:
+    running.send(b"POST / HTTP/1.1\r\nTransfer-Encoding: Chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n")
+    request = running.events()[1]
+    assert request["whole"] is True and b64decode(request["body"]).endswith(b"\r\n\r\nabc")
+
+
+def test_headers_that_do_not_end_or_begin_well_are_not_whole(running: Running) -> None:
+    for head in (b"", b"Host: a\r\n", b"Host: a", b" goes on\r\nHost: a\r\n\r\n"):
+        running.send(b"GET / HTTP/1.1\r\n" + head)
+    arrived = [e for e in running.events() if e["level"] == "request_arrived"]
+    assert [event["whole"] for event in arrived] == [False] * 4
+
+
 def test_a_chunk_over_the_limit_does_not_end_at_the_limit() -> None:
     """Its data can hold the two bytes that end a chunk, just where the reader stops."""
     headers = program.BaseHTTPRequestHandler.MessageClass()
@@ -402,11 +415,22 @@ def test_a_request_with_broken_headers_keeps_its_path(
     [
         ([f"X-Target-Url: http://{TOKEN}.invalid/"], "other", True),  # as in a body: no call of it
         ([f"x-api-key: {PLANTED}"], "carried", True),
-        (["no header", f"x-api-key: {PLANTED}"], "carried", True),  # Python reads none after it
+        # Python reads no header after a broken one, so nobody read the body
+        (["no header", f"x-api-key: {PLANTED}"], "carried", False),
+        (["no header", "Content-Length: 3"], "other", False),
+        (["Content-Length : 3"], "other", False),
+        (["X: a\rb", "Content-Length: 3"], "other", False),  # a line end for Python
+        (["X: a", " goes on", "Content-Length: 3"], "other", True),
+        (["Content-Type: multipart/form-data; boundary=a", "Content-Length: 3"], "other", True),
         (["Content-Length: 1", "Content-Length: 2"], "other", False),  # a body that nobody read
         (["Transfer-Encoding: gzip"], "other", False),
         (["Content-Length: 3", "Content-Encoding: gzip"], "other", False),  # nobody searches it
         (["Content-Length: 3", "Content-Encoding: Identity"], "other", True),
+        (
+            ["Content-Length: 3", "Content-Encoding: identity", "Content-Encoding: gzip"],
+            "other",
+            False,
+        ),
         (["Content-Length: 9"], "other", False),  # it ends early
         (["X: " + "a" * 60_000, "Y: " + "a" * 9_000, f"x-api-key: {PLANTED}"], "carried", False),
     ],

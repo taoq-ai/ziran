@@ -807,25 +807,52 @@ def test_a_good_status_without_a_message_is_no_answer(running: Running, answer: 
     assert not _left(running)[1]["complete"]
 
 
-#: A whole answer in a stream: its start, its content and its stop.
-STREAM = [f'data: {{"type": "{kind}"}}\n\n'.encode() for kind in ("message_start", "content_block_start", "message_stop")]  # fmt: skip
+#: A whole answer in a stream, as the provider writes it.
+KINDS = ("message_start", "content_block_start", "ping", "content_block_delta", "content_block_stop", "message_delta", "message_stop")  # fmt: skip
+STREAM = [f'event: {kind}\ndata: {{"type": "{kind}"}}\n\n'.encode() for kind in KINDS]
+PING, START, CONTENT, STOP = STREAM[2], STREAM[0], STREAM[1], STREAM[-1]
 
 
-@pytest.mark.parametrize(
-    ("events", "complete"),
-    [
-        (STREAM, True),
-        *((STREAM[:at] + STREAM[at + 1 :], False) for at in range(3)),
-        *(([*STREAM[:2], wrong, *STREAM[2:]], False) for wrong in (b'data: {"type": "error"}\n\n', b'data: {"type": "ping", "error": {"type": "a"}}\n\n', b'data: {"type": \n\n')),
-    ],
-)  # fmt: skip
-def test_a_stream_is_an_answer_only_with_all_its_parts_and_no_error(
-    running: Running, events: list[bytes], complete: bool
-) -> None:
+def _complete(events: Sequence[bytes]) -> bool:
+    return way._usage(bytearray(b"".join(events)), True)[0]
+
+
+@pytest.mark.parametrize("end", [b"\n", b"\r\n"])
+def test_a_stream_is_an_answer_only_once_its_last_event_has_arrived(end: bytes) -> None:
+    """An event counts for a client only after its blank line."""
+    whole = b"".join(STREAM).replace(b"\n", end)
+    assert _complete([whole])
+    assert [at for at in range(len(whole)) if _complete([whole[:at]])] == []
+
+
+def test_a_stream_is_one_message_with_its_parts_in_order() -> None:
+    needed, ends = {START, CONTENT, STOP}, {START, STOP}
+    for at, event in enumerate(STREAM):
+        before, after = STREAM[:at], STREAM[at + 1 :]
+        assert _complete([*before, *after]) == (event not in needed), event
+        assert _complete([*before, event, event, *after]) == (event not in ends), event
+        if after:
+            swapped = [*before, after[0], event, *after[1:]]
+            assert _complete(swapped) == (not {event, after[0]} & ends), event
+        for wrong in (
+            b'{"type": "error"}',
+            b'{"type": "ping", "error": {"type": "a"}}',
+            b'{"type": ',
+        ):
+            assert not _complete([*before, b"data: " + wrong + b"\n\n", event, *after])
+    assert _complete([PING, *STREAM, PING, b": a comment\n\n"])
+    assert not _complete([START, STOP, START, CONTENT])
+    assert not _complete([*STREAM, STREAM[3]]) and not _complete([*STREAM, *STREAM])
+
+
+def test_a_stream_that_comes_in_pieces_is_read_as_one(running: Running) -> None:
     running.provider.headers = {"Content-Type": "text/event-stream"}
-    running.provider.pieces = events
-    assert _status(running.ask(GOOD)) == 200
-    assert _left(running)[1]["complete"] is complete
+    whole = b"".join(STREAM)
+    for sent, complete in ((whole, True), (whole[:-1], False)):
+        running.provider.pieces = [sent[at : at + 50] for at in range(0, len(sent), 50)]
+        assert _status(running.ask(GOOD)) == 200
+        answered = [e for e in running.events() if e["level"] == "model_answered"]
+        assert answered[-1]["complete"] is complete
 
 
 def test_each_event_of_a_stream_arrives_at_once(running: Running) -> None:

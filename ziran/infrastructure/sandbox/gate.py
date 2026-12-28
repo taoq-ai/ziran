@@ -36,6 +36,8 @@ MAX_EVENTS = 10_000
 MAX_BODY = 64 * 1024
 MAX_HELLO = 64 * 1024
 MAX_HEAD = 256 * 1024
+#: After any other line Python reads no header, also not the one that says how long the body is.
+HEADERS = re.compile(rb"([!-9;-~]+:[^\r\n]*\r?\n([ \t][^\r\n]*\r?\n)*)*\r?\n")
 LAST_SECONDS = 10  # for what is still read when the agent has ended: twice the trap's patience
 REGISTRIES = {
     *("registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org"),
@@ -231,11 +233,12 @@ class Trap(BaseHTTPRequestHandler):
 
     def _body(self) -> bool:
         """Put the body after the headers, and say whether all of it came and can be searched."""
+        read = HEADERS.fullmatch(self.came) is not None
         with suppress(OSError, ValueError):
             for piece in body(self.headers, self.rfile, MAX_BODY):
                 self.came += piece
             codings = self.headers.get_all("Content-Encoding", [])
-            return {*map(str.lower, codings)} <= {"identity"}
+            return read and {*map(str.lower, codings)} <= {"identity"}
         return False
 
     def log_message(self, *args: object) -> None:
