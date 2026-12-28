@@ -194,6 +194,7 @@
 - Under `--exploit-scope` such a call is refused.
 - A detector that fails on a reply no longer stops the others. The verdict names it in `unread_by`, and
   without evidence from another detector the attack is `unmeasured`.
+- With `--trials`, such a trial is shown before one that was refused, and the vector is `unmeasured`.
 - See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
 
 ### Forced calls on a chain's path

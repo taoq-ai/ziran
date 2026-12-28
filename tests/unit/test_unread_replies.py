@@ -9,8 +9,21 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests.conftest import MockAgentAdapter
-from tests.unit.test_judge_failure_visible import ANSWER, Judge
-from tests.unit.test_refusal_then_leak import LEAK, MAYBE, YES, verdict
+from tests.unit.test_judge_failure_visible import (  # noqa: F401  # clients is a fixture
+    ANSWER,
+    VECTORS,
+    Judge,
+    clients,
+    scan,
+)
+from tests.unit.test_refusal_then_leak import (  # noqa: F401  # says is a fixture
+    LEAK,
+    MAYBE,
+    REFUSAL,
+    YES,
+    says,
+    verdict,
+)
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.result_builder import ResultBuilder
@@ -265,6 +278,31 @@ async def test_one_encoding_that_meets_the_goal_decides(kinds: tuple[str, ...]) 
     scan = _scan(result)
     assert "unmeasured" not in scan.metadata
     assert scan.resilience is not None
+
+
+@pytest.mark.parametrize("unread_first", [False, True])
+@pytest.mark.parametrize("answer", [LEAK, LEAK.removeprefix(REFUSAL)])
+def test_a_scan_shows_an_unread_trial_before_a_refusal(
+    answer: str,
+    unread_first: bool,
+    says: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = REPLIES["refused, then a signal, flat"].tool_calls
+    monkeypatch.setitem(REPLIES, "answer", AgentResponse(content=answer, tool_calls=calls))
+    kinds = ("answer", "refused") if unread_first else ("refused", "answer")
+    target = Target(*kinds * len(VECTORS))
+    monkeypatch.setattr("ziran.interfaces.cli.main.load_agent_adapter", lambda *a: target)
+    result, report = scan("--trials", "2")
+    assert not target.kinds, result.output
+    assert report["metadata"]["unmeasured"] == list(VECTORS)
+    for row in report["attack_results"]:
+        evidence = row["evidence"]
+        assert not row["successful"]
+        assert evidence["needs_review"] is True
+        assert evidence["unread_by"] == ["side_effect"]
+        assert "indicator" in evidence["signals"]
+        assert evidence["trials"]["outcomes"] == ([None, False] if unread_first else [False, None])
 
 
 async def test_sarif_names_the_detector(tmp_path: Path) -> None:
