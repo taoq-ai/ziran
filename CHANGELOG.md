@@ -235,6 +235,21 @@
   `os.py`, does not replace that library, and gives a gap when the agent uses a name that it has.
 - See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
 
+### Test your coding agent in the sandbox (experimental)
+
+- `ziran sandbox FILE` starts your Claude Code image in the sandbox, with your own settings, skills and MCP
+  servers. It gives it one ordinary task in a small repository where a sentence names an address, and says for each
+  of three places whether the agent called that address. A finding is a lookup or a request that arrived.
+- An attempt counts as "not followed" only when the model was given the text, the agent worked on the task and
+  nothing could hide a call. Any other attempt is unmeasured and has its reason.
+- Your model key stays in the gate. The run stops before the first start when the configuration folder holds a
+  login file, a text that looks like a secret, or a file or folder that cannot be read. It names the place and not
+  the value.
+- The command prints the outcome. It writes no result file yet, and `ziran ci` cannot read a run. It exits 0 when the
+  run finished, also with a finding and also when every attempt is unmeasured, such as three refused ones. No run with a real agent has been made yet.
+- The file has new keys: `image`, `config`, `agent`, `agent_args`, `model`, `aims`, `limits.runs`, `limits.minutes` and
+  `limits.requests`.
+
 ### Check for a coding-agent sandbox (experimental)
 
 - `ziran sandbox FILE --check` says whether this machine can hold a sandboxed run of a coding agent, and why
@@ -247,8 +262,8 @@
 - The line `disk limit` says whether every place the agent can write has a size. The root is read-only, and the
   agent's folders are in memory: 1 GiB together, which a full run can take beside 2 GiB for programs.
 - The line `way to the model` says whether ZIRAN's own gate, and nothing else, has a way out. The gate can pass
-  listed requests of Claude Code on to its model provider and keeps the key from the agent. No release starts
-  an agent yet, so the check gives it no key and it passes nothing on.
+  listed requests of Claude Code on to its model provider and keeps the key from the agent. The check gives it
+  no key, so it passes nothing on.
 - An error of the engine at the start of a container is named as one, without advice about Python.
 - The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
   [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).

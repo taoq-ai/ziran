@@ -9,14 +9,25 @@
     "POST /v1/messages/count_tokens?beta=true"
   ],
   "answered_here": ["HEAD /api/hello"],
+  "own_hosts": [
+    "api.anthropic.com",
+    "bridge.claudeusercontent.com",
+    "browser-intake-us5-datadoghq.com",
+    "claude.ai",
+    "claude.com",
+    "code.claude.com",
+    "downloads.claude.ai",
+    "http-intake.logs.us5.datadoghq.com",
+    "mcp-proxy.anthropic.com",
+    "platform.claude.com",
+    "sso.claude.com"
+  ],
   "versions": ["2023-06-01"],
   "betas": [
     "context-1m-2025-08-07",
     "context-management-2025-06-27",
     "effort-2025-11-24",
     "interleaved-thinking-2025-05-14",
-    "mid-conversation-output-config-2026-07-01",
-    "structured-outputs-2025-11-13",
     "task-budgets-2026-03-13"
   ],
   "reply_types": ["application/json", "text/event-stream"],

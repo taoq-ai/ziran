@@ -281,7 +281,42 @@ The lists of `claude-code.json` were read from these pages, for the release 2.1.
   `tool-search-tool` did not load.
 
 A beta header that these pages do not name is not on the list. The program has a variable that switches such
-headers off, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. Whether ziran should set it is for the attempt.
+headers off, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`. ziran sets it (part 8).
+
+### 8. What the first attempt measured and read (2026-12-26)
+
+The end of standard input, with a container that reads it, on Docker 29.10.2 and Podman 4.9.3:
+
+- Closing the standard input of `start --attach --interactive` reaches the program in the container on both
+  engines, and its output goes on to its end.
+- When only the `podman` client is killed, the container sees no end. With Docker it does. A killed ziran closes
+  the pipe itself, so its gate sees the end on both.
+- A program that the image does not have: both engines leave the container as `created`. Docker gives it exit
+  code 127 and Podman 0.
+- The gate also records each connection to its door for the model, with port 8080. The first run on a real engine
+  showed it: the count of unread connections took it for one, and every attempt was `lookup_unread`.
+
+Read in the pages of Claude Code, https://code.claude.com/docs/en/: `headless`, `agent-sdk/typescript`,
+`env-vars`, `hooks`, `network-config`, `settings-reference`, `permission-modes`, `mcp`, `skills`, `data-usage`,
+`llm-gateway`, `llm-gateway-protocol`, `permissions` and `tools-reference`:
+
+- `claude -p` ends with 0 or another code. `--output-format stream-json` needs `--verbose`.
+- The event `system/init` lists skills, slash commands, agents, plugins, and MCP servers with a state. It lists no
+  hook. The events of a `SessionStart` hook are always in the stream, with its standard error. Its standard output is
+  told to the model.
+- With `-p`, a settings file that fails the program's own validation is passed over without a word, and MCP
+  servers of `.mcp.json` start without a question. Rules that allow something in a project's settings do not count in a
+  folder without trust.
+- `--bare` skips hooks, skills, MCP servers and `CLAUDE.md`, and "will become the default for `-p`". The load check
+  then says `config_not_loaded`.
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` stops updates, telemetry and error reports, and neither the install of the
+  marketplace nor the check of a fetch. `MCP_CONNECTION_NONBLOCKING=0` makes the start wait for the MCP servers.
+- `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` takes out the headers and fields of features in testing. The preset sets it.
+
+Read in the installed program, 2.1.358, by a search for text in its file: `skipWebFetchPreflight` is there. Of the
+seven listed betas five are there. `mid-conversation-output-config-2026-07-01` and
+`structured-outputs-2025-11-13` are not, and are off the list now. `claude-code-20250219` is there and on no page. The
+program was not started.
 
 ### Not measured
 
@@ -447,12 +482,6 @@ anywhere, so a check for tampering has to work without the trap.
 - https://learn.chatgpt.com/docs/noninteractive (Codex without a terminal): 404. How `codex exec` takes a
   base URL and a key is therefore not read. S6 has to read it.
 - https://developers.openai.com/codex/security redirects to a page about scanning code, not the sandbox.
-- The second half of Claude Code's environment variable page.
-- https://code.claude.com/docs/en/agent-sdk/typescript: the first 100,000 of 350,000 characters. The type
-  of the first event (`SDKSystemMessage`) is beyond that, so which kinds of `config` it lists is not read.
-  The headless page names MCP servers and plugins.
-- https://code.claude.com/docs/en/settings-reference: the index row of `skipWebFetchPreflight` only, not
-  its own entry.
 - The image list of GitHub's Windows runners was not opened.
 - Papers were read as abstracts. Their methods sections were not.
 
