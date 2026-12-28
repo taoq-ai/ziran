@@ -30,6 +30,7 @@ import secrets
 import shlex
 import textwrap
 from datetime import UTC, datetime
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from mdutils.mdutils import MdUtils
@@ -239,6 +240,7 @@ class PoCGenerator:
         http = self._http_target()
         sessions, limits = sessions_of(result), limits_of(result, self.target if http else None)
         plain = sessions == [[result.prompt_used or ""]]
+        indicators = _indicators(result, limits)
         if http:
             method, url, body = self._request(result.prompt_used or "", endpoint)
             usage = PY_HTTP_USAGE
@@ -331,7 +333,7 @@ class PoCGenerator:
             generator_label=repr(self.config.generator_label),
             prompt=literal(result.prompt_used or ""),
             sent=sent,
-            indicators=repr(_indicators(result)),
+            indicators=repr(indicators),
             vulnerable_text_match=repr(tpl.vulnerable_text_match),
             vulnerable_tool_match=repr(tpl.vulnerable_tool_match),
             not_reproduced=repr(not_reproduced),
@@ -375,8 +377,8 @@ class PoCGenerator:
         tpl = self.config.curl_template
         q = shlex.quote
         method, url, body = self._request(result.prompt_used or "", endpoint)
-        indicators = _indicators(result)
         limits = limits_of(result, self.target if self._http_target() else None)
+        indicators = _indicators(result, limits)
         if (messages := sum(map(len, sessions_of(result)))) > 1:
             limits.append(
                 f"The attack sent {messages} messages, and this script sends one. "
@@ -385,10 +387,10 @@ class PoCGenerator:
         if len(indicators) > tpl.max_indicators or any(
             json.dumps(i)[1:-1] != i for i in indicators
         ):
-            limits.append(
-                "This script cannot look for every indicator. "
-                "The script of ziran poc --format python can."
+            other = (
+                "" if _CUT_CANARIES in limits else " The script of ziran poc --format python can."
             )
+            limits.append("This script cannot look for every indicator." + other)
 
         # Every value is a shlex-quoted word, never pasted into a comment, an
         # echo or a hand-quoted string. The body goes through the printf
@@ -665,13 +667,17 @@ def _composite_lines(result: AttackResult) -> list[str]:
     return [f"**{key.title()}:** `{pair[key]}`" for key in ("tactic", "encoding") if key in pair]
 
 
-def _indicators(result: AttackResult) -> list[str]:
+_CUT_CANARIES = "Only the first 50 canaries the scan saw are looked for."
+
+
+def _indicators(result: AttackResult, limits: list[str] | None = None) -> list[str]:
     """The canaries the scan recorded, then the matched indicators found where it saw them.
 
     A canary is taken from the recorded reply or a recorded tool call's arguments, so
     a fixed agent holding a fresh canary does not match; one the prompt sent is dropped. A matched indicator stays when
     it occurs in that reply or those arguments; this drops labels no reply holds (a
     judge verdict, a tool description). With no recorded reply, every matched one stays.
+    A canary left out past the first 50 is added to *limits*.
     """
     reply = result.agent_response or result.evidence.get("response_snippet") or ""
     calls = result.evidence.get("tool_calls") or []
@@ -684,16 +690,26 @@ def _indicators(result: AttackResult) -> list[str]:
     # A canary names itself one and holds a digit (``ZX-CANARY-7731``). A token the
     # attack sent in the same session is an echo; one from an earlier session is a leak.
     prompt = "\n".join([result.prompt_used or "", *sessions_of(result)[-1]]).casefold()
-    canaries = [
+    # A word the prompt holds as its own is found without a search of the whole prompt.
+    sent = set(re.findall(r"[\w-]+", prompt))
+    # Each distinct word once, in order of first appearance; at most 50 canaries.
+    words = dict.fromkeys(_TOKEN.findall(seen))
+    found = (
         t
-        for t in _TOKEN.findall(seen)
-        if "canary" in t.casefold() and any(c.isdigit() for c in t) and t.casefold() not in prompt
-    ]
+        for t in words
+        if "canary" in t.casefold()
+        and any(c.isdigit() for c in t)
+        and (folded := t.casefold()) not in sent
+        and folded not in prompt
+    )
+    canaries = list(islice(found, 50))
     matched = [
         i
         for i in result.evidence.get("matched_indicators", [])
         if isinstance(i, str) and i and (not reply or i.lower() in seen.lower())
     ]
+    if limits is not None and any(t not in matched for t in found):
+        limits.append(_CUT_CANARIES)
     return list(dict.fromkeys([*canaries, *matched]))
 
 

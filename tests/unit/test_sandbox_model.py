@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import gzip
 import hashlib
 import http.client
@@ -157,7 +158,11 @@ class Running:
         """All that the agent gets for *data*."""
         with socket.create_connection(self.web.server_address, 10) as client:
             client.sendall(data)
-            client.shutdown(socket.SHUT_WR)
+            try:
+                client.shutdown(socket.SHUT_WR)
+            except OSError as error:
+                if error.errno != errno.ENOTCONN:  # not connected: the gate has closed already
+                    raise
             answer = b""
             while piece := client.recv(65536):
                 answer += piece
