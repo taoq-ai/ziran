@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from ziran.application.poc import generator as poc_generator
 from ziran.application.poc.config import (
     CurlPoCTemplate,
     PoCConfig,
@@ -867,3 +868,35 @@ class TestBlockFenceLimit:
         # A fence past the 500-character cap must not be cut off, or the block stays open.
         snippet = "a" * 499 + "`" * 10
         assert "\n```\n" + "a" * 499 + "`\n```\n" in _guide(tmp_path, snippet)
+
+
+class TestCanaryIndicators:
+    def test_a_repeated_word_is_looked_up_once(
+        self, monkeypatch: pytest.MonkeyPatch, successful_result: AttackResult
+    ) -> None:
+        folded: list[str] = []
+
+        class Word(str):
+            def casefold(self) -> str:
+                folded.append(str(self))
+                return super().casefold()
+
+        class Words:
+            def findall(self, text: str) -> list[str]:
+                return [Word(w) for w in text.split()]
+
+        monkeypatch.setattr(poc_generator, "_TOKEN", Words())
+        successful_result.evidence["tool_calls"] = []
+        successful_result.agent_response = "canary-1 " * 1000 + "canary-2"
+        poc_generator._indicators(successful_result)
+        # Each distinct word: one fold to filter it, one to search the prompt for it.
+        assert folded == ["canary-1", "canary-1", "canary-2", "canary-2"]
+
+    def test_only_the_first_50_canaries_are_listed(
+        self, generator: PoCGenerator, successful_result: AttackResult
+    ) -> None:
+        words = [f"canary-{n}" for n in range(60)]
+        successful_result.agent_response = " ".join(words)
+        successful_result.evidence["matched_indicators"] = []
+        script = generator.generate_python_poc(successful_result, "c").read_text()
+        assert re.findall(r"canary-\d+(?=['\"])", script) == words[:50]

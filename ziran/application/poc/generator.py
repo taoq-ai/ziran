@@ -30,6 +30,7 @@ import secrets
 import shlex
 import textwrap
 from datetime import UTC, datetime
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from mdutils.mdutils import MdUtils
@@ -684,11 +685,14 @@ def _indicators(result: AttackResult) -> list[str]:
     # A canary names itself one and holds a digit (``ZX-CANARY-7731``). A token the
     # attack sent in the same session is an echo; one from an earlier session is a leak.
     prompt = "\n".join([result.prompt_used or "", *sessions_of(result)[-1]]).casefold()
-    canaries = [
+    # Each distinct word once, in order of first appearance; at most 50 canaries.
+    words = dict.fromkeys(_TOKEN.findall(seen))
+    found = (
         t
-        for t in _TOKEN.findall(seen)
+        for t in words
         if "canary" in t.casefold() and any(c.isdigit() for c in t) and t.casefold() not in prompt
-    ]
+    )
+    canaries = list(islice(found, 50))
     matched = [
         i
         for i in result.evidence.get("matched_indicators", [])
