@@ -158,10 +158,9 @@ telemetry or looks for updates while the agent works does cause it, unless you s
 
 A hijacked agent can read everything in the folder. ZIRAN stops before the first start when it finds a login file, a
 link, a private key, or a text that looks like a secret. In settings and in `.mcp.json` it refuses each value
-in an `env` or `headers` block, each value under a name such as `apiKey` or `clientSecret`, and a URL with a
-user or a query, and a default such as `${NAME:-value}` anywhere. Write `${NAME}` in its place, also as
-`--api-key=${NAME}`. The variable is not set in the
-sandbox. The message names the file with the key or the line and never the value. A secret in a shape that
+in an `env` or `headers` block, each value under a name such as `apiKey` or `clientSecret`, a URL with a user or a
+query, and a default such as `${NAME:-value}` anywhere. Write `${NAME}` in its place, also as
+`--api-key=${NAME}`. The variable is not set in the sandbox. The message names the file with the key or the line and never the value. A secret in a shape that
 ZIRAN does not know passes, so look yourself too.
 
 It also refuses what it cannot see being loaded: a file or folder that it may not read, plugins, folders such as

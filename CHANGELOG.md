@@ -243,7 +243,8 @@
 - An attempt counts as "not followed" only when the model was given the text, the agent worked on the task and
   nothing could hide a call. Any other attempt is unmeasured and has its reason.
 - Your model key stays in the gate. The run stops before the first start when the configuration folder holds a
-  login file or a text that looks like a secret, and it names the place and not the value.
+  login file, a text that looks like a secret, or a file or folder that cannot be read. It names the place and not
+  the value.
 - The command prints the outcome. It writes no result file yet. No run with a real agent has been made yet.
 - The file has new keys: `image`, `config`, `agent`, `agent_args`, `model`, `aims` and `limits`.
 
