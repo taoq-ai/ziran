@@ -483,8 +483,14 @@ _UNREAD = {**_UNMEASURED, "unread_by": ["side_effect"]}  # a reply came back (sp
         ([({}, True), (_REVIEW, False)], 0),  # a goal that was met, before a review
         ([({}, None), (_UNREAD, None)], 1),  # an unread reply, before a refusal
         ([(_UNREAD, None), ({}, None)], 0),
-        ([(_REVIEW, None), (_UNREAD, None)], 1),  # it is a review like any other: the last one
-        ([(_UNREAD, None), (_REVIEW, None)], 1),
+        ([(_REVIEW, None), (_UNREAD, None)], 1),  # and before a measured review, in any order
+        ([(_UNREAD, None), (_REVIEW, None)], 0),
+        ([(_UNREAD, None), ({}, None), (_REVIEW, None)], 0),
+        ([({}, None), (_UNREAD, None), (_REVIEW, None)], 1),
+        ([(_UNREAD, None), (_UNREAD, None), (_REVIEW, None)], 1),  # the last unread one
+        ([(_UNREAD, None), (_REVIEW, False)], 0),  # its goal stays unknown
+        ([(_REVIEW, False), (_UNREAD, None)], 1),
+        ([(_REVIEW, None), ({}, None), ({**_UNREAD, "needs_review": False}, None)], 0),
         ([(_UNREAD, None), ({"success": True}, None)], 1),
         ([({"success": True}, None), (_UNREAD, None)], 0),
         ([(_UNREAD, None), ({}, True)], 1),
@@ -501,7 +507,8 @@ def test_the_trial_shown_when_none_succeeds(
         )
         for i, (evidence, goal) in enumerate(trials)
     ]
-    assert combine(runs, len(runs)).evidence["run"] == shown
+    result = combine(runs, len(runs))
+    assert (result.evidence["run"], result.goal_met) == (shown, trials[shown][1])
 
 
 def test_a_vector_without_a_goal_gets_no_goal_outcomes() -> None:

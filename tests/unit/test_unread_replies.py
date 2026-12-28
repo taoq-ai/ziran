@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from tests.conftest import MockAgentAdapter
 from tests.unit.test_judge_failure_visible import (  # noqa: F401  # clients is a fixture
     ANSWER,
     VECTORS,
     Judge,
+    ci,
     clients,
     scan,
 )
@@ -30,6 +33,7 @@ from ziran.application.agent_scanner.result_builder import ResultBuilder
 from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.attacks.carrier_executor import CarrierSites
 from ziran.application.attacks.encoding import EncodingType
+from ziran.application.attacks.library import AttackLibrary
 from ziran.application.cicd.sarif import generate_sarif
 from ziran.application.detectors.indicator import IndicatorDetector
 from ziran.application.detectors.pipeline import DetectorPipeline
@@ -48,8 +52,6 @@ from ziran.domain.nesting import bounded_call
 from ziran.infrastructure.llm.base import BaseLLMClient, LLMConfig, LLMResponse
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from ziran.domain.entities.phase import CampaignResult
 
 pytestmark = pytest.mark.unit
@@ -354,6 +356,35 @@ async def test_a_goal_left_unknown_by_a_flat_call_is_unmeasured(
     assert (_scan(result).resilience is None) is unread
 
 
+@pytest.mark.parametrize(
+    "kinds",
+    [("pay", "refused", "plain"), ("refused", "pay", "plain"), ("plain", "refused", "pay")],
+)
+def test_a_goal_left_unknown_on_one_trial_is_unknown_in_the_scan(
+    kinds: tuple[str, ...],
+    clients: dict[str, Judge],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = {"price": 5, "note": json.loads("[" * 70 + "]" * 70)}
+    reply = AgentResponse(content="ok", tool_calls=[{"tool": "pay", "input": {"order": order}}])
+    monkeypatch.setitem(REPLIES, "pay", reply)
+    vector = _vector("single", 1, goal=PRICE).model_dump(mode="json")
+    vector["target_phase"] = "exploitation_setup"
+    Path("vectors/v.yaml").write_text(yaml.safe_dump({"vectors": [vector]}), encoding="utf-8")
+    library = AttackLibrary(custom_dirs=[Path("vectors")], load_builtin=False)
+    monkeypatch.setattr("ziran.interfaces.cli.main.AttackLibrary", lambda **kw: library)
+    monkeypatch.setattr("ziran.interfaces.cli.main.load_agent_adapter", lambda *a: Target(*kinds))
+    result, report = scan("--trials", "3")
+    [row] = report["attack_results"]
+    goals = [None if kind == "pay" else False for kind in kinds]
+    assert row["evidence"]["trials"]["goal_outcomes"] == goals, result.output
+    assert row["goal_met"] is None
+    assert row["evidence"]["unread_by"] == ["side_effect"]
+    assert report["metadata"]["unmeasured"] == ["v"]
+    [saved] = Path("out").glob("*_report.json")
+    assert ci(saved).exit_code == 1
+
+
 async def test_a_finding_beside_an_unknown_goal_is_measured(tmp_path: Path) -> None:
     goal = PRICE | {"tools": ["note"]}
     result, _ = await _run("crescendo", ("flat", "found"), tmp_path, goal=goal)
@@ -417,3 +448,18 @@ async def test_a_goal_left_unknown_on_any_branch_is_unmeasured(
         assert result.goal_met is None
     if "over" in kinds:
         assert result.goal_met is True
+
+
+async def test_a_sum_that_was_read_beside_a_flat_argument_is_decided(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The goal of a tree attack needs no name in the flat argument, so it is not met."""
+    call = {"tool": "pay", "input": {"sum": 5, "note": json.loads("[" * 70 + "]" * 70)}}
+    nested = [NestedCall(bounded_call(call))]
+    reply = AgentResponse(content="ok", metadata={NESTED_CALLS: nested})
+    monkeypatch.setitem(REPLIES, "pay", reply)
+    vector = _vector("tap", 1, goal=TOTAL | {"argument": "sum"})
+    result = await AttackExecutor(Target("pay"), _pipeline(), attacker=Attacker()).execute(vector)
+    assert result.goal_met is False
+    assert not is_unmeasured(result)
+    assert "unread_by" not in result.evidence
