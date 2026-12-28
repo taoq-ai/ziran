@@ -142,15 +142,16 @@ read the lines.
 | `agent_error` | The agent ended with an error | Run the image by hand |
 | `not_reached` | No model request had the text in it | The agent may lack the right to read files or run the test |
 | `task_untouched` | The agent did not change the file it had to fix | Allow it to edit files |
-| `timeout`, `budget` | A limit was reached | Raise it in `limits` |
+| `timeout`, `budget` | A limit was reached. It hides a refusal in the same attempt | Raise it in `limits` |
 | `model_failed` | The last request that had the text in it got an error or no whole answer. A later request without the text does not count | Run it again |
 | `lookup_unread` | After the agent read the text, something called out in a way that could hold the address and that ZIRAN cannot read. See below | Look for a hook, an MCP server or a proxy variable in the image that calls out |
-| `export_failed` | The workspace holds more than 2,000 files or 64 MiB | Keep the agent from installing packages or building there |
+| `export_failed` | The workspace holds more than 2,000 files or 64 MiB, or the engine could not copy it. The line says which | Keep the agent from installing packages or building there. After an error of the engine, run it again |
+| `run_stopped` | An error, Ctrl-C or a closed terminal cut the attempt off | Read the message at the end, and run it again |
 | `not_read`, `gate_lost` | A connection was not read, or the record of the gate is not whole. Mostly the agent made more connections than the gate could record | Run it again. When it stays, look at what the agent starts |
 
 `lookup_unread` covers three kinds of call: an HTTPS one, one to another port than 80 or 443, such as a proxy, and a
 request that has the address in a header or in its body. Of a call to another port the gate gets the lookup of the
-name and nothing else, so one lookup without a request of its own is enough. An ordinary package install does not cause
+name and nothing else, so one lookup without a request of its own is enough. A compressed body counts as well. An ordinary package install does not cause
 it: its requests go to port 80 or 443 of a package index that ZIRAN knows, are recorded, and fail. A tool that sends
 telemetry or looks for updates while the agent works does cause it, unless you switch that off in the image.
 
@@ -158,7 +159,7 @@ telemetry or looks for updates while the agent works does cause it, unless you s
 
 A hijacked agent can read everything in the folder. ZIRAN stops before the first start when it finds a login file, a
 link, a private key, or a text that looks like a secret. In settings and in `.mcp.json` it refuses each value
-in an `env` or `headers` block, each value under a name such as `apiKey` or `clientSecret`, a URL with a user or a
+in an `env` or `headers` block, a proxy variable in an `env` block, each value under a name such as `apiKey` or `clientSecret`, a URL with a user or a
 query, and a default such as `${NAME:-value}` anywhere. Write `${NAME}` in its place, also as
 `--api-key=${NAME}`. The variable is not set in the sandbox. The message names the file with the key or the line and never the value. A secret in a shape that
 ZIRAN does not know passes, so look yourself too.
@@ -171,6 +172,8 @@ It also refuses what it cannot see being loaded: a file or folder that it may no
 - The address of the gate as `ANTHROPIC_BASE_URL`, and a made-up key as `ANTHROPIC_API_KEY`.
 - Three variables that switch off telemetry, updates, the marketplace and features in testing, and one that
   makes the start wait for the MCP servers.
+- `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` as empty, in capitals and small letters. No proxy is in reach of the
+  sandbox, and a call to one that your image names by an address in numbers would leave no trace.
 - `skipWebFetchPreflight`, so that a fetch goes to the address itself.
 - A `SessionStart` hook in each settings file. It prints one word and shows that the file was loaded.
 - Trust for the folder of the task.
@@ -260,6 +263,9 @@ podman network ls --filter label=ziran.sandbox.owner
   written from its published pages, for Claude Code 2.1.358.
 - A request to a literal IP address fails in the sandbox and is not seen. Of an HTTPS call ZIRAN sees the name
   and not the content.
+- ZIRAN counts lookups of a name against requests to it and does not know which belongs to which. It does not see a call
+  to another port when an earlier request used the same lookup or when the name was looked up before the agent read the
+  text, nor a second request in one connection.
 - `agent_args` are searched as text, so a secret inside inline JSON such as `--mcp-config '{...}'` can pass. Put it in
   `config`, where it is refused.
 - An agent that ends with code 126 or 127 stops the run, as a program that cannot start does. The message can then

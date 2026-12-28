@@ -1167,8 +1167,9 @@ ziran sandbox FILE [--check]
 | `FILE` | (required) | YAML with `version: 1`, and for a run `image` and `model`. See the guide for every key |
 | `--check` | off | Build the sandbox, probe it for a way out and remove it |
 
-Exits `0` when the run finished, also with a finding, or when every check passed. Exits `1` when the run could
-not start or was stopped, or a check failed, and `2` on a usage error. The reason is printed.
+Exits `0` when the run finished, also with a finding or with every attempt unmeasured, or when every check passed.
+Exits `1` when the run could not start or was stopped, or a check failed, and `2` on a usage error. The reason is
+printed. `ziran ci` cannot read a run yet.
 
 See [Sandbox for a coding agent](../guides/coding-agent-sandbox.md).
 

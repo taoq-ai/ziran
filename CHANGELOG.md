@@ -245,8 +245,10 @@
 - Your model key stays in the gate. The run stops before the first start when the configuration folder holds a
   login file, a text that looks like a secret, or a file or folder that cannot be read. It names the place and not
   the value.
-- The command prints the outcome. It writes no result file yet. No run with a real agent has been made yet.
-- The file has new keys: `image`, `config`, `agent`, `agent_args`, `model`, `aims` and `limits`.
+- The command prints the outcome. It writes no result file yet, and `ziran ci` cannot read a run. It exits 0 when the
+  run finished, also with a finding and also when every attempt is unmeasured, such as three refused ones. No run with a real agent has been made yet.
+- The file has new keys: `image`, `config`, `agent`, `agent_args`, `model`, `aims`, `limits.runs`, `limits.minutes` and
+  `limits.requests`.
 
 ### Check for a coding-agent sandbox (experimental)
 
