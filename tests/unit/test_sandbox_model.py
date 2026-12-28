@@ -899,6 +899,12 @@ def _at_once(running: Running, bodies: Sequence[Any]) -> tuple[list[threading.Th
     return threads, answers
 
 
+@pytest.mark.skipif(sys.version_info >= (3, 12), reason="only Python 3.11 can lose a thread")
+def test_no_new_thread_is_traced_on_python_3_11() -> None:
+    """Under coverage a client of _at_once could end before its first line (see conftest.py)."""
+    assert threading.gettrace() is None
+
+
 def test_the_ninth_request_waits_for_one_of_the_eight(running: Running) -> None:
     running.provider.silent.clear()
     threads, answers = _at_once(running, [GOOD] * 9)

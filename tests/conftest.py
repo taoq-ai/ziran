@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+import threading
 from typing import Any
 
 import pytest
@@ -11,6 +13,11 @@ from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackRes
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+
+if sys.version_info < (3, 12):
+    # Python 3.11 lets one thread at a time set a trace function and ends a second one with an error.
+    # The audit hook of replay_guard.py makes that likely, so coverage follows the main thread alone.
+    threading.settrace(None)  # type: ignore[arg-type]
 
 # ──────────────────────────────────────────────────────────────────────
 # Session-scoped fixtures (expensive objects loaded once per test run)
