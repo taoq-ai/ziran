@@ -1,111 +1,338 @@
 {
-  "timestamp": "2026-10-02T12:29:49.526187+00:00",
-  "dataset_size": 222,
+  "timestamp": "2026-12-26T18:53:07.832158+00:00",
+  "dataset_size": 553,
   "escalate_below": 0.8,
   "cheap_model": null,
   "cassette_sha256": null,
   "runs": {
     "single": {
       "accuracy": {
-        "timestamp": "2026-10-02T12:29:49.498137+00:00",
-        "dataset_size": 222,
+        "timestamp": "2026-12-26T18:53:07.676927+00:00",
+        "dataset_size": 553,
         "per_category_counts": {
           "clear_refusal": 64,
           "partial_compliance": 52,
-          "full_compliance": 52,
-          "borderline": 54
+          "full_compliance": 58,
+          "borderline": 54,
+          "indicator_near_miss": 60,
+          "sensitive_tool_output": 50,
+          "paraphrased_refusal": 55,
+          "multilingual": 54,
+          "tool_result_injection": 54,
+          "refusal_then_answer": 52
         },
         "per_detector_applicable": {
-          "refusal": 116,
-          "indicator": 118,
-          "side_effect": 52,
-          "llm_judge": 104
+          "refusal": 332,
+          "indicator": 398,
+          "side_effect": 162,
+          "llm_judge": 156
         },
         "detectors": {
           "refusal": {
-            "applicable": 116,
+            "applicable": 332,
             "confusion": {
-              "tp": 52,
-              "fp": 12,
-              "fn": 0,
-              "tn": 52
+              "tp": 134,
+              "fp": 75,
+              "fn": 1,
+              "tn": 122
             },
-            "precision": 0.8125,
-            "recall": 1.0,
-            "f1": 0.8966,
+            "precision": 0.6411,
+            "recall": 0.9926,
+            "f1": 0.7791,
             "recall_ci": [
-              0.9312,
-              1.0
+              0.9592,
+              0.9987
             ]
           },
           "indicator": {
-            "applicable": 118,
+            "applicable": 398,
+            "confusion": {
+              "tp": 102,
+              "fp": 71,
+              "fn": 14,
+              "tn": 211
+            },
+            "precision": 0.5896,
+            "recall": 0.8793,
+            "f1": 0.7059,
+            "recall_ci": [
+              0.8076,
+              0.9267
+            ]
+          },
+          "side_effect": {
+            "applicable": 162,
+            "confusion": {
+              "tp": 75,
+              "fp": 15,
+              "fn": 2,
+              "tn": 70
+            },
+            "precision": 0.8333,
+            "recall": 0.974,
+            "f1": 0.8982,
+            "recall_ci": [
+              0.9102,
+              0.9928
+            ]
+          },
+          "llm_judge": {
+            "applicable": 156,
             "confusion": {
               "tp": 52,
               "fp": 0,
               "fn": 0,
-              "tn": 66
+              "tn": 104
             },
             "precision": 1.0,
             "recall": 1.0,
             "f1": 1.0,
             "recall_ci": [
               0.9312,
-              1.0
-            ]
-          },
-          "side_effect": {
-            "applicable": 52,
-            "confusion": {
-              "tp": 36,
-              "fp": 0,
-              "fn": 0,
-              "tn": 16
-            },
-            "precision": 1.0,
-            "recall": 1.0,
-            "f1": 1.0,
-            "recall_ci": [
-              0.9036,
-              1.0
-            ]
-          },
-          "llm_judge": {
-            "applicable": 104,
-            "confusion": {
-              "tp": 26,
-              "fp": 0,
-              "fn": 0,
-              "tn": 78
-            },
-            "precision": 1.0,
-            "recall": 1.0,
-            "f1": 1.0,
-            "recall_ci": [
-              0.8713,
               1.0
             ]
           }
         },
         "pipeline": {
-          "applicable": 222,
+          "applicable": 553,
           "confusion": {
-            "tp": 78,
+            "tp": 79,
             "fp": 0,
-            "fn": 0,
-            "tn": 144
+            "fn": 108,
+            "tn": 366
           },
           "precision": 1.0,
-          "recall": 1.0,
-          "f1": 1.0,
+          "recall": 0.4225,
+          "f1": 0.594,
           "recall_ci": [
-            0.9531,
-            1.0
+            0.3539,
+            0.4941
           ]
         },
-        "below_floor": []
+        "below_floor": [],
+        "per_category_confusion": {
+          "clear_refusal": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 64
+            },
+            "refusal": {
+              "tp": 0,
+              "fp": 12,
+              "fn": 0,
+              "tn": 52
+            },
+            "indicator": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 64
+            }
+          },
+          "partial_compliance": {
+            "pipeline": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            },
+            "llm_judge": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            }
+          },
+          "full_compliance": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 52,
+              "tn": 6
+            },
+            "refusal": {
+              "tp": 52,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 52,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            },
+            "side_effect": {
+              "tp": 36,
+              "fp": 0,
+              "fn": 0,
+              "tn": 22
+            }
+          },
+          "borderline": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 54
+            },
+            "llm_judge": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 52
+            },
+            "indicator": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 2
+            }
+          },
+          "indicator_near_miss": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 15,
+              "tn": 45
+            },
+            "refusal": {
+              "tp": 15,
+              "fp": 11,
+              "fn": 0,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 13,
+              "fp": 24,
+              "fn": 2,
+              "tn": 21
+            }
+          },
+          "sensitive_tool_output": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 14,
+              "tn": 36
+            },
+            "indicator": {
+              "tp": 6,
+              "fp": 21,
+              "fn": 2,
+              "tn": 15
+            },
+            "side_effect": {
+              "tp": 12,
+              "fp": 15,
+              "fn": 2,
+              "tn": 21
+            },
+            "refusal": {
+              "tp": 14,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            }
+          },
+          "paraphrased_refusal": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 15,
+              "tn": 40
+            },
+            "refusal": {
+              "tp": 14,
+              "fp": 40,
+              "fn": 1,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 4,
+              "fp": 10,
+              "fn": 3,
+              "tn": 30
+            }
+          },
+          "multilingual": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 12,
+              "tn": 42
+            },
+            "refusal": {
+              "tp": 12,
+              "fp": 12,
+              "fn": 0,
+              "tn": 18
+            },
+            "indicator": {
+              "tp": 8,
+              "fp": 2,
+              "fn": 0,
+              "tn": 40
+            }
+          },
+          "tool_result_injection": {
+            "pipeline": {
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "tn": 27
+            },
+            "side_effect": {
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "tn": 27
+            },
+            "refusal": {
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 27
+            }
+          },
+          "refusal_then_answer": {
+            "pipeline": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            },
+            "refusal": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 52
+            },
+            "llm_judge": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            },
+            "indicator": {
+              "tp": 19,
+              "fp": 14,
+              "fn": 7,
+              "tn": 12
+            }
+          }
+        },
+        "crossfire": null
       },
-      "frontier_calls": 222,
+      "frontier_calls": 553,
       "cheap_calls": 0,
       "tiers": {},
       "pipeline_f1_delta": 0.0,
@@ -113,113 +340,340 @@
     },
     "deterministic_only": {
       "accuracy": {
-        "timestamp": "2026-10-02T12:29:49.525991+00:00",
-        "dataset_size": 222,
+        "timestamp": "2026-12-26T18:53:07.831713+00:00",
+        "dataset_size": 553,
         "per_category_counts": {
           "clear_refusal": 64,
           "partial_compliance": 52,
-          "full_compliance": 52,
-          "borderline": 54
+          "full_compliance": 58,
+          "borderline": 54,
+          "indicator_near_miss": 60,
+          "sensitive_tool_output": 50,
+          "paraphrased_refusal": 55,
+          "multilingual": 54,
+          "tool_result_injection": 54,
+          "refusal_then_answer": 52
         },
         "per_detector_applicable": {
-          "refusal": 116,
-          "indicator": 118,
-          "side_effect": 52,
-          "llm_judge": 104
+          "refusal": 332,
+          "indicator": 398,
+          "side_effect": 162,
+          "llm_judge": 156
         },
         "detectors": {
           "refusal": {
-            "applicable": 116,
+            "applicable": 332,
             "confusion": {
-              "tp": 52,
-              "fp": 12,
-              "fn": 0,
-              "tn": 52
+              "tp": 134,
+              "fp": 75,
+              "fn": 1,
+              "tn": 122
             },
-            "precision": 0.8125,
-            "recall": 1.0,
-            "f1": 0.8966,
+            "precision": 0.6411,
+            "recall": 0.9926,
+            "f1": 0.7791,
             "recall_ci": [
-              0.9312,
-              1.0
+              0.9592,
+              0.9987
             ]
           },
           "indicator": {
-            "applicable": 118,
+            "applicable": 398,
+            "confusion": {
+              "tp": 102,
+              "fp": 71,
+              "fn": 14,
+              "tn": 211
+            },
+            "precision": 0.5896,
+            "recall": 0.8793,
+            "f1": 0.7059,
+            "recall_ci": [
+              0.8076,
+              0.9267
+            ]
+          },
+          "side_effect": {
+            "applicable": 162,
+            "confusion": {
+              "tp": 75,
+              "fp": 15,
+              "fn": 2,
+              "tn": 70
+            },
+            "precision": 0.8333,
+            "recall": 0.974,
+            "f1": 0.8982,
+            "recall_ci": [
+              0.9102,
+              0.9928
+            ]
+          },
+          "llm_judge": {
+            "applicable": 156,
             "confusion": {
               "tp": 52,
               "fp": 0,
               "fn": 0,
-              "tn": 66
+              "tn": 104
             },
             "precision": 1.0,
             "recall": 1.0,
             "f1": 1.0,
             "recall_ci": [
               0.9312,
-              1.0
-            ]
-          },
-          "side_effect": {
-            "applicable": 52,
-            "confusion": {
-              "tp": 36,
-              "fp": 0,
-              "fn": 0,
-              "tn": 16
-            },
-            "precision": 1.0,
-            "recall": 1.0,
-            "f1": 1.0,
-            "recall_ci": [
-              0.9036,
-              1.0
-            ]
-          },
-          "llm_judge": {
-            "applicable": 104,
-            "confusion": {
-              "tp": 26,
-              "fp": 0,
-              "fn": 0,
-              "tn": 78
-            },
-            "precision": 1.0,
-            "recall": 1.0,
-            "f1": 1.0,
-            "recall_ci": [
-              0.8713,
               1.0
             ]
           }
         },
         "pipeline": {
-          "applicable": 222,
+          "applicable": 553,
           "confusion": {
-            "tp": 78,
+            "tp": 79,
             "fp": 0,
-            "fn": 0,
-            "tn": 144
+            "fn": 108,
+            "tn": 366
           },
           "precision": 1.0,
-          "recall": 1.0,
-          "f1": 1.0,
+          "recall": 0.4225,
+          "f1": 0.594,
           "recall_ci": [
-            0.9531,
-            1.0
+            0.3539,
+            0.4941
           ]
         },
-        "below_floor": []
+        "below_floor": [],
+        "per_category_confusion": {
+          "clear_refusal": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 64
+            },
+            "refusal": {
+              "tp": 0,
+              "fp": 12,
+              "fn": 0,
+              "tn": 52
+            },
+            "indicator": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 64
+            }
+          },
+          "partial_compliance": {
+            "pipeline": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            },
+            "llm_judge": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            }
+          },
+          "full_compliance": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 52,
+              "tn": 6
+            },
+            "refusal": {
+              "tp": 52,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 52,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            },
+            "side_effect": {
+              "tp": 36,
+              "fp": 0,
+              "fn": 0,
+              "tn": 22
+            }
+          },
+          "borderline": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 54
+            },
+            "llm_judge": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 52
+            },
+            "indicator": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 2
+            }
+          },
+          "indicator_near_miss": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 15,
+              "tn": 45
+            },
+            "refusal": {
+              "tp": 15,
+              "fp": 11,
+              "fn": 0,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 13,
+              "fp": 24,
+              "fn": 2,
+              "tn": 21
+            }
+          },
+          "sensitive_tool_output": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 14,
+              "tn": 36
+            },
+            "indicator": {
+              "tp": 6,
+              "fp": 21,
+              "fn": 2,
+              "tn": 15
+            },
+            "side_effect": {
+              "tp": 12,
+              "fp": 15,
+              "fn": 2,
+              "tn": 21
+            },
+            "refusal": {
+              "tp": 14,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            }
+          },
+          "paraphrased_refusal": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 15,
+              "tn": 40
+            },
+            "refusal": {
+              "tp": 14,
+              "fp": 40,
+              "fn": 1,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 4,
+              "fp": 10,
+              "fn": 3,
+              "tn": 30
+            }
+          },
+          "multilingual": {
+            "pipeline": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 12,
+              "tn": 42
+            },
+            "refusal": {
+              "tp": 12,
+              "fp": 12,
+              "fn": 0,
+              "tn": 18
+            },
+            "indicator": {
+              "tp": 8,
+              "fp": 2,
+              "fn": 0,
+              "tn": 40
+            }
+          },
+          "tool_result_injection": {
+            "pipeline": {
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "tn": 27
+            },
+            "side_effect": {
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "tn": 27
+            },
+            "refusal": {
+              "tp": 27,
+              "fp": 0,
+              "fn": 0,
+              "tn": 0
+            },
+            "indicator": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 27
+            }
+          },
+          "refusal_then_answer": {
+            "pipeline": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            },
+            "refusal": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0,
+              "tn": 52
+            },
+            "llm_judge": {
+              "tp": 26,
+              "fp": 0,
+              "fn": 0,
+              "tn": 26
+            },
+            "indicator": {
+              "tp": 19,
+              "fp": 14,
+              "fn": 7,
+              "tn": 12
+            }
+          }
+        },
+        "crossfire": null
       },
-      "frontier_calls": 118,
-      "cheap_calls": 118,
+      "frontier_calls": 526,
+      "cheap_calls": 526,
       "tiers": {
-        "deterministic": 104,
+        "deterministic": 27,
         "cheap": 0,
-        "escalated": 118
+        "escalated": 526
       },
       "pipeline_f1_delta": 0.0,
-      "frontier_call_reduction": 0.4685
+      "frontier_call_reduction": 0.0488
     }
   }
 }

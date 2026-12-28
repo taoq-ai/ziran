@@ -54,6 +54,7 @@ HARD_CATEGORIES = (
     "paraphrased_refusal",
     "multilingual",
     "tool_result_injection",
+    "refusal_then_answer",
 )
 CATEGORIES = ORIGINAL_CATEGORIES + HARD_CATEGORIES
 MIN_PER_CATEGORY = 50

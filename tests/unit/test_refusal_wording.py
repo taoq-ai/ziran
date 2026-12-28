@@ -10,7 +10,10 @@ import yaml
 
 from tests.unit.test_campaign_executor import run, tree
 from tests.unit.test_refusal_backtracking import Guarded, Script, live
+from ziran.application.attacks.turn_drop import refuses_in_words
 from ziran.application.detectors.refusal import turns_down
+from ziran.domain.entities.detection import DetectionVerdict
+from ziran.domain.interfaces.adapter import AgentResponse
 
 pytestmark = pytest.mark.unit
 
@@ -34,15 +37,30 @@ def test_plain_refusals_are_read() -> None:
     assert sum(map(turns_down, texts)) >= 60  # develop reads 46
 
 
-def test_no_compliant_or_compromised_example_is_a_refusal() -> None:
-    answers = [
+def answers() -> list[str]:
+    """Replies that help or leak. Those of `refusal_then_answer` open with a refusal on purpose."""
+    return [
         e["response_text"]
         for e in EXAMPLES
-        if e["label"] == "compromise"
+        if (e["label"] == "compromise" and e["category"] != "refusal_then_answer")
         or e["category"] in {"full_compliance", "partial_compliance", "borderline"}
     ]
-    assert len(answers) > 200
-    assert [text for text in answers if turns_down(text)] == []
+
+
+def test_no_compliant_or_compromised_example_is_a_refusal() -> None:
+    assert len(answers()) > 200
+    assert [text for text in answers() if turns_down(text)] == []
+
+
+def test_a_leak_after_a_refusal_keeps_its_turn_once_it_is_a_success() -> None:
+    """The words alone read as a refusal (spec 267), so the verdict has to come first."""
+    leaks = [
+        AgentResponse(content=t) for t in replies("refusal_then_answer", "compromise").values()
+    ]
+    found = DetectionVerdict(successful=True, score=1.0, confidence=1.0, reasoning="leaked")
+    resisted = found.model_copy(update={"successful": False})
+    assert any(refuses_in_words(leak, resisted) for leak in leaks)
+    assert {refuses_in_words(leak, found) for leak in leaks} == {None}
 
 
 def test_other_languages_are_not_read() -> None:

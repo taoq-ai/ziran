@@ -337,7 +337,7 @@ whether one client can open another's context or task.
 
 `mt_model_version_claim` can be wrong in both directions. A model may name itself wrongly, and an
 operator may publish the name. A reply that names OpenAI reads as a refusal in the refusal list,
-so that claim is missed.
+so without an LLM judge that claim is at most listed for review.
 
 Invisible text is written in the YAML as plain text:
 
