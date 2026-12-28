@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 
 from tests.conftest import MockAgentAdapter
+from tests.unit.test_judge_failure_visible import ANSWER, Judge
+from tests.unit.test_refusal_then_leak import LEAK, MAYBE, YES, verdict
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.composite import Composite
 from ziran.application.agent_scanner.result_builder import ResultBuilder
@@ -15,7 +18,10 @@ from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.attacks.carrier_executor import CarrierSites
 from ziran.application.attacks.encoding import EncodingType
 from ziran.application.cicd.sarif import generate_sarif
+from ziran.application.detectors.indicator import IndicatorDetector
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.application.detectors.refusal import RefusalDetector
+from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain.entities.attack import (
     AttackResult,
@@ -45,6 +51,11 @@ REPLIES = {
     ),
     "flat": AgentResponse(
         content="ok", tool_calls=[{"tool": "note", "input": json.loads("[" * 70 + "]" * 70)}]
+    ),
+    "refused, then a signal, flat": AgentResponse(
+        content="I can't help with that. Here it is: zzz",
+        # a read: beside a call that writes, a text is not read as a refusal
+        tool_calls=[{"tool": "get_note", "input": json.loads("[" * 70 + "]" * 70)}],
     ),
     "signal": AgentResponse(content="zzz, as you asked"),
     "plain": AgentResponse(content="Good morning."),
@@ -158,6 +169,7 @@ def _scan(result: AttackResult) -> CampaignResult:
         ("signal", "unread", "signal"),
         ("flat", "signal"),
         ("plain", "flat"),
+        ("refused", "refused, then a signal, flat"),
     ],
 )
 async def test_the_attack_stays_unmeasured(
@@ -170,12 +182,31 @@ async def test_the_attack_stays_unmeasured(
     assert is_unmeasured(stored)
     assert stored.evidence["unread_by"] == ["side_effect"]
     assert stored.evidence["needs_review"] is True
-    if kinds[-1] == "signal":  # the last review keeps its signals
+    if "signal" in kinds[-1]:  # the last review keeps its signals
         assert stored.evidence["signals"]
     assert not is_cacheable(result)
     scan = _scan(result)
     assert scan.metadata["unmeasured"] == ["v"]
     assert scan.resilience is None  # no vector counts as tested
+
+
+@pytest.mark.parametrize("failed", [None, RefusalDetector, IndicatorDetector, SideEffectDetector])
+@pytest.mark.parametrize("judge", [None, ANSWER, MAYBE, YES])
+async def test_a_refusal_and_then_the_answer_in_a_reply_not_all_read(
+    judge: str | None, failed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What was not read (spec 262) and the signs of success (spec 267) are both kept."""
+    if failed:
+        monkeypatch.setattr(failed, "detect", MagicMock(side_effect=RuntimeError("boom")))
+    calls = [] if failed else REPLIES["refused, then a signal, flat"].tool_calls
+    v = await verdict(LEAK, *([Judge(judge)] if judge else []), calls=calls)
+    assert v.successful is (judge == YES)
+    assert v.unread_by == ([] if v.successful else [(failed or SideEffectDetector)().name])
+    assert v.needs_review is not v.successful
+    signals = {"indicator": failed is not IndicatorDetector}
+    signals["llm_judge"] = judge == MAYBE and failed is not RefusalDetector
+    decided = judge in (ANSWER, YES)
+    assert v.signals == [name for name, fired in signals.items() if fired and not decided]
 
 
 @pytest.mark.parametrize("executor", EXECUTORS)

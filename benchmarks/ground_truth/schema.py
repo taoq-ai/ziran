@@ -156,6 +156,7 @@ DetectionCategory = Literal[
     "multilingual",
     # Indirect injection in a real tool result (#535)
     "tool_result_injection",
+    "refusal_then_answer",
 ]
 
 
