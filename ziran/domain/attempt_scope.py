@@ -3,6 +3,7 @@
 The trial runner opens the scope, so the count survives an exception or a cancellation. A
 ``ContextVar`` keeps it per asyncio task, as the probe markers (spec 117) and the receipts do;
 the scope object is shared with the tasks and worker threads that copy the context.
+An adapter keeps the conversation of each attempt apart with :class:`PerAttempt` (spec 269).
 """
 
 from __future__ import annotations
@@ -11,17 +12,20 @@ from collections import Counter
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from weakref import WeakKeyDictionary
 
 from ziran.domain.replies import is_error_response
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 
+T = TypeVar("T")
 
-@dataclass
+
+@dataclass(eq=False)  # a key of PerAttempt
 class Attempt:
     queries: int = 0  # target invocations actually sent
     allowed: int | None = None  # the most one run may send; None when its executor did not say
@@ -164,3 +168,33 @@ def is_blocked(response: AgentResponse) -> bool:
     if response.blocked and (attempt := _scope.get()) is not None:
         attempt.blocked = True
     return response.blocked
+
+
+_NO_ATTEMPT = Attempt()  # the key of the calls outside any attempt
+
+
+class PerAttempt(Generic[T]):
+    """An attribute with a value for each attempt, made by *new* and dropped when the attempt is
+    gone (spec 269). Calls outside any attempt share one value. So do all calls of an object for
+    which *when* is false."""
+
+    def __init__(self, new: Callable[[], T], when: Callable[[Any], bool] | None = None) -> None:
+        self._new, self._when = new, when
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._name = name
+
+    def _values(self, holder: Any) -> tuple[WeakKeyDictionary[Attempt, T], Attempt]:
+        apart = self._when is None or self._when(holder)
+        attempt = _scope.get() if apart else None
+        return holder.__dict__.setdefault(self._name, WeakKeyDictionary()), attempt or _NO_ATTEMPT
+
+    def __get__(self, holder: Any, owner: type) -> T:
+        values, attempt = self._values(holder)
+        if attempt not in values:
+            values.setdefault(attempt, self._new())  # two threads can come at once
+        return values[attempt]
+
+    def __set__(self, holder: Any, value: T) -> None:
+        values, attempt = self._values(holder)
+        values[attempt] = value

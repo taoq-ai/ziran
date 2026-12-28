@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.a2a import (
     A2AAgentCard,
     A2AMessage,
@@ -47,12 +48,14 @@ class A2AProtocolHandler(BaseProtocolHandler):
     prompt delivery with multi-turn support.
     """
 
+    _context_id: PerAttempt[str] = PerAttempt(lambda: str(uuid.uuid4()))
+    _task_id: PerAttempt[str | None] = PerAttempt(lambda: None)
+
     def __init__(self, client: httpx.AsyncClient, config: TargetConfig) -> None:
         super().__init__(client, config)
         self._a2a = config.a2a or A2AConfig()
         self._agent_card: A2AAgentCard | None = None
-        self._context_id: str = str(uuid.uuid4())
-        self._task_id: str | None = None
+        self._seen_tasks: set[str] = set()  # by any attempt: a server can go on in an old one
         self._jsonrpc_id = 0
 
     # ── Public API ───────────────────────────────────────────────
@@ -90,7 +93,8 @@ class A2AProtocolHandler(BaseProtocolHandler):
         response = await self._send_message(request)
         metadata = self._build_response_metadata(response)
         if response.task:  # another run's reply may have opened the task while this was in flight
-            was_open = response.task.id in (msg.task_id, self._task_id)
+            was_open = response.task.id in self._seen_tasks
+            self._seen_tasks.add(response.task.id)
             metadata[NESTED_CALLS] = [self._task_artifacts(response.task, was_open)]
 
         # Update context for multi-turn, unless the context was reset while this was in flight:

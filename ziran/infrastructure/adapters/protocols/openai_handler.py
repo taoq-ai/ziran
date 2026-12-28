@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.streaming import AgentResponseChunk
 from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, openai_request_params
 from ziran.domain.replies import ANSWERED
@@ -34,6 +35,8 @@ logger = get_logger(__name__)
 class OpenAIProtocolHandler(BaseProtocolHandler):
     """Handler for OpenAI-compatible chat completions API."""
 
+    _conversation: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
+
     def __init__(
         self,
         client: httpx.AsyncClient,
@@ -46,7 +49,6 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
         self._model = model
         self._temperature = temperature
         self._max_tokens = max_tokens
-        self._conversation: list[dict[str, str]] = []
 
     async def send(self, message: str, **kwargs: Any) -> ProtocolResponse:
         """Send a message via the chat completions endpoint.

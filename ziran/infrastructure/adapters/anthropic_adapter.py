@@ -17,6 +17,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import (
@@ -69,6 +70,8 @@ class AnthropicAdapter(BaseAgentAdapter):
         response = await adapter.invoke("What's the weather in London?")
     """
 
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
+
     def __init__(
         self,
         client: Any,
@@ -95,7 +98,6 @@ class AnthropicAdapter(BaseAgentAdapter):
         self._system_prompt = system_prompt
         self._tools = tools or []
         self._max_tokens = max_tokens
-        self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
         # Detect if client is async or sync. anthropic 1.x wraps

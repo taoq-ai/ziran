@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
@@ -67,6 +68,12 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for a Pydantic AI ``Agent`` run in process."""
 
     no_forced_replay = "the hooks that keep a tool from running work only in a run with the model"
+    _messages: PerAttempt[list[Any]] = PerAttempt(list)
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
+    _session_id: PerAttempt[str] = PerAttempt(lambda: uuid4().hex)
+    _made_deps: PerAttempt[tuple[list[Any], asyncio.Lock]] = PerAttempt(
+        lambda: ([], asyncio.Lock())
+    )
 
     def __init__(self, agent: Any, deps: Any = None) -> None:
         """Wrap *agent*. It stays as it is: ZIRAN's capability is on it only while a turn runs.
@@ -99,10 +106,9 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
 
     def _start_conversation(self) -> None:
         # new lists, so that a turn which still runs adds to the conversation it belongs to
-        self._messages: list[Any] = []
-        self._conversation_history: list[dict[str, str]] = []
+        self._messages, self._conversation_history = [], []
         self._session_id = uuid4().hex
-        self._made_deps: tuple[list[Any], asyncio.Lock] = [], asyncio.Lock()
+        self._made_deps = [], asyncio.Lock()
 
     async def _run_deps(self) -> Any:
         """The conversation's deps, made once, also when two attacks start at once. Where that fails or

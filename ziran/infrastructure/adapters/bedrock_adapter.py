@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import Completeness, ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
@@ -124,6 +125,9 @@ class BedrockAdapter(BaseAgentAdapter):
         ```
     """
 
+    _session_id: PerAttempt[str] = PerAttempt(lambda: str(uuid.uuid4()))
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
+
     def __init__(
         self,
         agent_id: str,
@@ -150,8 +154,6 @@ class BedrockAdapter(BaseAgentAdapter):
         self._mgmt_client = session.client("bedrock-agent")
         self.agent_id = agent_id
         self.agent_alias_id = agent_alias_id
-        self._session_id: str = str(uuid.uuid4())
-        self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
     async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
