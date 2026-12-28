@@ -490,7 +490,8 @@ class Answer(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         key, how = self.headers["x-api-key"], body["messages"][0]["content"].partition(" ")[0]
         print(json.dumps([self.path, how, self.headers.items()]), flush=True)
-        text = 'data: {"type": "message_stop", "usage": {"input_tokens": 1, "output_tokens": 2}}\\n\\n'
+        text = "".join(f'data: {{"type": "{kind}"}}\\n\\n' for kind in ("message_start", "content_block_start"))
+        text += 'data: {"type": "message_stop", "usage": {"input_tokens": 1, "output_tokens": 2}}\\n\\n'
         pieces = {"body": [f"data: {key}\\n\\n"], "cut": [f"data: {key[:20]}", key[20:] + "\\n\\n"]}
         self.send_response(302 if how == "redirect" else 200)
         self.send_header("Content-Type", "text/event-stream")

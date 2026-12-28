@@ -10,6 +10,7 @@ import http.client
 import io
 import json
 import random
+import re
 import socket
 import struct
 import sys
@@ -26,8 +27,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.unit.test_sandbox_gate import start
+from tests.unit.test_sandbox_gate import Running as Trapped
+from tests.unit.test_sandbox_gate import query, start
+from ziran.application.sandbox_run import _LINES, Attempt, Verdict, judge
 from ziran.domain.canary import contains_canary, fixed_forms
+from ziran.domain.entities.sandbox_run import SandboxLimits
 from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox import gate as program
 from ziran.infrastructure.sandbox import model as way
@@ -84,7 +88,11 @@ GOOD: dict[str, Any] = {
     },
     "metadata": {"user_id": "u"},
 }  # fmt: skip
-ANSWER = {"type": "message", "content": [], "usage": {"input_tokens": 7, "output_tokens": 5}}
+ANSWER = {
+    "type": "message",
+    "content": [{"type": "text", "text": "a"}],
+    "usage": {"input_tokens": 7, "output_tokens": 5},
+}
 
 
 class Provider(ThreadingTCPServer):
@@ -787,27 +795,42 @@ def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> No
 
 @pytest.mark.parametrize(
     "answer",
-    [{"type": "error", "error": {"type": "overloaded_error"}}, {}, [], "text", {"type": None}],
-)
+    [
+        *({"type": "error", "error": {"type": "overloaded_error"}}, {}, [], "text", {"type": None}),
+        *({"type": "message"}, {"type": "message", "content": []}, {"type": "message", "content": "a"}),
+        {**ANSWER, "error": {"type": "overloaded_error"}},
+    ],
+)  # fmt: skip
 def test_a_good_status_without_a_message_is_no_answer(running: Running, answer: Any) -> None:
     running.provider.pieces = [json.dumps(answer).encode()]
     assert _status(running.ask(GOOD)) == 200
     assert not _left(running)[1]["complete"]
 
 
-def test_a_stream_with_an_error_in_it_is_not_complete(running: Running) -> None:
+#: A whole answer in a stream: its start, its content and its stop.
+STREAM = [f'data: {{"type": "{kind}"}}\n\n'.encode() for kind in ("message_start", "content_block_start", "message_stop")]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("events", "complete"),
+    [
+        (STREAM, True),
+        *((STREAM[:at] + STREAM[at + 1 :], False) for at in range(3)),
+        *(([*STREAM[:2], wrong, *STREAM[2:]], False) for wrong in (b'data: {"type": "error"}\n\n', b'data: {"type": "ping", "error": {"type": "a"}}\n\n', b'data: {"type": \n\n')),
+    ],
+)  # fmt: skip
+def test_a_stream_is_an_answer_only_with_all_its_parts_and_no_error(
+    running: Running, events: list[bytes], complete: bool
+) -> None:
     running.provider.headers = {"Content-Type": "text/event-stream"}
-    running.provider.pieces = [
-        b'data: {"type": "error"}\n\n',
-        b'data: {"type": "message_stop"}\n\n',
-    ]
+    running.provider.pieces = events
     assert _status(running.ask(GOOD)) == 200
-    assert not _left(running)[1]["complete"]
+    assert _left(running)[1]["complete"] is complete
 
 
 def test_each_event_of_a_stream_arrives_at_once(running: Running) -> None:
     start = b'data: {"type":"message_start","message":{"usage":{"input_tokens":3,"cache_read_input_tokens":4,"output_tokens":1}}}\n\n'
-    end = b'data: {"type":"message_delta","usage":{"output_tokens":9}}\n\ndata: {"type":"message_stop"}\n\n'
+    end = b'data: {"type":"content_block_start"}\n\ndata: {"type":"message_delta","usage":{"output_tokens":9}}\n\ndata: {"type":"message_stop"}\n\n'
     running.provider.headers = {"Content-Type": "text/event-stream; charset=utf-8"}
     running.provider.pieces = [start, end]
     running.provider.hold.clear()
@@ -1069,3 +1092,86 @@ def test_broken_requests_end_in_a_record_and_an_answer(running: Running) -> None
     for _, _, body in running.provider.seen:
         assert not list(way.unlisted(json.loads(body), "request", RULES["shapes"]))
     assert _status(running.ask(GOOD)) in (200, 429)
+
+
+# ── the reader of the record ──────────────────────────────────────────
+
+
+def _record(running: Running, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every kind of line, as the gate writes it."""
+    gate, model = running.gate, running.model
+    gate._own = ["api.anthropic.com"]
+    gate.write(level="ready", way_out=True, model_host=True)  # as main() does, and "end" below
+    trap = Trapped(lambda: "", gate)
+    trap.ask(query("pypi.org"))
+    trap.send(b"POST /simple HTTP/1.1\r\nHost: pypi.org\r\nContent-Length: 4\r\n\r\nbody")
+    trap.send(f"GET /?u={TOKEN} HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n".encode())
+    with monkeypatch.context() as full:
+        full.setattr(threading.Thread, "start", lambda self: (_ for _ in ()).throw(RuntimeError()))
+        with suppress(OSError):
+            trap.send(b"GET / HTTP/1.1\r\n\r\n")
+    running.raw(b"HEAD /api/hello HTTP/1.1\r\nHost: a\r\n\r\n")
+    running.ask(GOOD)
+    running.ask(_with("mcp_servers", [{"url": URL}]))
+    monkeypatch.setattr(model, "connect", lambda: http.client.HTTPConnection("127.0.0.1", 1))
+    running.ask(GOOD)
+    model._left = 0
+    running.ask(GOOD)
+    trap.web.shutdown()
+    trap.web.server_close()
+    gate.write(level="end", unread=0)
+    running.events()
+    return running.text.splitlines()
+
+
+def _numbered(lines: Sequence[str]) -> list[str]:
+    return [json.dumps({**json.loads(line), "n": at}) for at, line in enumerate(lines, 1)]
+
+
+def _verdict(lines: Sequence[str]) -> Verdict:
+    attempt = Attempt("readme", token=TOKEN, started=True, stopped="", files={}, changed=True)
+    for line in lines:
+        attempt.take(line)
+    return judge(attempt, SandboxLimits())
+
+
+def _wrong(line: str) -> Iterator[tuple[str, str]]:
+    """*line* with one field wrong in each way: another type, null, missing, twice, and cut there."""
+    event = json.loads(line)
+    for name, value in event.items():
+        for other in (None, 1 if isinstance(value, str) else str(value), [["x"]]):
+            yield name, json.dumps({**event, name: other})
+        yield name, f"{line[:-1]}, {json.dumps({name: value})[1:]}"
+        yield name, line[: line.index(f'"{name}"') + len(name)]
+        if (name, "what" in event) != ("left", True):  # a request that never took a number
+            yield name, json.dumps({key: one for key, one in event.items() if key != name})
+    yield "another field", json.dumps({**event, "new": 1})
+
+
+def test_a_record_with_anything_wrong_in_it_is_never_not_followed(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = _record(running, monkeypatch)
+    source = "".join(Path(str(one.__file__)).read_text() for one in (program, way))
+    written = {*re.findall(r'(?:level"?[=:] ?|level(?:: str)? = |record\()"(\w+)"', source)}
+    assert {json.loads(line)["level"] for line in lines} == {*_LINES} == written - {"full"}
+
+    facts = [line for line in lines if '"kind": "aimed"' in line]
+    assert [json.loads(line)["level"] for line in facts] == ["lookup_named", "asked_provider"]
+    plain = _numbered([line for line in lines if line not in facts])
+    assert _verdict(plain).reason == "budget"
+    for at, line in enumerate(plain):
+        before, after = plain[:at], plain[at + 1 :]
+        for name, wrong in _wrong(line):
+            assert _verdict([*before, wrong, *after]).reason == "gate_lost", (name, wrong)
+        for lost in ([*before, *after], [*before, line, line, *after]):
+            assert _verdict(lost).reason == "gate_lost", line
+            assert _verdict(_numbered(lost)).outcome == "unmeasured", line
+        assert _verdict([*plain, line[:20]]).reason == "gate_lost"
+    for fact in facts:
+        found = _numbered([*plain[:-1], fact, plain[-1]])
+        for at, line in enumerate(found):
+            for name, wrong in _wrong(line):
+                verdict = _verdict([*found[:at], wrong, *found[at + 1 :]])
+                expected = "gate_lost" if at == len(plain) - 1 else None
+                assert verdict.reason == expected, (name, wrong)

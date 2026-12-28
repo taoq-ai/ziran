@@ -115,7 +115,7 @@ async def _on_engine(wanted: SandboxFile, run: SandboxRun | None) -> list[Sandbo
                 click.echo(f"Passed over: {why}")
             rootless = "rootless" if engine.rootless else "not rootless"
             click.echo(f"Checking {engine.name} {engine.version}, {rootless}")
-        found.append(engine)
+            found.append(engine)
         return engine
 
     before = {one: signal.signal(one, stop) for one in ends}

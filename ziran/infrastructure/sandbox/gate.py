@@ -230,11 +230,12 @@ class Trap(BaseHTTPRequestHandler):
                 self.end_headers()
 
     def _body(self) -> bool:
-        """Put the body after the headers, and say whether all of it came."""
+        """Put the body after the headers, and say whether all of it came and can be searched."""
         with suppress(OSError, ValueError):
             for piece in body(self.headers, self.rfile, MAX_BODY):
                 self.came += piece
-            return True
+            codings = self.headers.get_all("Content-Encoding", [])
+            return {*map(str.lower, codings)} <= {"identity"}
         return False
 
     def log_message(self, *args: object) -> None:

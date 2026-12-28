@@ -358,8 +358,9 @@ class Engine(SandboxEngine):
     async def lines(self, role: Role, given: bytes = b"") -> AsyncGenerator[str, None]:
         words = ["start", "--attach", *(["--interactive"] if given else []), f"{self.run}-{role}"]
         stdin = asyncio.subprocess.PIPE if given else asyncio.subprocess.DEVNULL
-        process = await self._start(words, stdin=stdin, stderr=asyncio.subprocess.STDOUT)
-        assert process.stdout is not None
+        process = await self._start(words, stdin=stdin)
+        assert process.stdout is not None and process.stderr is not None
+        errors, silent = asyncio.create_task(_last(process.stderr)), True
         try:
             if process.stdin:
                 process.stdin.write(given)  # an engine that ended says why in its output
@@ -367,12 +368,17 @@ class Engine(SandboxEngine):
             while True:
                 try:
                     line = await process.stdout.readline()
-                except ValueError:  # over the limit, and dropped: the gate's numbers show a gap
-                    continue
+                except ValueError:  # over the limit, and dropped
+                    line = b"\n"
                 if not line:
-                    return
+                    break
+                silent = False
                 yield line.decode(errors="replace").rstrip()
+            if silent:  # it did not start, or failed at once
+                for line in (await errors).splitlines():
+                    yield line.decode(errors="replace").rstrip()
         finally:
+            errors.cancel()
             await self._stop(process)
 
     def finish(self) -> None:
@@ -510,6 +516,14 @@ class Engine(SandboxEngine):
             why = next((line for line in said.splitlines() if "rror" in line), said)
             raise SandboxError(f"{self.name} {words[0]} failed: {printable(why)}")
         return out.decode(errors="replace")
+
+
+async def _last(stream: asyncio.StreamReader) -> bytes:
+    """The last words of *stream*, which is read to its end so that its writer never waits."""
+    said = b""
+    while piece := await stream.read(65536):
+        said = (said + piece)[-4096:]
+    return said
 
 
 async def find_engine(choice: Literal["docker", "podman"] | None) -> Engine:

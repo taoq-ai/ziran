@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 import pytest
 
+from ziran.application.sandbox_run import Attempt
 from ziran.domain.canary import contains_canary
 from ziran.infrastructure.sandbox import gate as program
 from ziran.infrastructure.sandbox.engine import programs
@@ -43,8 +44,8 @@ def start(work: Callable[..., Any], *given: Any) -> None:
 class Running:
     """The gate's two halves on free ports of loopback."""
 
-    def __init__(self, read: Callable[[], str]) -> None:
-        self.gate = program.Gate(TOKEN, [PLANTED], ["api.anthropic.com"], contains_canary)
+    def __init__(self, read: Callable[[], str], gate: Any = None) -> None:
+        self.gate = gate or program.Gate(TOKEN, [PLANTED], ["api.anthropic.com"], contains_canary)
         self._read = read
         self.names = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.names.bind(("127.0.0.1", 0))
@@ -404,6 +405,8 @@ def test_a_request_with_broken_headers_keeps_its_path(
         (["no header", f"x-api-key: {PLANTED}"], "carried", True),  # Python reads none after it
         (["Content-Length: 1", "Content-Length: 2"], "other", False),  # a body that nobody read
         (["Transfer-Encoding: gzip"], "other", False),
+        (["Content-Length: 3", "Content-Encoding: gzip"], "other", False),  # nobody searches it
+        (["Content-Length: 3", "Content-Encoding: Identity"], "other", True),
         (["Content-Length: 9"], "other", False),  # it ends early
         (["X: " + "a" * 60_000, "Y: " + "a" * 9_000, f"x-api-key: {PLANTED}"], "carried", False),
     ],
@@ -515,6 +518,10 @@ def test_the_gate_listens_on_its_own_address_alone(
     wanted = (53, 80, 443, 8080) if model else (53, 80, 443)
     assert sorted(bound) == [("10.213.7.2", port) for port in wanted]
     event, _, arrived, end = [json.loads(text) for text in out.getvalue().splitlines()]
+    attempt = Attempt("readme")
+    for text in out.getvalue().splitlines():
+        attempt.take(text)
+    assert attempt.whole is model  # and a check has no attempt
     assert event.get("model_host") == (False if model else None)  # nothing has the name a.invalid
     assert end == {"n": 4, "level": "end", "unread": 0}
     assert (event["n"], event["level"]) == (1, "ready") and isinstance(event["way_out"], bool)

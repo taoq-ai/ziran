@@ -36,6 +36,9 @@ _LOGINS = {".credentials.json", "credentials.json", "auth.json", ".claude.json",
 _LOGINS |= {".git-credentials", ".npmrc", ".pypirc"}
 _SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
 _SHOWN = re.compile(r"\.claude/(settings(\.local)?\.json|CLAUDE\.md|hooks/.+|skills/[^/]+/.+)")
+#: Nothing behind a proxy is in reach, and of a call to one in numbers the gate would see nothing.
+_PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+_NO_PROXY = "sets a proxy, and a call to it can leave no trace. Leave it out"
 _MOST_FILES, _MOST_BYTES = 1000, 16 << 20
 _MARK = "ziran-loaded-"
 
@@ -96,6 +99,9 @@ def _values(value: Any, at: str = "", kind: str = "") -> Iterator[str]:
         if _secret_in(" ".join(word for word in words if isinstance(word, str))):
             yield f"{at}.command".lstrip(".")
         for name, inner in value.items():
+            if kind == "env" and name.upper() in _PROXIES and inner:
+                yield f"{at}.{name}"
+                continue
             inside = name if name in ("env", "headers") and isinstance(inner, dict) else ""
             yield from _values(inner, f"{at}.{name}".lstrip("."), inside or _held(kind, name))
     elif kind and value not in ("", None) and not re.fullmatch(_REFERENCE, str(value)):
@@ -118,7 +124,9 @@ def _held(kind: str, name: str) -> str:
     return kind if kind in ("env", "headers") else "name" if _KEY_NAME.search(name) else ""
 
 
-def _parsed(text: str) -> dict[str, Any]:
+def parsed(text: str) -> dict[str, Any]:
+    """The one JSON object in *text*. Raises ValueError for anything else, and for a key given twice."""
+
     def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         if len({name for name, _ in pairs}) < len(pairs):
             raise ValueError("a key that is there twice")
@@ -143,8 +151,10 @@ def _wrong(place: str, data: bytes) -> Iterator[str]:
     try:
         text = data.decode()
         if place in _SETTINGS or place == ".mcp.json":
-            settings = _parsed(text)
-            yield from (f"{at} holds a value. Write ${{NAME}}" for at in _values(settings))
+            settings = parsed(text)
+            for at in _values(settings):
+                proxy = at.rpartition(".")[2].upper() in _PROXIES
+                yield f"{at} {_NO_PROXY if proxy else 'holds a value. Write ${NAME}'}"
             if {"enabledPlugins", "extraKnownMarketplaces"} & {*settings}:
                 yield "ziran cannot show that the agent loads a plugin"
             for name in ("hooks", "mcpServers"):
@@ -240,12 +250,13 @@ def not_loaded(
     for event in events:
         if event.get("subtype") == "init":
             begun = begun or event
-        said += str(event.get("stderr", ""))
-    skills = {str(name) for name in listed("skills")}
+        said += text if isinstance(text := event.get("stderr"), str) else ""
+    skills = {name for name in listed("skills") if isinstance(name, str)}
     servers = {
-        str(one.get("name"))
+        name
         for one in listed("mcp_servers")
         if isinstance(one, dict) and one.get("status") == "connected"
+        if isinstance(name := one.get("name"), str)
     }
     lost = [place for place, mark in marks.items() if mark not in said]
     lost += [f"the skill {name}" for name, names in config.skills.items() if not names & skills]
@@ -271,4 +282,6 @@ def variables(gate: str, placeholder: str) -> dict[str, str]:
         # it drops fields that the gate would refuse
         "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
         "MCP_CONNECTION_NONBLOCKING": "0",  # so its first event has the state of every server
+        # the image may set them, and nothing uses NO_PROXY without them
+        **{name: "" for proxy in _PROXIES for name in (proxy, proxy.lower())},
     }

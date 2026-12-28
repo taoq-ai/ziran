@@ -126,20 +126,23 @@ def _plain(body: bytes, headers: Message) -> bytes:
 
 
 def _usage(whole: bytearray, stream: bool) -> tuple[bool, int, int]:
-    """Whether an answer has its end, and the tokens that the provider reports, in and out."""
+    """Whether an answer is a message with content, from its start to its end and with no error, and
+    the tokens that the provider reports, in and out."""
     texts = [line[5:] for line in whole.splitlines() if line.startswith(b"data:")]
+    needed = {"message_start", "content_block_start", "message_stop"} if stream else {"message"}
     kinds, tokens_in, tokens_out = set(), 0, 0
     for text in texts if stream else [whole]:
-        with suppress(ValueError, RecursionError, AttributeError, TypeError):
+        try:
             event = json.loads(text)
-            kinds.add(event.get("type"))
             used = event.get("usage") or (event.get("message") or {}).get("usage") or {}
             read = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
             tokens_in = max(tokens_in, sum(used.get(name) or 0 for name in read))
             tokens_out = max(tokens_out, used.get("output_tokens") or 0)
-    # an error can come with status 200, and is no answer
-    ended = ("message_stop" if stream else "message") in kinds and "error" not in kinds
-    return ended, tokens_in, tokens_out
+            content = stream or (isinstance(event["content"], list) and event["content"])
+            kinds.add(event["type"] if content and not event.get("error") else "error")
+        except (ValueError, RecursionError, AttributeError, TypeError, KeyError):
+            kinds.add("error")  # also with status 200
+    return needed <= kinds and "error" not in kinds, tokens_in, tokens_out
 
 
 class Model:

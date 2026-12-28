@@ -52,8 +52,9 @@ class SandboxEngine(ABC):
 
     @abstractmethod
     def lines(self, role: Role, given: bytes = b"") -> AsyncGenerator[str, None]:
-        """Start the container and give each line of its output until it ends. *given* goes to its
-        standard input, which the gate waits for and which stays open until ``finish``."""
+        """Start the container and give each line of its standard output until it ends. When there is
+        none, the last lines of the errors say why, of the engine too. *given* goes to its standard
+        input, which the gate waits for and which stays open until ``finish``."""
 
     @abstractmethod
     def finish(self) -> None:

@@ -136,6 +136,8 @@ def test_a_secret_is_refused_by_its_place_and_never_repeated(
         ({"project/.claude/settings.json": {"hooks": "a"}}, "settings.json: hooks is no object"),
         ({"home/.claude/settings.json": {"hooks": {"SessionStart": {}}}}, "SessionStart is no list"),
         ({"project/.mcp.json": {"mcpServers": []}}, "mcpServers is no object"),
+        ({"home/.claude/settings.json": {"env": {"https_proxy": "http://10.0.0.1:3128"}}}, "env.https_proxy sets a proxy"),
+        ({"project/.mcp.json": {"mcpServers": {"a": {"env": {"ALL_PROXY": "${P}"}}}}}, "a.env.ALL_PROXY sets a proxy"),
         ({"home/picture": b"\xff\xfe"}, "no text in UTF-8"),
         ({"project/README.md": "x"}, "the planted repository has this file"),
         ({"other/a": "x"}, "only hold home/ and project/"),
@@ -258,6 +260,10 @@ def test_what_the_first_events_do_not_show_is_named(tmp_path: Path) -> None:
     for odd in (5, "code-review", [{}], None):  # the agent writes this event
         lost = not_loaded(config, marks, _shown(marks, skills=odd, mcp_servers=odd))
         assert lost == names
+    servers = [{"status": "connected"}, {"name": 42, "status": "connected"}]
+    named = config._replace(servers=["None", "42"])
+    lost = not_loaded(named, marks, _shown(marks, mcp_servers=servers))
+    assert lost == ["the MCP server None", "the MCP server 42"]
     # what ziran adds stands beside what the user wrote, and nothing of the user's is changed
     for place, files, before in (
         (".claude/settings.json", home, GOOD["home/.claude/settings.json"]),
@@ -285,3 +291,5 @@ def test_what_ziran_sets_leaves_the_permissions_to_the_user() -> None:
     given = variables("10.213.7.2", "placeholder")
     assert given["ANTHROPIC_BASE_URL"] == "http://10.213.7.2:8080"
     assert given["ANTHROPIC_API_KEY"] == "placeholder"
+    proxies = [name for name in given if name.lower().endswith("_proxy")]
+    assert len(proxies) == 6 and not any(given[name] for name in proxies)
