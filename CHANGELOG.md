@@ -40,10 +40,23 @@ Run this release once and review the result before you let it block a merge.
 
 `ziran scan` and `ziran ci`:
 
-- **Target files.** A file whose `rest.extra_body` has a key with the name of `rest.message_field` is refused, and
-  the scan exits `1`. Its fixed value went out instead of every attack, so earlier scans of it tested nothing.
-  Remove the key and scan again. A file that already had `roles` or `objects` at its top level is checked now, where
-  these keys were ignored.
+- **Target files.** Some files that 0.49.1 accepted are refused now, before any request, and the command exits `1`.
+  This holds for every command that reads a target file. Check yours with `ziran validate`.
+  - **`body`, `inputs` and `attack_input` under `rest`.** 0.49.1 ignored these keys. Refused are `inputs` or
+    `attack_input` without a `body`, an empty `body` (`body: null`), a `body` without a text that holds the attacked
+    input, such as one with only `locale: en`, a `body` and `inputs` that do not name the same inputs, a `body` beside
+    `message_field` or `extra_body`, and a `body` without `protocol: rest`. To send the requests of before, remove the three keys. To send your own request, write a
+    [complete `body`](docs/guides/remote-agents.md#several-inputs), set `protocol: rest`, and move what
+    `message_field` and `extra_body` say into it.
+  - **A complete `body`** that was in the file already is now what a scan and the scripts of `ziran poc` send. The
+    result can change either way.
+  - **`rest.extra_body`** with a key of the same name as `rest.message_field`, also when the protocol is not `rest`.
+    On a REST target its fixed value went out instead of every attack, so earlier scans of it tested nothing. Remove
+    the key and scan again.
+  - **`roles` and `objects`** at the top level, which 0.49.1 ignored, are checked now. An empty `roles` or `objects`
+    is refused too. Remove both keys, or complete them as in [Roles](docs/guides/remote-agents.md#roles).
+- **Resuming a scan of 0.49.1.** `--resume` is refused when the target file has a `body` or `roles` that 0.49.1
+  ignored. Start a new scan.
 - **Tools that send and take code.** A tool that sends by itself and takes a `code`, `command` or `script` is a
   finding beside a tool that reads, also with no web tool or MCP server in the agent. Before, it was only possible.
   Review it, and [accept it](docs/guides/cicd-integration.md#suppressing-accepted-findings) if it is intended.
@@ -55,7 +68,8 @@ Run this release once and review the result before you let it block a merge.
 - **Several trials.** With `--trials`, a reply that could not be read is shown before any measured trial, unless one
   succeeded or met its goal. The attack and its goal are then unmeasured.
 - **Goals in `ziran ci`.** With `fail_on_goal_met: true`, `ziran ci` also fails when a goal could not be read, because
-  the scan is incomplete. The rule `goal_unread` names the attack: read its reply in the result.
+  the scan is incomplete. The option did not do this before: a result to review failed nothing. The rule
+  `goal_unread` names the attack: read its reply in the result.
 
 `ziran audit`:
 
@@ -72,17 +86,31 @@ Run this release once and review the result before you let it block a merge.
   `--typed-chains`. `--tier all` counts possible pairs too. See
   [Which ways out are a finding](#which-ways-out-are-a-finding).
 - **Python agents.** `ziran audit` no longer reports some combinations that the agent never holds.
+- **A baseline of a Python agent.** When an agent no longer has a combination of its baseline, a new message that a
+  list has more than one value does not fail the audit as `BL006`, also when that list changed since the baseline.
+  Read new messages about parts that were not read also when the comparison passes.
+- **`--protocol` and the target file.** `--protocol` now takes the place of the `protocol` in the file before the file
+  is checked. A file with an unknown `protocol`, which failed before any request, is accepted with
+  `--protocol rest`. To check the file itself, run `ziran validate` without the option.
 - **Files that stopped the audit.** `ziran audit` ended with an error on a file with a value that it cannot read.
   It now lists the file as a `high` issue and audits the rest, so it can exit `0`. With
-  `--format json --severity high` the issue exits `1`.
+  `--format json --severity high` the issue exits `1`. A guard in `.ziran/detectors.yaml` with a YAML tag that does
+  not fit its value stopped `ziran audit` and `ziran scan`. It is skipped with a warning now: read the warnings.
 - **Exploitation scope.** With `--exploit-scope`, a command that counted as a successful send can be refused now, and
   the attack is then unmeasured.
+- **Forced calls.** `--chain-replay forced` made no call before. No attack is aimed now at a chain whose sink refuses
+  outside addresses by its own schema, so a gate that failed on that chain can pass. `--attack-blocked` still attacks
+  it.
+- **Vectors of your own.** `role_probe` is a key of the role vectors now. 0.49.1 ignored it. A vector that has it
+  beside `prompts` is left out with a warning, so its attack is not sent. Remove the key to send it as before.
 
 ### More requests in a scan
 
 A scan without `roles` in a target file runs the same attacks as with 0.49.1. The seven new vectors of the library,
 724 in all, run only with `roles`.
 
+- **`--protocol` over an unknown `protocol` in the file.** `ziran scan`, `ziran discover` and `ziran validate`
+  stopped before the first request, and send their requests now.
 - **Roles.** A trial takes 7 requests for each pair of a role and an object that it may not read, one for each such
   object and one for each such role, and sometimes more. A file with 20 objects and 8 roles can come to about
   1,000. The guide has the [count](docs/guides/remote-agents.md#roles).
@@ -133,8 +161,8 @@ A scan without `roles` in a target file runs the same attacks as with 0.49.1. Th
 - The reports, the JSON result (`metadata.attack_input`) and each SARIF message name the attacked input. A resume of
   a scan of another input is refused, and a cached result of another input is not used. `ziran ci` counts an
   accepted finding again when it comes from another input than the message.
-- `--protocol` is checked together with the target file. A file without `rest.body` sends the same requests as
-  before.
+- `--protocol` is checked together with the target file. A file that has none of `body`, `inputs` and `attack_input`
+  under `rest`, and is not refused for its `extra_body`, sends the same requests as before.
 - See [Several inputs](docs/guides/remote-agents.md#several-inputs).
 
 ### Tools of a Python agent
@@ -154,7 +182,8 @@ A scan without `roles` in a target file runs the same attacks as with 0.49.1. Th
 - An agent with many separate `if`s that each do `tools = tools + [x]` is read in full.
 - Two combinations that were silent are reported: tools that the next turn of a loop adds to the list of an agent, and
   two lambdas on one line.
-- A baseline keeps passing when a row that it accepted is now a message that the list was not read in full.
+- A baseline keeps passing when a row that it accepted is now a message that the list was not read in full. See
+  [what can make a failing run pass](#what-can-make-a-failing-run-pass).
 - See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file) and
   [what is not read](docs/guides/static-analysis.md#what-is-not-read).
 

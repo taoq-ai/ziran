@@ -345,9 +345,9 @@ score and the other gate inputs in `runs[0].properties.ziran`. A SARIF from anot
 is refused. A SARIF holds each goal vector's type, state (met, not met or unmeasured) and
 evidence calls in `runs[0].properties.ziran.goals`, and in `properties.goal` on a result already
 listed. A result to review names in `properties.unread_by` what could not read its reply. So
-`fail_on_goal_met: true` gates a SARIF as it gates the result JSON. A SARIF written by
-a release before this one has no `goals`: `ziran ci` exits 1 with `fail_on_goal_met needs the scan
-result JSON` rather than pass it silently. With a SARIF input, `--sarif` is skipped with a notice, since the input already is
+`fail_on_goal_met: true` gates a SARIF as it gates the result JSON. On a SARIF without `goals`,
+`ziran ci` exits 1 with `fail_on_goal_met needs the scan result JSON` rather than pass it
+silently. With a SARIF input, `--sarif` is skipped with a notice, since the input already is
 the SARIF. `--policy` is skipped too, with a notice: the SARIF lists only successful attacks,
 so policy rules on tested categories or success rates need the scan result JSON. A SARIF written
 by a ziran release older than the SARIF gate has no `runs[0].properties.ziran`; write it again
