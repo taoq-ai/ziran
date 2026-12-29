@@ -18,3 +18,4 @@
 - [x] T016 Never reset an agent whose conversation is on a server.
 - [x] T017 Copy the saved state, and let the values of an attempt go when its scope closes.
 - [x] T018 Reset an AutoGen target only when every part of it is of a known class, and leave every other alone.
+- [x] T019 Put back a subclass that only adds to a known class, and warn about what stays shared.

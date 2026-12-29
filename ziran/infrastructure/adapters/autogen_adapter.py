@@ -195,6 +195,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         self.run_lock: asyncio.Lock = asyncio.Lock()
         self._reset_pending = False
         self._opening: list[tuple[Any, Any]] | None = None  # what holds messages, as it was given
+        self._never_reset = False  # its state was not known at the first run
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._wrapped: dict[int, Any] = {}  # the workbenches carrying ZIRAN's wrapper, by id
@@ -279,7 +280,15 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         AutoGen's reset drops the messages that the owner gave an agent too, and leaves out what
         runs as a tool (``AgentTool``, ``TeamTool``)."""
         discovery = Discovery(self.target)
-        if not discovery.in_memory():
+        if (unknown := discovery.unknown()) is not None:
+            self._never_reset = self._never_reset or self._opening is None
+            self.scan_warnings = [
+                "All attacks on this AutoGen target share one conversation, so a finding can come from "
+                f"an earlier attack: ZIRAN does not know what a reset of its {unknown} deletes, and "
+                "leaves the target as it is. For separate attacks, scan a target built from the "
+                'classes that the scanning guide names under "AutoGen targets".'
+            ]
+        if unknown is not None or self._never_reset:
             return
         if self._opening is None:
             objects = {**discovery.objects, **discovery.workers}  # an agent, and not its filter
@@ -355,7 +364,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
     def isolates_sessions(self) -> bool:
         """After a reset the next call starts as the first one did (spec 133). A target with a part
         that ZIRAN does not know is never reset, since that could delete messages of its owner."""
-        return Discovery(self.target).in_memory()
+        return not self._never_reset and Discovery(self.target).unknown() is None
 
     @property
     def shares_memory(self) -> bool:

@@ -5,7 +5,8 @@
 ### What can make a passing run fail
 
 - Workflows that passed when a GitHub Action scan wrote no campaign report now fail.
-- A scan can have findings where it passed before, because attacks no longer share a conversation. See the next section.
+- A scan can have findings where it passed before, because attacks no longer share a conversation. An AutoGen
+  target that ZIRAN no longer resets can have some because they share more than before. See the next section.
 
 ### Each attack has a conversation of its own
 
@@ -19,10 +20,12 @@
 - The same holds for A2A (a new context id for each attack) and for Anthropic, Bedrock, OpenAI Agents,
   LangGraph, Pydantic AI, Claude Agent SDK and function agents. Strands and Google ADK agents are reset before each attack.
 - An AutoGen agent or team is put back before each attack as you gave it to ZIRAN, if ZIRAN knows every agent, team and
-  message context in it: the classes of `autogen_agentchat` and `autogen_core`, and three of `autogen_ext`. A target with
-  anything else in it, such as a class of your own or an agent whose conversation is on a server, is now never reset,
-  because a reset could delete messages that ZIRAN did not send. Its attacks share one conversation, the runs of
-  `--trials` do not count as fresh sessions, and attacks that need a second session do not run. See
+  message context in it: the classes of `autogen_agentchat` and `autogen_core`, three of `autogen_ext`, and your
+  subclasses of these that replace nothing of AutoGen's. A target with anything else in it, such as an agent whose
+  conversation is on a server, is now never reset, because a reset could delete messages that ZIRAN did not send. Its
+  attacks share one conversation, also with `--trials`, where ZIRAN reset it before. So a finding can come from an
+  earlier attack, and the report has a warning that says so. The runs of `--trials` do not count as fresh sessions, and
+  attacks that need a second session do not run. See
   [AutoGen targets](docs/guides/scanning-agents.md#autogen-targets).
 - All attacks still share a store of a LangGraph graph, the `memory` of an AutoGen agent and the `deps` of a Pydantic AI
   agent. A finding there says that its session may have held what earlier attacks left.

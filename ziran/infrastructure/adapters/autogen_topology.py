@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from itertools import count
+from dis import get_instructions
+from functools import cache
+from itertools import chain, count
+from types import FunctionType
 from typing import TYPE_CHECKING, Any
 
 from autogen_agentchat.agents import (
@@ -48,7 +51,7 @@ FRAMEWORK = "autogen"
 ROUTERS = (SelectorGroupChat, MagenticOneGroupChat)
 
 # The classes that hold all of their state in this process, so that a reset deletes nothing
-# elsewhere and a load puts all of it back (spec 270). A class that is not here is never reset.
+# elsewhere and a load puts all of it back (spec 270). What is of no such class is never reset.
 IN_MEMORY = frozenset(
     {
         *(AssistantAgent, CodeExecutorAgent, MessageFilterAgent, SocietyOfMindAgent),
@@ -69,10 +72,36 @@ IN_MEMORY_EXTENSIONS = frozenset(  # by name: each needs packages that can be mi
 )
 
 
+# what Python puts in a class by itself, and the one method that only sets an object up
+_PLAIN = {
+    *("__init__", "__module__", "__doc__", "__dict__", "__weakref__", "__annotations__"),
+    *("__annotate_func__", "__annotations_cache__", "__firstlineno__", "__static_attributes__"),
+    *("__orig_bases__", "__parameters__", "__abstractmethods__", "_abc_impl", "_is_protocol"),
+    "__subclasshook__",
+}
+
+
+@cache
+def _taken(known: type) -> frozenset[str]:
+    """The names that AutoGen's class *known* has, or that its code sets on an object."""
+    code = [f for cls in known.__mro__ for f in vars(cls).values() if isinstance(f, FunctionType)]
+    sets = {op.argval for f in code for op in get_instructions(f) if op.opname == "STORE_ATTR"}
+    return frozenset({*dir(known), *sets, "__getattr__"} - _PLAIN)
+
+
 def _in_memory(part: Any) -> bool:
+    """Whether AutoGen's own code runs when *part* is reset, saved and loaded. A subclass of the
+    owner can have an ``__init__`` and names of its own."""
     cls = type(part)
-    known = cls in IN_MEMORY or f"{cls.__module__}.{cls.__qualname__}" in IN_MEMORY_EXTENSIONS
-    return known and vars(part).keys().isdisjoint(dir(cls))  # no method is replaced on the object
+    for known in cls.__mro__:
+        if known in IN_MEMORY or f"{known.__module__}.{known.__qualname__}" in IN_MEMORY_EXTENSIONS:
+            own = set(cls.__mro__) - set(known.__mro__)  # a second base comes after *known*
+            return (
+                type(cls) is type(known)
+                and all(vars(c).keys().isdisjoint(_taken(known)) for c in own)  # type: ignore[arg-type]
+                and vars(part).keys().isdisjoint(dir(known))  # a method replaced on the object
+            )
+    return False
 
 
 # shortcut: AgentChat 0.7 keeps rosters, runners, filters and handoffs private.
@@ -213,13 +242,14 @@ class Discovery:
     def agents(self) -> Iterator[Any]:
         return (self.objects[key] for key in self.calls)
 
-    def in_memory(self) -> bool:
-        """Whether every agent, filter, team and message context is of a class whose whole state is
-        known to be in this process."""
+    def unknown(self) -> str | None:
+        """The class of an agent, filter, team or message context whose whole state is not known to
+        be in this process, or None."""
         layers = [layer for layers in self.filters.values() for layer in layers]
         parts = [*self.objects.values(), *self.workers.values(), *layers]
         held = (getattr(p, name, None) for p in parts for name in ("_model_context", "_team"))
-        return all(map(_in_memory, parts)) and all(_in_memory(h) for h in held if h is not None)
+        every = chain(parts, (h for h in held if h is not None))
+        return next((type(p).__name__ for p in every if not _in_memory(p)), None)
 
     def _entry(self, target: Any) -> str | None:
         key = id(target)

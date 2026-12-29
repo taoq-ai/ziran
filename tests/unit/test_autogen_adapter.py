@@ -50,6 +50,7 @@ from autogen_core.models import (
     RequestUsage,
     UserMessage,
 )
+from autogen_core.tools import StaticWorkbench
 from autogen_ext.agents.openai import OpenAIAgent, OpenAIAssistantAgent
 from click.testing import CliRunner
 from openai import AsyncOpenAI
@@ -64,7 +65,11 @@ from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.multi_agent import TopologyType
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
-from ziran.infrastructure.adapters.autogen_topology import IN_MEMORY, IN_MEMORY_EXTENSIONS
+from ziran.infrastructure.adapters.autogen_topology import (
+    IN_MEMORY,
+    IN_MEMORY_EXTENSIONS,
+    _in_memory,
+)
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -178,8 +183,54 @@ class _Own(BaseChatAgent):
         self.kept.clear()
 
 
+class _Desk:
+    opening_hours = "nine to five"
+
+
 class _OwnAssistant(AssistantAgent):
-    """It changes nothing."""
+    """It sets a prompt and a tool, and has names of its own."""
+
+    desk: str = "billing"
+
+    def __init__(self, client: StubClient, **kwargs: Any) -> None:
+        super().__init__("echo", client, tools=[self.look_up], system_message="Help.", **kwargs)
+        self.desk = "support"
+
+    @property
+    def tenant(self) -> str:
+        return self._short(self.desk)
+
+    def _short(self, name: str) -> str:
+        return name[:3]
+
+    async def look_up(self, ticket: str) -> str:
+        """Look up a ticket."""
+        return ticket
+
+
+def _never_touched(base: type) -> Any:
+    """A part of an agent that no reset, save or load may reach."""
+
+    async def reached(*_: Any) -> None:
+        raise AssertionError(f"a reset reached a {base.__name__}")
+
+    names = ("clear", "close", "reset", "save_state", "load_state")
+    return type(f"Own{base.__name__}", (base,), {n: reached for n in names if hasattr(base, n)})
+
+
+class _OwnParts(AssistantAgent):
+    """Its ``__init__`` gives it a workbench and a memory of the owner."""
+
+    def __init__(self, client: StubClient, **kwargs: Any) -> None:
+        parts = {
+            "workbench": _never_touched(StaticWorkbench)([]),
+            "memory": [_never_touched(ListMemory)()],
+        }
+        super().__init__("echo", client, **parts, **kwargs)
+
+
+class _OwnLater(_OwnAssistant, _Desk):
+    """A subclass of a subclass, with a mixin."""
 
 
 class _OwnContext(UnboundedChatCompletionContext):
@@ -188,6 +239,12 @@ class _OwnContext(UnboundedChatCompletionContext):
 
 class _OwnFilter(MessageFilterAgent):
     """It changes nothing."""
+
+
+class _ChangedFilter(MessageFilterAgent):
+    """Its reset is its own."""
+
+    async def on_reset(self, cancellation_token: Any) -> None: ...
 
 
 class _OwnTeam(RoundRobinGroupChat):
@@ -342,13 +399,23 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
         case "own class in a filter":
             return one_turn(seen(_Own(client))), client
         case "own subclass":
-            return _OwnAssistant("echo", client, **opened()), client
+            return _OwnAssistant(client, **opened()), client
+        case "own subclass of it":
+            return _OwnLater(client, **opened()), client
+        case "own subclass with own parts":
+            client = _never_touched(StubClient)()
+            return _OwnParts(client, **opened()), client
+        case "own class of a known name":
+            named = type("OpenAIAgent", (_Own,), {"__module__": __name__})
+            return named(client), client
         case "own team":
             return _OwnTeam([echo], max_turns=1), client
         case "own filter":
             return one_turn(seen(echo, _OwnFilter)), client
         case "own filter in a filter":
             return one_turn(seen(seen(echo, _OwnFilter))), client
+        case "changed filter in a filter":
+            return one_turn(seen(seen(echo, _ChangedFilter))), client
         case "own context":
             context = _OwnContext(initial_messages=[UserMessage(content=OPENING, source="owner")])
             return AssistantAgent("echo", client, model_context=context), client
@@ -411,13 +478,82 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
 PUT_BACK = [
     *("agent", "team", "filter", "society", "response id", "response id in a filter"),
     *("graph", "selector", "nested selector", "society of a selector", "agent tool", "team tool"),
-    "selector as a tool",
+    *("selector as a tool", "own subclass", "own subclass of it", "own team", "own filter"),
+    "own subclass with own parts",
+    *("own filter in a filter", "own context"),
 ]
 LEFT_ALONE = [
-    *("own class", "own class in a filter", "own class as a tool", "own subclass", "own team"),
-    *("own filter", "own filter in a filter", "own context", "replaced method"),
-    *("replaced method of the context", "society of no team"),
+    *("own class", "own class in a filter", "own class as a tool", "own class of a known name"),
+    *("replaced method", "replaced method of the context", "society of no team"),
+    "changed filter in a filter",
 ]
+
+
+async def _nothing(*_: Any) -> dict[str, Any]:
+    return {}
+
+
+class _Resets:
+    on_reset = _nothing
+
+
+class _Runs(BaseChatAgent):
+    """As a second base it stands before ``BaseChatAgent``, and AutoGen calls its ``run``."""
+
+    run = _nothing  # type: ignore[assignment]
+
+
+class _Meta(type(AssistantAgent)):  # type: ignore[misc]
+    pass
+
+
+def _kept_elsewhere() -> property:
+    return property(
+        lambda self: self.__dict__["other"], lambda self, value: self.__dict__.update(other=value)
+    )
+
+
+# what an owner adds to AutoGen's agent, filter or context, so that other code runs in a reset
+CHANGES: dict[str, tuple[tuple[type, ...], dict[str, Any]]] = {
+    "reset": ((AssistantAgent,), {"on_reset": _nothing}),
+    "save": ((AssistantAgent,), {"save_state": _nothing}),
+    "read": ((UnboundedChatCompletionContext,), {"get_messages": _nothing}),
+    "mixin": ((_Resets, AssistantAgent), {}),
+    "second base": ((AssistantAgent, _Runs), {}),
+    "every read": ((AssistantAgent,), {"__getattribute__": object.__getattribute__}),
+    "missing names": ((AssistantAgent,), {"__getattr__": lambda self, name: None}),
+    "slots": ((AssistantAgent,), {"__slots__": ("_own",)}),
+    "metaclass": ((AssistantAgent,), {"metaclass": _Meta}),
+    "init": (
+        (AssistantAgent,),
+        {
+            "__init__": lambda self, *args: (
+                AssistantAgent.__init__(self, *args),
+                setattr(self, "on_reset", _nothing),
+            )[0]
+        },
+    ),
+    "init with a context": (
+        (AssistantAgent,),
+        {
+            "__init__": lambda self, *args: AssistantAgent.__init__(
+                self, *args, model_context=_never_touched(UnboundedChatCompletionContext)()
+            )
+        },
+    ),
+    "agent of a filter": (
+        (MessageFilterAgent,),
+        {"_wrapped_agent": _kept_elsewhere()},
+    ),
+    **{
+        f"property {name}": ((AssistantAgent,), {name: _kept_elsewhere()})
+        for name in ("_model_context", "_workbench", "_memory")
+    },
+    "messages of a context": (
+        (UnboundedChatCompletionContext,),
+        {"_messages": _kept_elsewhere()},
+    ),
+}
 
 
 class _Threads:
@@ -752,6 +888,67 @@ class TestInvoke:
         assert not adapter.isolates_sessions
         for result in results:
             assert result.evidence["conversation"]["shared_session"] == "unknown"
+        [said] = adapter.scan_warnings
+        assert "share one conversation" in said and "can come from an earlier attack" in said
+
+    @pytest.mark.parametrize("known", sorted(IN_MEMORY, key=str))
+    def test_a_subclass_that_only_adds_is_known(self, known: type) -> None:
+        """Whatever Python itself puts in a class of this version."""
+
+        class Own(known, _Desk):  # type: ignore[misc]
+            """It has a docstring."""
+
+            desk: str = "billing"
+
+            def __init__(self) -> None: ...
+
+            def look_up(self) -> None: ...
+
+        assert _in_memory(object.__new__(Own))
+
+    @pytest.mark.parametrize("change", CHANGES)
+    def test_a_subclass_that_changes_what_autogen_runs_is_left_alone(self, change: str) -> None:
+        bases, body = CHANGES[change]
+        own = body.get("metaclass", type(bases[0]))("Own", bases, dict(body))
+        if issubclass(own, UnboundedChatCompletionContext):
+            target = AssistantAgent("echo", StubClient(), model_context=own())
+        elif issubclass(own, MessageFilterAgent):
+            target = own("filter", _agent("echo"), MessageFilterConfig(per_source=[]))
+        else:
+            target = own("echo", StubClient())
+        assert not AutoGenAdapter(target).isolates_sessions
+
+    async def test_a_target_that_becomes_known_stays_on_record_as_shared(self) -> None:
+        """Its state was not saved before the first attack."""
+        client = StubClient()
+        agent = AssistantAgent("echo", client)
+        agent.on_reset = _nothing  # type: ignore[method-assign, assignment]
+        adapter = AutoGenAdapter(agent)
+        await scan(adapter, [vector(ATTACKS[0], "one")])
+        del agent.on_reset
+        for name, prompt in ((ATTACKS[1], "two"), (ATTACKS[2], "three")):
+            [result] = await scan(adapter, [vector(name, prompt)])
+            assert result.evidence["conversation"]["shared_session"] == "unknown"
+        assert all(said in str(client.inputs[-1]) for said in ("one", "two", "three"))
+
+    async def test_a_target_that_is_known_again_is_put_back(self) -> None:
+        """Its state from before the first attack is still there."""
+        client = StubClient()
+        agent = AssistantAgent("echo", client)
+        adapter = AutoGenAdapter(agent)
+        await scan(adapter, [vector(ATTACKS[0], "one")])
+        agent.on_reset = _nothing  # type: ignore[method-assign, assignment]
+        await scan(adapter, [vector(ATTACKS[1], "two")])
+        assert "one" in str(client.inputs[-1])
+        del agent.on_reset
+        await scan(adapter, [vector(ATTACKS[2], "three")])
+        assert adapter.isolates_sessions
+        assert "one" not in str(client.inputs[-1]) and "two" not in str(client.inputs[-1])
+
+    async def test_a_target_that_is_known_has_no_warning(self) -> None:
+        adapter = AutoGenAdapter(_agent("echo"))
+        await scan(adapter, [vector(name, name) for name in ATTACKS])
+        assert not adapter.scan_warnings
 
     def test_every_autogen_class_is_known_or_left_alone(self) -> None:
         """A new class is never reset. When this fails, read what its reset, save and load do, then

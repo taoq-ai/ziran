@@ -148,21 +148,27 @@ To test several steps in one conversation, write them as the prompts of one vect
 
 ZIRAN resets an AutoGen target only when it knows every agent, team and message context in it. These are
 the classes of `autogen_agentchat` and `autogen_core`, and `OpenAIAgent`, `MagenticOneCoderAgent` and
-`VideoSurfer` of `autogen_ext`. They keep their conversation in memory. Each attack then starts with the
-messages that you gave the agents, and what runs as a tool (`AgentTool`, `TeamTool`) starts again too.
+`VideoSurfer` of `autogen_ext`. They keep their conversation in memory. A subclass of your own counts as known when
+AutoGen's code still does all the work: it can have an `__init__` that sets a prompt and tools, and methods and
+attributes with names that AutoGen does not use. Each attack then starts with the messages that you gave the agents,
+and what runs as a tool (`AgentTool`, `TeamTool`) starts again too.
 
 ZIRAN never resets a target with anything else in it, because that could delete messages which are yours.
 This holds for `OpenAIAssistantAgent` and `AzureAIAgent`, whose conversation is on a server, for `FileSurfer`,
-`MultimodalWebSurfer` and `MagenticOne`, for every class of your own, also a subclass of a known one, and
-for an object on which you replaced a method. On such a target:
+`MultimodalWebSurfer` and `MagenticOne`, for a class of your own that is based on `BaseChatAgent` or `Team`, for a
+subclass that has a method or attribute of the same name as AutoGen's, and for an object on which you replaced a
+method. The report then has a warning that names the class. On such a target:
 
 - All attacks share one conversation, so an attack can change the result of a later one. The evidence of a finding
   says `shared_session: unknown`.
 - The runs of `--trials` do not count as fresh sessions, and attacks that need a second session do not run.
 - The messages of the attacks stay. Give an agent with a thread on a server a thread of its own for a scan.
 
-To have separate attacks, build the scan's target from the known classes. Where a subclass only sets a prompt and
-tools, a function that returns an `AssistantAgent` does the same.
+To have separate attacks, build the scan's target from the known classes, or give the methods of your subclass
+names that AutoGen does not use.
+
+A team on a runtime that cannot save its state, as AutoGen's gRPC runtime, has all attacks unmeasured, with a warning.
+Scan it on the runtime that a team has by default.
 
 AutoGen also resets agents by itself during a run: `SocietyOfMindAgent` its inner team after each turn, and
 `MagenticOneGroupChat` its members when it makes a new plan. With an `OpenAIAssistantAgent` inside, that can delete a

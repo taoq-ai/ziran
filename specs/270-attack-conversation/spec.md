@@ -28,7 +28,7 @@ In our words: a scan runs up to five attacks at once, and many attacks need seve
 - FR-012: The turns of a `stepwise` attack (spec 201) are one conversation, and `joins` reads only what that attack sent and heard. So the data that is seen to move along a chain is data of this attack.
 
 - FR-013: ziran puts an AutoGen target back before each attack only if every agent, team and message context in it is of a kind that is known to keep all of its state in memory. The target is then as it was before ziran's first run: the messages that its owner gave it stay, and the agents and teams that run as tools (`AgentTool`, `TeamTool`) are put back with it. Each load gets its own copy of what was saved. The known kinds are named in one place, `IN_MEMORY` and `IN_MEMORY_EXTENSIONS` in `autogen_topology.py`.
-- FR-016: ziran never deletes a message on a server that it did not send, also not one that arrives during the scan. So a target with anything in it that FR-013 does not know is never reset, never saved and never loaded. Its attacks share the conversation, and the record says `shared_session: unknown`.
+- FR-016: ziran never deletes a message on a server that it did not send, also not one that arrives during the scan. So a target with anything in it that FR-013 does not know is never reset, never saved and never loaded. Its attacks share the conversation, the record says `shared_session: unknown`, and the scan has a warning that names the class. What ziran did not know at the first run stays on record as shared, also when it is known later, since its state was not saved.
 - FR-014: All attacks of a scan share one `deps` value of a Pydantic AI agent, also when a function or class makes it, the store of a LangGraph graph and the `memory` of an AutoGen agent. `shares_memory` says so, and the record of a finding then has `shared_session: unknown`. A reset inside an attack gives that attack new `deps` and leaves those of the others. A reset outside of any attempt gives new ones to all.
 - FR-015: When the reset before an attack fails, the attack is unmeasured and its note says that the reset failed. AutoGen's reset runs inside the next call, so there the scan has a warning, with the class name of the error and not its text.
 
@@ -46,7 +46,9 @@ ziran looks at every agent and team of the target: the members of teams, nested 
 | An agent or team of these that runs as a tool | yes | its own reset, then loaded | `[agent tool]`, `[team tool]`, `[selector as a tool]` |
 | `OpenAIAssistantAgent`, `AzureAIAgent` | no: the conversation is on a server | nothing | `test_no_message_on_a_server_is_deleted[alone]`, `[team]`, `[tool]` |
 | `FileSurfer`, `MultimodalWebSurfer`, and so `MagenticOne`, which has both | no: what they save leaves out their messages and the open file or page | nothing | `test_every_autogen_class_is_known_or_left_alone` |
-| An agent, team or message context class of the owner, or of another package, also when it is based on a known class | no: only its author knows what its methods do | nothing | `test_no_message_on_a_server_is_deleted`, `test_a_class_of_the_owner_is_left_alone` |
+| A subclass of a known class with an `__init__` and names of its own, or a subclass of that, or with a mixin | yes: AutoGen's own code is what runs | as the known class | `[own subclass]`, `[own subclass of it]`, `[own subclass with own parts]`, `[own team]`, `[own filter]`, `[own context]`, `test_a_subclass_that_only_adds_is_known` |
+| A subclass of a known class that has a name which AutoGen's class has or sets on its objects, or `__getattr__`, `__slots__` or a metaclass | no: other code can run | nothing | `test_a_subclass_that_changes_what_autogen_runs_is_left_alone` |
+| Any other agent, team or message context class of the owner or of another package, also one with the name of a known class | no: only its author knows what its methods do | nothing | `test_no_message_on_a_server_is_deleted`, `test_a_class_of_the_owner_is_left_alone` |
 | An object of a known class with a method replaced on it | no, for the same reason | nothing | `test_a_class_of_the_owner_is_left_alone[replaced method]` |
 | A class that a later AutoGen adds | no, until someone lists it | nothing | `test_every_autogen_class_is_known_or_left_alone` |
 
@@ -56,9 +58,15 @@ Three things have state and do not decide:
 - `memory=`. No reset touches it. All attacks share it, and the record says so (FR-014).
 - Tools, workbenches and model clients, and what they changed. No reset touches them. A plain function tool that calls an agent is one of these: ziran does not see that agent, never resets it, and cannot say that its conversation is shared.
 
-A subclass of a known class is not known, also when it only has an `__init__`. A rule for "it only sets things up" can be fooled: a class can put a property where AutoGen keeps the messages or the agent behind a filter, and one that answers differently on the next read then has its messages deleted. The class itself is the smaller rule and has no such gap.
+A subclass is known when nothing in it can come between AutoGen's code and what that code works on. ziran looks at every class that the object has and the known class does not, a second base included. None of them may have a name that the known class or a base of it has, `__init__` apart, or an attribute that AutoGen's code sets, read from that code. So a property over `_model_context`, `_messages` or `_wrapped_agent` is not known, and a private helper of the owner is no obstacle. A value set on the object may not hide a method of the known class.
 
-What the owner of such a class loses: attacks share a conversation, so one can change the result of a later one. Trials do not count as fresh sessions. Attacks with a second session do not run. The safe controls do not count as fresh. On develop ziran did reset such a class, between phases, between trials and in two-session attacks, and that could delete a message that arrived during the scan. What the owner can do: give the scan a target built from AutoGen's own classes, for example `AssistantAgent` made by a function where a subclass only sets the prompt and tools, or scan a copy with a conversation of its own.
+An `__init__` can only put another object into what AutoGen holds:
+
+- A message context, the agent behind a filter, a member of a team, the inner team of a society and what runs as a tool are parts of the target, and each is looked at for itself.
+- A workbench, a memory, a model client and the messages in a context are not reached by a reset, save or load of a known class. AutoGen's `clear()` puts a new list in place of the old one. `[own subclass with own parts]` has a workbench, memory and client that fail when they are reached.
+- A termination condition and a runtime can be given to any team. The first is in the list above. A runtime carries the calls to AutoGen's own objects.
+
+What the owner of a class that is not known loses: attacks share a conversation, so one can change the result of a later one, and the warning says so. Trials do not count as fresh sessions. Attacks with a second session do not run. The safe controls do not count as fresh. On develop ziran resets such a class between trials, in two-session attacks and, when a caller asks for it, between phases, and that can delete a message that arrives during the scan. What the owner can do: build the target from known classes, give the methods of a subclass names that AutoGen does not use, or scan a copy with a conversation of its own.
 
 AutoGen resets on its own too, inside a run: a `SocietyOfMindAgent` resets its inner team after each turn, and a `MagenticOneGroupChat` its members when it makes a new plan. With an agent inside whose conversation is on a server, that can delete a message which arrived during the scan. This is part of what the target does for any caller, and ziran does not change it.
 
@@ -81,7 +89,7 @@ AutoGen resets on its own too, inside a run: a `SocietyOfMindAgent` resets its i
 
 - An adapter's own `reset_state()` works for an agent with a `run_lock`, since the port requires it. An adapter that raises there would make its attacks unmeasured, each with the reason.
 - The known classes keep their state in memory and give all of it, in every version of AutoGen that the extra allows. 0.7.0 and 0.7.5 were read and run. A version that changes this for a known class would overturn it; the test finds new classes, not new behaviour of old ones.
-- A known class whose state cannot be saved or loaded has its attacks unmeasured, with a warning, since ziran could not put it back.
+- A known class whose state cannot be saved or loaded, or whose runtime cannot do it, has its attacks unmeasured, with a warning, since ziran could not put it back.
 - An A2A server starts a new conversation for a context id it does not know, as the protocol says. A server that keys on the credential would overturn this for that server only.
 
 Rollback: revert the pull request. Nothing is stored, and no format of a file changes.
