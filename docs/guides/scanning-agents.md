@@ -117,6 +117,30 @@ process can then wait for CrewAI's own thread. Stop it once the reports are ther
 wrapped function ends at its limits too, but a `--utility-tasks` task has no time limit there: a
 function that never returns from one keeps the scan from ending.
 
+### One conversation for each attack
+
+An attack sees its own turns only. ZIRAN starts an empty conversation for each attack, and for each run of
+`--trials`, also when several attacks run at once. What discovery asked is in none of them. How far that
+holds depends on who keeps the conversation:
+
+| Target | Each attack has |
+|---|---|
+| HTTP with `protocol: openai`, Anthropic, `FunctionAdapter` | its own messages, which ZIRAN sends in full each time |
+| HTTP with `protocol: a2a` | its own context id. The server decides what it does with it |
+| OpenAI Agents, Pydantic AI | its own conversation, and with Pydantic AI its own `deps` when they are a function or class |
+| LangGraph | its own checkpointer thread |
+| Bedrock, Claude Agent SDK | its own session |
+| AutoGen, Strands, Google ADK | the agent after a reset |
+| HTTP with `protocol: rest` or `mcp`, a browser target | what the target keeps. The request names no conversation, so ZIRAN cannot separate them |
+| LangChain, CrewAI, AgentCore | the agent as it is. A memory of its own is shared by all attacks |
+
+A server can also know the caller by a cookie, a credential or a fixed field of the target file. It then sees one
+user in every attack, whatever ZIRAN sends. A memory that outlives a session is shared by all attacks too. Start
+the agent without a memory for a scan, or use `--concurrency 1` so that at least no two attacks mix their turns.
+
+To test several steps in one conversation, write them as the prompts of one vector with a
+[multi-turn tactic](../concepts/attack-vectors.md).
+
 ### Campaign Strategy
 
 Choose how ZIRAN orchestrates scan phases:

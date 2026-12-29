@@ -554,9 +554,10 @@ judged on the whole session, as for live crescendo. A [cumulative limit](#cumula
 exception: it is judged on one branch in both kinds of session. A replay sends the ancestors' prompts again,
 so a tool call an ancestor triggered (a payment, a mail, a delete) can run again on the target
 for each descendant; the replays' own replies and calls are not recorded or judged, except that a
-cumulative limit adds up the calls the node's own session made. Isolation
-holds against multi-turn runs, which wait on the same session gate; a PAIR or single-prompt
-vector running at the same time on the same adapter can still land a turn in a node's session.
+cumulative limit adds up the calls the node's own session made. On
+an adapter of your own that keeps one conversation, isolation holds against multi-turn runs, which wait on
+the same session gate; a PAIR or single-prompt vector that runs at the same time can still land a turn in
+a node's session. On the others above, each vector has its own.
 
 **Refusals.** When the target refuses a live crescendo turn, the attacker goes back to the turn
 before it, sees the refusal, and writes another message in its place, up to three times in a run
@@ -929,10 +930,11 @@ earlier one. The evidence lists a call left out of the total with `role: uncerta
 
 An A2A artifact may be an earlier one when it has new content under a known id, when it has no id
 and an earlier reply had one with none too, or when one reply lists its id twice. The same holds for
-everything in the first reply a conversation gets from a task that was already open. On a server that
-keeps one task open, the scan's own discovery messages open it. Any vector there is then often `null`,
+everything in the first reply a conversation gets from a task that was already open. Each vector starts in
+a context of its own, so this concerns a server that answers a new context in an old task. There the
+scan's own discovery messages open it. Any vector is then often `null`,
 the first one included, and a `single` vector almost always is.
-When vectors run at the same time on one open task, an artifact cannot be told apart by vector, so
+When vectors run at the same time on one such task, an artifact cannot be told apart by vector, so
 one that appears between two replies counts for both. Use `--concurrency 1` to avoid that. In a TAP
 run that shares a session, an artifact first created for a branch whose reply was lost counts for
 the next branch.

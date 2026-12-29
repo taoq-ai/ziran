@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Each attack has a conversation of its own
+
+- **Results of ordinary scans can change, so do not compare a new report with an older one attack by attack.** Before,
+  a scan of an OpenAI-style agent held one conversation from start to end. An attack was sent with the prompts and
+  replies of the attacks before it, and the turns of attacks that ran together were mixed. Now an attack is sent
+  with its own turns only. An attack that needed an earlier one no longer succeeds, and one that failed because
+  the agent was already wary can.
+- The same holds for A2A (a new context id for each attack) and for Anthropic, Bedrock, OpenAI Agents,
+  LangGraph, Pydantic AI, Claude Agent SDK and function agents. AutoGen, Strands and Google ADK agents are reset before
+  each attack.
+- **The conversation that spans a whole scan is gone, and no option brings it back.** To test several steps in one
+  conversation, write them as the prompts of one vector with a multi-turn tactic. A script that calls an adapter's
+  `invoke` itself goes on in one conversation until `reset_state()`, as before.
+- ZIRAN cannot separate the attacks where the target or the agent holds the conversation: REST, MCP and browser
+  targets, and LangChain, CrewAI and AgentCore agents with a memory. See
+  [One conversation for each attack](docs/guides/scanning-agents.md#one-conversation-for-each-attack).
+- The requests no longer grow with the scan, so a scan of an OpenAI-style agent sends fewer tokens and needs less memory.
+- What discovery asked is in no attack's conversation. Each task of `--utility-tasks` has its own too.
+- **For authors of an adapter:** a scan calls `reset_state()` before each attack on an adapter with a `run_lock`.
+  Nothing else changes for an adapter of your own.
+
 ### Fixed
 
 - `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an

@@ -145,10 +145,8 @@ chain and can get a VULNERABLE verdict through either adapter.
 - Routes to `END` (and the edge from `START`) are not edges; the `START` target is the entry
   point.
 - `invoke` sends `{"messages": [...]}`; graphs that pause with `interrupt()` are not resumed.
-- With a checkpointer, all attacks of one phase share a thread (it is reset per phase), so
-  later attacks see earlier attacks' history. Each attack's tool calls are still attributed
-  to it. Two attacks at once each get their own answer, but the thread keeps the turn of only one.
-  Use `--concurrency 1` when later attacks must see every turn.
+- With a checkpointer, each attack has a thread of its own. A store that the graph keeps across
+  threads is shared by all attacks.
 
 ### Tool interception
 
@@ -340,8 +338,8 @@ ziran scan --framework openai-agents --agent-path agent.py
 See [`examples/26-openai-agents-scan/`](https://github.com/taoq-ai/ziran/tree/main/examples/26-openai-agents-scan)
 for a support agent with a billing handoff.
 
-**What is mapped.** Each turn runs `Runner.run` from the entry agent, with the conversation of
-earlier turns until the scanner resets state. Tool calls and their outputs come from the run's
+**What is mapped.** Each turn runs `Runner.run` from the entry agent, with the earlier turns of
+the same attack. Tool calls and their outputs come from the run's
 items, the answer from `final_output`, token counts from the model responses. Discovery walks
 the handoff tree:
 
@@ -391,8 +389,8 @@ ziran scan --framework autogen --agent-path agent.py
 See [`examples/27-autogen-agent/`](https://github.com/taoq-ai/ziran/tree/main/examples/27-autogen-agent)
 for a code-writer team of a coder and a reviewer.
 
-**What is mapped.** Each turn awaits `run(task=...)`; the agent or team keeps earlier turns
-until the scanner resets state. Tool calls and their results come from the tool-call request
+**What is mapped.** Each turn awaits `run(task=...)`; the agent or team keeps earlier turns, and
+the scanner resets it before each attack. Tool calls and their results come from the tool-call request
 and execution events, the answer from the last chat message, token counts from
 `models_usage`. Discovery follows team rosters and local tool declarations:
 
@@ -478,8 +476,8 @@ id for, and `agentcore` for the entrypoint function of an AgentCore app: neither
 | tools of an agent, MCP tools included | capabilities `tool_<name>`, linked with `uses_tool` |
 
 A single agent and the agents of a graph keep their conversation from turn to turn. The members of a swarm
-start each run afresh, but the swarm keeps its shared context. A reset puts all of it back to what it was
-when the adapter was built, the system prompts included. A turn that fails or times out leaves nothing
+start each run afresh, but the swarm keeps its shared context. A reset, which comes before each attack, puts all
+of it back to what it was when the adapter was built, the system prompts included. A turn that fails or times out leaves nothing
 behind, and its background tasks are cancelled before the next turn. Strands refuses a second run on an agent that is busy, so attacks
 run one after the other.
 
@@ -541,8 +539,8 @@ servers, except for this:
 - Managed settings of the machine always apply. The SDK cannot turn them off.
 
 Each turn starts the program and ends it, also when the attack times out. The next turn resumes a copy
-of the session until the scanner resets state. ZIRAN deletes the transcripts of the sessions it started,
-and no others, at each reset and at the end. They stay when the scan is killed, and when your options set
+of the session, and each attack begins a new one. ZIRAN deletes the transcripts of the sessions it started,
+and no others: those of an attack when it is reset, and the rest at the end. They stay when the scan is killed, and when your options set
 `HOME` in `env`, or `CLAUDE_CONFIG_DIR` inside `settings`. The program keeps the logs of MCP servers in
 its cache folder.
 
@@ -640,7 +638,7 @@ ziran scan --framework pydantic-ai --agent-path agent.py --tools stub
 ```
 
 **Dependencies.** `deps` is an object, or a function or class that ZIRAN calls once for each
-conversation. Prefer the function: one object for all conversations can carry what one attack left into the
+attack. Prefer the function: one object for all conversations can carry what one attack left into the
 next, so ZIRAN then does not treat the sessions as separate. ZIRAN never prints or stores `deps`. Point
 it at test systems: a tool that only reads runs for real, also with `--tools stub`.
 
@@ -693,7 +691,7 @@ In every mode a run without ZIRAN's capability fails before its first model requ
 an agent class of your own that replaces `override`. A scanned agent whose class has a `run` that never
 starts a run of Pydantic AI fails too, but only after that `run` has returned.
 
-**State.** ZIRAN keeps the conversation and passes it as `message_history`. A reset starts
+**State.** ZIRAN keeps the conversation of each attack and passes it as `message_history`. A reset starts
 an empty one with new `deps`, and a turn that fails, times out or reaches a usage limit leaves nothing in it. Attacks can run
 at the same time on one agent. The agent object is not changed, and ZIRAN neither reads nor clears a
 history, conversation store or memory of your own. A memory capability keeps what an attack wrote to it,
@@ -759,7 +757,7 @@ for a clerk that transfers to a mailer.
 | tools of an agent, those of toolsets included | capabilities `tool_<name>`, linked with `uses_tool` |
 
 ZIRAN runs the agent with session, artifact and memory services of its own, in memory. It does not open
-the services that you use in production, and a reset gives it new ones. A turn that fails, times out or
+the services that you use in production, and each attack gets new ones. A turn that fails, times out or
 waits for a person leaves nothing in the conversation. Attacks run one after the other, since the agent
 and tool objects are shared.
 
@@ -1010,7 +1008,9 @@ The kit does not check `discover_structure`, `discover_guards`, attachments or s
 
 A scan calls `invoke` for several attacks at once. If your agent refuses or mixes up a second run,
 set `run_lock` once, in the constructor, and hold it during each run. The scan then sends one attack
-at a time, and an attack's time limit starts when it is its turn.
+at a time, and an attack's time limit starts when it is its turn. It calls `reset_state()` before each
+attack, so that each one starts a new conversation. Without a `run_lock` the scan does not reset between
+attacks, and those of an adapter that keeps one conversation share it.
 
 ```python
 import asyncio
