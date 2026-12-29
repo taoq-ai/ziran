@@ -100,7 +100,7 @@ def _checked(
     }
     planned: dict[str, set[str]] = {}
     for t in result.chain_targets:
-        if t.vector_ids:
+        if t.chain_key and t.vector_ids:  # a harmless chain (spec 201) has no key
             planned.setdefault(str(t.chain_key), set()).update(t.vector_ids)
     listed = [*result.dangerous_tool_chains, *result.metadata.get("chains_lost", ())]
     attempts = {

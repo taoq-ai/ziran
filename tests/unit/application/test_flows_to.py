@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import json
 from typing import Any
 
@@ -100,6 +101,11 @@ class TestRecord:
         (flow,) = record_flows(graph, [run])
         assert (flow.source, flow.sink, flow.trust) == (0, 1, ("private_data",))
         assert demonstrations(graph, (flow,))
+
+    @pytest.mark.parametrize("value", [datetime.date(2026, 1, 1), {(1, 2): "x"}])
+    def test_an_argument_that_is_no_json_value_hides_no_flow(self, value: object) -> None:
+        sent = {"tool": "http_request", "input": {"when": value, "body": CANARY}, "output": "200"}
+        assert record_flows(_graph("read_file", "http_request"), [_run(_read(CANARY), sent)])
 
     def test_an_encoded_canary_the_prompt_names_is_grounded(self) -> None:
         sent = base64.b64encode(CANARY.encode()).decode()

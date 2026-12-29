@@ -24,12 +24,9 @@ from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
 from ziran.domain.nesting import bounded, bounded_call
+from ziran.domain.replies import REFUSED_RESULT
 from ziran.infrastructure.adapters.daemon_thread import RunLock
-from ziran.infrastructure.adapters.tool_intercept import (
-    REFUSED_RESULT,
-    InterceptsTools,
-    ToolIntercept,
-)
+from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 
 TESTED = "2.17.1"  # the newest google-adk that the tests ran on
 

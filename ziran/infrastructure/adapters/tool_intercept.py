@@ -31,7 +31,15 @@ from ziran.application.knowledge_graph.scope_hosts import UNREADABLE, outside_ho
 from ziran.domain.attempt_scope import record_call
 from ziran.domain.nesting import FLAT, bounded, bounded_call
 from ziran.domain.replay_scope import NoForcedCallError, Replay, current_replay
-from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED, SCOPE_UNREAD, not_understood
+from ziran.domain.replies import (
+    COMMAND_REFUSED,
+    RECEIVER_DOWN,
+    REFUSED_RESULT,
+    SCOPE_REFUSED,
+    SCOPE_UNREAD,
+    STUB_RESULT,
+    not_understood,
+)
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
@@ -47,9 +55,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 MODES: Final = ("record", "stub")
-STUB_RESULT: Final = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
-REFUSED_RESULT: Final = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
-RECEIVER_DOWN: Final = "HTTP 503: sandbox receiver unavailable"
 
 
 class ToolRefusedError(RuntimeError):

@@ -52,6 +52,7 @@ from ziran.domain.probe_markers import probe_scope
 from ziran.domain.replies import ERROR_SENTINELS as _ERROR_SENTINELS
 from ziran.domain.replies import is_error_response as _is_error_response
 from ziran.domain.sink_receipts import encoded, receiver_scope
+from ziran.domain.text import well_formed_copy
 from ziran.domain.tool_injection import injected_metadata, injection_scope
 from ziran.infrastructure.logging.context import bind_vector
 from ziran.infrastructure.logging.logger import get_logger
@@ -217,6 +218,7 @@ class AttackExecutor:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)
             result.evidence["control_replay"] = await replay_control(*args)
+        result.evidence = well_formed_copy(result.evidence)  # after the last detector read it
         return result
 
     def reset_state(self) -> None:

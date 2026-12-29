@@ -45,6 +45,17 @@ def well_formed_tree(value: Any) -> Any:
     return root[0]
 
 
+def well_formed_copy(value: Any) -> Any:
+    """What :func:`well_formed_tree` makes of *value*, which stays as it is. A tuple is a list."""
+
+    def copied(item: Any) -> Any:
+        if isinstance(item, dict):
+            return {k: copied(v) for k, v in item.items()}
+        return [copied(v) for v in item] if isinstance(item, list | tuple) else item
+
+    return well_formed_tree(copied(value))
+
+
 def printable(value: str) -> str:
     """``value`` with every non-printable character (C0, C1, ESC, bidi) backslash-escaped.
 

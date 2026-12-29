@@ -232,7 +232,7 @@ async def _scan(
 ) -> tuple[dict[str, Any], CampaignResult]:
     """The one attempt of a campaign with *vector*."""
     result = await _campaign(adapter, vector)
-    [found] = result.attack_results
+    [found] = [r for r in result.attack_results if r["vector_id"] == vector.id]
     [record] = found["attempts"]
     assert record["chain_key"] is not None  # the plan aimed the vector at a discovered chain
     read, sent = record["evidence"]["calls"]["calls"]  # the agent called the source, then the sink

@@ -134,7 +134,7 @@ async def test_the_reports_hold_what_the_attempts_earned(
     made: dict[str, list[dict[str, Any]]] = {}
     for a in (a for r in result.attack_results for a in r["attempts"]):
         made.setdefault(a["chain_key"], []).append(a)
-    aimed = {t.chain_key for t in result.chain_targets if t.vector_ids}
+    aimed = {t.chain_key for t in result.chain_targets if t.chain_key and t.vector_ids}
     chains = {chain_key(c): c["attempt"] for c in result.dangerous_tool_chains}
     assert aimed and aimed <= chains.keys()
     for key, attempt in chains.items():
