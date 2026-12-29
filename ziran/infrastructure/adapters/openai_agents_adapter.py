@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 from uuid import uuid4
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import (
@@ -397,6 +398,9 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         "the guardrails that keep a tool from running work only in a run with the model, and a "
         "direct call would run the tool"
     )
+    _session_id: PerAttempt[str] = PerAttempt(lambda: uuid4().hex)
+    _input: PerAttempt[list[TResponseInputItem]] = PerAttempt(list)
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
 
     def __init__(self, agent: Any) -> None:
         """Wrap *agent*, the entry ``agents.Agent``.
@@ -409,9 +413,6 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
                 f"OpenAIAgentsAdapter expects an agents.Agent, got {type(agent).__name__}"
             )
         self.agent: Agent[Any] = agent
-        self._session_id = uuid4().hex
-        self._input: list[TResponseInputItem] = []
-        self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._bound: dict[int, Any] = {}  # the tools carrying ZIRAN's guardrails, by id
         # one per adapter, since adapters may share a tool, and with it each other's guardrails

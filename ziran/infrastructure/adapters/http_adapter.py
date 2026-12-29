@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.exploitation import ScopeError
 from ziran.domain.entities.target import (
@@ -209,6 +210,11 @@ class HttpAgentAdapter(BaseAgentAdapter):
     scope_guard: Callable[[str], bool] | None = None
     """Exploitation mode (spec 171): whether a URL is in scope; each request checks it."""
 
+    # a REST or MCP request names no conversation: the target may hold one for all attempts
+    _conversation: PerAttempt[list[dict[str, str]]] = PerAttempt(
+        list, when=lambda self: self.protocol in (ProtocolType.OPENAI, ProtocolType.A2A)
+    )
+
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
         self.test_identity = config.test_identity
@@ -218,7 +224,6 @@ class HttpAgentAdapter(BaseAgentAdapter):
             self.attack_input = config.rest.attack_input
         self.protocol: ProtocolType = config.protocol
         """The protocol in use: the configured one, or the detected one once ``auto`` resolves."""
-        self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""
         self.scan_warnings: list[str] = []

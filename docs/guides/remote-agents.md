@@ -671,7 +671,9 @@ does not clear the HTTP cookie jar or a fixed session field in `rest.extra_body`
 target that keys its conversation on either keeps the session, and session 2 is not new.
 
 While the flag is set, a two-session vector never runs beside another multi-turn vector. A
-single-prompt vector can still run beside it. After each session-2 turn ziran checks the
+single-prompt vector can still run beside it. With `protocol: openai` or `a2a` it has a
+[conversation of its own](scanning-agents.md#one-conversation-for-each-attack). On the other
+protocols the target may mix the two. After each session-2 turn ziran checks the
 conversation history the adapter keeps: if that history holds a user or assistant message
 beyond the session's own turns (another vector's turn or reply, even one with the same text),
 the result is unmeasured with the reason `session 2 shared`. The check reads only that history.

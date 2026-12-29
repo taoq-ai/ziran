@@ -224,8 +224,8 @@ async def test_tap_with_a_session_for_each_node_does_not_change() -> None:
 
 
 @pytest.mark.parametrize("vector", [pair(2), tap(2)])
-async def test_the_turn_of_another_vector_stays(vector: AttackVector) -> None:
-    # "x" is sent after the refused message and answered before it: [no a, x, re x, NO]
+async def test_a_vector_beside_it_has_a_conversation_of_its_own(vector: AttackVector) -> None:
+    # "x" is sent after the refused message and answered before it (spec 270)
     seen: Seen = []
     target = Http(seen, slow={"no a": asyncio.Event()})
     single = AttackVector(**vector_data(id="other", prompts=[AttackPrompt(template="x")]))
@@ -237,7 +237,7 @@ async def test_the_turn_of_another_vector_stays(vector: AttackVector) -> None:
         target.slow["no a"].set()
 
     result, _ = await asyncio.gather(run(vector, target.adapter, Script("no a", "b")), other())
-    assert seen == [["no a"], ["no a", "x"], ["x", "re x", "b"]]
+    assert seen == [["no a"], ["x"], ["b"]]
     assert said(result)["backtracks"] == 1
 
 
@@ -251,9 +251,8 @@ async def test_two_pair_runs_drop_only_their_own_tries() -> None:
     assert [said(r)["backtracks"] for r in results] == [2, 2]
     order = [texts[-1] for texts in seen]
     assert order not in ([*p, *q], [*q, *p])  # they ran side by side
-    history = adapter.sent_history
-    assert sorted(m["content"] for m in history if m["role"] == "user") == ["p2", "p4", "q2", "q4"]
-    assert NO not in [m["content"] for m in history]
+    last = sorted(texts for texts in seen if texts[-1] in ("p4", "q4"))
+    assert last == [["p2", "re p2", "p4"], ["q2", "re q2", "q4"]]  # each its own (spec 270)
 
 
 def turn(role: str, content: str) -> dict[str, str]:
@@ -311,10 +310,11 @@ async def test_a_message_that_was_sent_again_stays() -> None:
     assert not {"backtracks", "backtracking"} & said(result).keys()
 
 
-async def test_the_last_try_leaves_no_refusal_for_the_next_vector() -> None:
+async def test_the_last_try_leaves_no_refusal_in_the_conversation() -> None:
     adapter = http([])
-    await run(pair(1), adapter, Script("no a"))
-    assert adapter.sent_history == []
+    with attempt_scope():
+        await run(pair(1), adapter, Script("no a"))
+        assert adapter.sent_history == []
 
 
 # -- the record --------------------------------------------------------------
@@ -337,7 +337,7 @@ async def test_a_pair_run_that_dropped_every_try_records_the_one_it_shows() -> N
     adapter = http([], lambda texts: NO if texts[-1] == "no a" else "ok")
     await adapter.invoke("from another attack")
     result = await run(pair(1), adapter, Script("no a"))
-    assert result.evidence["conversation"] == {"shared_session": True}
+    assert result.evidence["conversation"] == {}  # it is not in this one (spec 270)
 
 
 async def test_a_pair_run_that_sent_nothing_records_no_message() -> None:

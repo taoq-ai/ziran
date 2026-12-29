@@ -24,6 +24,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
@@ -74,6 +75,8 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
         "no framework stands between the agent and its functions, so a forced call would test "
         "nothing"
     )
+    _session_id: PerAttempt[str] = PerAttempt(lambda: uuid4().hex)
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
 
     def __init__(
         self,
@@ -111,8 +114,6 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
                 raise ValueError(f"{tool.__name__} belongs to another FunctionAdapter")
             names.add(tool.__name__)
         self._run, self._tools = run, list(tools)
-        self._session_id = uuid4().hex
-        self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._turn: ContextVar[_Turn | None] = ContextVar("turn", default=None)
         self._outside = 0  # calls from a thread without a turn, or after their turn ended

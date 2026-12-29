@@ -17,6 +17,7 @@ from glob import escape
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.guard import Guard, GuardScope
 from ziran.domain.entities.multi_agent import (
     AgentEdge,
@@ -74,6 +75,9 @@ FAILURE_INPUT = "failure_input"  # branch label of an error-handler edge
 class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     """Adapter for compiled LangGraph graphs whose state has a ``messages`` key."""
 
+    _thread_id: PerAttempt[str] = PerAttempt(lambda: uuid4().hex)
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
+
     def __init__(self, graph: Any) -> None:
         """Wrap *graph*, a compiled LangGraph graph (``StateGraph(...).compile()``).
 
@@ -88,8 +92,6 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         self.graph = graph
         self._roots: dict[_Path, Pregel[Any, Any, Any, Any]] = {(): graph}
         self._held: list[tuple[_Path, str]] = []
-        self._thread_id: str = uuid4().hex
-        self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
 
     @classmethod
@@ -117,8 +119,7 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         """Run one turn of the graph and report its tool calls, answer and token usage.
 
         Extra ``kwargs`` are merged into the graph's input state next to ``messages``.
-        All turns until ``reset_state()`` share one checkpointer thread, so with a
-        checkpointer, attacks run in the same phase see each other's history.
+        The turns of one attack share a checkpointer thread until ``reset_state()``.
         """
         human = HumanMessage(message, id=uuid4().hex)
         out = await self.graph.ainvoke(
@@ -466,6 +467,11 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
     def isolates_sessions(self) -> bool:
         """A reset starts a new checkpointer thread (spec 133)."""
         return True
+
+    @property
+    def shares_memory(self) -> bool:
+        """A store is one for all threads."""
+        return self.graph.store is not None
 
     def reset_state(self) -> None:
         """Clear history and observed calls and start a new checkpointer thread."""

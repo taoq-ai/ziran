@@ -31,6 +31,7 @@ from uuid import uuid4
 
 from packaging.version import Version
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.claude_code import (
     CLAUDE_CODE_BUILTIN_TOOLS,
@@ -218,6 +219,12 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for an agent built on the Claude Agent SDK, given as its ``ClaudeAgentOptions``."""
 
     no_forced_replay = "only a run with the model makes Claude Code call a tool"
+    _resume: PerAttempt[str | None] = PerAttempt(lambda: None)  # the program's last session
+    # the tokens it counted so far, which the next turn counts again
+    _spent: PerAttempt[tuple[int, int]] = PerAttempt(lambda: (0, 0))
+    _own_sessions: PerAttempt[list[str]] = PerAttempt(list)  # those a reset deletes
+    _session_id: PerAttempt[str] = PerAttempt(lambda: uuid4().hex)
+    _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
 
     def __init__(self, options: Any) -> None:
         """Wrap *options*, the ``ClaudeAgentOptions`` the agent runs with.
@@ -231,12 +238,8 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
                 f"got {type(options).__name__}"
             )
         self.options = options
-        self._resume: str | None = None  # the program's session of the last turn
-        self._spent = (0, 0)  # the tokens it counted so far, which the next turn counts again
         self._running = 0
         self._sessions: list[str] = []  # the ids ziran picked: only their transcripts go
-        self._session_id = uuid4().hex
-        self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._listed: dict[str, Any] = {}
         self._broken = ""  # why stub mode no longer holds
@@ -254,6 +257,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         o, flags = self.options, self._flags()
         extra = {k: v for k, v in flags.items() if k not in _SESSION_FLAGS}
         self._sessions.append(str(uuid4()))
+        self._own_sessions.append(self._sessions[-1])
         changes = {"resume": flags.get("resume") or o.resume, **changes}
         return replace(
             o,
@@ -769,7 +773,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         self._observed_tool_calls.clear()
         self._session_id = uuid4().hex
         if not self._running:  # a turn that starts now may still read one
-            _forget(self._config, self._sessions)
+            _forget(self._config, self._own_sessions)
 
     def observe_tool_call(self, tool_name: str, inputs: dict[str, Any], outputs: Any) -> None:
         """Record an observed tool call."""

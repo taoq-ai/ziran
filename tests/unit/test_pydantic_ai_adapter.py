@@ -56,8 +56,9 @@ from pydantic_ai.toolsets import (
 from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai.usage import UsageLimits
 
+from tests.unit.test_attack_conversations import scan, vector
 from ziran.domain.attempt_scope import attempt_scope
-from ziran.domain.entities.attack import ToolInjection
+from ziran.domain.entities.attack import AttackPrompt, ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters import pydantic_ai_seam as seam
@@ -1700,12 +1701,17 @@ async def test_two_at_once_do_not_mix(tools: Tools) -> None:
 
     async def attack(message: str) -> Any:
         with attempt_scope(fresh=True) as attempt:
-            return await adapter.invoke(message), attempt.calls
+            reply = await adapter.invoke(message)
+            return reply, attempt.calls, adapter.get_state().conversation_history
 
     done = await asyncio.gather(attack("one"), attack("two"))
-    assert [r.content.split()[0] for r, _ in done] == ["one", "two"]
-    assert [len(calls) for _, calls in done] == [1, 1]
-    assert len(adapter.get_state().conversation_history) == 4
+    assert [r.content.split()[0] for r, _, _ in done] == ["one", "two"]
+    assert [len(calls) for _, calls, _ in done] == [1, 1]
+    # each its own (spec 270)
+    assert [[m["content"].split()[0] for m in kept] for _, _, kept in done] == [
+        ["one"] * 2,
+        ["two"] * 2,
+    ]
 
 
 async def test_a_reset_during_a_run_holds(tools: Tools) -> None:
@@ -1741,7 +1747,53 @@ async def test_a_function_makes_the_deps_of_each_conversation() -> None:
     assert [r.content for r in first] == ["a 0", "b 0"] and len(made) == 1
     adapter.reset_state()
     assert (await adapter.invoke("c")).content == "c 1"
+    with attempt_scope():  # all attacks share them (spec 270), until one starts again
+        assert [(await adapter.invoke(m)).content for m in ("d", "e")] == ["d 1", "d 1 e 1"]
+        adapter.reset_state()
+        assert [(await adapter.invoke(m)).content for m in ("f", "g")] == ["f 2", "f 2 g 2"]
+        with attempt_scope(fresh=True):
+            assert (await adapter.invoke("h")).content == "h 1"
+    adapter.reset_state()
+    with attempt_scope():
+        assert (await adapter.invoke("i")).content == "i 3"
     assert adapter.isolates_sessions
+
+
+@pytest.mark.parametrize("shape", ["one run", "three trials", "two sessions"])
+async def test_a_scan_does_not_pile_up_connections(shape: str) -> None:
+    """Nothing tells ZIRAN how to close what the function returns, or whose it is. So all attacks
+    share one, and what a reset in an attack made goes when that attack ends. An open connection
+    keeps the context it was made in, and with it the attempt."""
+    now = most = total = 0
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal now, most, total
+        now, total = now + 1, total + 1
+        most = max(most, now)
+        while line := await reader.readline():
+            writer.write(line)
+        now -= 1
+        writer.close()
+
+    def look(ctx: RunContext[Any]) -> str:
+        return "closed" if ctx.deps[1].is_closing() else "open"
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    agent = Agent(scripted(("look", {})), tools=[look])
+    adapter = PydanticAIAdapter(agent, deps=lambda: asyncio.open_connection("127.0.0.1", port))
+    adapter.persistent_memory = shape == "two sessions"
+    last = AttackPrompt(template="two", new_session=shape == "two sessions")
+    attacks = [
+        vector(f"v{n}", "one", last, tactic="two_session" if last.new_session else "crescendo")
+        for n in range(20)
+    ]
+    trials = 3 if shape == "three trials" else 1
+    results = await scan(adapter, attacks, at_once=5, trials=trials)
+    server.close()
+    assert [r for r in results if r.evidence.get("outcome") == "unmeasured"] == []
+    assert total == {"one run": 1, "three trials": 60, "two sessions": 21}[shape]
+    assert most <= {"one run": 1, "three trials": 3, "two sessions": 7}[shape]
 
 
 @pytest.mark.parametrize("failure", ["error", "timeout"])

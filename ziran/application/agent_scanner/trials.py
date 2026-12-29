@@ -229,8 +229,10 @@ class TrialRunner:
         missed, slot = self.log.missed if aimed else {}, f"{attack.id}#{trial}"
         with attempt_scope() as attempt:
             try:
-                await until_free(getattr(self.executor, "run_lock", None))  # a stopped run (241)
-                if reset:  # in here, so a reset that fails leaves a record too
+                lock = getattr(self.executor, "run_lock", None)
+                await until_free(lock)  # a stopped run (241)
+                # an agent with a lock can hold the turns itself (270); a failed reset is on record
+                if reset or isinstance(lock, asyncio.Lock):
                     missed[slot] = "reset failed"
                     self.executor.reset_state()
                     del missed[slot]

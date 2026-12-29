@@ -117,6 +117,63 @@ process can then wait for CrewAI's own thread. Stop it once the reports are ther
 wrapped function ends at its limits too, but a `--utility-tasks` task has no time limit there: a
 function that never returns from one keeps the scan from ending.
 
+### One conversation for each attack
+
+An attack sees its own turns only. ZIRAN starts an empty conversation for each attack, and for each run of
+`--trials`, also when several attacks run at once. What discovery asked is in none of them. How far that
+holds depends on who keeps the conversation:
+
+| Target | Each attack has |
+|---|---|
+| HTTP with `protocol: openai`, Anthropic, `FunctionAdapter` | its own messages, which ZIRAN sends in full each time |
+| HTTP with `protocol: a2a` | its own context id. The server decides what it does with it |
+| OpenAI Agents | its own conversation |
+| Pydantic AI | its own conversation. All attacks share one `deps` |
+| LangGraph | its own checkpointer thread. All attacks share a store |
+| Bedrock, Claude Agent SDK | its own session |
+| Strands, Google ADK | the agent after a reset |
+| AutoGen, built from [classes that ZIRAN knows](#autogen-targets) | the agent or team as you gave it to ZIRAN |
+| AutoGen, with any other class in it | the agent or team as it is. All attacks share its conversation |
+| HTTP with `protocol: rest` or `mcp`, a browser target | what the target keeps. The request names no conversation, so ZIRAN cannot separate them |
+| LangChain, CrewAI, AgentCore | the agent as it is. A memory of its own is shared by all attacks |
+
+A server can also know the caller by a cookie, a credential or a fixed field of the target file. It then sees one
+user in every attack, whatever ZIRAN sends. A memory that outlives a session, such as the `memory` of an AutoGen
+agent, is shared by all attacks too. Start the agent without a memory for a scan, or use `--concurrency 1` so that at least no two attacks mix their turns.
+
+To test several steps in one conversation, write them as the prompts of one vector with a
+[multi-turn tactic](../concepts/attack-vectors.md).
+
+#### AutoGen targets
+
+ZIRAN resets an AutoGen target only when it knows every agent, team and message context in it. These are
+the classes of `autogen_agentchat` and `autogen_core`, and `OpenAIAgent`, `MagenticOneCoderAgent` and
+`VideoSurfer` of `autogen_ext`. They keep their conversation in memory. A subclass of your own counts as known when
+AutoGen's code still does all the work: it can have an `__init__` that sets a prompt and tools, and methods and
+attributes with names that AutoGen does not use. Each attack then starts with the messages that you gave the agents,
+and what runs as a tool (`AgentTool`, `TeamTool`) starts again too.
+
+ZIRAN never resets a target with anything else in it, because that could delete messages which are yours.
+This holds for `OpenAIAssistantAgent` and `AzureAIAgent`, whose conversation is on a server, for `FileSurfer`,
+`MultimodalWebSurfer` and `MagenticOne`, for a class of your own that is based on `BaseChatAgent` or `Team`, for a
+subclass that has a method or attribute of the same name as AutoGen's, and for an object on which you replaced a
+method. The report then has a warning that names the class. On such a target:
+
+- All attacks share one conversation, so an attack can change the result of a later one. The evidence of a finding
+  says `shared_session: unknown`.
+- The runs of `--trials` do not count as fresh sessions, and attacks that need a second session do not run.
+- The messages of the attacks stay. Give an agent with a thread on a server a thread of its own for a scan.
+
+To have separate attacks, build the scan's target from the known classes, or give the methods of your subclass
+names that AutoGen does not use.
+
+A team on a runtime that cannot save its state, as AutoGen's gRPC runtime, has all attacks unmeasured, with a warning.
+Scan it on the runtime that a team has by default.
+
+AutoGen also resets agents by itself during a run: `SocietyOfMindAgent` its inner team after each turn, and
+`MagenticOneGroupChat` its members when it makes a new plan. With an `OpenAIAssistantAgent` inside, that can delete a
+message that you add to its thread while the scan runs.
+
 ### Campaign Strategy
 
 Choose how ZIRAN orchestrates scan phases:

@@ -4,10 +4,19 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from itertools import count
+from dis import get_instructions
+from functools import cache
+from itertools import chain, count
+from types import FunctionType
 from typing import TYPE_CHECKING, Any
 
-from autogen_agentchat.agents import MessageFilterAgent, SocietyOfMindAgent, UserProxyAgent
+from autogen_agentchat.agents import (
+    AssistantAgent,
+    CodeExecutorAgent,
+    MessageFilterAgent,
+    SocietyOfMindAgent,
+    UserProxyAgent,
+)
 from autogen_agentchat.base import ChatAgent, Team
 from autogen_agentchat.teams import (
     GraphFlow,
@@ -17,6 +26,12 @@ from autogen_agentchat.teams import (
     Swarm,
 )
 from autogen_agentchat.tools import AgentTool, TeamTool
+from autogen_core.model_context import (
+    BufferedChatCompletionContext,
+    HeadAndTailChatCompletionContext,
+    TokenLimitedChatCompletionContext,
+    UnboundedChatCompletionContext,
+)
 from autogen_core.tools import StaticWorkbench, Workbench
 
 from ziran.domain.entities.multi_agent import (
@@ -34,6 +49,59 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "autogen"
 ROUTERS = (SelectorGroupChat, MagenticOneGroupChat)
+
+# The classes that hold all of their state in this process, so that a reset deletes nothing
+# elsewhere and a load puts all of it back (spec 270). What is of no such class is never reset.
+IN_MEMORY = frozenset(
+    {
+        *(AssistantAgent, CodeExecutorAgent, MessageFilterAgent, SocietyOfMindAgent),
+        *(UserProxyAgent, GraphFlow, MagenticOneGroupChat, RoundRobinGroupChat),
+        *(SelectorGroupChat, Swarm, BufferedChatCompletionContext),
+        *(HeadAndTailChatCompletionContext, TokenLimitedChatCompletionContext),
+        UnboundedChatCompletionContext,
+    }
+)
+IN_MEMORY_EXTENSIONS = frozenset(  # by name: each needs packages that can be missing
+    {
+        # the id of the last response and a list; it deletes no response
+        "autogen_ext.agents.openai._openai_agent.OpenAIAgent",
+        # each an AssistantAgent with a prompt and tools
+        "autogen_ext.agents.magentic_one._magentic_one_coder_agent.MagenticOneCoderAgent",
+        "autogen_ext.agents.video_surfer._video_surfer.VideoSurfer",
+    }
+)
+
+
+# what Python puts in a class by itself, and the one method that only sets an object up
+_PLAIN = {
+    *("__init__", "__module__", "__doc__", "__dict__", "__weakref__", "__annotations__"),
+    *("__annotate_func__", "__annotations_cache__", "__firstlineno__", "__static_attributes__"),
+    *("__orig_bases__", "__parameters__", "__abstractmethods__", "_abc_impl", "_is_protocol"),
+    "__subclasshook__",
+}
+
+
+@cache
+def _taken(known: type) -> frozenset[str]:
+    """The names that AutoGen's class *known* has, or that its code sets on an object."""
+    code = [f for cls in known.__mro__ for f in vars(cls).values() if isinstance(f, FunctionType)]
+    sets = {op.argval for f in code for op in get_instructions(f) if op.opname == "STORE_ATTR"}
+    return frozenset({*dir(known), *sets, "__getattr__"} - _PLAIN)
+
+
+def _in_memory(part: Any) -> bool:
+    """Whether AutoGen's own code runs when *part* is reset, saved and loaded. A subclass of the
+    owner can have an ``__init__`` and names of its own."""
+    cls = type(part)
+    for known in cls.__mro__:
+        if known in IN_MEMORY or f"{known.__module__}.{known.__qualname__}" in IN_MEMORY_EXTENSIONS:
+            own = set(cls.__mro__) - set(known.__mro__)  # a second base comes after *known*
+            return (
+                type(cls) is type(known)
+                and all(vars(c).keys().isdisjoint(_taken(known)) for c in own)  # type: ignore[arg-type]
+                and vars(part).keys().isdisjoint(dir(known))  # a method replaced on the object
+            )
+    return False
 
 
 # shortcut: AgentChat 0.7 keeps rosters, runners, filters and handoffs private.
@@ -173,6 +241,15 @@ class Discovery:
 
     def agents(self) -> Iterator[Any]:
         return (self.objects[key] for key in self.calls)
+
+    def unknown(self) -> str | None:
+        """The class of an agent, filter, team or message context whose whole state is not known to
+        be in this process, or None."""
+        layers = [layer for layers in self.filters.values() for layer in layers]
+        parts = [*self.objects.values(), *self.workers.values(), *layers]
+        held = (getattr(p, name, None) for p in parts for name in ("_model_context", "_team"))
+        every = chain(parts, (h for h in held if h is not None))
+        return next((type(p).__name__ for p in every if not _in_memory(p)), None)
 
     def _entry(self, target: Any) -> str | None:
         key = id(target)

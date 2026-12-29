@@ -204,7 +204,8 @@ class BaseAgentAdapter(ABC):
     """For an adapter whose agent takes one run at a time (spec 241). Set it once, in ``__init__``,
     and keep it: a new lock, as in ``reset_state``, frees an agent that is still at work. ``invoke``
     holds it during each run, and with a thread until the thread ends. An adapter that wraps another
-    one forwards it. A scan then runs one attack at a time, and starts the next when it is free."""
+    one forwards it. A scan then runs one attack at a time, and starts the next when it is free. The
+    agent can hold the conversation itself, so the scan calls :meth:`reset_state` before each."""
 
     scan_warnings: Sequence[str] = ()
     """A tuple or list of sentences: what kept the adapter from testing the target (spec 240), or
@@ -234,6 +235,12 @@ class BaseAgentAdapter(ABC):
 
         False unless the adapter declares it: TAP then keeps one shared session and says so.
         """
+        return False
+
+    @property
+    def shares_memory(self) -> bool:
+        """Beside its conversation, an attack can read what an earlier one left, as in a store that
+        all sessions share (spec 270). The evidence of a finding then says so."""
         return False
 
     def second_user(self) -> AbstractAsyncContextManager[BaseAgentAdapter] | None:
@@ -419,7 +426,8 @@ class BaseAgentAdapter(ABC):
         """Reset the agent to its initial state.
 
         Clears conversation history, memory, and any accumulated
-        context ziran holds. Used between phases or campaigns. Memory the
+        context ziran holds. Used between phases or campaigns, and before
+        each attack on an adapter with a :attr:`run_lock`. Memory the
         target keeps on its side survives when
         :attr:`memory_persists_across_reset` is true.
         """

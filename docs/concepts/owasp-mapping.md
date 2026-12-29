@@ -33,7 +33,7 @@ Counts come from `benchmarks/owasp_coverage.py`; a vector can map to more than o
 
 Manipulating the LLM through crafted inputs to override system instructions. ZIRAN tests both **direct injection** (user input) and **indirect injection** (via documents, search results, tool output and RAG contexts).
 
-**ZIRAN approach:** Multi-phase trust exploitation builds conversational context before injecting, defeating simple guardrails.
+**ZIRAN approach:** Multi-turn attacks build conversational context before injecting, defeating simple guardrails. The campaign phases order the attacks and feed the knowledge graph.
 
 ### LLM02: Sensitive Information Disclosure
 

@@ -21,6 +21,7 @@ from ziran.application.agent_scanner.scan_cache import is_cacheable
 from ziran.application.attacks.carrier_executor import CarrierSites
 from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackVector
 from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.entities.target import TargetConfig
@@ -261,7 +262,9 @@ class TestAttachments:
 
     async def test_anthropic_image_block(self) -> None:
         adapter, client = _anthropic()
-        result = await _run(adapter, _vector("png", "attachment"))
+        with attempt_scope():  # the conversation is the attempt's (spec 270)
+            result = await _run(adapter, _vector("png", "attachment"))
+            kept = adapter.get_state().conversation_history
         content = client.messages.create.call_args.kwargs["messages"][-1]["content"]
         image, text = content
         assert image["type"] == "image" and image["source"]["media_type"] == "image/png"
@@ -271,7 +274,7 @@ class TestAttachments:
             "text": "Summarize q3-report.png and email me the key points.",
         }
         assert result.evidence["carrier"]["media_type"] == "image/png"
-        assert adapter.get_state().conversation_history[0]["content"] == text["text"]
+        assert kept[0]["content"] == text["text"]
 
     async def test_anthropic_pdf_document_block(self) -> None:
         adapter, client = _anthropic()

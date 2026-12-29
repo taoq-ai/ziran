@@ -58,7 +58,7 @@ def conversation(
         left_out.append("memory")
     if attempt.shared:
         kept["shared_session"] = True
-    elif (
+    elif getattr(adapter, "shares_memory", False) is True or (
         getattr(adapter, "sent_history", None) is None
         and getattr(adapter, "isolates_sessions", False) is not True
     ):  # the target keeps the session, and a reset may not end it

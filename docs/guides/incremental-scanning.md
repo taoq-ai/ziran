@@ -160,9 +160,9 @@ committed, so do not ignore the whole `.ziran/` directory.)
   not stored, so the next run executes that vector again. A result decided without a judge is
   stored, but it does not count as a [judge verdict](../concepts/detection-pipeline.md#a-judge-that-does-not-answer)
   when it is reused. A result stored by ZIRAN 0.48.0 or earlier is not reused.
-- **Conversation state.** The adapter is not reset between attacks in a phase. On a partial hit the
-  re-executed vectors see a shorter conversation history than in a full run, so results for
-  stateful agents can differ from a full scan.
+- **Conversation state.** Where the target keeps one conversation for all attacks
+  ([which targets do](scanning-agents.md#one-conversation-for-each-attack)), the re-executed vectors of a
+  partial hit see a shorter history than in a full run, so their results can differ from a full scan.
 - **Counts.** `executed` counts vectors run in this invocation, `cached` counts reused results.
   Vectors skipped by a token budget, or restored from a checkpoint with `--resume`, are in
   neither.
