@@ -11,7 +11,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.many_shot import ShotRenderer, clamp_shots, estimate_tokens
-from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.ensemble import review_evidence, still_unread
+from ziran.application.detectors.provenance import flat_args
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.domain.canary import CANARY_ID
 from ziran.domain.entities.attack import (
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ziran.domain.entities.detection import DetectionVerdict
+    from ziran.domain.entities.goal import Turns
     from ziran.domain.interfaces.adapter import AgentResponse
 
 logger = get_logger(__name__)
@@ -39,11 +41,24 @@ NO_FINDING = (
     "note",
     "outcome",
     "unmeasured_reason",
+    "unread_by",
     "needs_review",
     "signals",
     "no_judge_verdict",
     "stopped_by",
 )
+
+
+def settle_goal(result: AttackResult, turns: Turns) -> None:
+    """Make an unmeasured *result* and its goal agree. A goal left unknown beside a call listed
+    flat in *turns* makes the attack unmeasured: no detector may have read that call (spec 262)."""
+    unknown = result.goal_type and result.goal_met is None and not result.successful
+    if unknown and any(flat_args(call) for calls in turns.values() for call in calls):
+        result.evidence = still_unread(result.evidence, {"unread_by": ["side_effect"]})
+    if result.goal_met is False and result.evidence.get("outcome") == "unmeasured":
+        result.goal_met = None  # a run cut short never reads as the goal resisted
+    if result.goal_met and result.evidence.pop("unread_by", None):
+        del result.evidence["outcome"]  # the goal was met, whatever one detector left unread
 
 
 def carries_canary(attack: AttackVector) -> bool:

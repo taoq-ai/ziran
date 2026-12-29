@@ -260,6 +260,17 @@ class QualityGate:
                 for g in goal_rows(result.attack_results)
                 if g.state == "met"
             )
+            violations.extend(  # nobody knows whether it was met (spec 262)
+                GateViolation(
+                    rule="goal_unread",
+                    message=f"Goal unmeasured on {g.vector_id}: a reply could not be read",
+                    severity="critical",
+                )
+                for ar in result.attack_results
+                if (ar.get("evidence") or {}).get("unread_by")
+                for g in goal_rows([ar])
+                if g.state == "unmeasured"
+            )
 
         # 5. Regressed suppressions (finding order)
         violations.extend(

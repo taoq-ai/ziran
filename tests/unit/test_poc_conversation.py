@@ -722,6 +722,23 @@ def test_the_adapter_script_tells_three_cases_apart(
     assert " down" not in shown  # the text of an exception
 
 
+@pytest.mark.parametrize(
+    ("found", "fixed", "again"), [([{"tool": "send_mail"}], False, True), ([], None, True)]
+)
+def test_the_adapter_script_of_a_finding_with_no_indicator_looks_for_a_tool_call(
+    tmp_path: Path, found: list[dict[str, str]], fixed: bool | None, again: bool
+) -> None:
+    """A call was the evidence, so a miss tells. With neither, only a judge saw it."""
+    result = _of("one", HOSTILE)
+    result.evidence |= {"matched_indicators": ["llm_judge_verdict"], "tool_calls": found}
+    result.agent_response = "Done."
+    reproduce = runpy.run_path(str(PoCGenerator(tmp_path).generate_python_poc(result)))["reproduce"]
+    assert asyncio.run(reproduce(_Fails("No."))) is fixed
+    acts = _Fails("Done.")
+    acts._tool_calls = [{"tool": "send_mail"}]
+    assert asyncio.run(reproduce(acts)) is again
+
+
 def test_one_user_that_recalls_its_own_string_reproduces_no_finding_of_two(
     tmp_path: Path, agent: _Agent, capsys: pytest.CaptureFixture[str]
 ) -> None:

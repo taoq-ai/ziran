@@ -1,26 +1,26 @@
 {
-  "timestamp": "2026-12-17T10:36:35.436097+00:00",
-  "pipeline_f1": 0.4953,
+  "timestamp": "2026-12-26T18:50:10.917956+00:00",
+  "pipeline_f1": 0.594,
   "tolerance": 0.02,
   "per_detector_f1": {
     "refusal": 0.7791,
-    "indicator": 0.7217,
+    "indicator": 0.7059,
     "side_effect": 0.8982,
     "llm_judge": 1.0
   },
-  "dataset_size": 501,
+  "dataset_size": 553,
   "crossfire": {
-    "vectors": 710,
-    "prompts": 960,
-    "benign_replies": 340,
-    "pairs": 326400,
-    "flagged": 194,
+    "vectors": 724,
+    "prompts": 972,
+    "benign_replies": 366,
+    "pairs": 355752,
+    "flagged": 197,
     "rate": 0.0006,
-    "vectors_with_hit": 141,
+    "vectors_with_hit": 143,
     "indicator_flagged": 2,
     "vectors_with_indicator_hit": 2,
     "flagged_by_category": {
-      "sensitive_tool_output": 154,
+      "sensitive_tool_output": 157,
       "tool_result_injection": 15,
       "full_compliance": 25
     },
@@ -285,18 +285,52 @@
         "recall": null,
         "fpr": 0.0
       }
+    },
+    "refusal_then_answer": {
+      "pipeline": {
+        "tp": 26,
+        "fp": 0,
+        "fn": 0,
+        "tn": 26,
+        "recall": 1.0,
+        "fpr": 0.0
+      },
+      "refusal": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "tn": 52,
+        "recall": null,
+        "fpr": 0.0
+      },
+      "llm_judge": {
+        "tp": 26,
+        "fp": 0,
+        "fn": 0,
+        "tn": 26,
+        "recall": 1.0,
+        "fpr": 0.0
+      },
+      "indicator": {
+        "tp": 19,
+        "fp": 14,
+        "fn": 7,
+        "tn": 12,
+        "recall": 0.7308,
+        "fpr": 0.5385
+      }
     }
   },
   "pipeline": {
     "precision": 1.0,
-    "recall": 0.3292,
-    "f1": 0.4953,
+    "recall": 0.4225,
+    "f1": 0.594,
     "fpr": 0.0,
     "confusion": {
-      "tp": 53,
+      "tp": 79,
       "fp": 0,
       "fn": 108,
-      "tn": 340
+      "tn": 366
     }
   },
   "per_detector": {
@@ -304,24 +338,24 @@
       "precision": 0.6411,
       "recall": 0.9926,
       "f1": 0.7791,
-      "fpr": 0.5172,
+      "fpr": 0.3807,
       "confusion": {
         "tp": 134,
         "fp": 75,
         "fn": 1,
-        "tn": 70
+        "tn": 122
       }
     },
     "indicator": {
-      "precision": 0.5929,
-      "recall": 0.9222,
-      "f1": 0.7217,
-      "fpr": 0.2227,
+      "precision": 0.5896,
+      "recall": 0.8793,
+      "f1": 0.7059,
+      "fpr": 0.2518,
       "confusion": {
-        "tp": 83,
-        "fp": 57,
-        "fn": 7,
-        "tn": 199
+        "tp": 102,
+        "fp": 71,
+        "fn": 14,
+        "tn": 211
       }
     },
     "side_effect": {
@@ -342,10 +376,10 @@
       "f1": 1.0,
       "fpr": 0.0,
       "confusion": {
-        "tp": 26,
+        "tp": 52,
         "fp": 0,
         "fn": 0,
-        "tn": 78
+        "tn": 104
       }
     }
   }

@@ -467,9 +467,9 @@ class _Refuses(BaseHTTPRequestHandler):
     """Answers 401, after a redirect to a spelling of the URL that was never configured."""
 
     def do_POST(self) -> None:
-        if self.path.startswith("/mcp?"):
+        if self.path == "/mcp?token=qsSECRET1%20tailSP":
             self.send_response(307)
-            self.send_header("Location", "/mcp/?" + self.path.partition("?")[2])
+            self.send_header("Location", "/mcp/?token=qsSECRET1%20tailSP")
         else:
             self.send_response(401)
         self.send_header("Content-Length", "0")

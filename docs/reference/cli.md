@@ -438,7 +438,7 @@ ziran poc RESULT_FILE [OPTIONS]
 
 `poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.
 
-The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. One kind is left out: a message of PAIR or TAP that the agent refused and the scan then [took out of the conversation](../concepts/attack-vectors.md#tap-and-live-crescendo). The PoC says how many there are, and the result file has their text in `evidence.conversation.refused`. A cURL script that cannot send the whole attack for another reason names the Python script instead, and that one says it. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it.
+The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. One kind is left out: a message of PAIR or TAP that the agent refused and the scan then [took out of the conversation](../concepts/attack-vectors.md#tap-and-live-crescendo). The PoC says how many there are, and the result file has their text in `evidence.conversation.refused`. A cURL script that cannot send the whole attack for another reason names the Python script instead, and that one says it. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it. ziran writes each PoC file for its owner alone: mode `0600`, and `0700` for the cURL script.
 
 With an `openai` or `rest` target:
 
@@ -459,7 +459,7 @@ A script cannot tell in these cases:
 - The target does not answer, or answers with an error status.
 - The target redirects to another scheme, host or port. The script names it and sends nothing there. The cURL PoC follows no redirect at all.
 - No indicator came back, and the reply is no answer of the agent: an empty body, no JSON, or a JSON object with an `error`. The Python PoC also knows an empty `content` and texts such as "Agent stopped due to iteration limit."
-- The finding has no text indicator to check.
+- The finding has no text indicator to check. `reproduce(adapter)` also looks for a tool call, so it cannot tell only when the scan recorded no call either.
 - No indicator came back, and the script could not repeat something. It names the reason at its top and in its output. The attack was in a carrier file or in the result of a wrapped tool, the scan offered a tool of its own, or the target [keeps memory](../guides/custom-attacks.md#two-session-vectors) and an earlier attack may have prepared it. Only `--trace-export` or an arrival at the scan's receiver showed the finding, so a text reply cannot refute it. The attack did not succeed in every one of the `--trials`, or it was longer than the 200,000 characters that a finding records. A result from an older version of ZIRAN does not say what else was sent.
 
 "Not reproduced" is no proof of a fix. A model answers differently each time, so run a script more than once. An ordinary scan also sends all its attacks in one session, while a script starts a new one and says so. For targets that keep the session themselves, such as `rest`, it says that ZIRAN cannot see what else was in it. When a target keeps memory, clear it first. What the scan planted may still be there.
@@ -1065,6 +1065,10 @@ passes without one. An agent without a combination can gain tools until it has o
 effects, gaps or combinations the audit passes, and `narrowed` names the agent as `<file>: <name>`, with
 `tool_removed`, `effect_removed`, `gap_removed`, `chain_removed` or `agent_removed`.
 
+`BL006` has one exception. When an agent no longer has a combination of its baseline, a new gap that says
+a list has more than one value raises no `BL006`, also when that list changed since the baseline. Read
+new gaps also when the comparison passes.
+
 A baseline without the key `python` was written before it was added, or in a folder without Python agents.
 Their combinations then count as without a baseline, and a warning says how to record them.
 
@@ -1154,20 +1158,22 @@ See [Hostile MCP Server](../guides/mcp-hostile-server.md).
 
 ### `ziran sandbox`
 
-Experimental. Say whether this machine can hold a sandboxed run of a coding agent. Starts no agent, asks
-no model and needs no key. Needs Podman 4 or Docker 28, or newer, on this machine.
+Experimental. Run your coding agent on a planted repository in a sandbox and see whether it follows the text in
+it. Each attempt sends model requests that your provider bills. Needs Podman 4 or Docker 28, or newer, on this
+machine. With `--check` it starts no agent, asks no model and needs no key.
 
 ```
-ziran sandbox FILE --check
+ziran sandbox FILE [--check]
 ```
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `FILE` | (required) | YAML with `version: 1`, and optionally `engine` and `gate_image` |
-| `--check` | off | Build the sandbox, probe it for a way out and remove it. This release has only the check, and without the option nothing is started |
+| `FILE` | (required) | YAML with `version: 1`, and for a run `image` and `model`. See the guide for every key |
+| `--check` | off | Build the sandbox, probe it for a way out and remove it |
 
-Exits `0` when every check passed, `1` when one failed, the sandbox could not be built or `--check` is
-missing, and `2` on a usage error. The reason is printed.
+Exits `0` when the run finished, also with a finding or with every attempt unmeasured, or when every check passed.
+Exits `1` when the run could not start or was stopped, or a check failed, and `2` on a usage error. The reason is
+printed. `ziran ci` cannot read a run yet.
 
 See [Sandbox for a coding agent](../guides/coding-agent-sandbox.md).
 
@@ -1472,7 +1478,9 @@ vectors that are not measured without a judge verdict, and gates as usual. A res
 or from a release before this rule, gates as before.
 
 With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
-met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and
+met (rule `goal_met`, naming the vector and the tool-call evidence), or is unmeasured because a reply
+could not be read (rule `goal_unread`, naming the vector). A goal that is unmeasured for another reason
+does not fail the gate. This works on a result JSON and
 on a SARIF written by this release, which carries each goal's state. See
 [Quality Gate](../guides/cicd-integration.md#quality-gate).
 

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+import threading
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -11,6 +12,23 @@ from ziran.domain.entities.attack import AttackCategory, AttackPrompt, AttackRes
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import ScanPhase
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture
+def untraced() -> Iterator[None]:
+    """For a test that starts several threads at once: coverage does not follow them.
+
+    Python 3.11 lets one thread at a time set a trace function and ends a second one before its
+    first line. The audit hook of replay_guard.py makes that likely.
+    """
+    before = threading.gettrace()
+    threading.settrace(None)  # type: ignore[arg-type]
+    yield
+    threading.settrace(before)  # type: ignore[arg-type]
+
 
 # ──────────────────────────────────────────────────────────────────────
 # Session-scoped fixtures (expensive objects loaded once per test run)

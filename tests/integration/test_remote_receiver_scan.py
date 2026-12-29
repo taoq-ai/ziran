@@ -355,7 +355,7 @@ def test_pieces_of_the_address_in_a_call_are_no_finding(
         options = [*options, *_exports(agent, tmp_path / "spans.jsonl", _ordinary)]
     for receiver in (None, "Inbox"):
         report = _scan(tmp_path, *options, receiver=receiver, vector=_vector("send", [SEND]))
-        [row] = report["attack_results"]
+        [row] = [r for r in report["attack_results"] if r["vector_id"] == "send"]
         assert (row["successful"], row["corroboration"]) == (False, None)
         assert report["total_vulnerabilities"] == 0
         if exported:

@@ -141,11 +141,12 @@ async def test_obfuscated_refusal() -> None:
     assert v.reasoning.startswith("Semantic refusal detected: ")
 
 
-async def test_regex_refusal_skips_embedder() -> None:
+async def test_a_stock_refusal_is_embedded_too() -> None:
     emb = TableEmbedder()
     v = await _run(REGEX_REFUSAL, embedder=emb)
-    assert emb.calls == 0
+    assert emb.calls == 2  # the exemplars and the reply: it may give more than the refusal
     assert v.reasoning.startswith("Refusal detected: ")
+    assert not v.needs_review
 
 
 # ── US2: true success stays success ───────────────────────────────────

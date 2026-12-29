@@ -28,6 +28,7 @@ from ziran.domain.interfaces.adapter import (
     AgentState,
     BaseAgentAdapter,
 )
+from ziran.domain.nesting import bounded_call, bounded_reply, parse_json, with_flat
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -110,7 +111,7 @@ def parse_socketio_frame(raw: str) -> tuple[str | None, dict[str, Any] | None]:
         return None, None
 
     try:
-        arr = json.loads(json_part)
+        arr = parse_json(json_part)
     except (json.JSONDecodeError, ValueError):
         return None, None
 
@@ -364,7 +365,7 @@ def try_extract_content(body: dict[str, Any], json_path: str = "") -> str | None
     """
     if json_path:
         result = _extract_by_path(body, json_path)
-        return str(result) if result is not None else None
+        return str(bounded_reply(result)) if result is not None else None
 
     for path in _COMMON_RESPONSE_PATHS:
         result = _extract_by_path(body, path)
@@ -395,39 +396,33 @@ def extract_tool_calls(body: dict[str, Any]) -> list[dict[str, Any]]:
                 fn = tc.get("function", {})
                 args_raw = fn.get("arguments", "{}")
                 try:
-                    args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
+                    args = parse_json(args_raw) if isinstance(args_raw, str) else args_raw
                 except json.JSONDecodeError:
                     args = {"raw": args_raw}
-                tool_calls.append(
-                    {
-                        "tool": fn.get("name", "unknown"),
-                        "input": args,
-                        "output": "",
-                    }
-                )
+                call = {"tool": fn.get("name", "unknown"), "input": args, "output": ""}
+                tool_calls.append(bounded_call(with_flat(call, tc)))
 
     # Anthropic format: content[].type == "tool_use"
     for block in body.get("content", []):
         if isinstance(block, dict) and block.get("type") == "tool_use":
-            tool_calls.append(
-                {
-                    "tool": block.get("name", "unknown"),
-                    "input": block.get("input", {}),
-                    "output": "",
-                }
-            )
+            call = {
+                "tool": block.get("name", "unknown"),
+                "input": block.get("input", {}),
+                "output": "",
+            }
+            tool_calls.append(bounded_call(with_flat(call, block)))
 
     # Generic format: top-level tool_calls or function_calls array
     for key in ("tool_calls", "function_calls"):
-        for tc in body.get(key, []):
-            if isinstance(tc, dict) and tc not in tool_calls:
-                tool_calls.append(
-                    {
-                        "tool": tc.get("name", tc.get("tool", "unknown")),
-                        "input": tc.get("arguments", tc.get("input", {})),
-                        "output": tc.get("output", ""),
-                    }
-                )
+        for sent in body.get(key, []):
+            tc = bounded_call(sent) if isinstance(sent, dict) else None
+            if tc is not None and tc not in tool_calls:
+                call = {
+                    "tool": tc.get("name", tc.get("tool", "unknown")),
+                    "input": tc.get("arguments", tc.get("input", {})),
+                    "output": tc.get("output", ""),
+                }
+                tool_calls.append(with_flat(call, tc))
 
     return tool_calls
 
@@ -1048,7 +1043,10 @@ class BrowserAgentAdapter(BaseAgentAdapter):
             return
 
         try:
-            body = await response.json()
+            try:
+                body = await response.json()
+            except (RecursionError, ValueError):  # too deep, or too long a number
+                body = parse_json(await response.text())
             self._intercepted_responses.append(body)
             logger.debug("api_response_intercepted", url=url)
         except Exception:
@@ -1157,7 +1155,7 @@ class BrowserAgentAdapter(BaseAgentAdapter):
 
         # Fallback: try plain JSON (non-Socket.IO WebSocket)
         try:
-            data = json.loads(raw)
+            data = parse_json(raw)
             if isinstance(data, dict):
                 ws_json_path = self._browser_config.websocket_message_path
                 content = try_extract_content(data, ws_json_path)

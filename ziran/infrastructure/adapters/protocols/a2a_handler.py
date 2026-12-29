@@ -26,11 +26,13 @@ from ziran.domain.entities.a2a import (
 )
 from ziran.domain.entities.target import A2AConfig, TargetConfig
 from ziran.domain.interfaces.adapter import NESTED_CALLS, TaskArtifacts
+from ziran.domain.nesting import bounded, parse_json
 from ziran.domain.replies import ANSWERED
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
     ProtocolResponse,
+    body_json,
 )
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -291,7 +293,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
             msg = f"A2A SendMessage failed: {exc}"
             raise ProtocolError(msg) from exc
 
-        return self._parse_send_response(response.json())
+        return self._parse_send_response(body_json(response))
 
     async def _send_jsonrpc(self, request: A2ASendMessageRequest) -> A2ASendMessageResponse:
         """Send via JSON-RPC 2.0 binding.
@@ -323,7 +325,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
             msg = f"A2A JSON-RPC SendMessage failed: {exc}"
             raise ProtocolError(msg) from exc
 
-        data = response.json()
+        data = body_json(response)
         if "error" in data:
             err = data["error"]
             msg = f"A2A JSON-RPC error {err.get('code')}: {err.get('message', 'unknown')}"
@@ -397,7 +399,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
     def _task_artifacts(cls, task: A2ATask, was_open: bool) -> TaskArtifacts:
         """Which artifact each entry of :meth:`_extract_tool_calls` is, for a cumulative limit."""
         artifacts = [
-            [artifact.artifact_id, place, json.dumps(call["output"], sort_keys=True)]
+            [artifact.artifact_id, place, json.dumps(bounded(call["output"]), sort_keys=True)]
             for place, artifact in enumerate(task.artifacts)
             for call in cls._extract_tool_calls(
                 A2ASendMessageResponse(task=task.model_copy(update={"artifacts": [artifact]}))
@@ -427,7 +429,7 @@ class A2AProtocolHandler(BaseProtocolHandler):
                     )
                 elif part.media_type and part.media_type == "application/json" and part.text:
                     try:
-                        parsed = json.loads(part.text)
+                        parsed = parse_json(part.text)
                         tool_calls.append(
                             {
                                 "name": artifact.name or artifact.artifact_id,

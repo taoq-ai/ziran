@@ -1,4 +1,4 @@
-"""Each attack has a conversation of its own (spec 269). Offline: the remote agents answer in
+"""Each attack has a conversation of its own (spec 270). Offline: the remote agents answer in
 process, and every framework runs a real agent on a scripted model."""
 
 from __future__ import annotations

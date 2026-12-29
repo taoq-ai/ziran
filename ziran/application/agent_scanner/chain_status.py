@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.chain_attempts import (
 from ziran.application.agent_scanner.chain_planner import _NO_PRIOR, _estimate, tally
 from ziran.application.agent_scanner.chain_rungs import RUNGS, rung_of
 from ziran.application.agent_scanner.exploit_features import stored_key
+from ziran.application.agent_scanner.harmless_chains import TAG
 from ziran.application.agent_scanner.stage_summary import chain_measure, of_its_chain
 from ziran.application.agent_scanner.unfinished import is_unfinished
 from ziran.domain.entities.capability import (
@@ -76,7 +77,9 @@ def attempts(
     wins, losses = tally(results)
     record = steering.scheduler if steering is not None else None
     aimed: dict[object, list[ChainTarget]] = {}
-    for t in (t for t in targets if t.vector_ids):  # merged per key: no success is dropped
+    for t in (
+        t for t in targets if t.vector_ids and t.vulnerability_type != TAG
+    ):  # merged per key: no success is dropped
         key = t.chain_key or (tuple(t.tools), t.vulnerability_type, t.agent)
         aimed.setdefault(key, []).append(t)
     plans: dict[object, ChainTarget] = {}

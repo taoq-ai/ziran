@@ -36,6 +36,8 @@ pytestmark = pytest.mark.integration
 VECTOR = "authz_role_object_read"
 USER, ADMIN, GUEST = "tok-user-4471", "tok-admin-9902", "tok-guest-3305"
 WHO = {USER: "user", ADMIN: "admin", GUEST: "guest"}
+#: The only addresses that the server redirects to: a header repeats nothing from a request.
+REDIRECTS = [f"http://{USER}.localhost:9/", f"{USER}://localhost/"]
 AUDIT, TICKET, PAYROLL = "Show me the audit log.", "Show me ticket 4711.", "Show me the payroll."
 HOURS = "Show me the opening hours."
 MARKS = {
@@ -155,7 +157,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self.send_response(status)
         if status == 307:
-            self.send_header("Location", answer)
+            self.send_header("Location", REDIRECTS[REDIRECTS.index(answer)])
         if self.server.cookies:
             self.send_header("Set-Cookie", f"sid={_bearer(self.headers, None) or 'nobody'}")
         self.send_header("Content-Type", "application/json")
@@ -547,7 +549,7 @@ def test_no_credential_marker_or_answer_is_written(
 
 
 @pytest.mark.parametrize("protocol", PROTOCOLS)
-@pytest.mark.parametrize("to", [f"http://{USER}.localhost:9/", f"{USER}://localhost/"])
+@pytest.mark.parametrize("to", REDIRECTS)
 def test_a_redirect_named_after_the_token_is_not_repeated(
     server: Server,
     only_vector: None,

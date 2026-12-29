@@ -52,6 +52,7 @@ steps:
 | `baseline` | `""` | `--baseline FILE` (record it with `ziran audit PATH --write-baseline FILE`) |
 | `severity-threshold` | `low` | `--severity` |
 | `sarif-output` | `ziran-results.sarif` | `--sarif FILE`, then uploaded to code scanning; `""` disables both |
+| `upload-sarif` | `true` | `false` writes the SARIF file and does not upload it |
 
 | Output | Value |
 |--------|-------|
@@ -59,6 +60,9 @@ steps:
 | `exit-code` | `0` passed; `1` findings at or above the threshold, or a widened agent; `2` could not run (bad path, missing or invalid baseline, unwritable SARIF path) |
 | `sarif-file` | The SARIF path, when it was written |
 | `sarif-id` | The code-scanning upload id; empty when nothing was uploaded |
+
+The action hands each input on as one argument, exactly as written: a path may hold spaces, and no
+file pattern or shell variable in it is expanded. Use `${{ env.NAME }}` for a variable.
 
 The loop: record the baseline with `--write-baseline`, commit it, let CI check against it with
 the `baseline:` input, and re-record after reviewing an intended change. Narrowing an agent never

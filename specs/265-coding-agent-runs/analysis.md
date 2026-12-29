@@ -80,16 +80,17 @@ on Docker and on Podman. For the later slices it names the test that the plan as
 | A dropped filter where the engine's own one also refuses vsock and `keyctl`, as Docker's does: the probe cannot tell the two apart | LOW | FR-009. The inspection shows it |
 | Whether a refused write to the read-only root counts in S3 | LOW | "Still open". S3 |
 | A beta header of the agent that no page documents makes each attempt unmeasured | MEDIUM | FR-018, by choice. Step 1 and the real run of S1b's part 2 |
-| No real agent and no real provider has used the gate | MEDIUM | The plan, S1b's part 2: one real run |
+| No real agent and no real provider has used the gate or an attempt | MEDIUM | The plan, step 9: one real run by the owner |
+| The installed program has a beta header that no page names, `claude-code-20250219`. If it sends it, each attempt is `refused_at_gate` | MEDIUM | "Still open". The real run shows it |
+| The result file and `ziran ci` are not there yet, so a run cannot fail a build | MEDIUM | FR-036a, the second pull request |
+| A hook of the user's that fails is not noticed: the load check shows that the file was read | LOW | FR-030 |
 | The gate's root can be written | LOW | FR-003, the plan. Docker copies nothing into a read-only one |
 | A key that the provider spreads over two events of a stream, or writes in hexadecimal of mixed case, in JSON's `\u` escapes or in another spelling that FR-019 names | LOW | FR-019 |
 | Podman 4.0 to 4.4, rootless with CNI: a second check fails while another container runs. From 4.5 on, two bridges stay for each check until that container stops | LOW | FR-007, the guide, `research.md`, part 7 |
 | One kind for a request with the token and a planted value | LOW | FR-043. S2 |
-| A record of an arrival has no method, two listed betas were not found in the installed program, and no test looks up the name of a model host | LOW | The plan, step 1 of S1b's part 2 |
 | What leaves the gate can be three times the 8 MiB that arrived, because it is written in ASCII | LOW | FR-020 |
 | The probe binds no socket to its network card | LOW | FR-009. Nothing answered that way on either engine |
-| Secrets in a shape that ziran's patterns do not know, such as a bare GitHub token | MEDIUM | "Limits" |
-| Which kinds of `config` the agent's first events list | MEDIUM | "Still open", step 1 of S1b's part 2. Until then FR-030 refuses what it cannot show, which may refuse configs with hooks |
+| Secrets in a shape that ziran's patterns do not know | MEDIUM | "Limits" |
 | Rootful Podman, macOS and Windows | MEDIUM | FR-009 decides on each machine; nothing is promised |
 | Whether the gate can read the agent's lookup before S5 | LOW | FR-031: unread means unmeasured. A config whose hook calls out over HTTPS may be unmeasured throughout until then |
 | The cost of a run | LOW | An estimate until the real run of S1b's part 2 |

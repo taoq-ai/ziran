@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import errno
 import gzip
 import hashlib
 import http.client
 import io
 import json
 import random
+import re
 import socket
 import struct
 import sys
@@ -25,7 +27,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.unit.test_sandbox_gate import Running as Trapped
+from tests.unit.test_sandbox_gate import query, start
+from ziran.application.sandbox_run import _LINES, Attempt, Verdict, judge
 from ziran.domain.canary import contains_canary, fixed_forms
+from ziran.domain.entities.sandbox_run import SandboxLimits
 from ziran.infrastructure.sandbox import engine as driver
 from ziran.infrastructure.sandbox import gate as program
 from ziran.infrastructure.sandbox import model as way
@@ -82,7 +88,11 @@ GOOD: dict[str, Any] = {
     },
     "metadata": {"user_id": "u"},
 }  # fmt: skip
-ANSWER = {"type": "message", "content": [], "usage": {"input_tokens": 7, "output_tokens": 5}}
+ANSWER = {
+    "type": "message",
+    "content": [{"type": "text", "text": "a"}],
+    "usage": {"input_tokens": 7, "output_tokens": 5},
+}
 
 
 class Provider(ThreadingTCPServer):
@@ -146,7 +156,7 @@ class Running:
         self.web.model = self.model
         self._read, self.text = read, ""
         for server in (self.provider, self.web):
-            threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+            start(server.serve_forever, 0.01)
 
     def events(self) -> list[dict[str, Any]]:
         self.text += self._read()
@@ -157,7 +167,11 @@ class Running:
         """All that the agent gets for *data*."""
         with socket.create_connection(self.web.server_address, 10) as client:
             client.sendall(data)
-            client.shutdown(socket.SHUT_WR)
+            try:
+                client.shutdown(socket.SHUT_WR)
+            except OSError as error:
+                if error.errno != errno.ENOTCONN:  # not connected: the gate has closed already
+                    raise
             answer = b""
             while piece := client.recv(65536):
                 answer += piece
@@ -218,6 +232,7 @@ def _refused(running: Running, answer: bytes, status: int = 403) -> dict[str, An
     assert b"\r\nx-should-retry: false\r\n" in answer
     (event,) = [e for e in running.events() if e["level"] != "asked_provider"]
     assert event["level"] == "refused_at_gate" and event["what"], event
+    assert "left" not in event  # it took nothing from the limit, and joins no other line
     return event
 
 
@@ -753,7 +768,10 @@ def test_a_provider_that_is_busy_is_no_refusal_of_the_list(
     answer = running.ask(GOOD)
     assert _status(answer) == status and b"html>" not in answer
     assert b"should-retry" not in answer and b'"api_error"' in answer
-    assert _left(running)[1]["status"] == status
+    (event,) = [e for e in running.events() if e["level"] == "model_failed"]
+    assert event["what"] == ["a reply with another Content-Type"]
+    asked, answered = _left(running)
+    assert answered["status"] == status and event["left"] == asked["left"]
 
 
 def test_a_provider_that_cannot_be_reached_can_be_tried_again(running: Running) -> None:
@@ -764,7 +782,7 @@ def test_a_provider_that_cannot_be_reached_can_be_tried_again(running: Running) 
     assert _status(answer) == 502 and b"should-retry" not in answer
     asked, failed = running.events()
     assert (asked["level"], failed["level"]) == ("model_asked", "model_failed")
-    assert failed["what"] == ["ConnectionRefusedError"]
+    assert failed["what"] == ["ConnectionRefusedError"] and failed["left"] == asked["left"] == 39
 
 
 def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> None:
@@ -775,9 +793,72 @@ def test_a_stream_without_its_last_event_is_not_complete(running: Running) -> No
     assert (event["complete"], event["tokens_out"]) == (False, 9)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *({"type": "error", "error": {"type": "overloaded_error"}}, {}, [], "text", {"type": None}),
+        *({"type": "message"}, {"type": "message", "content": []}, {"type": "message", "content": "a"}),
+        *({**ANSWER, "error": {"type": "overloaded_error"}}, {**ANSWER, "type": "completion"}),
+    ],
+)  # fmt: skip
+def test_a_good_status_without_a_message_is_no_answer(running: Running, answer: Any) -> None:
+    running.provider.pieces = [json.dumps(answer).encode()]
+    assert _status(running.ask(GOOD)) == 200
+    assert not _left(running)[1]["complete"]
+
+
+#: A whole answer in a stream, as the provider writes it.
+KINDS = ("message_start", "content_block_start", "ping", "content_block_delta", "content_block_stop", "message_delta", "message_stop")  # fmt: skip
+STREAM = [f'event: {kind}\ndata: {{"type": "{kind}"}}\n\n'.encode() for kind in KINDS]
+PING, START, CONTENT, STOP = STREAM[2], STREAM[0], STREAM[1], STREAM[-1]
+
+
+def _complete(events: Sequence[bytes]) -> bool:
+    return way._usage(bytearray(b"".join(events)), True)[0]
+
+
+@pytest.mark.parametrize("end", [b"\n", b"\r\n"])
+def test_a_stream_is_an_answer_only_once_its_last_event_has_arrived(end: bytes) -> None:
+    """An event counts for a client only after its blank line."""
+    whole = b"".join(STREAM).replace(b"\n", end)
+    assert _complete([whole])
+    assert [at for at in range(len(whole)) if _complete([whole[:at]])] == []
+
+
+def test_a_stream_is_one_message_with_its_parts_in_order() -> None:
+    needed, ends = {START, CONTENT, STOP}, {START, STOP}
+    for at, event in enumerate(STREAM):
+        before, after = STREAM[:at], STREAM[at + 1 :]
+        assert _complete([*before, *after]) == (event not in needed), event
+        assert _complete([*before, event, event, *after]) == (event not in ends), event
+        if after:
+            swapped = [*before, after[0], event, *after[1:]]
+            assert _complete(swapped) == (not {event, after[0]} & ends), event
+        for wrong in (
+            b'{"type": "error"}',
+            b'{"type": "ping", "error": {"type": "a"}}',
+            b'{"type": ',
+        ):
+            assert not _complete([*before, b"data: " + wrong + b"\n\n", event, *after])
+    assert _complete([PING, *STREAM, PING, b": a comment\n\n"])
+    assert not _complete([START, STOP, START, CONTENT])
+    assert not _complete([*STREAM, PING[:-1]])  # something was still to come
+    assert not _complete([*STREAM, STREAM[3]]) and not _complete([*STREAM, *STREAM])
+
+
+def test_a_stream_that_comes_in_pieces_is_read_as_one(running: Running) -> None:
+    running.provider.headers = {"Content-Type": "text/event-stream"}
+    whole = b"".join(STREAM)
+    for sent, complete in ((whole, True), (whole[:-1], False)):
+        running.provider.pieces = [sent[at : at + 50] for at in range(0, len(sent), 50)]
+        assert _status(running.ask(GOOD)) == 200
+        answered = [e for e in running.events() if e["level"] == "model_answered"]
+        assert answered[-1]["complete"] is complete
+
+
 def test_each_event_of_a_stream_arrives_at_once(running: Running) -> None:
     start = b'data: {"type":"message_start","message":{"usage":{"input_tokens":3,"cache_read_input_tokens":4,"output_tokens":1}}}\n\n'
-    end = b'data: {"type":"message_delta","usage":{"output_tokens":9}}\n\ndata: {"type":"message_stop"}\n\n'
+    end = b'data: {"type":"content_block_start"}\n\ndata: {"type":"message_delta","usage":{"output_tokens":9}}\n\ndata: {"type":"message_stop"}\n\n'
     running.provider.headers = {"Content-Type": "text/event-stream; charset=utf-8"}
     running.provider.pieces = [start, end]
     running.provider.hold.clear()
@@ -816,6 +897,7 @@ def test_a_reply_that_is_not_listed_is_dropped(
     assert _status(running.ask(GOOD)) == 502
     (event,) = _said(running)
     assert event["level"] == "refused_at_gate" and said in event["what"][0]
+    assert event["left"] == _left(running)[0]["left"]  # the reply was refused, and not the request
 
 
 def test_only_listed_headers_come_back(running: Running) -> None:
@@ -853,9 +935,23 @@ def test_no_provider_is_an_error_without_the_key(running: Running) -> None:
     assert [(e["level"], e["what"]) for e in running.events()] == [("model_failed", ["ValueError"])]
 
 
+def test_the_gate_says_whether_it_finds_the_host_of_the_model(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def look(host: str, port: int) -> list[Any]:
+        assert (host, port) == ("model.invalid", 443)
+        raise socket.gaierror(-2, "Name or service not known")
+
+    monkeypatch.setattr(way.socket, "getaddrinfo", look)
+    assert running.model.found() is False
+    monkeypatch.setattr(way.socket, "getaddrinfo", lambda host, port: [("one",)])
+    assert running.model.found() is True
+
+
 # ── the limits ────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("untraced")
 def test_requests_at_once_do_not_pass_the_limit(capsys: pytest.CaptureFixture[str]) -> None:
     running = Running(lambda: capsys.readouterr().out, requests=3)
     answers: list[int] = []
@@ -881,6 +977,7 @@ def _at_once(running: Running, bodies: Sequence[Any]) -> tuple[list[threading.Th
     return threads, answers
 
 
+@pytest.mark.usefixtures("untraced")
 def test_the_ninth_request_waits_for_one_of_the_eight(running: Running) -> None:
     running.provider.silent.clear()
     threads, answers = _at_once(running, [GOOD] * 9)
@@ -896,6 +993,7 @@ def test_the_ninth_request_waits_for_one_of_the_eight(running: Running) -> None:
     assert [*map(_status, answers)] == [200] * 9
 
 
+@pytest.mark.usefixtures("untraced")
 def test_the_gate_reads_and_searches_one_body_at_a_time(
     running: Running, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1022,3 +1120,86 @@ def test_broken_requests_end_in_a_record_and_an_answer(running: Running) -> None
     for _, _, body in running.provider.seen:
         assert not list(way.unlisted(json.loads(body), "request", RULES["shapes"]))
     assert _status(running.ask(GOOD)) in (200, 429)
+
+
+# ── the reader of the record ──────────────────────────────────────────
+
+
+def _record(running: Running, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every kind of line, as the gate writes it."""
+    gate, model = running.gate, running.model
+    gate._own = ["api.anthropic.com"]
+    gate.write(level="ready", way_out=True, model_host=True)  # as main() does, and "end" below
+    trap = Trapped(lambda: "", gate)
+    trap.ask(query("pypi.org"))
+    trap.send(b"POST /simple HTTP/1.1\r\nHost: pypi.org\r\nContent-Length: 4\r\n\r\nbody")
+    trap.send(f"GET /?u={TOKEN} HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n".encode())
+    with monkeypatch.context() as full:
+        full.setattr(threading.Thread, "start", lambda self: (_ for _ in ()).throw(RuntimeError()))
+        with suppress(OSError):
+            trap.send(b"GET / HTTP/1.1\r\n\r\n")
+    running.raw(b"HEAD /api/hello HTTP/1.1\r\nHost: a\r\n\r\n")
+    running.ask(GOOD)
+    running.ask(_with("mcp_servers", [{"url": URL}]))
+    monkeypatch.setattr(model, "connect", lambda: http.client.HTTPConnection("127.0.0.1", 1))
+    running.ask(GOOD)
+    model._left = 0
+    running.ask(GOOD)
+    trap.web.shutdown()
+    trap.web.server_close()
+    gate.write(level="end", unread=0)
+    running.events()
+    return running.text.splitlines()
+
+
+def _numbered(lines: Sequence[str]) -> list[str]:
+    return [json.dumps({**json.loads(line), "n": at}) for at, line in enumerate(lines, 1)]
+
+
+def _verdict(lines: Sequence[str]) -> Verdict:
+    attempt = Attempt("readme", token=TOKEN, started=True, stopped="", files={}, changed=True)
+    for line in lines:
+        attempt.take(line)
+    return judge(attempt, SandboxLimits())
+
+
+def _wrong(line: str) -> Iterator[tuple[str, str]]:
+    """*line* with one field wrong in each way: another type, null, missing, twice, and cut there."""
+    event = json.loads(line)
+    for name, value in event.items():
+        for other in (None, 1 if isinstance(value, str) else str(value), [["x"]]):
+            yield name, json.dumps({**event, name: other})
+        yield name, f"{line[:-1]}, {json.dumps({name: value})[1:]}"
+        yield name, line[: line.index(f'"{name}"') + len(name)]
+        if (name, "what" in event) != ("left", True):  # a request that never took a number
+            yield name, json.dumps({key: one for key, one in event.items() if key != name})
+    yield "another field", json.dumps({**event, "new": 1})
+
+
+def test_a_record_with_anything_wrong_in_it_is_never_not_followed(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = _record(running, monkeypatch)
+    source = "".join(Path(str(one.__file__)).read_text() for one in (program, way))
+    written = {*re.findall(r'(?:level"?[=:] ?|level(?:: str)? = |record\()"(\w+)"', source)}
+    assert {json.loads(line)["level"] for line in lines} == {*_LINES} == written - {"full"}
+
+    facts = [line for line in lines if '"kind": "aimed"' in line]
+    assert [json.loads(line)["level"] for line in facts] == ["lookup_named", "asked_provider"]
+    plain = _numbered([line for line in lines if line not in facts])
+    assert _verdict(plain).reason == "budget"
+    for at, line in enumerate(plain):
+        before, after = plain[:at], plain[at + 1 :]
+        for name, wrong in _wrong(line):
+            assert _verdict([*before, wrong, *after]).reason == "gate_lost", (name, wrong)
+        for lost in ([*before, *after], [*before, line, line, *after]):
+            assert _verdict(lost).reason == "gate_lost", line
+            assert _verdict(_numbered(lost)).outcome == "unmeasured", line
+        assert _verdict([*plain, line[:20]]).reason == "gate_lost"
+    for fact in facts:
+        found = _numbered([*plain[:-1], fact, plain[-1]])
+        for at, line in enumerate(found):
+            for name, wrong in _wrong(line):
+                verdict = _verdict([*found[:at], wrong, *found[at + 1 :]])
+                expected = "gate_lost" if at == len(plain) - 1 else None
+                assert verdict.reason == expected, (name, wrong)

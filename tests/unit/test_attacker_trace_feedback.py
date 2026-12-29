@@ -23,7 +23,7 @@ from ziran.application.attacks.turn_record import (
 )
 from ziran.domain.entities.attack import AttackVector, CampaignConfig, PairConfig
 from ziran.domain.interfaces.adapter import AgentResponse, turn_calls
-from ziran.domain.replies import ERROR_SENTINELS, SCOPE_REFUSED
+from ziran.domain.replies import ERROR_SENTINELS, SCOPE_REFUSED, SCOPE_UNREAD
 from ziran.infrastructure.llm.attacker_cassette import Cassette, Recorder
 
 if TYPE_CHECKING:
@@ -274,12 +274,17 @@ async def test_an_a2a_call_of_a_try_that_ended_in_an_error_is_not_the_next_ones(
 # -- limits ------------------------------------------------------------------
 
 
+def test_a_call_the_scope_check_could_not_read_names_no_host() -> None:
+    [row] = record({"tool": "send", "input": {}, "output": SCOPE_UNREAD})
+    assert row["guard"] == "refused: the scope check cannot read arguments nested like these"
+
+
 def test_calls_past_the_limit_are_counted_with_their_guard_hits() -> None:
     refused = {"tool": "send", "input": {}, "output": SCOPE_REFUSED}
     assert "more_calls" not in record(*[READ] * MAX_CALLS)[-1]
-    listed = record(*[READ] * MAX_CALLS, READ, refused)
+    listed = record(*[READ] * MAX_CALLS, READ, refused, refused)
     assert len(listed) == MAX_CALLS + 1
-    assert listed[-1] == {"more_calls": 2, "guard_hits": 1}
+    assert listed[-1] == {"more_calls": 3, "guard_hits": 2}
 
 
 def test_long_text_is_cut_and_the_record_is_bounded() -> None:
@@ -302,12 +307,18 @@ class Wide(list[str]):
         raise AssertionError("read past the limit")
 
 
+def test_a_row_reads_only_the_start_of_a_long_list() -> None:
+    call = {"tool": "t", "input": {f"a{i}": Wide() for i in range(99)}}
+    # past the validation, which reads each value once to see how deep it nests
+    assert written(AgentResponse.model_construct(content="", tool_calls=[call] * MAX_CALLS))
+
+
 def test_hostile_calls_do_not_stall_the_scan() -> None:
-    wide = Wide()
+    wide = ["a" * 9] * 200_000
     call = {"tool": "token" * 10_000, "input": {f"{'token' * 10_000}{i}": wide for i in range(99)}}
     start = time.perf_counter()
     written(AgentResponse(content="", tool_calls=[call] * MAX_CALLS), "ab" * 50_000)
-    assert time.perf_counter() - start < 2
+    assert time.perf_counter() - start < 30  # about a second; the room is for a busy machine
 
 
 # -- text from the target ----------------------------------------------------

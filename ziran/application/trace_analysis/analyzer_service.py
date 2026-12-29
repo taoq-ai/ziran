@@ -50,7 +50,7 @@ from ziran.domain.entities.phase import (
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
     from pathlib import Path
 
     from ziran.application.alerting.dispatch import SinkBinding
@@ -84,6 +84,12 @@ def _secret_patterns() -> tuple[re.Pattern[str], ...]:
     """SA001 secret rules (reused, not copied) plus the command-line rules."""
     sa001 = StaticAnalysisConfig.default().secret_checks
     return tuple(p.compiled for check in sa001 for p in check.patterns) + _EXTRA_SECRET_PATTERNS
+
+
+def secret_matches(text: str) -> Iterator[re.Match[str]]:
+    """Every secret-looking substring of *text*, for a caller that has to look at it."""
+    for pattern in _secret_patterns():
+        yield from pattern.finditer(text)
 
 
 def redact_secrets(text: str) -> str:

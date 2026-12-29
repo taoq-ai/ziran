@@ -51,7 +51,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         if: needs.changes.outputs.code == 'true' || matrix.python-version == '3.12'
         with:
           version: "latest"
@@ -67,7 +67,7 @@ jobs:
         run: uv sync --frozen --group test --extra all --extra claude-agent-sdk
 
       # the Rego export tests run opa check, parse and eval (spec 107)
-      - uses: open-policy-agent/setup-opa@v2
+      - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
         if: needs.changes.outputs.code == 'true'
         with:
           version: 1.x
@@ -112,7 +112,7 @@ jobs:
 
       - name: Upload coverage
         if: needs.changes.outputs.code == 'true' && matrix.python-version == '3.12'
-        uses: codecov/codecov-action@v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           file: ./coverage.xml
           fail_ci_if_error: false
@@ -131,7 +131,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: "latest"
 
@@ -160,7 +160,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         if: needs.changes.outputs.code == 'true'
         with:
           version: "latest"
@@ -186,7 +186,7 @@ jobs:
           fi
 
   sandbox:
-    # spec 265: `ziran sandbox --check` on the runner's Docker, which runs as root, and its rootless
+    # spec 265: `ziran sandbox` on the runner's Docker, which runs as root, and its rootless
     # Podman. ziran pulls nothing, so the images come from a step here. A skipped test fails the job.
     needs: changes
     runs-on: ubuntu-24.04
@@ -196,7 +196,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         if: needs.changes.outputs.code == 'true'
         with:
           version: "latest"
@@ -222,8 +222,8 @@ jobs:
       - name: Run the sandbox tests, skips fail
         if: needs.changes.outputs.code == 'true'
         run: |
-          uv run pytest tests/integration/test_sandbox_engines.py -m integration -rs \
-            --junitxml=sandbox.xml
+          uv run pytest tests/integration/test_sandbox_engines.py \
+            tests/integration/test_sandbox_runs.py -m integration -rs --junitxml=sandbox.xml
           if grep -q "<skipped" sandbox.xml; then
             echo "::error::a sandbox test was skipped; the job needs Docker, Podman and the image"
             exit 1
@@ -240,7 +240,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         if: needs.changes.outputs.code == 'true'
         with:
           version: "latest"

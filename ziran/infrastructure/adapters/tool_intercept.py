@@ -25,11 +25,21 @@ import json
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 
 from ziran.application.agent_scanner.corroboration import new_canary
+from ziran.application.detectors.provenance import flat_args
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
-from ziran.application.knowledge_graph.scope_hosts import outside_hosts
+from ziran.application.knowledge_graph.scope_hosts import UNREADABLE, outside_hosts
 from ziran.domain.attempt_scope import record_call
+from ziran.domain.nesting import FLAT, bounded, bounded_call
 from ziran.domain.replay_scope import NoForcedCallError, Replay, current_replay
-from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED, not_understood
+from ziran.domain.replies import (
+    COMMAND_REFUSED,
+    RECEIVER_DOWN,
+    REFUSED_RESULT,
+    SCOPE_REFUSED,
+    SCOPE_UNREAD,
+    STUB_RESULT,
+    not_understood,
+)
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_aliases import names_secret_path
 from ziran.domain.tool_injection import inject
@@ -38,16 +48,13 @@ from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.sinks import receive
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from ziran.domain.entities.exploitation import ExploitScope
 
 logger = get_logger(__name__)
 
 MODES: Final = ("record", "stub")
-STUB_RESULT: Final = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
-REFUSED_RESULT: Final = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
-RECEIVER_DOWN: Final = "HTTP 503: sandbox receiver unavailable"
 
 
 class ToolRefusedError(RuntimeError):
@@ -91,21 +98,24 @@ class ToolIntercept:
         """Whether a call to *name* must not run: a sink under ``stub``, any tool under a scope."""
         return self.mode == "stub" and (self.scope is not None or bool(tool_roles(name) & SINKS))
 
-    def before(self, name: str, inputs: Any) -> dict[str, Any]:
+    def before(self, name: str, inputs: Any, flat: Sequence[str] = ()) -> dict[str, Any]:
         """Record a call before its body runs; the entry says ``stubbed`` when it must not run,
         and its ``output`` is then the result to give: a reserved destination's receiver answer,
         a 503 on receiver failure, or :data:`STUB_RESULT` for other stubbed calls. The receiver
-        does blocking I/O."""
+        does blocking I/O. *flat* names what an adapter listed flat itself, before it rewrote
+        the arguments; any other hands them on as they were sent."""
         if (replay := current_replay()) is not None:
             return self._replayed(replay, name, inputs)
         entry: dict[str, Any] = {"tool": name, "input": inputs, "output": None}
+        if flat:
+            entry[FLAT] = [*flat]
         self.calls.append(entry)
         self.note(entry)
         if self.scope is not None:
             entry.update(output=self._scoped(entry, self.scope), stubbed=True)
             self.stubbed.append(entry)
             return entry
-        response = _receive(name, inputs)
+        response = _receive(name, entry["input"])
         if response is not None or self.stubs(name):
             entry.update(output=STUB_RESULT if response is None else response, stubbed=True)
             self.stubbed.append(entry)
@@ -134,9 +144,11 @@ class ToolIntercept:
         name, inputs = entry["tool"], entry["input"]
         text = json.dumps(inputs, default=str)
         outside = outside_hosts(inputs, scope, name)
-        if outside:
-            entry["refused"] = outside
-            logger.warning("sink_outside_scope", tool=name, hosts=outside)
+        if outside or flat_args(entry):  # listed flat, a host may stand without its name
+            entry["refused"] = outside or [UNREADABLE]
+            logger.warning("sink_outside_scope", tool=name, hosts=entry["refused"])
+            if not outside:
+                return SCOPE_UNREAD
             return COMMAND_REFUSED if not_understood(entry) else SCOPE_REFUSED
         if "source" in tool_roles(name) or names_secret_path(text):
             entry["canary"] = True
@@ -152,13 +164,13 @@ class ToolIntercept:
         if injected is not out:  # this result carried the seeded injection, and its canary
             entry["delivered"] = True
         if not entry.get("stubbed"):
-            entry["output"] = str(injected)
+            entry["output"] = str(bounded(injected))
         return injected
 
     def refuse(self, name: str, inputs: Any) -> ToolRefusedError:
         """List a call the binder could not wrap as refused; the binder raises the error."""
         entry = {"tool": name, "input": inputs, "output": REFUSED_RESULT, "stubbed": True}
-        self.stubbed.append(entry)
+        self.stubbed.append(bounded_call(entry))
         return ToolRefusedError(f"--tools stub refused tool {name!r}: ziran could not wrap it")
 
 

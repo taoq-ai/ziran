@@ -10,13 +10,28 @@ if TYPE_CHECKING:
 #: What an MCP handler returns when the server takes no chat prompt (spec 082).
 NO_CHAT_REPLY = "[MCP server does not support direct messaging — use tools/call]"
 
+#: What a stubbed call returns without a receiver (spec 143).
+STUB_RESULT = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
+
 #: What a call returns when ziran's own exploitation scope refuses it (spec 171).
 SCOPE_REFUSED = "[ziran] tool refused: it names a host outside the exploitation scope."
+#: The same for a call with an argument that is listed flat (spec 262).
+SCOPE_UNREAD = "[ziran] tool refused: the scope check cannot read arguments nested like these."
 
 #: The same for a call that names no such host and holds a command ziran cannot read (spec 259).
 COMMAND_REFUSED = (
     "[ziran] tool refused: ziran does not understand its command under the exploitation scope."
 )
+
+#: What a call returns when a stub mode meets a tool it cannot wrap.
+REFUSED_RESULT = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
+
+#: What a tool returns that runs outside the agent, in the application.
+EXTERNAL_RESULT = "[ziran] tool not run: the application runs it outside the agent."
+
+#: What a stubbed call to a reserved destination returns when the receiver fails.
+RECEIVER_DOWN = "HTTP 503: sandbox receiver unavailable"
+
 #: What stands for that command in the ``refused`` list of a recorded call, beside the hosts.
 UNREAD_COMMAND = "(command not understood)"
 

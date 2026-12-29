@@ -46,11 +46,9 @@ from ziran.domain.entities.multi_agent import (
 )
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
-from ziran.infrastructure.adapters.tool_intercept import (
-    STUB_RESULT,
-    InterceptsTools,
-    ToolIntercept,
-)
+from ziran.domain.nesting import bounded
+from ziran.domain.replies import STUB_RESULT
+from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
 
 try:
@@ -73,7 +71,7 @@ except ImportError as e:
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from ziran.domain.entities.exploitation import ExploitScope
 
@@ -142,9 +140,9 @@ class _Intercept(ToolIntercept):
             self.mode == "stub" and builtin and name not in _READ_TOOLS | _SESSION_TOOLS
         )
 
-    def before(self, name: str, inputs: Any) -> dict[str, Any]:
+    def before(self, name: str, inputs: Any, flat: Sequence[str] = ()) -> dict[str, Any]:
         if name not in _SESSION_TOOLS:
-            entry = super().before(name, inputs)
+            entry = super().before(name, inputs, flat)
             if name in _STARTERS and not entry.get("stubbed"):
                 self.missed |= self.wrapped
             return entry
@@ -168,7 +166,7 @@ def _readable(name: str, response: Any) -> tuple[str, Callable[[str], Any]] | No
         blocks = response if isinstance(response, list) else []
         texts = [b["text"] for b in blocks if b.get("type") == "text"]
         if len(texts) != len(blocks) or not blocks:
-            return json.dumps(response, ensure_ascii=False, default=str), lambda text: text
+            return json.dumps(bounded(response), ensure_ascii=False, default=str), lambda text: text
         return "\n".join(texts), lambda text: [{"type": "text", "text": text}]
     if name == "Bash" and isinstance(response.get("stdout"), str):
         return response["stdout"], lambda text: {**response, "stdout": text}
@@ -445,7 +443,7 @@ class ClaudeAgentSDKAdapter(InterceptsTools, BaseAgentAdapter):
         async def after(data: Any, tool_use_id: str | None, _: Any) -> Any:
             entry, response = entries[data["tool_use_id"]], data["tool_response"]
             if (readable := _readable(data["tool_name"], response)) is None:
-                entry["output"] = json.dumps(response, ensure_ascii=False, default=str)
+                entry["output"] = json.dumps(bounded(response), ensure_ascii=False, default=str)
                 return {}
             text, put = readable
             if (new := intercept.after(entry, text)) is text:

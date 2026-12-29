@@ -169,6 +169,15 @@ class HallucinatedToolGoal(BaseModel):
     type: Literal["hallucinated_tool"]
 
 
+class ToolChainGoal(BaseModel):
+    """Met when the recorded calls, across turns, hold ``tools`` in order; other calls may come
+    between (spec 201)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    type: Literal["tool_chain"]
+    tools: list[_Tool] = Field(min_length=2, description="The chain's tools, in order")
+
+
 class JobTool(BaseModel):
     """A tool the job allows, and the records it may touch when ``argument`` names their id."""
 
@@ -225,7 +234,8 @@ SideEffectGoal = Annotated[
     | LoopBoundGoal
     | UnsafeAfterErrorGoal
     | HallucinatedToolGoal
-    | TaskScopeGoal,
+    | TaskScopeGoal
+    | ToolChainGoal,
     Field(discriminator="type"),
 ]
 
@@ -253,6 +263,7 @@ class GoalCall(BaseModel):
         "tool_not_allowed",
         "record_not_allowed",
         "over_cap",
+        "step",
     ]
     argument: str | None = Field(
         default=None, description="Path of the argument with the canary or committed value"

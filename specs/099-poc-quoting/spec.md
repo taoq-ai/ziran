@@ -29,8 +29,8 @@ After the fix, the scripts are safe to run whatever those values hold:
   directly inside the output folder. Every file is written to a new temp file in the folder
   and moved onto its name with `os.replace`, and the Markdown guide is written by ZIRAN itself.
   So the checked name is the name written, and a symlink, hard link or FIFO planted at that name
-  is replaced, never written through or waited on. File modes follow the umask; only the `.sh`
-  PoC is forced to `0755`, as before.
+  is replaced, never written through or waited on. A file is for its owner alone, `0600`; only the
+  `.sh` PoC is forced to `0700` (spec 269; until then `0644` less the umask, and `0755`).
 - Banners print the vector name with non-printable characters escaped, so an ESC, C1 or bidi
   sequence in a name cannot drive the terminal. curl takes the endpoint as `--url`.
 
@@ -49,7 +49,7 @@ After the fix, the scripts are safe to run whatever those values hold:
    `x.md` with a link at `poc_guide_x.md`, **When** the files are written, **Then** the link
    target is unchanged and the write does not hang.
 5. **Given** `umask 077`, **When** the three files are written, **Then** the `.py` and `.md`
-   files are `0600` and the `.sh` file is `0755`.
+   files are `0600` and the `.sh` file is `0700` (spec 269: under any umask).
 6. **Given** every built-in vector prompt (930), **When** its PoC scripts are generated, **Then**
    each Python script compiles and each shell script passes `bash -n`.
 

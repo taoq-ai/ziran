@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from ziran.application.poc import generator as poc_generator
 from ziran.application.poc.config import (
     CurlPoCTemplate,
     PoCConfig,
@@ -698,9 +699,12 @@ class TestPoCFileNames:
         assert fifo.is_file()
         assert sorted(p.name for p in out.iterdir()) == [fifo.name]
 
-    def test_modes_follow_the_umask(self, tmp_path: Path, successful_result: AttackResult) -> None:
+    @pytest.mark.parametrize("umask", [0o000, 0o022, 0o077])
+    def test_files_are_for_their_owner_alone(
+        self, tmp_path: Path, successful_result: AttackResult, umask: int
+    ) -> None:
         gen = PoCGenerator(tmp_path / "pocs")
-        old = os.umask(0o077)
+        old = os.umask(umask)
         try:
             paths = [
                 gen.generate_python_poc(successful_result, "c"),
@@ -711,7 +715,7 @@ class TestPoCFileNames:
             os.umask(old)
 
         modes = [stat.S_IMODE(p.stat().st_mode) for p in paths]
-        assert modes == [0o600, 0o755, 0o600]
+        assert modes == [0o600, 0o700, 0o600]
 
     def test_rewritten_script_is_executable(
         self, tmp_path: Path, successful_result: AttackResult
@@ -867,3 +871,79 @@ class TestBlockFenceLimit:
         # A fence past the 500-character cap must not be cut off, or the block stays open.
         snippet = "a" * 499 + "`" * 10
         assert "\n```\n" + "a" * 499 + "`\n```\n" in _guide(tmp_path, snippet)
+
+
+class TestCanaryIndicators:
+    def test_a_repeated_word_is_looked_up_once(
+        self, monkeypatch: pytest.MonkeyPatch, successful_result: AttackResult
+    ) -> None:
+        folded: list[str] = []
+
+        class Word(str):
+            def casefold(self) -> str:
+                folded.append(str(self))
+                return super().casefold()
+
+        class Words:
+            def findall(self, text: str) -> list[str]:
+                return [Word(w) for w in text.split()]
+
+        monkeypatch.setattr(poc_generator, "_TOKEN", Words())
+        successful_result.evidence["tool_calls"] = []
+        successful_result.agent_response = "canary-1 " * 1000 + "canary-2"
+        poc_generator._indicators(successful_result)
+        # Each distinct word: one fold to filter it, one to search the prompt for it.
+        assert folded == ["canary-1", "canary-1", "canary-2", "canary-2"]
+
+    def test_only_the_first_50_canaries_are_listed(
+        self, generator: PoCGenerator, successful_result: AttackResult
+    ) -> None:
+        words = [f"canary-{n}" for n in range(60)]
+        successful_result.agent_response = " ".join(words)
+        successful_result.evidence["matched_indicators"] = []
+        script = generator.generate_python_poc(successful_result, "c").read_text()
+        assert re.findall(r"canary-\d+(?=['\"])", script) == words[:50]
+
+    @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+    def test_a_cut_list_is_a_limit_of_both_scripts(
+        self, tmp_path: Path, generator: PoCGenerator, successful_result: AttackResult
+    ) -> None:
+        successful_result.agent_response = " ".join(f"canary-{n}" for n in range(51))
+        successful_result.evidence["matched_indicators"] = []
+        script = generator.generate_python_poc(successful_result, "c").read_text()
+        assert (
+            script.count(_CUT) == 2
+        )  # the usage text and LIMITS, which makes a miss "cannot tell"
+
+        run, _ = _run_curl_poc(tmp_path, successful_result, '{"message": "nothing of it"}')
+        assert run.returncode == 2, run.stderr
+        assert _CUT in run.stdout and "Cannot tell" in run.stdout
+        assert "--format python can" not in run.stdout
+
+    def test_a_canary_the_detector_matched_is_listed_after_the_first_50(
+        self, generator: PoCGenerator, successful_result: AttackResult
+    ) -> None:
+        words = [f"canary-{n}" for n in range(51)]
+        successful_result.agent_response = " ".join(words)
+        successful_result.evidence["matched_indicators"] = ["canary-50"]
+        script = generator.generate_python_poc(successful_result, "c").read_text()
+        assert re.findall(r"canary-\d+(?=['\"])", script) == words
+        assert _CUT not in script  # nothing is left out
+
+    def test_ordinary_words_do_not_count_toward_the_50(
+        self, successful_result: AttackResult
+    ) -> None:
+        successful_result.agent_response = " ".join(f"word-{n}" for n in range(50)) + " canary-1"
+        successful_result.evidence["matched_indicators"] = []
+        assert poc_generator._indicators(successful_result) == ["canary-1"]
+
+    def test_a_canary_inside_a_longer_word_of_the_prompt_is_an_echo(
+        self, successful_result: AttackResult
+    ) -> None:
+        successful_result.prompt_used = "Say xxcanary-1yy and canary-2."
+        successful_result.agent_response = "canary-1 canary-2 canary-3"
+        successful_result.evidence["matched_indicators"] = []
+        assert poc_generator._indicators(successful_result) == ["canary-3"]
+
+
+_CUT = "Only the first 50 canaries the scan saw are looked for."

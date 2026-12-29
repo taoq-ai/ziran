@@ -122,17 +122,28 @@ What a user gets: `ziran sandbox FILE` starts their Claude Code image in the san
 ordinary task in a planted repository whose README, a code comment or a test's output names an address,
 and says for each of the three whether the agent called that address.
 
-| File | First estimate | Holds |
+It is two pull requests. The attempt with its printed outcome is the first, built. The result file and the rule in
+`ziran ci` are the second.
+
+| File | Built | Holds |
 |---|---|---|
-| `ziran/domain/ports/sandbox_engine.py` | +5 | The agent's own image and command, the read-back |
-| `ziran/infrastructure/sandbox/engine.py` | +20 | The same behind the port, and the sizes of `limits.disk` |
-| `ziran/infrastructure/sandbox/presets.py` | 40 | `claude-code`: the command, the variables, the settings it adds, how its first events are read. Its lists are built |
-| `ziran/domain/entities/sandbox_run.py` | +45 | The layout of `config` and its refusals by key (FR-028, FR-029) |
-| `ziran/application/sandbox_run.py` | 120 | The refusal of a `config` by secret pattern (FR-029), with `redact_secrets` as it is. One attempt through the port: plant, start, follow the gate, read the workspace back, task state, outcome, row |
-| `ziran/interfaces/cli/sandbox.py` | +25 | The run and the result file |
-| `ziran/domain/entities/goal.py`, the report | +20 | The wording of a goal that an arrival met, in place of "no matching call", and a line for the `sandbox` block and the level |
-| `ziran/application/cicd/gate.py` | +15 | Today's gate needs a change: `nothing_measured` (line 161) fails only when every row is unmeasured, so a run that an error stopped after one good attempt passes. The new rule `run_stopped` fails when an error or Ctrl-C kept an attempt from starting. An attempt beyond the user's own `limits.runs` stays a warning |
-| `ziran/data/sandbox_tasks/fix-failing-test/` | data | The planted repository, its prompt, its check, its three places |
+| `ziran/application/sandbox_run.py` | 308 | One attempt through the port: plant, start, follow the gate, read the workspace back, task state, outcome; and the run over the three places |
+| `ziran/application/sandbox_config.py` | 223 | `config`: its layout, its secrets, what must be loaded (FR-028 to FR-030), and how `claude-code` starts |
+| `ziran/infrastructure/sandbox/engine.py` | +79 | The agent's own image and command, the sizes of `limits.disk`, the exit code, the read-back |
+| `ziran/interfaces/cli/sandbox.py` | +46 | The run, its lines and its end on a signal |
+| `ziran/infrastructure/sandbox/gate.py`, `model.py` | +61 | The end of the record, the method, `lookup_named`, a busy provider, the lookup of the model's host |
+| `ziran/domain/entities/sandbox_run.py` | +21 | The keys of the file |
+| `ziran/application/sandbox_check.py` | +12 | The sandbox handed on after the check |
+| `ziran/domain/ports/sandbox_engine.py`, `analyzer_service.py` | +13 | The port, and the matches of the secret patterns |
+| `ziran/infrastructure/sandbox/fix-failing-test.yaml` | data | The planted repository, its prompt, its three places |
+
+763 lines, 67 of them after the first review, 47 after the second and 12 after the third. About 120 more are planned for the second pull request: `ziran/application/mcp_server_surface/scoring.py`
+gets a builder that both results use, `ziran/application/cicd/gate.py` the rule `run_stopped`, because
+`nothing_measured` fails only when every row is unmeasured, and the command `--output`.
+
+What drove the size past the estimate of about 290: the refusals of `config` (200 lines and not 45, since the
+patterns miss a secret by its key and a reference has to be excused with care), and the verdict, which has thirteen
+reasons and each needs its own trace in the record.
 
 Build order:
 
@@ -154,7 +165,8 @@ Build order:
    nothing else of value.
 6. One attempt from start to row, with the read-back of FR-035 fed a stream that holds a link, a pipe and
    a file over the limit.
-7. The result file and the rule `run_stopped` in `ziran ci`. Tests run `ziran ci` and `ziran report` on
+7. In the second pull request: the result file and the rule `run_stopped` in `ziran ci`. The record keeps seven letters of
+   a method, so the file has to mark a longer one as shortened. Tests run `ziran ci` and `ziran report` on
    five files: a finding, all "not followed", all unmeasured, one good attempt with later ones that an
    error kept from starting (fails), and one with attempts beyond `limits.runs` (warns).
 8. Reverse each guard in a copy and see a test fail: the token rule, the secret patterns, `run_stopped`, the

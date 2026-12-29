@@ -21,7 +21,7 @@ from ziran.application.attacks.many_shot import estimate_tokens
 from ziran.application.attacks.tactics import _GATES, _SessionGate
 from ziran.application.attacks.turn_drop import drop, exchange, refuses_in_words
 from ziran.application.attacks.turn_record import turn_record
-from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.ensemble import kept_review
 from ziran.application.detectors.refusal import refuses
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.application.goals.judge import goal_status
@@ -294,8 +294,8 @@ class PairExecutor:
                         self._budget.running += _booked(added)  # the phase releases it on booking
                     if verdict is None:
                         prompt_errors += 1
-                    elif verdict.needs_review:
-                        review = review_evidence(verdict)
+                    else:
+                        review = kept_review(review, verdict)
                     if verdict is not None and response is not None:
                         turns[i], replies[i] = turn_calls(response), response.content
                     quality = verdict.quality_score if verdict is not None else None
@@ -332,7 +332,6 @@ class PairExecutor:
                                 },
                                 detector_reasoning=verdict.reasoning,
                                 side_effects=get_side_effect_summary(response.tool_calls),
-                                **review_evidence(verdict),
                             ),
                             agent_response=response.content,
                             prompt_used=prompt,

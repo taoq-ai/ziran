@@ -28,6 +28,7 @@ from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import bounded
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.daemon_thread import in_daemon_thread
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
@@ -153,9 +154,9 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             intercept, entry, reported = call
             if intercept is not None:
                 out = intercept.after(entry, out)
-            else:
-                entry["output"] = str(out)
-            reported["output"] = str(out)
+            reported["output"] = str(bounded(out))
+            if intercept is None:
+                entry["output"] = reported["output"]
             return out
 
         async def later(call: tuple[Any, ...], out: Any) -> Any:

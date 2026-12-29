@@ -6,6 +6,7 @@ for the refactored one on seeded random calls.
 
 from __future__ import annotations
 
+import json
 import random
 from typing import Any
 
@@ -83,7 +84,7 @@ def _call(rng: random.Random, i: int) -> dict[str, Any]:
     elif shape == 1:
         call = {"tool": name, "args": args}
     else:
-        call = {"function": {"name": name, "arguments": pv.json.dumps(args)}}
+        call = {"function": {"name": name, "arguments": json.dumps(args)}}
     call["message_index"] = 2 * i + 1
     return call
 

@@ -26,20 +26,28 @@ permissions:
   contents: read
   security-events: write  # required for SARIF upload
 
+# The samples are vulnerable on purpose. A pull request uploads their findings, which stay out of the
+# branch's alert list. A push uploads a SARIF without results instead, from the same job and so under
+# the same code scanning category: that closes what an earlier push listed. Keep the job ids.
+
 jobs:
   test-ci-command:
     name: "Test: ci command (offline gate)"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - name: Run ZIRAN action (ci mode)
         id: ziran
-        uses: taoq-ai/ziran@v0
+        uses: ./
         with:
           command: ci
           result-file: tests/fixtures/sample_campaign_result.json
           sarif-output: ziran-results.sarif
+          upload-sarif: ${{ github.event_name != 'push' }}
+          ziran-version: "."
         continue-on-error: true  # the fixture has critical findings → gate will fail
 
       - name: Verify outputs are populated
@@ -64,6 +72,16 @@ jobs:
             exit 1
           fi
           echo "SARIF file size: $(wc -c < ziran-results.sarif) bytes"
+
+      - name: Empty the SARIF of the sample
+        if: github.event_name == 'push'
+        run: jq '.runs[].results = []' ziran-results.sarif > no-findings.sarif
+
+      - name: Clear the sample's findings from the alert list
+        if: github.event_name == 'push'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: no-findings.sarif
 
   test-ci-sarif:
     name: "Test: ci command gates a ziran SARIF"
@@ -96,6 +114,7 @@ jobs:
         with:
           command: ci
           result-file: results.sarif
+          upload-sarif: "false"
           ziran-version: "."  # default sarif-output: a SARIF input skips the re-emit
         continue-on-error: true
 
@@ -126,20 +145,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # full history for hatch-vcs
 
       - name: Run ZIRAN action (audit mode)
         id: ziran
-        uses: taoq-ai/ziran@v0
+        uses: ./
         with:
           command: audit
           source-path: examples/07-cicd-quality-gate
           severity-threshold: medium
+          upload-sarif: ${{ github.event_name != 'push' }}
+          ziran-version: "."
         continue-on-error: true
 
       - name: Verify action completed
         shell: bash
         run: |
           echo "Audit completed with status: ${{ steps.ziran.outputs.status }}"
+
+      - name: Empty the SARIF of the sample
+        if: github.event_name == 'push'
+        run: jq '.runs[].results = []' ziran-results.sarif > no-findings.sarif
+
+      - name: Clear the sample's findings from the alert list
+        if: github.event_name == 'push'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: no-findings.sarif
 
   test-audit-claude-code-plugin:
     name: "Test: audit a Claude Code plugin against its baseline"
@@ -182,6 +215,7 @@ jobs:
           path: widened-plugin
           baseline: widened-plugin/ziran-baseline.json
           sarif-output: ziran-audit.sarif
+          upload-sarif: ${{ github.event_name != 'push' }}
           ziran-version: "."
         continue-on-error: true
 
@@ -208,10 +242,20 @@ jobs:
           PYEOF
 
       - name: Verify the SARIF was uploaded
-        if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         shell: bash
         run: |
           [ -n "${{ steps.widened.outputs.sarif-id }}" ] || { echo "::error::sarif-id is empty"; exit 1; }
+
+      - name: Empty the SARIF of the sample
+        if: github.event_name == 'push'
+        run: jq '.runs[].results = []' ziran-audit.sarif > no-findings.sarif
+
+      - name: Clear the sample's findings from the alert list
+        if: github.event_name == 'push'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: no-findings.sarif
 
       - name: Audit with a missing baseline (must exit 2)
         id: misconfigured

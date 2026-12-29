@@ -219,7 +219,7 @@ class AgentScanner:
             phases: Specific phases to run (default: core phases).
             stop_on_critical: Stop on a critical from exploitation_setup or later.
             reset_between_phases: Reset agent state between phases. An attack has a conversation
-                of its own without it, unless the agent or the target keeps one (spec 269).
+                of its own without it, unless the agent or the target keeps one (spec 270).
             on_progress: Optional callback invoked with ProgressEvent on
                 each campaign, phase, and attack lifecycle event.
             coverage: Controls how many vectors run per phase.

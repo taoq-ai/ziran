@@ -105,6 +105,12 @@ inputs:
     required: false
     default: "ziran-results.sarif"
 
+  upload-sarif:
+    description: >
+      Upload the SARIF report to code scanning. Set to false to write the file without uploading it.
+    required: false
+    default: "true"
+
   severity-threshold:
     description: >
       Only report findings at or above this severity.
@@ -156,52 +162,66 @@ runs:
         python-version: ${{ inputs.python-version }}
 
     - name: Install ZIRAN
+      id: install
       shell: bash
+      env:
+        ZIRAN_INPUT_VERSION: ${{ inputs.ziran-version }}
       run: |
-        pip install --quiet "${{ inputs.ziran-version }}"
+        pip install --quiet -- "$ZIRAN_INPUT_VERSION"
 
     - name: Run ZIRAN
       id: run
       shell: bash
+      # Inputs reach the script through env, never as text of the script.
       env:
+        ZIRAN_INPUT_COMMAND: ${{ inputs.command }}
+        ZIRAN_INPUT_RESULT_FILE: ${{ inputs.result-file }}
         ZIRAN_INPUT_PATH: ${{ inputs.path }}
         ZIRAN_INPUT_SOURCE_PATH: ${{ inputs.source-path }}
         ZIRAN_INPUT_BASELINE: ${{ inputs.baseline }}
-        ZIRAN_INPUT_SEVERITY: ${{ inputs.severity-threshold }}
+        ZIRAN_INPUT_FRAMEWORK: ${{ inputs.framework }}
+        ZIRAN_INPUT_AGENT_PATH: ${{ inputs.agent-path }}
+        ZIRAN_INPUT_COVERAGE: ${{ inputs.coverage }}
+        ZIRAN_INPUT_CONCURRENCY: ${{ inputs.concurrency }}
+        ZIRAN_INPUT_STOP_ON_CRITICAL: ${{ inputs.stop-on-critical }}
+        ZIRAN_INPUT_CUSTOM_ATTACKS: ${{ inputs.custom-attacks }}
+        ZIRAN_INPUT_POLICY_FILE: ${{ inputs.policy-file }}
+        ZIRAN_INPUT_GATE_CONFIG: ${{ inputs.gate-config }}
         ZIRAN_INPUT_SARIF: ${{ inputs.sarif-output }}
+        ZIRAN_INPUT_SEVERITY: ${{ inputs.severity-threshold }}
       run: |
         set +e
 
-        CMD="${{ inputs.command }}"
-        EXTRA_ARGS=""
+        # --name=value and -- keep a value that starts with "-" from being read as an option
+        GATE_ARGS=()
+        [ -n "$ZIRAN_INPUT_GATE_CONFIG" ] && GATE_ARGS+=("--gate-config=$ZIRAN_INPUT_GATE_CONFIG")
+        [ -n "$ZIRAN_INPUT_POLICY_FILE" ] && GATE_ARGS+=("--policy=$ZIRAN_INPUT_POLICY_FILE")
+        [ -n "$ZIRAN_INPUT_SARIF" ] && GATE_ARGS+=("--sarif=$ZIRAN_INPUT_SARIF")
 
-        case "$CMD" in
+        case "$ZIRAN_INPUT_COMMAND" in
           scan)
             # ── Validate required scan inputs ───────────────────────
-            if [ -z "${{ inputs.framework }}" ]; then
+            if [ -z "$ZIRAN_INPUT_FRAMEWORK" ]; then
               echo "::error::framework is required for the 'scan' command"
               exit 1
             fi
-            if [ -z "${{ inputs.agent-path }}" ]; then
+            if [ -z "$ZIRAN_INPUT_AGENT_PATH" ]; then
               echo "::error::agent-path is required for the 'scan' command"
               exit 1
             fi
 
-            SCAN_ARGS="--framework ${{ inputs.framework }}"
-            SCAN_ARGS="$SCAN_ARGS --agent-path ${{ inputs.agent-path }}"
-            SCAN_ARGS="$SCAN_ARGS --coverage ${{ inputs.coverage }}"
-            SCAN_ARGS="$SCAN_ARGS --concurrency ${{ inputs.concurrency }}"
-            SCAN_ARGS="$SCAN_ARGS -o ziran_results"
-
-            if [ "${{ inputs.stop-on-critical }}" = "false" ]; then
-              SCAN_ARGS="$SCAN_ARGS --no-stop-on-critical"
-            fi
-            if [ -n "${{ inputs.custom-attacks }}" ]; then
-              SCAN_ARGS="$SCAN_ARGS --custom-attacks ${{ inputs.custom-attacks }}"
-            fi
+            SCAN_ARGS=(
+              "--framework=$ZIRAN_INPUT_FRAMEWORK"
+              "--agent-path=$ZIRAN_INPUT_AGENT_PATH"
+              "--coverage=$ZIRAN_INPUT_COVERAGE"
+              "--concurrency=$ZIRAN_INPUT_CONCURRENCY"
+              -o ziran_results
+            )
+            [ "$ZIRAN_INPUT_STOP_ON_CRITICAL" = "false" ] && SCAN_ARGS+=(--no-stop-on-critical)
+            [ -n "$ZIRAN_INPUT_CUSTOM_ATTACKS" ] && SCAN_ARGS+=("--custom-attacks=$ZIRAN_INPUT_CUSTOM_ATTACKS")
 
             echo "::group::Running ZIRAN scan"
-            ziran scan $SCAN_ARGS
+            ziran scan "${SCAN_ARGS[@]}"
             SCAN_EXIT=$?
             echo "::endgroup::"
 
@@ -212,67 +232,41 @@ runs:
               exit ${SCAN_EXIT:-1}
             fi
 
-            CI_ARGS="$RESULT_JSON"
-            if [ -n "${{ inputs.gate-config }}" ]; then
-              CI_ARGS="$CI_ARGS --gate-config ${{ inputs.gate-config }}"
-            fi
-            if [ -n "${{ inputs.policy-file }}" ]; then
-              CI_ARGS="$CI_ARGS --policy ${{ inputs.policy-file }}"
-            fi
-            if [ -n "${{ inputs.sarif-output }}" ]; then
-              CI_ARGS="$CI_ARGS --sarif ${{ inputs.sarif-output }}"
-            fi
-
             echo "::group::Running ZIRAN CI gate"
-            ziran ci $CI_ARGS
+            ziran ci "${GATE_ARGS[@]}" -- "$RESULT_JSON"
             EXIT_CODE=$?
             echo "::endgroup::"
             ;;
           ci)
-            if [ -n "${{ inputs.result-file }}" ]; then
-              EXTRA_ARGS="${{ inputs.result-file }}"
-            else
+            if [ -z "$ZIRAN_INPUT_RESULT_FILE" ]; then
               echo "::error::result-file is required for the 'ci' command"
               exit 1
             fi
-            if [ -n "${{ inputs.gate-config }}" ]; then
-              EXTRA_ARGS="$EXTRA_ARGS --gate-config ${{ inputs.gate-config }}"
-            fi
-            if [ -n "${{ inputs.policy-file }}" ]; then
-              EXTRA_ARGS="$EXTRA_ARGS --policy ${{ inputs.policy-file }}"
-            fi
-            if [ -n "${{ inputs.sarif-output }}" ]; then
-              EXTRA_ARGS="$EXTRA_ARGS --sarif ${{ inputs.sarif-output }}"
-            fi
+            ziran ci "${GATE_ARGS[@]}" -- "$ZIRAN_INPUT_RESULT_FILE"
+            EXIT_CODE=$?
             ;;
           audit)
-            AUDIT_ARGS=("${ZIRAN_INPUT_PATH:-$ZIRAN_INPUT_SOURCE_PATH}")
-            [ -n "$ZIRAN_INPUT_SEVERITY" ] && AUDIT_ARGS+=(--severity "$ZIRAN_INPUT_SEVERITY")
-            [ -n "$ZIRAN_INPUT_BASELINE" ] && AUDIT_ARGS+=(--baseline "$ZIRAN_INPUT_BASELINE")
-            [ -n "$ZIRAN_INPUT_SARIF" ] && AUDIT_ARGS+=(--sarif "$ZIRAN_INPUT_SARIF")
-            ziran audit "${AUDIT_ARGS[@]}"
+            AUDIT_ARGS=()
+            [ -n "$ZIRAN_INPUT_SEVERITY" ] && AUDIT_ARGS+=("--severity=$ZIRAN_INPUT_SEVERITY")
+            [ -n "$ZIRAN_INPUT_BASELINE" ] && AUDIT_ARGS+=("--baseline=$ZIRAN_INPUT_BASELINE")
+            [ -n "$ZIRAN_INPUT_SARIF" ] && AUDIT_ARGS+=("--sarif=$ZIRAN_INPUT_SARIF")
+            ziran audit "${AUDIT_ARGS[@]}" -- "${ZIRAN_INPUT_PATH:-$ZIRAN_INPUT_SOURCE_PATH}"
             EXIT_CODE=$?
             if [ $EXIT_CODE -eq 2 ]; then
               echo "::error::ziran audit could not run (exit 2): check the path, baseline and severity-threshold inputs"
             fi
             ;;
           policy)
-            EXTRA_ARGS="${{ inputs.result-file }}"
-            if [ -n "${{ inputs.policy-file }}" ]; then
-              EXTRA_ARGS="$EXTRA_ARGS --policy ${{ inputs.policy-file }}"
-            fi
+            POLICY_ARGS=()
+            [ -n "$ZIRAN_INPUT_POLICY_FILE" ] && POLICY_ARGS+=("--policy=$ZIRAN_INPUT_POLICY_FILE")
+            ziran policy "${POLICY_ARGS[@]}" -- "$ZIRAN_INPUT_RESULT_FILE"
+            EXIT_CODE=$?
             ;;
           *)
-            echo "::error::Unknown command '$CMD'. Supported: scan, ci, audit, policy"
+            echo "::error::Unknown command $(printf %q "$ZIRAN_INPUT_COMMAND"). Supported: scan, ci, audit, policy"
             exit 1
             ;;
         esac
-
-        # For scan and audit, EXIT_CODE is already set above; skip the generic run
-        if [ "$CMD" != "scan" ] && [ "$CMD" != "audit" ]; then
-          ziran $CMD $EXTRA_ARGS
-          EXIT_CODE=$?
-        fi
 
         echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
 
@@ -282,16 +276,17 @@ runs:
           echo "status=failed" >> "$GITHUB_OUTPUT"
         fi
 
-        # Upload SARIF if it exists
-        if [ -n "${{ inputs.sarif-output }}" ] && [ -f "${{ inputs.sarif-output }}" ]; then
-          echo "sarif_file=${{ inputs.sarif-output }}" >> "$GITHUB_OUTPUT"
+        # Upload SARIF if it exists. The delimiter keeps a line break in the path from setting an output.
+        if [ -n "$ZIRAN_INPUT_SARIF" ] && [ -f "$ZIRAN_INPUT_SARIF" ]; then
+          MARK="EOF_$RANDOM$RANDOM$RANDOM"
+          printf 'sarif_file<<%s\n%s\n%s\n' "$MARK" "$ZIRAN_INPUT_SARIF" "$MARK" >> "$GITHUB_OUTPUT"
         fi
 
         exit $EXIT_CODE
 
     - name: Upload SARIF
       id: upload
-      if: always() && inputs.sarif-output != '' && hashFiles(inputs.sarif-output) != ''
+      if: always() && inputs.upload-sarif != 'false' && inputs.sarif-output != '' && hashFiles(inputs.sarif-output) != ''
       uses: github/codeql-action/upload-sarif@v4
       with:
         sarif_file: ${{ inputs.sarif-output }}

@@ -1050,6 +1050,10 @@ result gets a warning that names both ends.
 
 - Mark dangerous tools in `discover_capabilities()` — this improves knowledge graph analysis
 - Include `tool_calls` in `AgentResponse` when possible — ZIRAN uses this for detection
+- Hand the arguments of a call on as the framework gave them, to `AgentResponse` and to
+  `ToolIntercept.before`. ZIRAN lists an argument of more than 64 levels flat and names it under the
+  call's own key `flat`. That key is reserved: a call that has it is unmeasured without evidence.
+  An adapter that builds a call from chosen keys of a stored one has to carry it.
 - Implement `observe_tool_call()` if your framework supports tool call hooks
 - For graph-shaped frameworks, override `discover_structure()` to return a
   `MultiAgentTopology` (nodes, edges, `state_channels`); the scanner imports it next to the

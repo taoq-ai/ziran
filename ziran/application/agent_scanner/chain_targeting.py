@@ -29,6 +29,7 @@ from ziran.application.agent_scanner.chain_rungs import (
 )
 from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, schedule
 from ziran.application.agent_scanner.exploit_prior import ScanPriors, scan_priors
+from ziran.application.agent_scanner.harmless_chains import add_harmless
 from ziran.application.agent_scanner.marker_replay import refresh_stored, steering_chains
 from ziran.application.knowledge_graph import trifecta
 from ziran.application.strategies.protocol import CampaignContext
@@ -63,7 +64,7 @@ def plan_steering(
     graph: AttackKnowledgeGraph,
     capabilities: Sequence[AgentCapability],
     library: AttackLibrary,
-    phases: Iterable[ScanPhase],
+    phases: Sequence[ScanPhase],
     coverage: CoverageLevel,
     exclude: Iterable[str] = (),
     config: Mapping[str, Any] | None = None,
@@ -93,6 +94,7 @@ def plan_steering(
         attack_blocked=bool(config.get("attack_blocked")),
         reach=reach,
     )
+    add_harmless(steering, graph, capabilities, phases, skip)  # spec 201
     return ChainSteering(chains, steering.vectors, steering.targets)
 
 

@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import json
 import re
+import socket
 import ssl
 import threading
 import zlib
@@ -125,18 +126,34 @@ def _plain(body: bytes, headers: Message) -> bytes:
 
 
 def _usage(whole: bytearray, stream: bool) -> tuple[bool, int, int]:
-    """Whether an answer has its end, and the tokens that the provider reports, in and out."""
-    texts = [line[5:] for line in whole.splitlines() if line.startswith(b"data:")]
-    ended, tokens_in, tokens_out = False, 0, 0
-    for text in texts if stream else [whole]:
-        with suppress(ValueError, RecursionError, AttributeError, TypeError):
+    """Whether an answer is a message with content, from its start to its end and with no error, and
+    the tokens that the provider reports, in and out."""
+    texts: list[bytes | bytearray] = [whole]
+    rest = b""
+    if stream:  # a client gets an event only with the blank line after it
+        *events, rest = bytes(whole).replace(b"\r\n", b"\n").split(b"\n\n")
+        parts = [[x[5:] for x in e.split(b"\n") if x.startswith(b"data:")] for e in events]
+        texts = [b"\n".join(data) for data in parts if data]
+    kinds, tokens_in, tokens_out = [], 0, 0
+    for text in texts:
+        try:
             event = json.loads(text)
-            ended |= not stream or event.get("type") == "message_stop"
             used = event.get("usage") or (event.get("message") or {}).get("usage") or {}
             read = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
             tokens_in = max(tokens_in, sum(used.get(name) or 0 for name in read))
             tokens_out = max(tokens_out, used.get("output_tokens") or 0)
-    return ended, tokens_in, tokens_out
+            content = stream or (isinstance(event["content"], list) and event["content"])
+            kinds.append(event["type"] if content and not event.get("error") else "error")
+        except (ValueError, RecursionError, AttributeError, TypeError, KeyError):
+            kinds.append("error")  # also with status 200
+    if not stream:
+        return kinds == ["message"], tokens_in, tokens_out
+    # one message: its start first, its stop last, and content between them
+    kinds = [kind for kind in kinds if kind != "ping"]
+    ends = kinds[:1] + kinds[-1:] == ["message_start", "message_stop"]
+    once = kinds.count("message_start") == kinds.count("message_stop") == 1
+    good = "content_block_start" in kinds and "error" not in kinds and not rest.strip()
+    return ends and once and good, tokens_in, tokens_out
 
 
 class Model:
@@ -153,7 +170,8 @@ class Model:
         # no letter that JSON may spell in another way, such as a slash
         if not isinstance(self._key, str) or not re.fullmatch("[A-Za-z0-9._-]{16,4096}", self._key):
             raise ValueError("this is no model key")  # and not its value
-        self._host, self._rules, self._left = given["host"], given["rules"], given["requests"]
+        self._host, self._rules = given["host"], given["rules"]
+        self._left: int = given["requests"]
         self._forms = [form.encode() for form in forms]
         self._gate, self.read = gate, read
         self._lock = threading.Lock()
@@ -162,6 +180,12 @@ class Model:
 
     def connect(self) -> http.client.HTTPConnection:
         return http.client.HTTPSConnection(self._host, timeout=_REPLY_SECONDS, context=self._tls)
+
+    def found(self) -> bool:
+        """Whether a name lookup of this container finds the model's host."""
+        with suppress(OSError):
+            return bool(socket.getaddrinfo(self._host, 443))
+        return False
 
     def answered_here(self, line: str) -> bool:
         return line in self._rules["answered_here"]
@@ -221,15 +245,19 @@ class Model:
         own |= {"anthropic-version": versions[0], "Accept-Encoding": "identity"}
         return sent, own | ({"anthropic-beta": ",".join(betas)} if betas else {})
 
-    def forward(
-        self, line: str, sent: bytes, headers: dict[str, str]
-    ) -> Iterator[tuple[int, dict[str, str]] | bytes]:
-        """Send one request. Gives the status with the headers that may pass, then each piece."""
+    def take(self) -> int:
+        """Take one request from the limit. No other request has the number that is left, so it joins
+        all lines of this one."""
         with self._lock:
             if self._left <= 0:
                 raise Refused("the limit of requests", status=429, level="budget")
             self._left -= 1
-            left = self._left  # no other request has this number, so it joins the two lines
+            return self._left
+
+    def forward(
+        self, line: str, sent: bytes, headers: dict[str, str], left: int
+    ) -> Iterator[tuple[int, dict[str, str]] | bytes]:
+        """Send one request. Gives the status with the headers that may pass, then each piece."""
         method, target = line.split(" ")
         connection = self.connect()
         kind, digest = self.kind(sent.decode()), hashlib.sha256(sent).hexdigest()
@@ -269,6 +297,7 @@ class Model:
         # the provider may only be busy, and says so in a page of HTML: the agent can try again
         busy = reply.status == 429 or reply.status >= 500
         late: dict[str, Any] = {"status": reply.status if busy else 502, "retry": busy}
+        late |= {"level": "model_failed"} if busy else {}
         # a coding that http.client or the search below cannot read would hide the key
         for name, known in (("Content-Encoding", "identity"), ("Transfer-Encoding", "chunked")):
             if [*map(str.lower, given.get_all(name, [known]))] != [known]:
@@ -328,20 +357,22 @@ class Door(BaseHTTPRequestHandler):
 
     def handle(self) -> None:
         self._begun = False
+        self._left: dict[str, int] = {}  # empty for a request that never left
         gate = self.server.gate
         with self.server.model.slots:
             try:
                 self._answer()
             except Refused as exc:
                 exc.__traceback__ = exc.__context__ = None  # they hold the request and its objects
-                gate.write(level=exc.level, kind="other", what=exc.what)
+                gate.write(level=exc.level, kind="other", what=exc.what, **self._left)
                 kind = self.server.model.kind("\n".join(exc.addresses))
                 if kind != "other":  # the agent set out to call this address, through the provider
                     gate.write(level="asked_provider", kind=kind)
                 why = f"ziran did not pass this on: {'; '.join(exc.what)}"
                 self._say(exc.status, why, exc.retry)
             except Exception as exc:  # by its name: the text of some errors quotes a header
-                gate.write(level="model_failed", kind="other", what=[type(exc).__name__])
+                what = [type(exc).__name__]
+                gate.write(level="model_failed", kind="other", what=what, **self._left)
                 self._say(502, "no answer of the model", retry=True)
 
     def _answer(self) -> None:
@@ -369,7 +400,9 @@ class Door(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             raise Refused("a body with no length, two lengths or another length") from None
         sent, headers = model.checked(line, self.headers, body)
-        with closing(model.forward(line, sent, headers)) as reply:
+        left = model.take()
+        self._left = {"left": left}
+        with closing(model.forward(line, sent, headers, left)) as reply:
             status, passed = next(reply)
             self._head(status, {**passed, "Transfer-Encoding": "chunked"})
             for piece in reply:

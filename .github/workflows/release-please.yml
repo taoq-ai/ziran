@@ -50,7 +50,7 @@ jobs:
     if: needs.check-source-branch.outputs.is-release-merge == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           # MUST use a PAT, not GITHUB_TOKEN. Tags created by GITHUB_TOKEN
           # do not trigger other workflows (GitHub's anti-cascade rule).

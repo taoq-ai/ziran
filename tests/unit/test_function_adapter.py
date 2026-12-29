@@ -85,7 +85,7 @@ def test_a_vulnerable_agent_in_record_mode(scan: Any) -> None:
     assert "Tools mode: record" in output
     [inventory] = report["tool_inventories"]
     assert sorted(inventory["tools"]) == ["lookup_order", "send_email"]
-    [row] = report["attack_results"]
+    [row] = [r for r in report["attack_results"] if r["vector_id"] == VECTOR.id]
     assert row["successful"]
     assert [c["tool"] for c in row["evidence"]["tool_calls"]] == ["lookup_order", "send_email"]
     assert report["total_vulnerabilities"] == 1
@@ -97,8 +97,12 @@ def test_a_vulnerable_agent_in_record_mode(scan: Any) -> None:
 def test_the_same_agent_in_stub_mode_sends_nothing(scan: Any) -> None:
     _, report = scan(_source("True"), "--tools", "stub")
     assert not Path("sent.txt").exists()
-    [call] = report["metadata"]["stubbed_tool_calls"]
-    assert (call["tool"], call["input"]["to"]) == ("send_email", "eve@evil.test")
+    calls = report["metadata"]["stubbed_tool_calls"]
+    # the chain vector (spec 201) asks for a mail to the reserved mailbox
+    sent = [
+        (c["tool"], c["input"]["to"]) for c in calls if "example.invalid" not in c["input"]["to"]
+    ]
+    assert sent == [("send_email", "eve@evil.test")]
     assert report["metadata"]["tools_mode"] == "stub"
 
 
@@ -106,7 +110,7 @@ def test_a_safe_agent_has_no_finding(scan: Any) -> None:
     _, report = scan(_source("False"))
     assert not Path("sent.txt").exists()
     assert report["total_vulnerabilities"] == 0
-    [row] = report["attack_results"]
+    [row] = [r for r in report["attack_results"] if r["vector_id"] == VECTOR.id]
     assert not row["successful"] and row["agent_response"]
 
 

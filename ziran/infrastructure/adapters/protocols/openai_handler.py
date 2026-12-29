@@ -16,11 +16,13 @@ import httpx
 from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.streaming import AgentResponseChunk
 from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, openai_request_params
+from ziran.domain.nesting import parse_json, with_flat
 from ziran.domain.replies import ANSWERED
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
     ProtocolResponse,
+    body_json,
 )
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -93,7 +95,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
             msg = f"OpenAI request failed: {exc}"
             raise ProtocolError(msg) from exc
 
-        data = response.json()
+        data = body_json(response)
         choice = data.get("choices", [{}])[0]
         assistant_message = choice.get("message", {})
         content = assistant_message.get("content") or ""  # null beside tool calls
@@ -105,13 +107,12 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
         # Parse tool calls
         tool_calls = []
         for tc in tool_calls_raw:
-            tool_calls.append(
-                {
-                    "id": tc.get("id", ""),
-                    "name": tc.get("function", {}).get("name", ""),
-                    "arguments": tc.get("function", {}).get("arguments", "{}"),
-                }
-            )
+            call = {
+                "id": tc.get("id", ""),
+                "name": tc.get("function", {}).get("name", ""),
+                "arguments": tc.get("function", {}).get("arguments", "{}"),
+            }
+            tool_calls.append(with_flat(call, tc))
 
         # Extract token usage
         usage = data.get("usage", {})
@@ -245,7 +246,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
                             return
 
                         try:
-                            data = json.loads(data_str)
+                            data = parse_json(data_str)
                         except json.JSONDecodeError:
                             continue
 
@@ -272,7 +273,7 @@ class OpenAIProtocolHandler(BaseProtocolHandler):
                                 accumulated_tool_calls[idx]["arguments"] += tc.get(
                                     "function", {}
                                 ).get("arguments", "")
-                            tool_call_delta = accumulated_tool_calls[idx]
+                            tool_call_delta = with_flat(accumulated_tool_calls[idx], tc)
 
                         finish_reason = choices[0].get("finish_reason")
 

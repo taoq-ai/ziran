@@ -115,7 +115,11 @@ class LiteLLMClient(BaseLLMClient):
             if api_key:
                 self._api_key = api_key
             else:
-                logger.warning(f"LLM API key env var {config.api_key_env!r} is not set or empty")
+                # The variable name is not echoed (CodeQL flags it as sensitive); the
+                # operator finds it in ``ZIRAN_LLM_API_KEY_ENV`` or ``LLMConfig.api_key_env``.
+                logger.warning(
+                    "LLM API key env var (ZIRAN_LLM_API_KEY_ENV or api_key_env) is not set or empty"
+                )
                 self._api_key = None
         else:
             self._api_key = None

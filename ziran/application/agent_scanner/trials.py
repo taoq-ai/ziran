@@ -232,7 +232,7 @@ class TrialRunner:
                 lock = getattr(self.executor, "run_lock", None)
                 await until_free(lock)  # a stopped run (241)
                 # in here, so a reset that fails leaves a record too. One attack at a time runs on
-                # an agent with a lock, and the agent can hold the conversation itself (spec 269)
+                # an agent with a lock, and the agent can hold the conversation itself (spec 270)
                 if reset or isinstance(lock, asyncio.Lock):
                     missed[slot] = "reset failed"
                     self.executor.reset_state()

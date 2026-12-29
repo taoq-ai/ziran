@@ -416,6 +416,7 @@ class TestCiCommand:
             lambda run: run.update(results="x"),
             lambda run: run["results"][0].pop("ruleId"),
             lambda run: run["results"][0].update(properties="x"),
+            lambda run: run["results"][0].update(properties={"needs_review": True, "unread_by": 1}),
             lambda run: run["tool"]["driver"].update(rules="x"),
             lambda run: run["properties"]["ziran"].update(final_trust_score=2.0),
             lambda run: run["properties"]["ziran"].update(critical_paths="x"),

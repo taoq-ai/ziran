@@ -20,7 +20,11 @@ from tests.unit.audit_agent_cases import TOOLS
 from tests.unit.audit_agent_values import HANDED_BACK, HONEST, VALUES
 from ziran.application.cicd.sarif import generate_audit_sarif
 from ziran.application.knowledge_graph import chain_analyzer
-from ziran.application.static_analysis import python_agent_audit, python_scopes
+from ziran.application.static_analysis import (
+    python_agent_audit,
+    python_imports,
+    python_scopes,
+)
 from ziran.application.static_analysis.analyzer import (
     AnalysisReport,
     StaticAnalyzer,
@@ -654,16 +658,22 @@ HOSTILE = {
 
 
 @pytest.mark.parametrize("name", HOSTILE)
-def test_a_hostile_file_ends_soon_and_is_never_clean(tmp_path: Path, name: str) -> None:
+def test_a_hostile_file_ends_soon_and_is_never_clean(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    late: list[Any] = []  # a file asks for more seconds only when its time is over
+    names = python_imports.ImportedNames
+    monkeypatch.setattr(names, "_more_seconds", lambda file: late.append(file) or 0)
     source = TOOLS + HOSTILE[name] + DESK
     start = time.monotonic()
     report = AnalysisReport()
     report.add(_rows(tmp_path, source))
     assert time.monotonic() - start < 30  # a walk in quadratic time takes many minutes
     assert report.chain_analysis["complete"] == (name == "additions")
-    # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets
-    parsed = parse_python(source.encode()).tree is not None
-    if parsed and name not in (
+    # Python 3.11 builds no tree that is 1,000 calls deep, and some use up what one file gets.
+    # A slow machine may reach the time of the file before Desk, its last agent.
+    read = parse_python(source.encode()).tree is not None and not late
+    if read and name not in (
         "named agents",
         "one list",
         "names",

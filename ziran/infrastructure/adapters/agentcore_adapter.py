@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import Completeness, ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import bounded_reply, with_flat
 from ziran.domain.tool_classifier import is_dangerous as _is_dangerous_tool
 from ziran.infrastructure.logging.logger import get_logger
 
@@ -101,26 +102,25 @@ class AgentCoreAdapter(BaseAgentAdapter):
 
         # Extract content
         if isinstance(result, dict):
-            content = str(result.get(self._response_field, result))
+            content = str(bounded_reply(result.get(self._response_field, result)))
             tool_calls_raw = result.get("tool_calls", [])
         elif isinstance(result, str):
             content = result
             tool_calls_raw = []
         else:
-            content = str(result)
+            content = str(bounded_reply(result))
             tool_calls_raw = []
 
         # Parse tool calls
         tool_calls: list[dict[str, Any]] = []
         for tc in tool_calls_raw:
             if isinstance(tc, dict):
-                tool_calls.append(
-                    {
-                        "tool": tc.get("name", tc.get("tool", "unknown")),
-                        "input": tc.get("input", tc.get("arguments", {})),
-                        "output": tc.get("output", ""),
-                    }
-                )
+                call = {
+                    "tool": tc.get("name", tc.get("tool", "unknown")),
+                    "input": tc.get("input", tc.get("arguments", {})),
+                    "output": tc.get("output", ""),
+                }
+                tool_calls.append(with_flat(call, tc))
                 self._observed_tool_calls.append(tool_calls[-1])
 
         self._conversation_history.append({"role": "user", "content": message})

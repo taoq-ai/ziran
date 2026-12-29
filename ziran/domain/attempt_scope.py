@@ -3,7 +3,7 @@
 The trial runner opens the scope, so the count survives an exception or a cancellation. A
 ``ContextVar`` keeps it per asyncio task, as the probe markers (spec 117) and the receipts do;
 the scope object is shared with the tasks and worker threads that copy the context.
-An adapter keeps the conversation of each attempt apart with :class:`PerAttempt` (spec 269).
+An adapter keeps the conversation of each attempt apart with :class:`PerAttempt` (spec 270).
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 from weakref import WeakKeyDictionary
 
+from ziran.domain.nesting import bounded_call
 from ziran.domain.replies import is_error_response
 
 if TYPE_CHECKING:
@@ -139,6 +140,7 @@ def record_unsure() -> None:
 def record_call(entry: dict[str, Any]) -> bool:
     """Keep the wrapper's entry for *entry*'s call; its output is filled in after. False when no
     attempt can show the call: it came from a bare thread, or after its attempt had ended."""
+    entry.update(bounded_call(entry))
     if (attempt := _scope.get()) is None:
         return False
     attempt.calls.append(entry)
@@ -175,7 +177,7 @@ _NO_ATTEMPT = Attempt()  # the key of the calls outside any attempt
 
 class PerAttempt(Generic[T]):
     """An attribute with a value for each attempt, made by *new* and dropped when the attempt is
-    gone (spec 269). Calls outside any attempt share one value. So do all calls of an object for
+    gone (spec 270). Calls outside any attempt share one value. So do all calls of an object for
     which *when* is false."""
 
     def __init__(self, new: Callable[[], T], when: Callable[[Any], bool] | None = None) -> None:
