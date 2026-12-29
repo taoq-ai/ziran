@@ -82,7 +82,7 @@ class TestLiteLLMInit:
             client = LiteLLMClient(config)
             assert client._api_key == "sk-test123"
 
-    def test_missing_api_key_env(self) -> None:
+    def test_missing_api_key_env(self, caplog: pytest.LogCaptureFixture) -> None:
         with (
             patch(
                 "ziran.infrastructure.llm.litellm_client._import_litellm",
@@ -95,6 +95,8 @@ class TestLiteLLMInit:
             config = LLMConfig(model="gpt-4", api_key_env="MISSING_KEY")
             client = LiteLLMClient(config)
             assert client._api_key is None
+        assert "api_key_env" in caplog.text
+        assert "MISSING_KEY" not in caplog.text
 
 
 # ──────────────────────────────────────────────────────────────────────
