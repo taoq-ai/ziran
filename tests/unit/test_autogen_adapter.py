@@ -231,10 +231,11 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
             return _Resets(client), client
         case "team":
             return one_turn(echo), client
-        case "filter":
+        case "filter" | "filtered own class":
             last = PerSourceFilter(source="user", position="last", count=1)
             kept = MessageFilterConfig(per_source=[last])
-            return one_turn(MessageFilterAgent("filter", echo, kept)), client
+            behind = echo if shape == "filter" else _Own(client)
+            return one_turn(MessageFilterAgent("filter", behind, kept)), client
         case "society":
             return SocietyOfMindAgent("mind", one_turn(echo), StubClient(), **opened()), client
         case "response id":
@@ -264,12 +265,12 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
                 allow_repeated_speaker=True,
                 **(opened() if shape == "selector" else {}),
             )
+            await team.run(task=OPENING)  # its manager keeps the messages of this run
             if shape == "selector":
                 return team, chooser
-            await team.run(task=OPENING)  # its manager keeps the messages of this run
             if shape == "nested selector":
                 return one_turn(team), chooser
-            return SocietyOfMindAgent("mind", team, StubClient()), chooser
+            return one_turn(SocietyOfMindAgent("mind", team, StubClient())), chooser
         case "agent tool":
             tool: Any = AgentTool(echo)
         case "team tool":
@@ -280,7 +281,17 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
 
 
 SHAPES = (
-    *("agent", "team", "filter", "society", "own class", "own reset", "response id", "graph"),
+    *(
+        "agent",
+        "team",
+        "filter",
+        "filtered own class",
+        "society",
+        "own class",
+        "own reset",
+        "response id",
+        "graph",
+    ),
     *(
         "selector",
         "nested selector",

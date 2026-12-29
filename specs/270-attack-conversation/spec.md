@@ -37,7 +37,7 @@ In our words: a scan runs up to five attacks at once, and many attacks need seve
 | State | Who made it | What the reset before an attack does | Test |
 | --- | --- | --- | --- |
 | Messages of an agent in memory (`model_context`) | the owner, then each attack | AutoGen's reset clears it, then a copy of what it held before the first run is loaded | `test_each_attack_starts_as_the_owner_left_the_agent[agent]`, `[filter]`, `[society]` |
-| State of an agent class of the owner | the owner's class | its own `on_reset`, then `load_state` with a copy of what its `save_state` gave | `[own class]`, `[own reset]` |
+| State of an agent class of the owner | the owner's class | its own `on_reset`, then `load_state` with a copy of what its `save_state` gave | `[own class]`, `[filtered own class]`, `[own reset]` |
 | The id of the last response (`OpenAIAgent`) | the service; the agent holds the id | the id is put back. Nothing on the server is deleted | `[response id]` |
 | Team: its members and their waiting messages | the owner, then each attack | reset and loaded with the team | `[team]`, `[nested selector]` |
 | Group-chat manager: messages, turn, next speaker, the state of a graph | AutoGen, at each run | reset and loaded with the team, from a copy | `[graph]`, `[nested selector]` |
