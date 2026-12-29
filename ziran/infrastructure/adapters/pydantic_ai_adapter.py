@@ -111,8 +111,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._made_deps = [], asyncio.Lock()
 
     async def _run_deps(self) -> Any:
-        """The conversation's deps, made once, also when two attacks start at once. Where that fails or
-        takes too long, only the attack that made them does, and the next one tries again."""
+        """The conversation's deps, made once, also when two turns start at once. Where that fails or
+        takes too long, only the turn that made them does, and the next one tries again."""
         if not self._makes_deps:
             return self._deps
         made, lock = self._made_deps

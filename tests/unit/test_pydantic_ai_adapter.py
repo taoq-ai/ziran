@@ -1746,6 +1746,8 @@ async def test_a_function_makes_the_deps_of_each_conversation() -> None:
     assert [r.content for r in first] == ["a 0", "b 0"] and len(made) == 1
     adapter.reset_state()
     assert (await adapter.invoke("c")).content == "c 1"
+    with attempt_scope():  # an attack has its own (spec 270)
+        assert [(await adapter.invoke(m)).content for m in ("d", "e")] == ["d 2", "e 2"]
     assert adapter.isolates_sessions
 
 
