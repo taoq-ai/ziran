@@ -52,6 +52,10 @@ Run this release once and review the result before you let it block a merge.
 - **Attacks that were not measured.** With `--exploit-scope`, an attempt with a shell command that ZIRAN does not
   understand and no proven success is unmeasured. So is an attack that a check could not read. Neither counts for
   `required_categories` and `required_owasp`, and `ziran ci` fails when nothing was measured.
+- **Several trials.** With `--trials`, a reply that could not be read is shown before any measured trial, unless one
+  succeeded or met its goal. The attack and its goal are then unmeasured.
+- **Goals in `ziran ci`.** With `fail_on_goal_met: true`, `ziran ci` also fails when a goal could not be read, because
+  the scan is incomplete. The rule `goal_unread` names the attack: read its reply in the result.
 
 `ziran audit`:
 
@@ -229,6 +233,7 @@ A scan without `roles` in a target file runs the same attacks as with 0.49.1. Th
 - Under `--exploit-scope` such a call is refused.
 - When a detector cannot read a reply, the others still decide. The verdict names it in `unread_by`, and without
   evidence from another detector the attack is `unmeasured`.
+- A SARIF file carries `unread_by` on such a result, so `ziran ci` reads it as it reads the JSON.
 - See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
 
 ### Refused PAIR and TAP tries
