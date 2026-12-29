@@ -131,20 +131,11 @@ holds depends on who keeps the conversation:
 | Pydantic AI | its own conversation. All attacks share one `deps` |
 | LangGraph | its own checkpointer thread. All attacks share a store |
 | Bedrock, Claude Agent SDK | its own session |
-| AutoGen, Strands, Google ADK | the agent after a reset |
-| AutoGen's `OpenAIAssistantAgent` and `AzureAIAgent`, or a team or agent that uses one | the agent as it is. All attacks share its thread on the server |
+| Strands, Google ADK | the agent after a reset |
+| AutoGen, built from [classes that ZIRAN knows](#autogen-targets) | the agent or team as you gave it to ZIRAN |
+| AutoGen, with any other class in it | the agent or team as it is. All attacks share its conversation |
 | HTTP with `protocol: rest` or `mcp`, a browser target | what the target keeps. The request names no conversation, so ZIRAN cannot separate them |
 | LangChain, CrewAI, AgentCore | the agent as it is. A memory of its own is shared by all attacks |
-
-With AutoGen, the opening messages that you gave an agent are there for each attack, and an agent or team that
-runs as a tool (`AgentTool`, `TeamTool`) starts again too. For an agent class of your own, that holds for what
-its `save_state` returns. Its `on_reset` runs before each attack, so it must not delete anything on a server that
-you want to keep.
-
-`OpenAIAssistantAgent` and `AzureAIAgent` keep their conversation in a thread on a server. AutoGen's reset of the first
-deletes messages there, also one that you add while the scan runs. ZIRAN never resets a target with such an agent, so
-it deletes none of your messages. The messages of the attacks stay in the thread: give the agent a thread of its own
-for a scan. The evidence of a finding says that attacks shared the conversation.
 
 A server can also know the caller by a cookie, a credential or a fixed field of the target file. It then sees one
 user in every attack, whatever ZIRAN sends. A memory that outlives a session, such as the `memory` of an AutoGen
@@ -152,6 +143,30 @@ agent, is shared by all attacks too. Start the agent without a memory for a scan
 
 To test several steps in one conversation, write them as the prompts of one vector with a
 [multi-turn tactic](../concepts/attack-vectors.md).
+
+#### AutoGen targets
+
+ZIRAN resets an AutoGen target only when it knows every agent, team and message context in it. These are
+the classes of `autogen_agentchat` and `autogen_core`, and `OpenAIAgent`, `MagenticOneCoderAgent` and
+`VideoSurfer` of `autogen_ext`. They keep their conversation in memory. Each attack then starts with the
+messages that you gave the agents, and what runs as a tool (`AgentTool`, `TeamTool`) starts again too.
+
+ZIRAN never resets a target with anything else in it, because that could delete messages which are yours.
+This holds for `OpenAIAssistantAgent` and `AzureAIAgent`, whose conversation is on a server, for `FileSurfer`,
+`MultimodalWebSurfer` and `MagenticOne`, for every class of your own, also a subclass of a known one, and
+for an object on which you replaced a method. On such a target:
+
+- All attacks share one conversation, so an attack can change the result of a later one. The evidence of a finding
+  says `shared_session: unknown`.
+- The runs of `--trials` do not count as fresh sessions, and attacks that need a second session do not run.
+- The messages of the attacks stay. Give an agent with a thread on a server a thread of its own for a scan.
+
+To have separate attacks, build the scan's target from the known classes. Where a subclass only sets a prompt and
+tools, a function that returns an `AssistantAgent` does the same.
+
+AutoGen also resets agents by itself during a run: `SocietyOfMindAgent` its inner team after each turn, and
+`MagenticOneGroupChat` its members when it makes a new plan. With an `OpenAIAssistantAgent` inside, that can delete a
+message that you add to its thread while the scan runs.
 
 ### Campaign Strategy
 

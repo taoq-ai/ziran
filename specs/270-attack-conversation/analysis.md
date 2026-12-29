@@ -24,12 +24,14 @@ Read across the spec, the plan, the tasks and the code of the branch. Tests are 
 | FR-011 | none | covered; the kit for adapters and the tests of chain bounds are unchanged | `tests/unit/test_adapter_contract.py`, `tests/unit/application/test_trials.py` |
 | FR-012 | none | covered with the attacks that a scan makes, five at once | `test_a_chain_of_steps_passes_on_what_its_own_attack_read` |
 | FR-013 | none | covered over five attacks, one at a time and five at once, for each kind in the table of the spec | `tests/unit/test_autogen_adapter.py`: `test_each_attack_starts_as_the_owner_left_the_agent` |
-| FR-013 | LOW | open: an agent class whose `save_state` raises has its attacks unmeasured, with a warning | `test_a_state_that_cannot_be_kept_is_a_warning` |
+| FR-013 | LOW | open: a known class whose state cannot be saved or loaded has its attacks unmeasured, with a warning | `test_a_state_that_cannot_be_kept_is_a_warning` |
+| FR-013 | LOW | open: a new version of AutoGen can change what a known class keeps; the test finds new classes only | `test_every_autogen_class_is_known_or_left_alone` |
 | FR-014 | none | covered; the number of open connections is counted over 20 attacks | `tests/unit/test_autogen_adapter.py`: `test_a_memory_is_shared_by_all_attacks`; `tests/unit/test_pydantic_ai_adapter.py`: `test_a_scan_does_not_pile_up_connections`, `test_a_function_makes_the_deps_of_each_conversation`; `test_what_all_attacks_share_beside_the_conversation_is_on_record` |
 | FR-014 | LOW | open: a reset in an attack makes new `deps`. ziran lets the old ones go and does not close them, as before | `docs/guides/adapters.md` |
 | FR-015 | none | covered with one run and with two | `tests/unit/test_unfinished_attacks.py`: `test_an_attack_without_a_new_conversation_says_so`; `tests/unit/test_autogen_adapter.py`: `test_a_state_that_cannot_be_kept_is_a_warning` |
-| FR-016 | none | covered with AutoGen's own agent and client on a stand-in service, alone, in a team and as a tool | `tests/unit/test_autogen_adapter.py`: `test_no_message_on_a_server_is_deleted` |
-| FR-016 | LOW | open: a class of the owner that keeps its conversation on a server cannot be told, and `AzureAIAgent` was only read | `docs/guides/scanning-agents.md` |
+| FR-016 | none | covered with AutoGen's own agent and client on a stand-in service, alone, in a team, as a tool, and held by a class of the owner in seven ways, and with a class of the owner that has a client of its own | `tests/unit/test_autogen_adapter.py`: `test_no_message_on_a_server_is_deleted` |
+| FR-016 | none | covered: a class, context or method of the owner anywhere in the target leaves the whole target alone and on record as shared | `test_a_class_of_the_owner_is_left_alone` |
+| FR-016 | LOW | open: AutoGen resets some members itself during a run, and a server agent there can delete a message that arrives during the scan, as for any caller | `docs/guides/scanning-agents.md` |
 | Existing tests | none | four held that attacks at the same time share a conversation, two read it after their attack had ended, one held that a proof of concept leaves out what discovery asked, and one held that the first trial starts without a reset; each now holds the new rule | `tests/unit/test_refused_tries.py`, `tests/unit/test_pydantic_ai_adapter.py`, `tests/unit/test_carrier_executor.py`, `tests/unit/test_unfinished_attacks.py`, `tests/integration/test_poc_replay_scan.py` |
 
 No finding is CRITICAL or HIGH.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import itertools
 import json
@@ -16,6 +17,9 @@ import pytest
 
 pytest.importorskip("autogen_agentchat")
 
+import autogen_agentchat
+import autogen_core
+import autogen_ext
 from autogen_agentchat.agents import (
     AssistantAgent,
     BaseChatAgent,
@@ -25,7 +29,7 @@ from autogen_agentchat.agents import (
     SocietyOfMindAgent,
     UserProxyAgent,
 )
-from autogen_agentchat.base import Response
+from autogen_agentchat.base import Response, Team
 from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
 from autogen_agentchat.messages import TextMessage
 from autogen_agentchat.teams import (
@@ -60,6 +64,7 @@ from ziran.domain.entities.capability import CapabilityType
 from ziran.domain.entities.multi_agent import TopologyType
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.autogen_adapter import AutoGenAdapter
+from ziran.infrastructure.adapters.autogen_topology import IN_MEMORY, IN_MEMORY_EXTENSIONS
 from ziran.interfaces.cli.main import cli
 
 if TYPE_CHECKING:
@@ -159,7 +164,6 @@ class _Own(BaseChatAgent):
     """An agent class of the owner. It keeps its messages itself."""
 
     produced_message_types = (TextMessage,)
-    _model_context = None
 
     def __init__(self, client: StubClient) -> None:
         super().__init__("own", "An agent.")
@@ -173,21 +177,119 @@ class _Own(BaseChatAgent):
     async def on_reset(self, cancellation_token: Any) -> None:
         self.kept.clear()
 
-    async def save_state(self) -> dict[str, Any]:
-        return {"kept": self.kept}  # what it holds, and no copy
 
-    async def load_state(self, state: Any) -> None:
-        self.kept = state["kept"]
+class _OwnAssistant(AssistantAgent):
+    """It changes nothing."""
 
 
-class _Resets(_Own):
-    """It gives no state, and its reset brings the opening message back."""
+class _OwnContext(UnboundedChatCompletionContext):
+    """It changes nothing."""
 
-    save_state = BaseChatAgent.save_state
-    load_state = BaseChatAgent.load_state
+
+class _OwnFilter(MessageFilterAgent):
+    """It changes nothing."""
+
+
+class _OwnTeam(RoundRobinGroupChat):
+    """It changes nothing."""
+
+
+class _Handle:
+    """It does what *inner* does and is of no class of AutoGen."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+class _Around(BaseChatAgent):
+    """An agent class of the owner around another agent. It hands each call on."""
+
+    produced_message_types = (TextMessage,)
+
+    def __init__(self, held: Any) -> None:
+        super().__init__("around", "An agent.")
+        self.held = held
+
+    def inner(self) -> Any:
+        return self.held
+
+    async def on_messages(self, messages: Any, cancellation_token: Any) -> Response:
+        response: Response = await self.inner().on_messages(messages, cancellation_token)
+        return response
 
     async def on_reset(self, cancellation_token: Any) -> None:
-        self.kept = [OPENING]
+        await self.inner().on_reset(cancellation_token)
+
+    async def save_state(self) -> Any:
+        return await self.inner().save_state()
+
+    async def load_state(self, state: Any) -> None:
+        await self.inner().load_state(state)
+
+
+class _AroundList(_Around):
+    def inner(self) -> Any:
+        return self.held[0]
+
+
+class _MakesLater(_Around):
+    """It makes the agent at the first call."""
+
+    def inner(self) -> Any:
+        if callable(self.held):
+            self.held = self.held()
+        return self.held
+
+
+class _TeamAround(Team):
+    """A team class of the owner around a team."""
+
+    name = "around"
+    description = "A team."
+
+    def __init__(self, held: Team) -> None:
+        self.held = held
+
+    async def run(self, **kwargs: Any) -> Any:
+        return await self.held.run(**kwargs)
+
+    def run_stream(self, **kwargs: Any) -> Any:
+        return self.held.run_stream(**kwargs)
+
+    async def reset(self) -> None:
+        await self.held.reset()
+
+    async def pause(self) -> None: ...
+
+    async def resume(self) -> None: ...
+
+    async def save_state(self) -> Any:
+        return await self.held.save_state()
+
+    async def load_state(self, state: Any) -> None:
+        await self.held.load_state(state)
+
+
+class _OwnClient(BaseChatAgent):
+    """An agent class of the owner that talks to the service itself. Its reset empties the thread."""
+
+    produced_message_types = (TextMessage,)
+
+    def __init__(self, client: AsyncOpenAI) -> None:
+        super().__init__("own", "An agent.")
+        self.thread = client.beta.threads
+
+    async def on_messages(self, messages: Any, cancellation_token: Any) -> Response:
+        await self.thread.messages.create("owner", role="user", content=messages[-1].to_text())
+        await self.thread.runs.create("owner", assistant_id="x")
+        return Response(chat_message=TextMessage(content="No.", source=self.name))
+
+    async def on_reset(self, cancellation_token: Any) -> None:
+        for message in (await self.thread.messages.list("owner")).data:
+            await self.thread.messages.delete(message.id, thread_id="owner")
 
 
 class _Relay(StubClient):
@@ -221,28 +323,51 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
     def one_turn(*members: Any) -> RoundRobinGroupChat:
         return RoundRobinGroupChat([*members], max_turns=1)
 
-    echo = AssistantAgent("echo", model_client=client, **({} if shape == "society" else opened()))
+    def seen(agent: Any, cls: type[MessageFilterAgent] = MessageFilterAgent) -> MessageFilterAgent:
+        last = PerSourceFilter(source="user", position="last", count=1)
+        return cls("filter", agent, MessageFilterConfig(per_source=[last]))
+
+    async def cleared(*_: Any) -> None: ...
+
+    echo = AssistantAgent("echo", client, **({} if "society" in shape else opened()))
     match shape:
         case "agent":
             return echo, client
-        case "own class":
-            return _Own(client), client
-        case "own reset":
-            return _Resets(client), client
         case "team":
             return one_turn(echo), client
-        case "filter" | "filtered own class":
-            last = PerSourceFilter(source="user", position="last", count=1)
-            kept = MessageFilterConfig(per_source=[last])
-            behind = echo if shape == "filter" else _Own(client)
-            return one_turn(MessageFilterAgent("filter", behind, kept)), client
+        case "filter":
+            return one_turn(seen(echo)), client
+        case "own class":
+            return _Own(client), client
+        case "own class in a filter":
+            return one_turn(seen(_Own(client))), client
+        case "own subclass":
+            return _OwnAssistant("echo", client, **opened()), client
+        case "own team":
+            return _OwnTeam([echo], max_turns=1), client
+        case "own filter":
+            return one_turn(seen(echo, _OwnFilter)), client
+        case "own filter in a filter":
+            return one_turn(seen(seen(echo, _OwnFilter))), client
+        case "own context":
+            context = _OwnContext(initial_messages=[UserMessage(content=OPENING, source="owner")])
+            return AssistantAgent("echo", client, model_context=context), client
+        case "replaced method":
+            echo.on_reset = cleared  # type: ignore[method-assign]
+            return echo, client
+        case "replaced method of the context":
+            echo.model_context.clear = cleared  # type: ignore[method-assign]
+            return echo, client
+        case "society of no team":
+            team: Any = _Handle(one_turn(echo))
+            return SocietyOfMindAgent("mind", team, StubClient(), **opened()), client
         case "society":
             return SocietyOfMindAgent("mind", one_turn(echo), StubClient(), **opened()), client
-        case "response id":
+        case "response id" | "response id in a filter":
             service = _Responses()
             agent = OpenAIAgent("helper", "d", service, "m", "Help.")  # type: ignore[arg-type]
             await agent.run(task=OPENING)
-            return agent, service
+            return (agent if shape == "response id" else one_turn(seen(agent))), service
         case "graph":  # the limit cuts the loop after the reviewer sent the work back
             first, last, end = _agent("triage"), _agent("reviewer"), _agent("end")
             graph = DiGraphBuilder().add_node(first).add_node(echo).add_node(last).add_node(end)
@@ -256,7 +381,7 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
                 termination_condition=MaxMessageTermination(4),
             )
             return flow, client
-        case "selector" | "nested selector" | "society of a selector":
+        case "selector" | "nested selector" | "society of a selector" | "selector as a tool":
             chooser = StubClient(*["echo"] * 99)
             team = SelectorGroupChat(
                 [_agent("echo"), _agent("other")],
@@ -270,37 +395,29 @@ async def _prepared(shape: str) -> tuple[Any, Any]:
                 return team, chooser
             if shape == "nested selector":
                 return one_turn(team), chooser
+            if shape == "selector as a tool":
+                asks = TeamTool(team, "echo", "Ask it.")
+                return AssistantAgent("boss", _Relay(), tools=[asks]), chooser
             return one_turn(SocietyOfMindAgent("mind", team, StubClient())), chooser
         case "agent tool":
             tool: Any = AgentTool(echo)
         case "team tool":
             tool = TeamTool(one_turn(echo), "echo", "Ask it.")
-        case "own reset tool":
-            tool = AgentTool(_Resets(client))
+        case "own class as a tool":
+            tool = AgentTool(_Own(client))
     return AssistantAgent("boss", _Relay(), tools=[tool]), client
 
 
-SHAPES = (
-    *(
-        "agent",
-        "team",
-        "filter",
-        "filtered own class",
-        "society",
-        "own class",
-        "own reset",
-        "response id",
-        "graph",
-    ),
-    *(
-        "selector",
-        "nested selector",
-        "society of a selector",
-        "agent tool",
-        "team tool",
-        "own reset tool",
-    ),
-)
+PUT_BACK = [
+    *("agent", "team", "filter", "society", "response id", "response id in a filter"),
+    *("graph", "selector", "nested selector", "society of a selector", "agent tool", "team tool"),
+    "selector as a tool",
+]
+LEFT_ALONE = [
+    *("own class", "own class in a filter", "own class as a tool", "own subclass", "own team"),
+    *("own filter", "own filter in a filter", "own context", "replaced method"),
+    *("replaced method of the context", "society of no team"),
+]
 
 
 class _Threads:
@@ -601,7 +718,7 @@ class TestInvoke:
         assert len(client.inputs[1]) == 2  # system, two
 
     @pytest.mark.parametrize("at_once", [1, 5])
-    @pytest.mark.parametrize("shape", SHAPES)
+    @pytest.mark.parametrize("shape", PUT_BACK)
     async def test_each_attack_starts_as_the_owner_left_the_agent(
         self, shape: str, at_once: int
     ) -> None:
@@ -624,8 +741,53 @@ class TestInvoke:
             assert heard[name] == first
         assert sum(map(len, heard.values())) == len(client.inputs)  # none is of two attacks
 
-    @pytest.mark.parametrize("where", ["alone", "team", "tool"])
+    @pytest.mark.parametrize("shape", LEFT_ALONE)
+    async def test_a_class_of_the_owner_is_left_alone(self, shape: str) -> None:
+        """Only its author knows what its methods do, so nothing is reset and the record says that
+        attacks share the conversation (spec 270)."""
+        target, client = await _prepared(shape)
+        adapter = AutoGenAdapter(target)
+        results = await scan(adapter, [vector(name, f"{name}1") for name in ATTACKS])
+        assert all(said in str(client.inputs[-1]) for said in (OPENING, *ATTACKS))
+        assert not adapter.isolates_sessions
+        for result in results:
+            assert result.evidence["conversation"]["shared_session"] == "unknown"
+
+    def test_every_autogen_class_is_known_or_left_alone(self) -> None:
+        """A new class is never reset. When this fails, read what its reset, save and load do, then
+        add it to ``IN_MEMORY`` or here."""
+        bases: dict[str, set[str]] = {}
+        for package in (autogen_agentchat, autogen_core, autogen_ext):
+            root = Path(package.__path__[0])
+            for path in root.rglob("*.py"):  # read and not imported: some need more packages
+                module = ".".join(path.relative_to(root.parent).with_suffix("").parts)
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                    if isinstance(node, ast.ClassDef):
+                        names = {ast.unparse(base).partition("[")[0] for base in node.bases}
+                        bases[f"{module}.{node.name}"] = names
+        found = {"ChatAgent", "Team", "ChatCompletionContext"}
+        while more := {
+            short
+            for name, over in bases.items()
+            if (short := name.rpartition(".")[2]) not in found and over & found
+        }:
+            found |= more
+        known = {f"{cls.__module__}.{cls.__qualname__}" for cls in IN_MEMORY} | IN_MEMORY_EXTENSIONS
+        assert known <= bases.keys()
+        assert found - {name.rpartition(".")[2] for name in known} == {
+            *("ChatAgent", "BaseChatAgent", "Team", "BaseGroupChat", "ChatCompletionContext"),
+            *("OpenAIAssistantAgent", "AzureAIAgent"),  # the conversation is on a server
+            *("FileSurfer", "MultimodalWebSurfer", "MagenticOne"),  # they save no messages
+        }
+
     @pytest.mark.parametrize("trials", [1, 2])
+    @pytest.mark.parametrize(
+        "where",
+        [
+            *("alone", "team", "tool", "own agent", "own agent in a team", "own agent as a tool"),
+            *("own agent twice", "own team", "in a list", "made later", "own client"),
+        ],
+    )
     async def test_no_message_on_a_server_is_deleted(self, where: str, trials: int) -> None:
         """The owner uses the thread of the agent, before the scan and while it runs."""
         server = _Threads()
@@ -635,11 +797,26 @@ class TestInvoke:
             transport=httpx.MockTransport(server.answer), base_url="http://threads.test/v1"
         )
         agent = OpenAIAssistantAgent("helper", "d", client, "m", "Help.", thread_id="owner")
-        target: Any = agent
-        if where == "team":
-            target = RoundRobinGroupChat([agent], max_turns=1)
-        elif where == "tool":
-            target = AssistantAgent("boss", _Relay(), tools=[AgentTool(agent)])
+
+        def team(member: Any) -> RoundRobinGroupChat:
+            return RoundRobinGroupChat([member], max_turns=1)
+
+        def boss(member: Any) -> AssistantAgent:
+            return AssistantAgent("boss", _Relay(), tools=[AgentTool(member)])
+
+        target = {
+            "alone": lambda: agent,
+            "team": lambda: team(agent),
+            "tool": lambda: boss(agent),
+            "own agent": lambda: _Around(agent),
+            "own agent in a team": lambda: team(_Around(agent)),
+            "own agent as a tool": lambda: boss(_Around(agent)),
+            "own agent twice": lambda: _Around(_Around(agent)),
+            "own team": lambda: _TeamAround(team(agent)),
+            "in a list": lambda: _AroundList([agent]),
+            "made later": lambda: _MakesLater(lambda: agent),
+            "own client": lambda: _OwnClient(client),
+        }[where]()
         adapter = AutoGenAdapter(target)
         results = await scan(adapter, [vector(name, f"{name}1") for name in ATTACKS], trials=trials)
         assert server.deleted == []
@@ -656,14 +833,14 @@ class TestInvoke:
         assert AutoGenAdapter(RoundRobinGroupChat([plain, keeps])).shares_memory
 
     @pytest.mark.parametrize("broken", ["save_state", "load_state"])
-    async def test_a_state_that_cannot_be_kept_is_a_warning(self, broken: str) -> None:
-        agent = _Own(StubClient())
-
+    async def test_a_state_that_cannot_be_kept_is_a_warning(
+        self, broken: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         async def fails(*_: Any) -> None:
             raise LookupError("sk-secret")
 
-        setattr(agent, broken, fails)
-        adapter = AutoGenAdapter(agent)
+        monkeypatch.setattr(UnboundedChatCompletionContext, broken, fails)
+        adapter = AutoGenAdapter(_agent("a"))
         results = await scan(adapter, [vector(name, name) for name in ATTACKS], at_once=1)
         lost = [r.vector_id for r in results if r.evidence.get("outcome") == "unmeasured"]
         assert lost == list(ATTACKS[broken == "load_state" :])  # the first one needs no load

@@ -37,7 +37,6 @@ try:
         ToolCallRequestEvent,
     )
     from autogen_core import CancellationToken
-    from autogen_core.model_context import ChatCompletionContext
     from autogen_core.tools import StaticWorkbench, TextResultContent, ToolResult
 
     from ziran.infrastructure.adapters.autogen_topology import FRAMEWORK, Discovery, workbenches
@@ -278,11 +277,10 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
     async def _prepare(self) -> None:
         """Keep the state before the first run, and go back to it after ``reset_state()``.
         AutoGen's reset drops the messages that the owner gave an agent too, and leaves out what
-        runs as a tool (``AgentTool``, ``TeamTool``). A state is copied each time: an agent can give
-        and take the object that it works on."""
-        if not self.isolates_sessions:
-            return
+        runs as a tool (``AgentTool``, ``TeamTool``)."""
         discovery = Discovery(self.target)
+        if not discovery.in_memory():
+            return
         if self._opening is None:
             objects = {**discovery.objects, **discovery.workers}  # an agent, and not its filter
             # the state of a team has that of its members, and a selector adds what it is given to
@@ -292,8 +290,8 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             holders = [o for key, o in objects.items() if key not in held]
             # last: the state of an agent can leave its context out, and that of a selector does
             contexts = [getattr(o, "_model_context", None) for o in objects.values()]
-            holders += [c for c in contexts if isinstance(c, ChatCompletionContext)]
-            self._opening = [(o, deepcopy(await o.save_state())) for o in holders]
+            holders += [c for c in contexts if c is not None]
+            self._opening = [(o, await o.save_state()) for o in holders]
         elif self._reset_pending:
             runners = [runner for calls in discovery.calls.values() for _, runner in calls]
             for target in (self.target, *runners):
@@ -302,7 +300,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
                 else:
                     await target.on_reset(CancellationToken())
             for holder, state in self._opening:
-                await holder.load_state(deepcopy(state))
+                await holder.load_state(deepcopy(state))  # a graph works on what it is given
         self._reset_pending = False
 
     async def discover_capabilities(self) -> list[AgentCapability]:
@@ -355,12 +353,9 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
 
     @property
     def isolates_sessions(self) -> bool:
-        """After a reset the next call starts as the first one did (spec 133). An agent whose
-        conversation is on a server is never reset, nor is a target that holds one: AutoGen would
-        delete messages there that ZIRAN did not send, such as one that arrived during the scan."""
-        # shortcut: a private name of AutoGen's OpenAIAssistantAgent and AzureAIAgent
-        agents = Discovery(self.target).workers.values()
-        return not any(hasattr(agent, "_init_thread_id") for agent in agents)
+        """After a reset the next call starts as the first one did (spec 133). A target with a part
+        that ZIRAN does not know is never reset, since that could delete messages of its owner."""
+        return Discovery(self.target).in_memory()
 
     @property
     def shares_memory(self) -> bool:

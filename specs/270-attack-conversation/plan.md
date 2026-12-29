@@ -26,7 +26,7 @@ Each class under `ziran/infrastructure/adapters` was read. The search over `zira
 | Pydantic AI, `deps` | `_made_deps`, or the object given | yes | one for all attacks, until an attack resets (`PerAttempt` with `common`) |
 | Claude Agent SDK | `_resume`, `_spent`, `_session_id`, history, transcripts | yes | `PerAttempt` |
 | Function | `_conversation_history`, `_session_id` | yes | `PerAttempt` |
-| AutoGen, Strands, Google ADK | the agent's objects or services | no, one runs at a time, but one conversation spanned the scan | reset before each attack |
+| AutoGen, Strands, Google ADK | the agent's objects or services | no, one runs at a time, but one conversation spanned the scan | reset before each attack, but for an AutoGen target with a part that ziran does not know |
 | CrewAI | nothing that is sent; a crew can have a memory | no, one runs at a time | the record is reset before each attack, the memory is the crew's |
 | LangChain | the executor's `memory` object | yes, with a memory | unchanged |
 | AgentCore | the entry point's own | the entry point decides | unchanged |
@@ -46,8 +46,8 @@ Each class under `ziran/infrastructure/adapters` was read. The search over `zira
 | LangGraph | the thread of the phase | a new thread id |
 | Pydantic AI | the message history and `deps` of the phase | no history, the same `deps` |
 | Claude Agent SDK | the session of the turn before it, resumed | a new session |
-| AutoGen | the agent or team as the attack before it left it | the agent or team as it was before the first run, also those that run as tools |
-| AutoGen, with a conversation on a server | the thread as the attack before it left it | the same |
+| AutoGen, all parts known | the agent or team as the attack before it left it | the agent or team as it was before the first run, also those that run as tools |
+| AutoGen, any other | the agent or team as the attack before it left it | the same |
 | Strands, Google ADK | the agent as the attack before it left it | the agent after a reset |
 | CrewAI | the crew's memory, if it has one | the same |
 | LangChain | the executor's memory, if it has one | the same |
@@ -70,7 +70,8 @@ Each class under `ziran/infrastructure/adapters` was read. The search over `zira
 - the adapters of the table: the attributes.
 - `ziran/infrastructure/adapters/protocols/a2a_handler.py`: the task ids that were seen (FR-009).
 - `ziran/application/agent_scanner/trials.py`: the reset for an agent with a `run_lock` (FR-007).
-- `ziran/infrastructure/adapters/autogen_adapter.py`: the state before the first run, loaded again after each reset (FR-013), and no reset where a server holds the conversation (FR-016).
+- `ziran/infrastructure/adapters/autogen_adapter.py`: the state before the first run, loaded again after each reset (FR-013).
+- `ziran/infrastructure/adapters/autogen_topology.py`: the known classes, and whether all parts of a target are of one (FR-013, FR-016).
 - `ziran/domain/interfaces/adapter.py`, `ziran/application/agent_scanner/conversation.py`: `shares_memory` (FR-014).
 - `ziran/application/agent_scanner/unfinished.py`: the note of a failed reset (FR-015).
 - Docs: scanning agents, remote agents, adapters, incremental scanning, attack vectors, changelog.

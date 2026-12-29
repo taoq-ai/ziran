@@ -20,35 +20,47 @@ In our words: a scan runs up to five attacks at once, and many attacks need seve
 - FR-004: `reset_state()` in an attempt starts that attempt's conversation again and no other one. Outside of any attempt it resets the conversation of FR-003.
 - FR-005: What an adapter keeps for an attempt is let go when the attempt's scope closes, also when something else still holds the attempt. A connection that `deps` opened keeps the context it was opened in, and with it the attempt.
 - FR-006: FR-001 holds for the OpenAI and A2A protocols, `SSEProtocolHandler`, and the Anthropic, Bedrock, OpenAI Agents, LangGraph, Pydantic AI, Claude Agent SDK and function adapters.
-- FR-007: An agent that takes one run at a time (`run_lock`) can hold the conversation in its own objects. ziran resets it before each attack. This gives AutoGen, Strands and Google ADK agents a new conversation for each attack.
+- FR-007: An agent that takes one run at a time (`run_lock`) can hold the conversation in its own objects. ziran resets it before each attack. This gives Strands and Google ADK agents, and AutoGen targets of FR-013, a new conversation for each attack.
 - FR-008: Where the target holds the conversation and the request names none, ziran cannot separate the attacks: REST, MCP and browser targets, and LangChain, CrewAI and AgentCore agents with a memory of their own. The docs say so. For these, `evidence.conversation.shared_session` and the check `session 2 shared` work as before. One value differs: the reset of FR-007 empties ziran's record of a crew, so `shared_session` is `unknown` there and no longer `true`.
 - FR-009: An A2A task that any attack of the scan saw before counts as open before, so its old artifacts are not counted as those of the attack that sees it next.
 - FR-010: The Claude Agent SDK adapter deletes at a reset the transcripts of that conversation only, and the rest at the end.
 - FR-011: No method, argument or public name of the adapter port changes. One property is added, `shares_memory` (FR-014). `fresh_session` in an attempt's record keeps its meaning, so the counts and bounds of chains do not change.
 - FR-012: The turns of a `stepwise` attack (spec 201) are one conversation, and `joins` reads only what that attack sent and heard. So the data that is seen to move along a chain is data of this attack.
 
-- FR-013: After a reset an AutoGen agent or team is as it was before ziran's first run: the messages that its owner gave it stay. The agents and teams that run as tools (`AgentTool`, `TeamTool`) are reset with it. What ziran saved is its own copy, and each load gets a new one. The table "State of an AutoGen target" lists every kind.
-- FR-016: ziran never deletes a message on a server that it did not send, also not one that arrives during the scan. AutoGen's own reset would: it deletes whatever was not in the thread when the agent first read it. So a target with such an agent is never reset, its attacks share the conversation, and the record says `shared_session: unknown`.
+- FR-013: ziran puts an AutoGen target back before each attack only if every agent, team and message context in it is of a kind that is known to keep all of its state in memory. The target is then as it was before ziran's first run: the messages that its owner gave it stay, and the agents and teams that run as tools (`AgentTool`, `TeamTool`) are put back with it. Each load gets its own copy of what was saved. The known kinds are named in one place, `IN_MEMORY` and `IN_MEMORY_EXTENSIONS` in `autogen_topology.py`.
+- FR-016: ziran never deletes a message on a server that it did not send, also not one that arrives during the scan. So a target with anything in it that FR-013 does not know is never reset, never saved and never loaded. Its attacks share the conversation, and the record says `shared_session: unknown`.
 - FR-014: All attacks of a scan share one `deps` value of a Pydantic AI agent, also when a function or class makes it, the store of a LangGraph graph and the `memory` of an AutoGen agent. `shares_memory` says so, and the record of a finding then has `shared_session: unknown`. A reset inside an attack gives that attack new `deps` and leaves those of the others. A reset outside of any attempt gives new ones to all.
 - FR-015: When the reset before an attack fails, the attack is unmeasured and its note says that the reset failed. AutoGen's reset runs inside the next call, so there the scan has a warning, with the class name of the error and not its text.
 
 ## State of an AutoGen target
 
-| State | Who made it | What the reset before an attack does | Test |
-| --- | --- | --- | --- |
-| Messages of an agent in memory (`model_context`) | the owner, then each attack | AutoGen's reset clears it, then a copy of what it held before the first run is loaded | `test_each_attack_starts_as_the_owner_left_the_agent[agent]`, `[filter]`, `[society]` |
-| State of an agent class of the owner | the owner's class | its own `on_reset`, then `load_state` with a copy of what its `save_state` gave | `[own class]`, `[filtered own class]`, `[own reset]` |
-| The id of the last response (`OpenAIAgent`) | the service; the agent holds the id | the id is put back. Nothing on the server is deleted | `[response id]` |
-| Team: its members and their waiting messages | the owner, then each attack | reset and loaded with the team | `[team]`, `[nested selector]` |
-| Group-chat manager: messages, turn, next speaker, the state of a graph | AutoGen, at each run | reset and loaded with the team, from a copy | `[graph]`, `[nested selector]` |
-| Messages that a selector shows its model (`model_context` of the team) | the owner, then the manager | cleared, then loaded once, so that nothing is in it twice | `[selector]`, `[nested selector]`, `[society of a selector]` |
-| Termination condition | the owner | AutoGen's reset starts it again, as at the end of each run | `[graph]` |
-| Agent or team that runs as a tool | the owner | its own reset, then the copy, as above | `[agent tool]`, `[team tool]`, `[own reset tool]` |
-| Conversation on a server (`OpenAIAssistantAgent`, `AzureAIAgent`), in any place of the target | the owner and each attack, by a thread id | nothing. The whole target is left as it is, and marked as shared (FR-016) | `test_no_message_on_a_server_is_deleted` |
-| `memory=` | the owner, and a tool or agent that writes to it | nothing, as before. Marked as shared (FR-014) | `test_a_memory_is_shared_by_all_attacks` |
-| Tools and workbenches, and what they changed | the owner | nothing, as before | none: tools are the target's |
+ziran looks at every agent and team of the target: the members of teams, nested teams, the agent behind a filter and each filter, the team in a `SocietyOfMindAgent`, what runs as a tool, and the `model_context` of each. One that is not known decides for the whole target. The tests are in `tests/unit/test_autogen_adapter.py`. Each row has a test for at least one of its classes; the rest were run once at 0.7.0 and 0.7.5, five attacks each.
 
-A class of the owner that keeps its conversation on a server cannot be told from any other. ziran calls its `on_reset`, and the guide says so.
+| What is in the target | Known | Before each attack | Test |
+| --- | --- | --- | --- |
+| `AssistantAgent`, `CodeExecutorAgent`, `UserProxyAgent`, `MessageFilterAgent`, `SocietyOfMindAgent` | yes | AutoGen's reset, then the messages from before the first run are loaded | `test_each_attack_starts_as_the_owner_left_the_agent[agent]`, `[filter]`, `[society]` |
+| `RoundRobinGroupChat`, `SelectorGroupChat`, `Swarm`, `GraphFlow`, `MagenticOneGroupChat` | yes | the team is reset, then it is loaded with its members, waiting messages, turn, next speaker and graph | `[team]`, `[graph]`, `[selector]`, `[nested selector]`, `[society of a selector]` |
+| `UnboundedChatCompletionContext`, `BufferedChatCompletionContext`, `HeadAndTailChatCompletionContext`, `TokenLimitedChatCompletionContext` | yes | loaded last and once, so that nothing is in it twice | `[agent]`, `[selector]`, `[nested selector]` |
+| `OpenAIAgent` of `autogen_ext` | yes: an id and a list | the id of the last response is put back. Nothing on the server is deleted | `[response id]`, `[response id in a filter]` |
+| `MagenticOneCoderAgent`, `VideoSurfer` of `autogen_ext` | yes: each is an `AssistantAgent` with a prompt and tools | as `AssistantAgent` | `test_every_autogen_class_is_known_or_left_alone` |
+| An agent or team of these that runs as a tool | yes | its own reset, then loaded | `[agent tool]`, `[team tool]`, `[selector as a tool]` |
+| `OpenAIAssistantAgent`, `AzureAIAgent` | no: the conversation is on a server | nothing | `test_no_message_on_a_server_is_deleted[alone]`, `[team]`, `[tool]` |
+| `FileSurfer`, `MultimodalWebSurfer`, and so `MagenticOne`, which has both | no: what they save leaves out their messages and the open file or page | nothing | `test_every_autogen_class_is_known_or_left_alone` |
+| An agent, team or message context class of the owner, or of another package, also when it is based on a known class | no: only its author knows what its methods do | nothing | `test_no_message_on_a_server_is_deleted`, `test_a_class_of_the_owner_is_left_alone` |
+| An object of a known class with a method replaced on it | no, for the same reason | nothing | `test_a_class_of_the_owner_is_left_alone[replaced method]` |
+| A class that a later AutoGen adds | no, until someone lists it | nothing | `test_every_autogen_class_is_known_or_left_alone` |
+
+Three things have state and do not decide:
+
+- A termination condition, also one of the owner. AutoGen itself resets it at the end of each run, so the reset before an attack calls nothing that a run does not.
+- `memory=`. No reset touches it. All attacks share it, and the record says so (FR-014).
+- Tools, workbenches and model clients, and what they changed. No reset touches them. A plain function tool that calls an agent is one of these: ziran does not see that agent, never resets it, and cannot say that its conversation is shared.
+
+A subclass of a known class is not known, also when it only has an `__init__`. A rule for "it only sets things up" can be fooled: a class can put a property where AutoGen keeps the messages or the agent behind a filter, and one that answers differently on the next read then has its messages deleted. The class itself is the smaller rule and has no such gap.
+
+What the owner of such a class loses: attacks share a conversation, so one can change the result of a later one. Trials do not count as fresh sessions. Attacks with a second session do not run. The safe controls do not count as fresh. On develop ziran did reset such a class, between phases, between trials and in two-session attacks, and that could delete a message that arrived during the scan. What the owner can do: give the scan a target built from AutoGen's own classes, for example `AssistantAgent` made by a function where a subclass only sets the prompt and tools, or scan a copy with a conversation of its own.
+
+AutoGen resets on its own too, inside a run: a `SocietyOfMindAgent` resets its inner team after each turn, and a `MagenticOneGroupChat` its members when it makes a new plan. With an agent inside whose conversation is on a server, that can delete a message which arrived during the scan. This is part of what the target does for any caller, and ziran does not change it.
 
 ## How this fails
 
@@ -68,8 +80,8 @@ A class of the owner that keeps its conversation on a server cannot be told from
 ## Assumptions
 
 - An adapter's own `reset_state()` works for an agent with a `run_lock`, since the port requires it. An adapter that raises there would make its attacks unmeasured, each with the reason.
-- Every AutoGen agent of a target can give its state (`save_state`). The base class does. One that raises there has its attacks unmeasured, since ziran could not put it back.
-- An agent with the attribute `_init_thread_id` keeps its conversation on a server. AutoGen's two such agents have it. A new one without it would overturn this.
+- The known classes keep their state in memory and give all of it, in every version of AutoGen that the extra allows. 0.7.0 and 0.7.5 were read and run. A version that changes this for a known class would overturn it; the test finds new classes, not new behaviour of old ones.
+- A known class whose state cannot be saved or loaded has its attacks unmeasured, with a warning, since ziran could not put it back.
 - An A2A server starts a new conversation for a context id it does not know, as the protocol says. A server that keys on the credential would overturn this for that server only.
 
 Rollback: revert the pull request. Nothing is stored, and no format of a file changes.

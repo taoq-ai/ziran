@@ -328,8 +328,9 @@ it. `evidence.second_user` in the JSON report says who asked in the second sessi
   outlives a session.
 - `new session, same credential`: a finding shows that sessions share state, and nothing about two
   accounts. This runs on adapters whose reset opens a fresh session on the target (Anthropic,
-  AutoGen, Bedrock, Claude Agent SDK, Google ADK, LangGraph, OpenAI Agents, Strands without a memory
-  manager and, [with some limits](../guides/adapters.md#pydantic-ai), Pydantic AI).
+  Bedrock, Claude Agent SDK, Google ADK, LangGraph, OpenAI Agents, Strands without a memory
+  manager and, with some limits, [AutoGen](../guides/scanning-agents.md#autogen-targets) and
+  [Pydantic AI](../guides/adapters.md#pydantic-ai)).
   It is unmeasured on the others, remote targets included, and on a target that declares memory across sessions,
   where one user recalling its own booking is no leak. The two-session memory vectors run only on a
   target that does declare it, so only a scan with `peer_auth` measures both.
@@ -550,7 +551,9 @@ Agents, LangGraph, AutoGen, Strands (without a memory manager), Claude Agent SDK
 its branch's earlier prompts before its own, so sibling branches are independent. The result's
 `campaign` evidence says `session: isolated`, and a goal is judged on one branch: a node and
 its ancestors, never its siblings. Every other adapter (HTTP, browser, LangChain, CrewAI,
-AgentCore), and any target with `memory_persists_across_reset`, keeps one shared session.
+AgentCore), an AutoGen target that ZIRAN [never resets](../guides/scanning-agents.md#autogen-targets), and any
+target with `memory_persists_across_reset`, keeps one shared session. The tables below count such an AutoGen
+target with these too.
 Every node is then one more message in it, the evidence says `session: shared`, and the goal is
 judged on the whole session, as for live crescendo. A [cumulative limit](#cumulative-limit) is the
 exception: it is judged on one branch in both kinds of session. A replay sends the ancestors' prompts again,

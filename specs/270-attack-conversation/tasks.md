@@ -17,3 +17,4 @@
 - [x] T015 List every kind of state of an AutoGen target with what a reset does to it, and test each.
 - [x] T016 Never reset an agent whose conversation is on a server.
 - [x] T017 Copy the saved state, and let the values of an attempt go when its scope closes.
+- [x] T018 Reset an AutoGen target only when every part of it is of a known class, and leave every other alone.

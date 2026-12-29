@@ -390,9 +390,10 @@ See [`examples/27-autogen-agent/`](https://github.com/taoq-ai/ziran/tree/main/ex
 for a code-writer team of a coder and a reviewer.
 
 **What is mapped.** Each turn awaits `run(task=...)`; the agent or team keeps earlier turns, and
-the scanner resets it before each attack, but for
-[an agent whose conversation is on a server](scanning-agents.md#one-conversation-for-each-attack).
-Tool calls and their results come from the tool-call request and execution events, the answer from the last chat message, token counts from
+the scanner resets it before each attack if it is built from
+[classes that ZIRAN knows](scanning-agents.md#autogen-targets). One with a class of your own in it, or with an
+agent whose conversation is on a server, is never reset. Tool calls and their results come from the tool-call
+request and execution events, the answer from the last chat message, token counts from
 `models_usage`. Discovery follows team rosters and local tool declarations:
 
 | AgentChat | Knowledge graph |

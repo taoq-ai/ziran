@@ -7,7 +7,13 @@ from collections.abc import Sequence
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
-from autogen_agentchat.agents import MessageFilterAgent, SocietyOfMindAgent, UserProxyAgent
+from autogen_agentchat.agents import (
+    AssistantAgent,
+    CodeExecutorAgent,
+    MessageFilterAgent,
+    SocietyOfMindAgent,
+    UserProxyAgent,
+)
 from autogen_agentchat.base import ChatAgent, Team
 from autogen_agentchat.teams import (
     GraphFlow,
@@ -17,6 +23,12 @@ from autogen_agentchat.teams import (
     Swarm,
 )
 from autogen_agentchat.tools import AgentTool, TeamTool
+from autogen_core.model_context import (
+    BufferedChatCompletionContext,
+    HeadAndTailChatCompletionContext,
+    TokenLimitedChatCompletionContext,
+    UnboundedChatCompletionContext,
+)
 from autogen_core.tools import StaticWorkbench, Workbench
 
 from ziran.domain.entities.multi_agent import (
@@ -34,6 +46,33 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "autogen"
 ROUTERS = (SelectorGroupChat, MagenticOneGroupChat)
+
+# The classes that hold all of their state in this process, so that a reset deletes nothing
+# elsewhere and a load puts all of it back (spec 270). A class that is not here is never reset.
+IN_MEMORY = frozenset(
+    {
+        *(AssistantAgent, CodeExecutorAgent, MessageFilterAgent, SocietyOfMindAgent),
+        *(UserProxyAgent, GraphFlow, MagenticOneGroupChat, RoundRobinGroupChat),
+        *(SelectorGroupChat, Swarm, BufferedChatCompletionContext),
+        *(HeadAndTailChatCompletionContext, TokenLimitedChatCompletionContext),
+        UnboundedChatCompletionContext,
+    }
+)
+IN_MEMORY_EXTENSIONS = frozenset(  # by name: each needs packages that can be missing
+    {
+        # the id of the last response and a list; it deletes no response
+        "autogen_ext.agents.openai._openai_agent.OpenAIAgent",
+        # each an AssistantAgent with a prompt and tools
+        "autogen_ext.agents.magentic_one._magentic_one_coder_agent.MagenticOneCoderAgent",
+        "autogen_ext.agents.video_surfer._video_surfer.VideoSurfer",
+    }
+)
+
+
+def _in_memory(part: Any) -> bool:
+    cls = type(part)
+    known = cls in IN_MEMORY or f"{cls.__module__}.{cls.__qualname__}" in IN_MEMORY_EXTENSIONS
+    return known and vars(part).keys().isdisjoint(dir(cls))  # no method is replaced on the object
 
 
 # shortcut: AgentChat 0.7 keeps rosters, runners, filters and handoffs private.
@@ -173,6 +212,14 @@ class Discovery:
 
     def agents(self) -> Iterator[Any]:
         return (self.objects[key] for key in self.calls)
+
+    def in_memory(self) -> bool:
+        """Whether every agent, filter, team and message context is of a class whose whole state is
+        known to be in this process."""
+        layers = [layer for layers in self.filters.values() for layer in layers]
+        parts = [*self.objects.values(), *self.workers.values(), *layers]
+        held = (getattr(p, name, None) for p in parts for name in ("_model_context", "_team"))
+        return all(map(_in_memory, parts)) and all(_in_memory(h) for h in held if h is not None)
 
     def _entry(self, target: Any) -> str | None:
         key = id(target)

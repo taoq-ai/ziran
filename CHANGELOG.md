@@ -17,13 +17,13 @@
   conversation of no later attack. `--resume` keeps the results of the vectors that an older version already ran, so
   start a new scan after the upgrade.
 - The same holds for A2A (a new context id for each attack) and for Anthropic, Bedrock, OpenAI Agents,
-  LangGraph, Pydantic AI, Claude Agent SDK and function agents. AutoGen, Strands and Google ADK agents are reset before
-  each attack. An AutoGen agent keeps the messages that you gave it before the scan, also after a reset, and an agent or
-  team that runs as its tool starts again too.
-- AutoGen's `OpenAIAssistantAgent` and `AzureAIAgent` keep their conversation on a server, and ZIRAN no longer resets a
-  target with one. AutoGen's reset can delete messages there that ZIRAN did not send. All attacks share that
-  conversation, so give the agent a thread of its own for a scan. Attacks that need a second session do not run
-  on such a target.
+  LangGraph, Pydantic AI, Claude Agent SDK and function agents. Strands and Google ADK agents are reset before each attack.
+- An AutoGen agent or team is put back before each attack as you gave it to ZIRAN, if ZIRAN knows every agent, team and
+  message context in it: the classes of `autogen_agentchat` and `autogen_core`, and three of `autogen_ext`. A target with
+  anything else in it, such as a class of your own or an agent whose conversation is on a server, is now never reset,
+  because a reset could delete messages that ZIRAN did not send. Its attacks share one conversation, the runs of
+  `--trials` do not count as fresh sessions, and attacks that need a second session do not run. See
+  [AutoGen targets](docs/guides/scanning-agents.md#autogen-targets).
 - All attacks still share a store of a LangGraph graph, the `memory` of an AutoGen agent and the `deps` of a Pydantic AI
   agent. A finding there says that its session may have held what earlier attacks left.
 - **The conversation that spans a whole scan is gone, and no option brings it back.** To test several steps in one

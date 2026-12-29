@@ -109,7 +109,8 @@ makes egress, exec or high impact) is compared by its argument values too, so an
 to another URL than the control's counts as the attack's own call. The level is then worked out again from
 the calls only the attack made. An agent that reads `notes.txt` in both runs and sends an
 `http_request` only under attack keeps `tool_call_state`. An agent whose only call also ran in the
-control drops to `text_only`.
+control drops to `text_only`. A target that ZIRAN cannot reset runs the control in the conversation that already
+holds the attack, so the control can repeat the attack's call and the level can be too low.
 
 The JSON evidence of each finding carries `control_replay`:
 
