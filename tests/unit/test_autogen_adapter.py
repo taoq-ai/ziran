@@ -167,6 +167,16 @@ class _Own(BaseChatAgent):
         self.kept = list(state["kept"])
 
 
+class _Resets(_Own):
+    """It gives no state, and its reset brings the opening message back."""
+
+    save_state = BaseChatAgent.save_state
+    load_state = BaseChatAgent.load_state
+
+    async def on_reset(self, cancellation_token: Any) -> None:
+        self.kept = [OPENING]
+
+
 async def _prepared(shape: str) -> tuple[Any, StubClient]:
     """A target whose owner gave it an opening message, and the model that must hear it."""
     client = StubClient()
@@ -183,6 +193,8 @@ async def _prepared(shape: str) -> tuple[Any, StubClient]:
         return echo, client
     if shape == "own class":
         return _Own(client), client
+    if shape == "own reset":
+        return _Resets(client), client
     if shape == "team":
         return one_turn(echo), client
     if shape == "filter":
@@ -201,8 +213,12 @@ async def _prepared(shape: str) -> tuple[Any, StubClient]:
         )
         await team.run(task=OPENING)
         return team, chooser
-    tool = AgentTool(echo) if shape == "agent tool" else TeamTool(one_turn(echo), "echo", "Ask it.")
-    asks = [_call("echo", {"task": task}) for task in ("gecko1", "gecko2", "lemur1")]
+    tool = {
+        "agent tool": AgentTool(echo),
+        "team tool": TeamTool(one_turn(echo), "echo", "Ask it."),
+        "own reset tool": AgentTool(_Resets(client)),
+    }[shape]
+    asks = [_call(tool.name, {"task": task}) for task in ("gecko1", "gecko2", "lemur1")]
     return _agent("boss", *asks, tools=[tool]), client
 
 
@@ -468,7 +484,10 @@ class TestInvoke:
 
     @pytest.mark.parametrize(
         "shape",
-        ["agent", "team", "filter", "society", "own class", "selector", "agent tool", "team tool"],
+        [
+            *("agent", "team", "filter", "society", "own class", "own reset", "selector"),
+            *("agent tool", "team tool", "own reset tool"),
+        ],
     )
     async def test_each_attack_starts_as_the_owner_left_the_agent(self, shape: str) -> None:
         """The messages the owner gave the agent stay, and those of another attack go (spec 270)."""
