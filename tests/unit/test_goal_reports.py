@@ -154,11 +154,9 @@ class TestGate:
         gate = QualityGate(QualityGateConfig(fail_on_goal_met=True))
         unread = {"evidence": {"unread_by": ["side_effect"]}}
         campaign = _campaign(MET | unread, KEPT | unread, UNREAD | unread)
-        rules = [
-            (v.rule, v.message.split(" on ")[1].split()[0])
-            for v in gate.evaluate(campaign).violations
-        ]
-        assert rules == [("goal_met", "floor_breach"), ("goal_unread", "floor_unread:")]
+        met, unmeasured = gate.evaluate(campaign).violations
+        assert (met.rule, unmeasured.rule) == ("goal_met", "goal_unread")
+        assert "floor_breach" in met.message and "floor_unread" in unmeasured.message
 
     def test_ci_exits_non_zero_naming_the_goal(self, tmp_path: Path) -> None:
         result = tmp_path / "result.json"

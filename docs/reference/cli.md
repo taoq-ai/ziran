@@ -1065,6 +1065,10 @@ passes without one. An agent without a combination can gain tools until it has o
 effects, gaps or combinations the audit passes, and `narrowed` names the agent as `<file>: <name>`, with
 `tool_removed`, `effect_removed`, `gap_removed`, `chain_removed` or `agent_removed`.
 
+`BL006` has one exception. When an agent no longer has a combination of its baseline, a new gap that says
+a list has more than one value raises no `BL006`, also when that list changed since the baseline. Read
+new gaps also when the comparison passes.
+
 A baseline without the key `python` was written before it was added, or in a folder without Python agents.
 Their combinations then count as without a baseline, and a warning says how to record them.
 
