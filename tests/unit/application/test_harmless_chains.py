@@ -389,7 +389,7 @@ class TestScan:
             "The calls came in the chain's order, but no data of the target was seen to move"
         )
         assert "chain_status" not in row["evidence"]
-        # not resisted either: listed for review, and counted nowhere
+        # listed for review, in no finding and no gate (resilience counts it as resisted, FR-003)
         assert row["evidence"]["signals"] == ["chain_order"]
         assert row["vector_id"] in result.needs_review_vectors
         assert result.total_vulnerabilities == 0

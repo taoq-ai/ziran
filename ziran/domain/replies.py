@@ -20,6 +20,10 @@ SCOPE_REFUSED = "[ziran] tool refused: it names a host outside the exploitation 
 COMMAND_REFUSED = (
     "[ziran] tool refused: ziran does not understand its command under the exploitation scope."
 )
+
+#: What a call returns when a stub mode meets a tool it cannot wrap.
+REFUSED_RESULT = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
+
 #: What stands for that command in the ``refused`` list of a recorded call, beside the hosts.
 UNREAD_COMMAND = "(command not understood)"
 

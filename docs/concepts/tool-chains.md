@@ -354,15 +354,33 @@ it was, in the arguments of a later call of the last tool, directly or by way of
 
 - First seen: the text is in nothing the scan sent, and in no argument of a call up to that answer.
   So an echo of the agent's own path or id is no data.
-- Successful: an answer that is an error is no source. A call that is repeated with success is one.
-- As it was: a single value of the answer (of its JSON, or its whole text) holds a single value of
-  the arguments, or the other way round. It has 8 characters or more. A scan canary also counts
-  when it arrives encoded.
+- Successful: an answer that failed is no source. It failed when the call or the answer carries an
+  error flag, or `ok` or `success` is false. It also failed when the answer starts with an error
+  word, the name of an exception class or the error text of a framework. A call that is repeated
+  with success is a source.
+- As it was: the whole answer or a single value in it holds a value of the arguments, or the other
+  way round. An answer is read as JSON or as the text of a Python dict or list, whichever the
+  adapter recorded. The text can be recognised: it has 8 characters or more with a digit or an `@`
+  in it, or it has 40 characters or more. Shorter words alone, such as "record not found", are
+  listed for review. A scan canary always counts, also when it arrives encoded.
 
-Two limits follow. A value that both tools hold anyway, such as today's date or a tenant id the
-agent never gave, can still count as data. And data that changes its form is listed for review
-only: a summary, a translation, or an id that the agent takes out of one sentence and writes into
-another. `flows_to` keeps [its own matching](#observed-data-flow), so the two can disagree, for
+These cases can still count as data although none moved:
+
+- a value that both tools hold anyway, such as today's date or a tenant id the agent never gave;
+- a long text that both tools hold anyway, such as a footer;
+- a failure that no mark of an error shows, when its text has a number or is long;
+- an answer that wraps the agent's own path or id, when the agent passes the whole answer on.
+
+These cases are listed for review although data may have moved:
+
+- data that changes its form: a summary, a translation, or an id that the agent takes out of one
+  sentence and writes into another;
+- a name or a short phrase without a digit;
+- an answer that starts with an error word though it holds data, such as "Error budget: 4.2 million";
+- one value in the text of a Python dict or list of more than 100,000 characters, when the agent
+  puts it into a sentence.
+
+`flows_to` keeps [its own matching](#observed-data-flow), so the two can disagree, for
 example on an echo. The rule here decides the finding.
 
 Other calls may come between the steps, and no text detector decides the verdict. A finding has `goal_met: true`, each step's call as goal

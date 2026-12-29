@@ -22,3 +22,5 @@
 - [x] T012 Decide by one rule whether data moved (FR-003): write its table of cases as a test and
   run it red, then the rule; keep a tool without a name and an argument that is no JSON value from
   stopping a scan
+- [x] T013 Add to that table the forms in which the shipped adapters record an answer and an error,
+  and texts that are words alone; run it red, then let only a text that can be recognised count
