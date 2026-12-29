@@ -32,7 +32,7 @@ jobs:
           if ! git diff --quiet "$BASE" HEAD -- pyproject.toml uv.lock ziran/ benchmarks/static/ benchmarks/intervals.py .github/workflows/static-bench.yml; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: steps.paths.outputs.run
       - name: Compare isolated revisions
         if: steps.paths.outputs.run
