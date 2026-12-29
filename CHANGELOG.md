@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### What can make a passing run fail
+
+- Workflows that passed when a GitHub Action scan wrote no campaign report now fail.
+- A scan can have findings where it passed before, because attacks no longer share a conversation. See the next section.
+
 ### Each attack has a conversation of its own
 
 - **Results of ordinary scans can change, so do not compare a new report with an older one attack by attack.** Before,

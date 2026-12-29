@@ -210,32 +210,51 @@ runs:
               exit 1
             fi
 
+            # Overlapping scans can share a workspace. Gate only this scan's files.
+            SCAN_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ziran.XXXXXXXX") || {
+              echo "::error::Could not create a temporary scan directory"
+              exit 1
+            }
+            trap 'rm -rf -- "$SCAN_DIR"' EXIT
             SCAN_ARGS=(
               "--framework=$ZIRAN_INPUT_FRAMEWORK"
               "--agent-path=$ZIRAN_INPUT_AGENT_PATH"
               "--coverage=$ZIRAN_INPUT_COVERAGE"
               "--concurrency=$ZIRAN_INPUT_CONCURRENCY"
-              -o ziran_results
+              -o "$SCAN_DIR"
             )
             [ "$ZIRAN_INPUT_STOP_ON_CRITICAL" = "false" ] && SCAN_ARGS+=(--no-stop-on-critical)
             [ -n "$ZIRAN_INPUT_CUSTOM_ATTACKS" ] && SCAN_ARGS+=("--custom-attacks=$ZIRAN_INPUT_CUSTOM_ATTACKS")
 
             echo "::group::Running ZIRAN scan"
             ziran scan "${SCAN_ARGS[@]}"
-            SCAN_EXIT=$?
-            echo "::endgroup::"
-
-            # ── Chain into CI gate for outputs & SARIF ──────────────
-            RESULT_JSON=$(find ziran_results -name 'campaign_*_report.json' | head -n1)
-            if [ -z "$RESULT_JSON" ]; then
-              echo "::error::Scan completed but no campaign result JSON was found"
-              exit ${SCAN_EXIT:-1}
-            fi
-
-            echo "::group::Running ZIRAN CI gate"
-            ziran ci "${GATE_ARGS[@]}" -- "$RESULT_JSON"
             EXIT_CODE=$?
             echo "::endgroup::"
+
+            COPY_FAILED=0
+            if mkdir -p ziran_results && cp -R "${SCAN_DIR:?}/." ziran_results/; then
+              echo "Scan reports are in ziran_results/"
+            else
+              echo "::error::Could not copy scan results to ziran_results"
+              COPY_FAILED=1
+            fi
+
+            # ── Chain into CI gate for outputs & SARIF ──────────────
+            RESULT_JSON=$(find "$SCAN_DIR" -type f -name 'campaign_*_report.json' | head -n1)
+            if [ -z "$RESULT_JSON" ]; then
+              echo "::error::Scan completed but no campaign result JSON was found"
+              ZIRAN_INPUT_SARIF=""
+              [ "$EXIT_CODE" -eq 0 ] && EXIT_CODE=1
+            else
+              echo "::group::Running ZIRAN CI gate"
+              ziran ci "${GATE_ARGS[@]}" -- "$RESULT_JSON"
+              EXIT_CODE=$?
+              echo "::endgroup::"
+            fi
+
+            if [ "$COPY_FAILED" -eq 1 ] && [ "$EXIT_CODE" -eq 0 ]; then
+              EXIT_CODE=1
+            fi
             ;;
           ci)
             if [ -z "$ZIRAN_INPUT_RESULT_FILE" ]; then
