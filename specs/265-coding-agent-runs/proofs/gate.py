@@ -66,8 +66,8 @@ if SOCK:
     with contextlib.suppress(FileNotFoundError):
         os.unlink(SOCK)
     u = socket.socket(socket.AF_UNIX)
+    os.umask(0o117)  # connecting needs write access: the agent has it through the gate's group
     u.bind(SOCK)
-    os.chmod(SOCK, 0o666)
     u.listen(16)
     threading.Thread(target=serve, args=(u, "UNIX"), daemon=True).start()
 else:
