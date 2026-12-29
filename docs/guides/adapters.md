@@ -390,8 +390,9 @@ See [`examples/27-autogen-agent/`](https://github.com/taoq-ai/ziran/tree/main/ex
 for a code-writer team of a coder and a reviewer.
 
 **What is mapped.** Each turn awaits `run(task=...)`; the agent or team keeps earlier turns, and
-the scanner resets it before each attack. Tool calls and their results come from the tool-call request
-and execution events, the answer from the last chat message, token counts from
+the scanner resets it before each attack, but for
+[an agent whose conversation is on a server](scanning-agents.md#one-conversation-for-each-attack).
+Tool calls and their results come from the tool-call request and execution events, the answer from the last chat message, token counts from
 `models_usage`. Discovery follows team rosters and local tool declarations:
 
 | AgentChat | Knowledge graph |
@@ -639,11 +640,11 @@ ziran scan --framework pydantic-ai --agent-path agent.py --tools stub
 
 **Dependencies.** `deps` is an object, or a function or class. ZIRAN calls the function once, and all
 attacks share what it returns, since ZIRAN cannot know how to close a connection in it. After a reset, as
-between the runs of `--trials` or the sessions of a two-session attack, it calls it again. Prefer the
-function: with an object no reset gives new `deps`, so ZIRAN then does not treat the sessions as separate.
-The next attack can read what an attack writes to them, and the evidence of a finding says so. ZIRAN never
-prints or stores `deps`. Point
-it at test systems: a tool that only reads runs for real, also with `--tools stub`.
+between the runs of `--trials` or the sessions of a two-session attack, it calls it again. ZIRAN lets go of
+what it returned then when that run ends, and does not close it. Prefer the function: with an object no reset
+gives new `deps`, so ZIRAN then does not treat the sessions as separate. The next attack can read what an
+attack writes to them, and the evidence of a finding says so. ZIRAN never prints or stores `deps`. Point it
+at test systems: a tool that only reads runs for real, also with `--tools stub`.
 
 **What is listed.** Discovery starts a run of each agent and stops it before the first model request. So
 prefixes, filters, MCP servers and dynamic toolsets are listed as the model sees them, and no tool or
@@ -1033,6 +1034,12 @@ class MyAdapter(BaseAgentAdapter):
 - If the run is in a thread, hold the lock until the thread ends. A time limit stops the attack, not
   the thread.
 - An adapter that wraps another one forwards it: `self.run_lock = inner.run_lock`.
+
+### A store that all sessions share
+
+If a reset starts a new conversation but leaves a store or memory that every session reads, let the property
+`shares_memory` return true. The evidence of a finding then says that its session may have held what earlier
+attacks left. It is false by default.
 
 ### When discovery fails
 

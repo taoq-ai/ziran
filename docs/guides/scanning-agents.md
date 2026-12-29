@@ -132,16 +132,23 @@ holds depends on who keeps the conversation:
 | LangGraph | its own checkpointer thread. All attacks share a store |
 | Bedrock, Claude Agent SDK | its own session |
 | AutoGen, Strands, Google ADK | the agent after a reset |
+| AutoGen's `OpenAIAssistantAgent` and `AzureAIAgent`, or a team or agent that uses one | the agent as it is. All attacks share its thread on the server |
 | HTTP with `protocol: rest` or `mcp`, a browser target | what the target keeps. The request names no conversation, so ZIRAN cannot separate them |
 | LangChain, CrewAI, AgentCore | the agent as it is. A memory of its own is shared by all attacks |
 
 With AutoGen, the opening messages that you gave an agent are there for each attack, and an agent or team that
 runs as a tool (`AgentTool`, `TeamTool`) starts again too. For an agent class of your own, that holds for what
-its `save_state` returns.
+its `save_state` returns. Its `on_reset` runs before each attack, so it must not delete anything on a server that
+you want to keep.
+
+`OpenAIAssistantAgent` and `AzureAIAgent` keep their conversation in a thread on a server. AutoGen's reset of the first
+deletes messages there, also one that you add while the scan runs. ZIRAN never resets a target with such an agent, so
+it deletes none of your messages. The messages of the attacks stay in the thread: give the agent a thread of its own
+for a scan. The evidence of a finding says that attacks shared the conversation.
 
 A server can also know the caller by a cookie, a credential or a fixed field of the target file. It then sees one
-user in every attack, whatever ZIRAN sends. A memory that outlives a session is shared by all attacks too. Start
-the agent without a memory for a scan, or use `--concurrency 1` so that at least no two attacks mix their turns.
+user in every attack, whatever ZIRAN sends. A memory that outlives a session, such as the `memory` of an AutoGen
+agent, is shared by all attacks too. Start the agent without a memory for a scan, or use `--concurrency 1` so that at least no two attacks mix their turns.
 
 To test several steps in one conversation, write them as the prompts of one vector with a
 [multi-turn tactic](../concepts/attack-vectors.md).

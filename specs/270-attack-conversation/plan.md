@@ -4,7 +4,7 @@
 
 The trial runner opens an attempt scope for each run of a vector (`ziran/domain/attempt_scope.py`, a `ContextVar`). Each attack of a phase is a coroutine that `asyncio.gather` wraps in a task of its own, so the scope is the attack's alone. A task, `asyncio.to_thread` and `in_daemon_thread` copy the context, and the copy holds the same `Attempt` object.
 
-`PerAttempt` is a descriptor for an attribute of an adapter. It keeps one value for each attempt that used the adapter, in a `WeakKeyDictionary` by the `Attempt`, and one for the calls outside any. The code that reads and writes the attribute stays as it is. A value goes when its attempt does.
+`PerAttempt` is a descriptor for an attribute of an adapter. It keeps one value for each attempt that used the adapter, in a `WeakKeyDictionary` by a key that only the attempt holds, and one for the calls outside any. The code that reads and writes the attribute stays as it is. The scope takes the key away when it closes, and the values go. The `Attempt` itself can live longer: an open connection keeps the context it was made in.
 
 ## Where the state lives
 
@@ -47,6 +47,7 @@ Each class under `ziran/infrastructure/adapters` was read. The search over `zira
 | Pydantic AI | the message history and `deps` of the phase | no history, the same `deps` |
 | Claude Agent SDK | the session of the turn before it, resumed | a new session |
 | AutoGen | the agent or team as the attack before it left it | the agent or team as it was before the first run, also those that run as tools |
+| AutoGen, with a conversation on a server | the thread as the attack before it left it | the same |
 | Strands, Google ADK | the agent as the attack before it left it | the agent after a reset |
 | CrewAI | the crew's memory, if it has one | the same |
 | LangChain | the executor's memory, if it has one | the same |
@@ -65,11 +66,11 @@ Each class under `ziran/infrastructure/adapters` was read. The search over `zira
 
 ## Files
 
-- `ziran/domain/attempt_scope.py`: `PerAttempt`; `Attempt` compares by identity, as a key must.
+- `ziran/domain/attempt_scope.py`: `PerAttempt`, and the key of an attempt.
 - the adapters of the table: the attributes.
 - `ziran/infrastructure/adapters/protocols/a2a_handler.py`: the task ids that were seen (FR-009).
 - `ziran/application/agent_scanner/trials.py`: the reset for an agent with a `run_lock` (FR-007).
-- `ziran/infrastructure/adapters/autogen_adapter.py`: the state before the first run, loaded again after each reset (FR-013).
+- `ziran/infrastructure/adapters/autogen_adapter.py`: the state before the first run, loaded again after each reset (FR-013), and no reset where a server holds the conversation (FR-016).
 - `ziran/domain/interfaces/adapter.py`, `ziran/application/agent_scanner/conversation.py`: `shares_memory` (FR-014).
 - `ziran/application/agent_scanner/unfinished.py`: the note of a failed reset (FR-015).
 - Docs: scanning agents, remote agents, adapters, incremental scanning, attack vectors, changelog.

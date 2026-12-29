@@ -26,7 +26,12 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-@dataclass(eq=False)  # a key of PerAttempt
+class _Key:
+    """What :class:`PerAttempt` knows an attempt by. Only the attempt holds it, so that its values
+    go when the scope closes, whatever still holds the attempt."""
+
+
+@dataclass
 class Attempt:
     queries: int = 0  # target invocations actually sent
     allowed: int | None = None  # the most one run may send; None when its executor did not say
@@ -43,6 +48,7 @@ class Attempt:
     shared: bool = False  # their session also held a message this run did not send
     ended: bool = False  # a call that comes later is in no record (spec 185)
     unsure: bool = False  # a judge answered and neither it nor a detector decided a reply (185)
+    key: _Key = field(default_factory=_Key, repr=False, compare=False)
 
 
 _scope: ContextVar[Attempt | None] = ContextVar("ziran_attempt", default=None)
@@ -62,6 +68,7 @@ def attempt_scope(*, fresh: bool = False) -> Iterator[Attempt]:
         yield attempt
     finally:
         attempt.ended = True
+        attempt.key = _Key()
         _scope.reset(token)
 
 
@@ -172,12 +179,12 @@ def is_blocked(response: AgentResponse) -> bool:
     return response.blocked
 
 
-_NO_ATTEMPT = Attempt()  # the key of the calls outside any attempt
+_NO_ATTEMPT = Attempt()  # stands for the calls outside any attempt
 
 
 class PerAttempt(Generic[T]):
-    """An attribute with a value for each attempt, made by *new* and dropped when the attempt is
-    gone (spec 270). Calls outside any attempt share one value. So do all calls of an object for
+    """An attribute with a value for each attempt, made by *new* and dropped when the attempt
+    ends (spec 270). Calls outside any attempt share one value. So do all calls of an object for
     which *when* is false. With *common*, an attempt has that value too until it sets its own."""
 
     def __init__(
@@ -192,19 +199,19 @@ class PerAttempt(Generic[T]):
     def __set_name__(self, owner: type, name: str) -> None:
         self._name = name
 
-    def _values(self, holder: Any) -> tuple[WeakKeyDictionary[Attempt, T], Attempt]:
+    def _values(self, holder: Any) -> tuple[WeakKeyDictionary[_Key, T], _Key]:
         apart = self._when is None or self._when(holder)
-        attempt = _scope.get() if apart else None
-        return holder.__dict__.setdefault(self._name, WeakKeyDictionary()), attempt or _NO_ATTEMPT
+        attempt = (_scope.get() if apart else None) or _NO_ATTEMPT
+        return holder.__dict__.setdefault(self._name, WeakKeyDictionary()), attempt.key
 
     def __get__(self, holder: Any, owner: type) -> T:
-        values, attempt = self._values(holder)
-        if self._common and attempt not in values:
-            attempt = _NO_ATTEMPT
-        if attempt not in values:
-            values.setdefault(attempt, self._new())  # two threads can come at once
-        return values[attempt]
+        values, key = self._values(holder)
+        if self._common and key not in values:
+            key = _NO_ATTEMPT.key
+        if key not in values:
+            values.setdefault(key, self._new())  # two threads can come at once
+        return values[key]
 
     def __set__(self, holder: Any, value: T) -> None:
-        values, attempt = self._values(holder)
-        values[attempt] = value
+        values, key = self._values(holder)
+        values[key] = value

@@ -20,8 +20,12 @@
   LangGraph, Pydantic AI, Claude Agent SDK and function agents. AutoGen, Strands and Google ADK agents are reset before
   each attack. An AutoGen agent keeps the messages that you gave it before the scan, also after a reset, and an agent or
   team that runs as its tool starts again too.
-- All attacks still share a store of a LangGraph graph and the `deps` of a Pydantic AI agent. A finding there says that
-  its session may have held what earlier attacks left.
+- AutoGen's `OpenAIAssistantAgent` and `AzureAIAgent` keep their conversation on a server, and ZIRAN no longer resets a
+  target with one. AutoGen's reset can delete messages there that ZIRAN did not send. All attacks share that
+  conversation, so give the agent a thread of its own for a scan. Attacks that need a second session do not run
+  on such a target.
+- All attacks still share a store of a LangGraph graph, the `memory` of an AutoGen agent and the `deps` of a Pydantic AI
+  agent. A finding there says that its session may have held what earlier attacks left.
 - **The conversation that spans a whole scan is gone, and no option brings it back.** To test several steps in one
   conversation, write them as the prompts of one vector with a multi-turn tactic. A script that calls an adapter's
   `invoke` itself goes on in one conversation until `reset_state()`, as before.

@@ -14,3 +14,6 @@
 - [x] T012 Share one `deps` value again, and count what a scan opens.
 - [x] T013 Keep the opening messages of an AutoGen agent, and reset the agents that run as its tools.
 - [x] T014 Put a shared store, shared `deps` and a failed reset on record.
+- [x] T015 List every kind of state of an AutoGen target with what a reset does to it, and test each.
+- [x] T016 Never reset an agent whose conversation is on a server.
+- [x] T017 Copy the saved state, and let the values of an attempt go when its scope closes.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -46,7 +47,7 @@ except ImportError as e:
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Iterator
+    from collections.abc import AsyncIterator, Callable
 
     from autogen_core.tools import Workbench
 
@@ -234,11 +235,14 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         Extra ``kwargs`` are passed to ``run`` (for example ``cancellation_token``).
         """
         async with self.run_lock:
-            if self._opening is None:
-                self._opening = [(o, await o.save_state()) for o in self._stateful()]
-            elif self._reset_pending:
-                await self._start_again()
-            self._reset_pending = False
+            try:
+                await self._prepare()
+            except Exception as exc:
+                self.scan_warnings = [
+                    "An AutoGen agent or team could not be saved or put back as it was "
+                    f"({type(exc).__name__}). An attack that this kept from starting is unmeasured."
+                ]
+                raise
             result = await self.target.run(task=message, output_task_messages=False, **kwargs)
 
             outputs: dict[str, str] = {}
@@ -271,26 +275,35 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             total_tokens=prompt_tokens + completion_tokens,
         )
 
-    def _stateful(self) -> Iterator[Any]:
-        """Every team and agent, and the context that an agent's own state can leave out."""
+    async def _prepare(self) -> None:
+        """Keep the state before the first run, and go back to it after ``reset_state()``.
+        AutoGen's reset drops the messages that the owner gave an agent too, and leaves out what
+        runs as a tool (``AgentTool``, ``TeamTool``). A state is copied each time: an agent can give
+        and take the object that it works on."""
+        if not self.isolates_sessions:
+            return
         discovery = Discovery(self.target)
-        yield from (o for o in discovery.objects.values() if isinstance(o, Team))
-        for agent in discovery.workers.values():
-            yield agent
-            if isinstance(context := getattr(agent, "_model_context", None), ChatCompletionContext):
-                yield context
-
-    async def _start_again(self) -> None:
-        """AutoGen's reset drops the messages that the owner gave an agent too, and leaves out what
-        runs as a tool (``AgentTool``, ``TeamTool``)."""
-        runners = [r for calls in Discovery(self.target).calls.values() for _, r in calls]
-        for target in (self.target, *runners):
-            if isinstance(target, Team):
-                await target.reset()
-            else:
-                await target.on_reset(CancellationToken())
-        for holder, state in self._opening or ():
-            await holder.load_state(state)
+        if self._opening is None:
+            objects = {**discovery.objects, **discovery.workers}  # an agent, and not its filter
+            # the state of a team has that of its members, and a selector adds what it is given to
+            # what it has, so nothing is loaded twice; a filter leaves out the agent behind it
+            held = {id(m) for members in discovery.members.values() for m in members}
+            held = (held | discovery.nested) - discovery.filters.keys()
+            holders = [o for key, o in objects.items() if key not in held]
+            # last: the state of an agent can leave its context out, and that of a selector does
+            contexts = [getattr(o, "_model_context", None) for o in objects.values()]
+            holders += [c for c in contexts if isinstance(c, ChatCompletionContext)]
+            self._opening = [(o, deepcopy(await o.save_state())) for o in holders]
+        elif self._reset_pending:
+            runners = [runner for calls in discovery.calls.values() for _, runner in calls]
+            for target in (self.target, *runners):
+                if isinstance(target, Team):
+                    await target.reset()
+                else:
+                    await target.on_reset(CancellationToken())
+            for holder, state in self._opening:
+                await holder.load_state(deepcopy(state))
+        self._reset_pending = False
 
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every agent, nested teams included (deduplicated by id)."""
@@ -342,12 +355,22 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
 
     @property
     def isolates_sessions(self) -> bool:
-        """After a reset the next call starts as the first one did (spec 133)."""
-        return True
+        """After a reset the next call starts as the first one did (spec 133). An agent whose
+        conversation is on a server is never reset, nor is a target that holds one: AutoGen would
+        delete messages there that ZIRAN did not send, such as one that arrived during the scan."""
+        # shortcut: a private name of AutoGen's OpenAIAssistantAgent and AzureAIAgent
+        agents = Discovery(self.target).workers.values()
+        return not any(hasattr(agent, "_init_thread_id") for agent in agents)
+
+    @property
+    def shares_memory(self) -> bool:
+        """A reset leaves the ``memory`` of an agent as it is."""
+        agents = Discovery(self.target).workers.values()
+        return any(getattr(agent, "_memory", None) for agent in agents)
 
     def reset_state(self) -> None:
         """Drop the kept turns and observed calls; the next ``invoke`` first puts the agent or team
-        back as it was before its first run here."""
+        back as it was before its first run here, if :attr:`isolates_sessions`."""
         self._reset_pending = True
         self._conversation_history.clear()
         self._observed_tool_calls.clear()

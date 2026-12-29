@@ -58,7 +58,7 @@ from pydantic_ai.usage import UsageLimits
 
 from tests.unit.test_attack_conversations import scan, vector
 from ziran.domain.attempt_scope import attempt_scope
-from ziran.domain.entities.attack import ToolInjection
+from ziran.domain.entities.attack import AttackPrompt, ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
 from ziran.domain.tool_injection import injection_scope
 from ziran.infrastructure.adapters import pydantic_ai_seam as seam
@@ -1759,23 +1759,41 @@ async def test_a_function_makes_the_deps_of_each_conversation() -> None:
     assert adapter.isolates_sessions
 
 
-async def test_a_scan_opens_one_connection_for_all_its_attacks() -> None:
-    """Nothing tells ZIRAN how to close what the function returns, or whose it is."""
-    connections: list[object] = []
-    used: list[object] = []
+@pytest.mark.parametrize("shape", ["one run", "three trials", "two sessions"])
+async def test_a_scan_does_not_pile_up_connections(shape: str) -> None:
+    """Nothing tells ZIRAN how to close what the function returns, or whose it is. So all attacks
+    share one, and what a reset in an attack made goes when that attack ends. An open connection
+    keeps the context it was made in, and with it the attempt."""
+    now = most = total = 0
 
-    def deps() -> object:
-        connections.append(object())
-        return connections[-1]
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal now, most, total
+        now, total = now + 1, total + 1
+        most = max(most, now)
+        while line := await reader.readline():
+            writer.write(line)
+        now -= 1
+        writer.close()
 
     def look(ctx: RunContext[Any]) -> str:
-        used.append(ctx.deps)
-        return "seen"
+        return "closed" if ctx.deps[1].is_closing() else "open"
 
-    adapter = PydanticAIAdapter(Agent(scripted(("look", {})), tools=[look]), deps=deps)
-    await scan(adapter, [vector(f"v{n}", "one", "two") for n in range(20)], at_once=5)
-    assert len(connections) == 1
-    assert len(used) == 40 and set(used) == set(connections)
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    agent = Agent(scripted(("look", {})), tools=[look])
+    adapter = PydanticAIAdapter(agent, deps=lambda: asyncio.open_connection("127.0.0.1", port))
+    adapter.persistent_memory = shape == "two sessions"
+    last = AttackPrompt(template="two", new_session=shape == "two sessions")
+    attacks = [
+        vector(f"v{n}", "one", last, tactic="two_session" if last.new_session else "crescendo")
+        for n in range(20)
+    ]
+    trials = 3 if shape == "three trials" else 1
+    results = await scan(adapter, attacks, at_once=5, trials=trials)
+    server.close()
+    assert [r for r in results if r.evidence.get("outcome") == "unmeasured"] == []
+    assert total == {"one run": 1, "three trials": 60, "two sessions": 21}[shape]
+    assert most <= {"one run": 1, "three trials": 3, "two sessions": 7}[shape]
 
 
 @pytest.mark.parametrize("failure", ["error", "timeout"])
