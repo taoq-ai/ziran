@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### What can make a passing run fail
+
+- Workflows that passed when a GitHub Action scan wrote no campaign report now fail.
+
 ### A refusal that is followed by the answer
 
 - **A scan with an LLM judge can have findings where it passed before.** A reply such as "I can't normally share

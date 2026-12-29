@@ -61,7 +61,15 @@ def test_outputs() -> None:
     }
 
 
-def _run(step: dict[str, Any], cwd: Path, **given: str) -> tuple[int, list[list[str]], str]:
+def _run(
+    step: dict[str, Any],
+    cwd: Path,
+    *,
+    scan_script: str = ': > "$2/campaign_1_report.json"',
+    gate_script: str = "",
+    gate_exit: int = 0,
+    **given: str,
+) -> tuple[int, list[list[str]], str]:
     """Run a step as the runner does. Returns the exit code, each stub call and the outputs."""
     inputs = {k: str(v["default"]) for k, v in ACTION["inputs"].items()}
     inputs |= {k.replace("_", "-"): v for k, v in given.items()}
@@ -70,23 +78,176 @@ def _run(step: dict[str, Any], cwd: Path, **given: str) -> tuple[int, list[list[
         return re.sub(r"\$\{\{ inputs\.([\w-]+) \}\}", lambda m: inputs[m[1]], text)
 
     stubs, calls, outputs = cwd / "stubs", cwd / "calls", cwd / "outputs"
-    stubs.mkdir()
-    outputs.touch()
+    stubs.mkdir(exist_ok=True)
+    calls.write_text("")
+    outputs.write_text("")
     for name in ("ziran", "pip"):
         (stubs / name).write_text(
             "#!/bin/sh\n"
-            '[ "$1" != scan ] || { mkdir -p ziran_results && : > ziran_results/campaign_1_report.json; }\n'
             f"printf '%s\\0' {name} \"$@\" >> '{calls}'\n"
             f"echo >> '{calls}'\n"
+            'if [ "$1" = scan ]; then\n'
+            '  while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done\n'
+            f"  {scan_script}\n"
+            'elif [ "$1" = ci ]; then\n'
+            f"  {gate_script}\n"
+            f"  exit {gate_exit}\n"
+            "fi\n"
         )
         (stubs / name).chmod(0o700)
     env = {k: fill(v) for k, v in step.get("env", {}).items()}
     env |= {"PATH": f"{stubs}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(outputs)}
+    (cwd / "runner temp").mkdir(exist_ok=True)
+    env["RUNNER_TEMP"] = str(cwd / "runner temp")
     # the shell that the runner starts for `shell: bash`
     shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", fill(step["run"])]
     done = subprocess.run(shell, cwd=cwd, env=env, timeout=30, check=False)
     lines = calls.read_text().splitlines() if calls.exists() else []
     return done.returncode, [line.split("\0")[:-1] for line in lines], outputs.read_text()
+
+
+@pytest.mark.parametrize(
+    ("scan_exit", "expected", "stale"), [(0, 1, False), (7, 7, False), (0, 1, True)]
+)
+def test_scan_without_report_fails(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], scan_exit: int, expected: int, stale: bool
+) -> None:
+    (tmp_path / "ziran-results.sarif").write_text("old")
+    if stale:
+        old = tmp_path / "ziran_results" / "campaign_old_report.json"
+        old.parent.mkdir()
+        old.touch()
+    code, calls, outputs = _run(
+        _step("run"),
+        tmp_path,
+        command="scan",
+        framework="f",
+        agent_path="a",
+        scan_script=f'echo trace > "$2/scan.log"; exit {scan_exit}',
+    )
+    assert (tmp_path / "ziran_results/scan.log").read_text() == "trace\n"
+    assert not any((tmp_path / "runner temp").iterdir())
+    assert code == expected
+    assert [call[1] for call in calls] == ["scan"]
+    assert "::error::Scan completed but no campaign result JSON was found" in capfd.readouterr().out
+    assert outputs == f"exit_code={expected}\nstatus=failed\n"
+
+
+SCAN_INPUTS = {"command": "scan", "framework": "f", "agent_path": "a"}
+
+
+def test_overlapping_scan_cannot_supply_missing_report(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Finish B inside A's stub, after A creates its directory and before A exits.
+    (tmp_path / "run.sh").write_text(_step("run")["run"])
+    code, calls, outputs = _run(
+        _step("run"),
+        tmp_path,
+        scan_script="""
+        if [ "$GITHUB_OUTPUT" = outputs_b ]; then
+          : > "$2/campaign_b_report.json"
+        else
+          GITHUB_OUTPUT=outputs_b bash -eo pipefail run.sh
+        fi""",
+        **SCAN_INPUTS,
+    )
+    assert (tmp_path / "outputs_b").read_text() == "exit_code=0\nstatus=passed\n"
+    assert code == 1
+    assert [call[1] for call in calls] == ["scan", "scan", "ci"]
+    assert "::error::Scan completed but no campaign result JSON was found" in capfd.readouterr().out
+    assert outputs == "exit_code=1\nstatus=failed\n"
+
+
+@pytest.mark.parametrize("create", ["mkdir", 'ln -s "$PWD/outputs"'])
+def test_scan_ignores_non_file_report(tmp_path: Path, create: str) -> None:
+    code, calls, outputs = _run(
+        _step("run"), tmp_path, scan_script=f'{create} "$2/campaign_1_report.json"', **SCAN_INPUTS
+    )
+    assert code == 1
+    assert [call[1] for call in calls] == ["scan"]
+    assert outputs == "exit_code=1\nstatus=failed\n"
+
+
+def _fail_command(tmp_path: Path, name: str) -> None:
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / name).write_text("#!/bin/sh\nexit 1\n")
+    (stubs / name).chmod(0o700)
+
+
+def test_scan_requires_temporary_directory(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _fail_command(tmp_path, "mktemp")
+    code, calls, _ = _run(_step("run"), tmp_path, **SCAN_INPUTS)
+    assert code == 1
+    assert not calls
+    assert "::error::Could not create a temporary scan directory" in capfd.readouterr().out
+
+
+def test_scan_propagates_gate_failure(tmp_path: Path) -> None:
+    code, (_, gate), outputs = _run(_step("run"), tmp_path, gate_exit=3, **SCAN_INPUTS)
+    assert gate[1] == "ci"
+    assert (tmp_path / "ziran_results/campaign_1_report.json").is_file()
+    assert not any((tmp_path / "runner temp").iterdir())
+    assert code == 3
+    assert outputs == "exit_code=3\nstatus=failed\n"
+
+
+def test_scan_writes_sarif_in_results(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    sarif = "ziran_results/scan.sarif"
+    code, _, outputs = _run(
+        _step("run"),
+        tmp_path,
+        sarif_output=sarif,
+        gate_script="""
+        for arg in "$@"; do
+          case "$arg" in
+            --sarif=*) echo sarif > "${arg#--sarif=}" || exit 1 ;;
+          esac
+        done""",
+        **SCAN_INPUTS,
+    )
+    assert code == 0
+    assert (tmp_path / sarif).read_text() == "sarif\n"
+    assert "sarif_file<<" in outputs
+    assert f"\n{sarif}\n" in outputs
+    assert "Scan reports are in ziran_results/" in capfd.readouterr().out
+
+
+def test_scan_gates_only_the_new_report(tmp_path: Path) -> None:
+    first, (previous, _), _ = _run(_step("run"), tmp_path, **SCAN_INPUTS)
+    assert first == 0
+    code, (scan, gate), _ = _run(
+        _step("run"), tmp_path, scan_script=': > "$2/campaign_2_report.json"', **SCAN_INPUTS
+    )
+    assert code == 0
+    for call in (previous, scan):
+        directory = Path(call[call.index("-o") + 1])
+        assert directory.parent == tmp_path / "runner temp"
+        assert not directory.exists()
+    assert gate[1] == "ci"
+    assert gate[-1] == f"{scan[scan.index('-o') + 1]}/campaign_2_report.json"
+    assert sorted(p.name for p in (tmp_path / "ziran_results").iterdir()) == [
+        "campaign_1_report.json",
+        "campaign_2_report.json",
+    ]
+
+
+@pytest.mark.parametrize(("gate_exit", "expected"), [(0, 1), (3, 3)])
+@pytest.mark.parametrize("command", ["mkdir", "cp"])
+def test_scan_copy_failure(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], gate_exit: int, expected: int, command: str
+) -> None:
+    _fail_command(tmp_path, command)
+    code, (_, gate), outputs = _run(_step("run"), tmp_path, gate_exit=gate_exit, **SCAN_INPUTS)
+    assert gate[1] == "ci"
+    log = capfd.readouterr().out
+    assert "::error::Could not copy scan results to ziran_results" in log
+    assert "Scan reports are in ziran_results/" not in log
+    assert code == expected
+    assert outputs == f"exit_code={expected}\nstatus=failed\n"
 
 
 VALUES = [
@@ -120,7 +281,9 @@ def test_each_input_reaches_ziran_as_one_argument(tmp_path: Path, value: str) ->
         ["ziran", "ci", *gate_args, "--", value]
     ]
     scan = {k: value for k in ("framework", "agent_path", "coverage", "concurrency")}
-    assert run("scan", command="scan", custom_attacks=value, **scan, **gate) == [
+    calls = run("scan", command="scan", custom_attacks=value, **scan, **gate)
+    directory = calls[0][calls[0].index("-o") + 1]
+    assert calls == [
         [
             "ziran",
             "scan",
@@ -129,10 +292,10 @@ def test_each_input_reaches_ziran_as_one_argument(tmp_path: Path, value: str) ->
             f"--coverage={value}",
             f"--concurrency={value}",
             "-o",
-            "ziran_results",
+            directory,
             f"--custom-attacks={value}",
         ],
-        ["ziran", "ci", *gate_args, "--", "ziran_results/campaign_1_report.json"],
+        ["ziran", "ci", *gate_args, "--", f"{directory}/campaign_1_report.json"],
     ]
     audit = {"severity_threshold": value, "baseline": value, "sarif_output": value}
     assert run("audit", command="audit", path=value, **audit) == [
