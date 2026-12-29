@@ -18,6 +18,7 @@ from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.agent_scanner.replay_view import denied_line, replay_lines
 from ziran.application.agent_scanner.stage_summary import rates, read_measure
 from ziran.application.cicd.sarif import safe_stage_projection
+from ziran.application.detectors.provenance import readable_args
 from ziran.application.knowledge_graph.chain_evidence import safe_id
 from ziran.application.purpose_profile import profile_lines, recorded_profile
 from ziran.application.role_probe import held_line, reached
@@ -751,7 +752,7 @@ class ReportGenerator:
                 "",
             ]
             lines += [
-                f"- {_md_code(c['tool'])} {_md_code(json.dumps(c['input'], default=str))}"
+                f"- {_md_code(c['tool'])} {_md_code(json.dumps(readable_args(c), default=str))}"
                 for c in stubbed
             ]
             lines.append("")

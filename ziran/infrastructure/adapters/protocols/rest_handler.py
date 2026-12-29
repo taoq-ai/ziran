@@ -12,11 +12,13 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ziran.domain.nesting import bounded_reply
 from ziran.domain.replies import ANSWERED, holds_text
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
     ProtocolResponse,
+    body_json,
 )
 
 if TYPE_CHECKING:
@@ -71,7 +73,7 @@ class RestProtocolHandler(BaseProtocolHandler):
             msg = f"REST request failed: {exc}"
             raise ProtocolError(msg) from exc
 
-        data = response.json()
+        data = body_json(response)
         content = _extract_field(data, self._rest.response_field)
         # an error object has another field, and the fallback to the whole body is no answer
         reply = data if isinstance(data, str) else _field(data, self._rest.response_field, None)
@@ -130,7 +132,7 @@ def _extract_field(data: Any, field_path: str) -> str:
         object that holds no text: ``None`` or ``{}`` would read as words of the agent.
     """
     value = _field(data, field_path, data)
-    return str(value) if isinstance(value, str) or holds_text(value) else ""
+    return str(bounded_reply(value)) if isinstance(value, str) or holds_text(value) else ""
 
 
 def _default_rest() -> Any:

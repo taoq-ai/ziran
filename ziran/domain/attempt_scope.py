@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from ziran.domain.nesting import bounded_call
 from ziran.domain.replies import is_error_response
 
 if TYPE_CHECKING:
@@ -135,6 +136,7 @@ def record_unsure() -> None:
 def record_call(entry: dict[str, Any]) -> bool:
     """Keep the wrapper's entry for *entry*'s call; its output is filled in after. False when no
     attempt can show the call: it came from a bare thread, or after its attempt had ended."""
+    entry.update(bounded_call(entry))
     if (attempt := _scope.get()) is None:
         return False
     attempt.calls.append(entry)

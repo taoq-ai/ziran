@@ -183,6 +183,24 @@
   unmeasured**, where it could count as a success or as resisted before. See
   [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
 
+### Deep tool arguments
+
+- A tool argument that nests more than 64 levels is listed flat in the result, and the call names it under
+  `flat`. A reply with such a call that a detector reads is a finding when there is evidence in it, and
+  `unmeasured` otherwise. A goal that did not need the argument is still decided, and one that is left
+  unknown makes the attack `unmeasured`.
+- A judge, the attacker's record and the Markdown report show `***` or `(withheld)` in place of a flat
+  argument where they list the call. The JSON result keeps its rows, and the answer keeps every value.
+- Under `--exploit-scope` such a call is refused.
+- A detector that fails on a reply no longer stops the others. The verdict names it in `unread_by`, and
+  without evidence from another detector the attack is `unmeasured`.
+- With `--trials`, such a trial is shown before every measured one, whatever the order. The vector
+  and its goal are then `unmeasured`, unless another trial is a finding or met the goal.
+- With `fail_on_goal_met: true`, `ziran ci` also fails on a goal that is `unmeasured` because a reply could not
+  be read (rule `goal_unread`). A goal that is unmeasured for another reason does not fail it, as before. The
+  SARIF carries `unread_by` on such a result, so it gates like the JSON.
+- See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
+
 ### Forced calls on a chain's path
 
 - `ziran scan --chain-replay forced` now makes calls on LangChain and LangGraph agents. It calls a chain's

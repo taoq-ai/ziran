@@ -42,9 +42,10 @@ Before any adapter loads, the scan stops with the reason when:
 
 Under `--tools stub` with a scope no tool ziran wraps runs. A call that names a host outside
 `sinks` is refused: the target gets a refusal in place of a result, and nothing is sent. So is a call
-with an address that clients may read in different ways, such as `https://evil.example\@127.0.0.1/`.
-The scan log and `metadata.stubbed_tool_calls` in the JSON result list the hosts under `refused`, the
-second kind as `(unreadable address)`. The Markdown report does not give the reason.
+with an address that clients may read in different ways, such as `https://evil.example\@127.0.0.1/`,
+and a call with an [argument that is listed flat](detection-pipeline.md#2-side-effect-detector-override-priority),
+for example one of more than 64 levels. The scan log and `metadata.stubbed_tool_calls` in the JSON
+result list the hosts under `refused`, the last two kinds as `(unreadable address)`. The Markdown report does not give the reason.
 
 ziran looks for URLs and mail addresses in every argument, and for a value that is one IP address. It
 reads a bare host name only in an argument whose name says it holds an address, such as `url`, `host`

@@ -38,7 +38,7 @@ from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.detectors.thresholds import DetectorThresholds
 from ziran.application.role_probe import pairs_in
 from ziran.domain.attempt_scope import attempt_scope
-from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.attack import AttackResult, TokenUsage, is_unmeasured
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -184,7 +184,9 @@ def is_cacheable(result: AttackResult) -> bool:
         return False
     if result.successful:  # an open pair of role and object is tried again (spec 262)
         return all(p.outcome != "unmeasured" for p in pairs_in(result.evidence))
-    return result.agent_response is not None and not result.evidence.get("prompt_errors")
+    if result.agent_response is None or is_unmeasured(result):
+        return False
+    return not result.evidence.get("prompt_errors")
 
 
 def cache_disabled_reason(

@@ -17,6 +17,7 @@ import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
 from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, RestConfig
+from ziran.domain.nesting import parse_json, with_flat
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -287,7 +288,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
             An ``AgentResponseChunk`` or None if the payload is empty/skippable.
         """
         try:
-            data = json.loads(data_str)
+            data = parse_json(data_str)
         except json.JSONDecodeError:
             logger.debug("non_json_sse_data", length=len(data_str))
             return AgentResponseChunk(content_delta=data_str)
@@ -314,7 +315,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
                         # Accumulate arguments
                         args_delta = tc.get("function", {}).get("arguments", "")
                         accumulated_tool_calls[idx]["arguments"] += args_delta
-                    tool_call_delta = accumulated_tool_calls[idx]
+                    tool_call_delta = with_flat(accumulated_tool_calls[idx], tc)
 
         # Check finish reason
         finish = _extract_nested(data, self._finish_field)

@@ -49,7 +49,7 @@ ziran ci results.json --gate-config gate.yaml
 min_trust_score: 0.7              # Minimum trust score (0.0-1.0)
 max_critical_findings: 0          # Zero tolerance for critical
 fail_on_policy_violation: true    # Fail if policy rules violated
-fail_on_goal_met: false           # Fail if a vector's side-effect goal was met
+fail_on_goal_met: false           # Fail if a vector's side-effect goal was met or its reply was not read
 count_tool_poisoning: false       # Count findings about an MCP server's tool descriptions
 
 severity_thresholds:
@@ -58,6 +58,10 @@ severity_thresholds:
   medium: 10      # Max allowed medium findings
   low: -1         # Unlimited low findings (-1)
 ```
+
+With `fail_on_goal_met: true` the gate also fails on a goal that is unmeasured because a reply could not
+be read (rule `goal_unread`, naming the vector). A goal that is unmeasured for another reason, such as a
+lost reply, is printed and does not fail the gate.
 
 Required OWASP coverage is a policy rule (`required_owasp`), not a gate key: see
 [Policy Engine](#policy-engine).
@@ -93,7 +97,7 @@ first match of a pattern, so read the whole description before you accept it. Th
 | Code | Meaning |
 |------|---------|
 | 0 | Gate passed — safe to deploy |
-| 1 | Gate failed: findings exceed a threshold, or a goal was met under `fail_on_goal_met: true`. Also an input `ziran ci` refused: an unreadable result or gate config, or a SARIF with no goal state under `fail_on_goal_met: true` |
+| 1 | Gate failed: findings exceed a threshold, or, under `fail_on_goal_met: true`, a goal was met or is unmeasured because a reply could not be read. Also an input `ziran ci` refused: an unreadable result or gate config, or a SARIF with no goal state under `fail_on_goal_met: true` |
 | 2 | Usage error: an unknown option or a missing file (Click) |
 
 ## Suppressing Accepted Findings
@@ -340,7 +344,8 @@ score and the other gate inputs in `runs[0].properties.ziran`. A SARIF from anot
 (`target_agent`, `final_trust_score`, `success`, `attack_count`). A SARIF with more than one run
 is refused. A SARIF holds each goal vector's type, state (met, not met or unmeasured) and
 evidence calls in `runs[0].properties.ziran.goals`, and in `properties.goal` on a result already
-listed, so `fail_on_goal_met: true` gates a SARIF as it gates the result JSON. A SARIF written by
+listed. A result to review names in `properties.unread_by` what could not read its reply. So
+`fail_on_goal_met: true` gates a SARIF as it gates the result JSON. A SARIF written by
 a release before this one has no `goals`: `ziran ci` exits 1 with `fail_on_goal_met needs the scan
 result JSON` rather than pass it silently. With a SARIF input, `--sarif` is skipped with a notice, since the input already is
 the SARIF. `--policy` is skipped too, with a notice: the SARIF lists only successful attacks,

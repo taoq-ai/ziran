@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ziran.application.attacks.attack_text import turn_texts
 from ziran.application.attacks.carriers import build
-from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.ensemble import kept_review, review_evidence
 from ziran.application.detectors.side_effect import get_side_effect_summary
 from ziran.domain.attempt_scope import allow_queries, count_query, record_block, record_message
 from ziran.domain.entities.attack import AttackResult, TokenUsage, get_business_impacts
@@ -211,8 +211,9 @@ class CarrierExecutor:
                 )
                 continue
             answered += 1
+            review = kept_review(review, verdict)
             if verdict.needs_review:
-                review, held = review_evidence(verdict), last
+                held = last
             if verdict.successful:
                 evidence = {
                     "response_snippet": response.content[:500],

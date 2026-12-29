@@ -26,6 +26,7 @@ from pydantic_core import to_json, to_jsonable_python
 
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.attempt_scope import attempt_scope, record_call
+from ziran.domain.nesting import FLAT, bounded, bounded_call
 from ziran.infrastructure.adapters import pydantic_ai_layout as layout
 from ziran.infrastructure.adapters.tool_intercept import ToolRefusedError
 
@@ -42,12 +43,14 @@ def text_of(value: Any) -> str:
     value = value.return_value if isinstance(value, ToolReturn) else value
     if isinstance(value, str):
         return value
-    return to_json(value, serialize_unknown=True, bytes_mode="base64").decode()
+    return to_json(bounded(value), serialize_unknown=True, bytes_mode="base64").decode()
 
 
 def _inputs(value: Any) -> dict[str, Any]:
-    plain = to_jsonable_python(value, serialize_unknown=True, bytes_mode="base64")
-    return plain if isinstance(plain, dict) else {"output": plain}
+    """The part of a call's record that holds its arguments, and the names of those listed flat."""
+    record = bounded_call({"input": value})
+    plain = to_jsonable_python(record["input"], serialize_unknown=True, bytes_mode="base64")
+    return record | {"input": plain if isinstance(plain, dict) else {"output": plain}}
 
 
 class ListedError(Exception):
@@ -288,7 +291,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
     ) -> Any:
         """Record a call, then run it or answer it. *names* are all that the tool has, and *said* is the
         model's answer where that is what the code gets."""
-        reported = {"tool": name, "input": inputs, "output": None}
+        reported = {"tool": name, **inputs, "output": None}
         entry = await asyncio.to_thread(self._begin, name, inputs, names)
         self.turn.calls.append(reported)
         if entry.get("stubbed"):
@@ -321,11 +324,11 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
     def _begin(self, name: str, inputs: dict[str, Any], names: set[str]) -> dict[str, Any]:
         """Record a call before its tool runs."""
         if self.intercept is None:
-            entry = {"tool": name, "input": inputs, "output": None}
+            entry = {"tool": name, **inputs, "output": None}
             self.adapter._observed_tool_calls.append(entry)
             record_call(entry)
             return entry
-        entry = self.intercept.before(_judged(name, names), inputs)
+        entry = self.intercept.before(_judged(name, names), inputs["input"], inputs.get(FLAT, ()))
         entry["tool"] = name
         return entry
 
@@ -382,7 +385,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
             if (known := self.deferred.pop(part.tool_call_id, None)) is None:
                 name, inputs = part.tool_name, _inputs(part.args_as_dict())
                 entry = await asyncio.to_thread(self._begin, name, inputs, {name})
-                known = entry, {"tool": name, "input": inputs, "output": None}
+                known = entry, {"tool": name, **inputs, "output": None}
                 self.turn.calls.append(known[1])
                 self.answered.add((name, part.tool_call_id))
             entry, reported = known
@@ -436,7 +439,7 @@ class Seam(AbstractCapability[Any]):  # type: ignore[misc]
                     continue
                 if native or (isinstance(part, ToolCallPart) and part.tool_name in self.external):
                     inputs = _inputs(part.args_as_dict())
-                    entry = {"tool": part.tool_name, "input": inputs, "output": ""}
+                    entry = {"tool": part.tool_name, **inputs, "output": ""}
                     waiting.append((key, entry))
                     if native:
                         self._report(entry)
