@@ -144,6 +144,12 @@ def test_every_release_action_is_pinned_by_commit_with_its_tag() -> None:
     assert [u for u in uses if not SHA_PINNED_LINE.match(u)] == []
 
 
+def test_no_release_job_uses_a_shared_cache() -> None:
+    uv = [s for job in JOBS for s in _with(job, "astral-sh/setup-uv")]
+    assert uv
+    assert all(given.get("enable-cache") is False for given in uv)
+
+
 def test_ci_lint_checks_the_lockfile() -> None:
     ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
     assert "uv lock --check" in [s.get("run") for s in ci["jobs"]["lint"]["steps"]]
