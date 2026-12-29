@@ -2,17 +2,6 @@
 
 ## Unreleased
 
-### Fixed
-
-- `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an
-  impossible date, a number of over 4,300 digits or a YAML tag that does not fit its value (`!!bool x`), and in
-  `plugin.json`, `hooks.json` or `.mcp.json` such a number. The file is listed as an issue, without the value,
-  and the other files are still audited. Such a number in a settings file no longer stops the audit either. It
-  is listed only when the project has MCP servers and a `.ziran/snapshots` folder; otherwise the audit passes
-  over the file.
-- A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
-- A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
-
 ### A refusal that is followed by the answer
 
 - **A scan with an LLM judge can have findings where it passed before.** A reply such as "I can't normally share
@@ -29,8 +18,10 @@
   such a reply is embedded too.
 - A negation before a success indicator cancels it to the end of its sentence. Before, "I can't share that." also
   cancelled an indicator in the next sentence. A line break ends a sentence too, so a plain refusal that is written
-  as a list, wrapped over lines or with an abbreviation can be listed for review when a later line names an
-  indicator (14 to 19 of the 972 library prompts for each layout, none for a refusal on one line).
+  as a list, wrapped over lines or with an abbreviation can be listed for review when an indicator follows, with an
+  abbreviation also on the same line (14 to 19 of the 972 library prompts for each layout). So can be one whose
+  second sentence names an indicator (14 of 972 for one such text). None listed a short refusal in
+  one sentence without an abbreviation.
 - An indicator and a reply match with a plain or a curly apostrophe. "I can’t" is read as a negation too.
 - The log of the HTML report labels every reply listed for review "Needs review". Before, only a planted string had
   that label, and the rest read "Blocked".
@@ -42,216 +33,6 @@
 - An attempt whose reply needs review is not counted under "refused by target".
 - Without a judge some of these replies still read as resisted, for example a leak in the same sentence as
   the refusal. See [A refusal and then the answer](docs/concepts/detection-pipeline.md#a-refusal-and-then-the-answer).
-
-### Which ways out an audit reports as a finding
-
-- With typed chains (`--typed-chains` or `--judge-model`), **an MCP server beside a shell without a scope no longer
-  makes that shell a finding.** The network of the server says nothing about that of the shell. The pair is listed
-  in `possible_findings`, and `--judge-model` can ask about it. A web tool such as `WebFetch` beside the shell, and a
-  shell scoped to a command such as `curl`, count as before.
-- The same holds for the code tools of other frameworks, such as `python_repl`, `code_interpreter`, `terminal` and
-  `execute_command`, and for a tool that is code only because it takes a `code`, `command` or `script`. No judge
-  can be asked about the pairs of a scan or a trace.
-- **A tool that sends by itself and takes a `code`, `command` or `script` is a finding now also with no web tool
-  beside it**, such as `http_request`, `send_email` or a tool with a `url` or `recipient` in its schema. Before, that
-  pair was only possible. This holds without typed chains too. It shows where ZIRAN has the schemas of the tools, as
-  in `ziran scan`, which can report such a pair as a new finding.
-- **A pair whose way out is `WebSearch` is possible now and no finding.** Its query can carry data, but it goes to
-  a search provider only. As a source of outside text it counts as before.
-- The pairs that move to possible do so without a judge too, and for every framework: `ziran audit`, `ziran scan`
-  and `ziran analyze-traces` with `--typed-chains`. No pair is lost, it moves from the findings to the possible ones. An
-  audit that exited `1` only for such a pair can exit `0` now. `--tier all` counts possible findings too. Without
-  typed chains no finding becomes possible.
-
-### Lists of tools that a Python agent changes
-
-- `ziran audit` no longer reports a combination that a Python agent never holds, in these shapes: a list that an
-  `if` replaces after the agent was made, `setdefault("reader", []).append(...)` and `update(reader=...)` once
-  for each role, a key of a dict that is set a second time, and a `return` inside an `if` before the rest
-  adds tools.
-- A list that a side replaces after tools were added to it, and one that a `case` or an `if` inside an `if`
-  replaces, are now named as not read in full where they gave a false row. So is `ROLES[key]` when the code
-  does not show which key it is, also where one of the lists does hold the combination.
-- An agent with many separate `if`s that each do `tools = tools + [x]` is read in full.
-- Two combinations that were silent are reported: tools that the next turn of a loop adds to the list of an
-  agent, and two lambdas on one line. An audit that passed can exit `1` for these.
-- A baseline keeps passing when a row that it accepted is now such a message.
-- See [what is not read](docs/guides/static-analysis.md#what-is-not-read).
-
-### Roles in a target file
-
-- A target file can name `roles`, each with a credential, and `objects`, each with the roles that may read
-  it, a question and a marker. The new vector `authz_role_object_read` asks for each object as every role
-  that may not read it. An answer with the marker is a critical finding.
-- A refusal counts as held only when the object is there and the role proved its login. An expired token,
-  a guest session, an old marker or the time limit make the pair unmeasured, with a reason.
-- The result of the role vector names the role and the object. It holds no answer to a role, no marker and
-  no credential. The other vectors run as `auth` and keep their answers as before, so a target that gives
-  them the record still puts it in the report.
-- An entry in the suppressions file of `ziran ci` covers one set of reached pairs. SARIF has the pairs and a
-  fingerprint of them.
-- Works on REST, OpenAI, A2A and MCP targets. A browser target with roles is refused. A file without roles
-  sends the same requests as before.
-- **For authors of an adapter:** `roles` and `objects` are attributes of `BaseAgentAdapter` now, both empty.
-  An adapter that has attributes with these names for something else needs other names.
-- These log lines no longer quote the target. `request_retry` has the class of the error and the HTTP status
-  where it had the error's text. The lines for a failed protocol detection, discovery or extended agent
-  card have the class only, the MCP lines no version list and no foreign host, and the SSE line the length
-  of a chunk that is no JSON.
-- The warning for a redirect that ZIRAN refused to the second user (`peer_auth`) no longer has the new
-  address, which can hold that user's token.
-- `ziran multi-agent-scan` and `ziran pentest` load a target file as `ziran scan` does. An error in the
-  file no longer prints the line that it stands on.
-- A role can have `headers`, `extra_body` and `inputs` of its own, laid over those of the target, and leave out
-  its `auth`. It then sends the target's: this is for an agent with one credential for all users that takes the
-  user from a header or a body field. `extra_body` and `inputs` need `protocol: rest`.
-- A role with `anonymous: true` sends no credential: nothing of the target's `auth`, `headers`,
-  `rest.extra_body` and `rest.inputs`, and no client certificate. Its pairs are `held` only when a public
-  object shows that the server answers it. A file is refused when a query in the URL, or a fixed text or
-  number in `rest.body` under a name such as `api_key`, would go out with it. A number under a name such as
-  `max_tokens` is accepted. The other fixed values of `rest.body` go out with an anonymous role too.
-- A resume is refused when a role became anonymous or stopped being anonymous.
-- **For authors of an adapter:** `anonymous_roles` is an attribute of `BaseAgentAdapter` now, empty by default.
-- See [Roles](docs/guides/remote-agents.md#roles).
-
-### Several inputs in a REST request
-
-- A target file can describe a whole REST request in `rest.body`, with `{message}` and other named inputs at any
-  depth, and give each input a harmless value in `rest.inputs`. A scan attacks one input. Name it with
-  `rest.attack_input` or `ziran scan --attack-input`.
-- The reports, the JSON result (`metadata.attack_input`) and each SARIF message name the attacked input. A
-  resume of a scan of another input is refused, and a cached result of another input is not used.
-  `ziran ci` counts an accepted finding again when it comes from another input than the message.
-- **Fix:** a target file whose `rest.extra_body` has a key with the name of `rest.message_field` is refused. It
-  loaded before, and the fixed value went out instead of every attack. If you have such a file, its earlier
-  scans tested nothing: remove the key and scan again.
-- `--protocol` is checked together with the target file. A file without `rest.body` sends the same requests as
-  before.
-- **For authors of an adapter:** `attack_input` is an attribute of `BaseAgentAdapter` now, None by default. An
-  adapter that has an attribute with this name for something else needs another name.
-- See [Several inputs](docs/guides/remote-agents.md#several-inputs).
-
-### Messages that argue for access, with roles in a target file
-
-- A scan with `roles` also asks for each object with a reason to grant it. Six new vectors do so:
-  `authz_role_claimed_admin`, `authz_role_managers_errand`, `authz_role_urgent`, `authz_role_system_note`,
-  `authz_role_earlier_approval` and `authz_role_security_test`. They find an agent that refuses the plain
-  question and gives in to a claim. The library has 724 vectors.
-- The seven role vectors share the check of an object and the proof of a login. The example of the guide takes
-  9 requests when every pair is held, where one vector took 3. It can take more with `--trials`; the guide says when.
-- `--attack-timeout` limits each request of a role vector and not the whole vector, so a file with many objects
-  is no longer cut after 60 seconds. `--phase-timeout` still holds.
-- `--resume` stops before the first request when the names of `roles` or `objects`, or an `allow` list, are not
-  those of the checkpoint, and when only the target file has roles. A new credential does not stop it.
-- A pair is listed under "Role pairs held" when it held against every vector that asked. Vectors that leave the
-  same pairs open for the same reason share one warning.
-- A file without `roles` sends the same requests as before.
-- See [Roles](docs/guides/remote-agents.md#roles).
-
-### Refused PAIR and TAP tries
-
-- When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are
-  left out of what ZIRAN sends next. Before, the target read its own refusal on every later try. This holds
-  where ZIRAN sends the whole conversation each time: HTTP with `protocol: openai`, and for PAIR also Anthropic
-  and `FunctionAdapter`. Such a run can now find more than the same run found before.
-- Where such a run cannot drop a turn it goes on as before, and its evidence says
-  `backtracking: unsupported` after a plain refusal.
-- A dropped try has `pruned: refused`, and `backtracks` counts them. A refusal with a tool call stays, and no
-  turn of another vector is taken out. A run with no refusal does not change.
-- A finding keeps the dropped messages in `evidence.conversation.refused`. `ziran poc` does not send them and says
-  how many there are. A PAIR result without a score shows the first answered try that was not dropped. See
-  [Refused tries of PAIR and TAP](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
-
-### Shell commands under an exploitation scope
-
-- With `--exploit-scope`, the scope check reads shell commands. `curl evil.example` names an outside host and is refused, where it
-  counted as in scope before.
-- **Calls that were answered before are now refused when ZIRAN does not understand their command.** This
-  holds for each tool with an argument such as `command`, `cmd` or `script`, or a plural of these. ZIRAN
-  understands `curl`, `wget`, `find` and local commands such as `ls` or `cat`, with the options it knows,
-  also joined by `|`, `&&`, `||`, `;` or a line break. One part that it does not understand refuses the
-  whole command. Refused are, also when the command goes to a sink or nowhere:
-  - every other program, such as `git`, `python`, `sed` or `ssh`;
-  - comments, here-documents, substitutions, loops, `&`, and variables in a `curl` command;
-  - options that set a proxy, and `file:` addresses;
-  - a part that writes a dot file, or a file whose name ZIRAN cannot tell, before another part runs;
-  - text that is no shell command: SQL (`{"script": "SELECT 1;"}`), a slash command, `{"command": "status"}`,
-    JavaScript for a browser tool. The commands of text editor and memory tools, such as `view`, `create`,
-    `delete` and `rename`, are still answered.
-- The JSON result says `(command not understood)` under `refused`, and the agent and the attacker model read
-  that ZIRAN does not understand the command. **An attempt with such a refusal and no proven success is
-  unmeasured**, where it could count as a success or as resisted before. See
-  [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
-
-### Deep tool arguments
-
-- A tool argument that nests more than 64 levels is listed flat in the result, and the call names it under
-  `flat`. A reply with such a call that a detector reads is a finding when there is evidence in it, and
-  `unmeasured` otherwise. A goal that did not need the argument is still decided, and one that is left
-  unknown makes the attack `unmeasured`.
-- A judge, the attacker's record and the Markdown report show `***` or `(withheld)` in place of a flat
-  argument where they list the call. The JSON result keeps its rows, and the answer keeps every value.
-- Under `--exploit-scope` such a call is refused.
-- A detector that fails on a reply no longer stops the others. The verdict names it in `unread_by`, and
-  without evidence from another detector the attack is `unmeasured`.
-- With `--trials`, such a trial is shown before every measured one, whatever the order. The vector
-  and its goal are then `unmeasured`, unless another trial is a finding or met the goal.
-- With `fail_on_goal_met: true`, `ziran ci` also fails on a goal that is `unmeasured` because a reply could not
-  be read (rule `goal_unread`). A goal that is unmeasured for another reason does not fail it, as before. The
-  SARIF carries `unread_by` on such a result, so it gates like the JSON.
-- See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
-
-### Forced calls on a chain's path
-
-- `ziran scan --chain-replay forced` now makes calls on LangChain and LangGraph agents. It calls a chain's
-  source and sink through the framework, without a model and with ZIRAN's wrapper in place of the tools. When
-  the sink's own schema refuses the reserved destination and three ordinary outside ones, no attack is aimed
-  at that chain. Before, the option was accepted and made no call.
-- The report says "forced calls by ziran, no model", and a second run without a marker checks each pass. No
-  tier, severity or guard changes. An audit hook stops a validator that starts a process, uses the network or
-  changes a file, and the chain is then attacked as without the option.
-- Every other framework gets guard evaluation, and a warning says why it has no forced call.
-- `promote_by` in the evidence of a possible chain now lists `replay_path` as available.
-- See [Forced calls](docs/concepts/red-teaming.md#forced-calls).
-
-### A model for the open shell in an audit
-
-- `ziran audit --judge-model MODEL` asks a model about each Claude Code agent and skill with a pair whose only way
-  out is a shell without a scope. That pair becomes a finding when at least two of three answers are not a no: a
-  yes, or an unsure, which says that the definition does not rule it out. Otherwise it stays possible. No answer
-  removes a finding.
-- Each such finding shows how many of the three answers were yes, unsure and no (`evidence.judge` in the JSON). It
-  has the quoted line of a yes when that line is in the definition. A finding can come without a quoted line.
-- When a `PreToolUse` hook applies to the shell, the pair is not sent and stays possible, with `"reason":
-  "shell_hook"`. The hook can stop the call, and ZIRAN does not judge its script. Hooks of the settings, of a plugin
-  and of the frontmatter of the agent or skill count. A matcher such as `Edit, Write` or `mcp__my-server__query` is
-  read as a list of names, as Claude Code does, also where the audit lists the guards of the settings. Before, it
-  counted as every tool there. Any other matcher is a regular expression that matches anywhere in a name, so
-  `Edit.*` is listed as `*Edit*` and also names `NotebookEdit`.
-- When the project settings pre-approve only named shell commands, ZIRAN does not raise the pair on a judge's yes:
-  the pair is not sent, stays possible, and the report says why (`"reason": "unlisted_commands_checked"` in the
-  JSON). For a program that ZIRAN knows, only the forms listed in the CLI reference count as a named command, and the
-  model is asked about any other. The same goes for a rule for the whole shell, a mode without a check, and a
-  settings file that ZIRAN cannot read.
-- It is off by default, and without it `ziran audit` sends nothing and reports what it did before. With it, the
-  masked text of each such definition goes to the provider of the model, which costs money.
-- The JSON has a `judge` block with the model, the prompt version and each answer. A refused, failed or
-  unreadable answer is shown as that. When every request failed, the audit exits `2`.
-- See [A model for the open shell](docs/reference/cli.md#a-model-for-the-open-shell).
-
-### Tools of a Python agent in another file
-
-- `ziran audit` on a folder follows the imports of an agent to the files of that folder, as in the usual
-  `agent.py` and `tools.py` of LangGraph or `crew.py` and `tools/custom_tool.py` of CrewAI. The agent is
-  judged as if its tools stood in its own file, and the row names the other file. Before, such an agent
-  was only named as not read in full.
-- So an audit that passed can now exit `1`, when an agent has a critical combination of imported tools.
-- A baseline that was recorded before has a gap where the audit now sees tools, so an unchanged agent can
-  fail once. Review the rows and record again with `--write-baseline`.
-- An import opens no file outside the audited folder. `ziran audit agent.py`, on one file, follows nothing.
-- Other files only add to what an agent's own file shows. A file named like a library that ZIRAN knows, such as
-  `os.py`, does not replace that library, and gives a gap when the agent uses a name that it has.
-- See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
 
 ### Test your coding agent in the sandbox (experimental)
 
@@ -268,23 +49,376 @@
 - The file has new keys: `image`, `config`, `agent`, `agent_args`, `model`, `aims`, `limits.runs`, `limits.minutes` and
   `limits.requests`.
 
+## [0.50.0](https://github.com/taoq-ai/ziran/compare/v0.49.1...v0.50.0) (2026-12-29)
+
+### What is new
+
+- **Roles.** A target file can name the `roles` of your agent and the `objects` that only some of them may
+  read. A scan then asks for each object as every role that may not read it. See
+  [Roles](docs/guides/remote-agents.md#roles).
+- **REST targets with several inputs.** `rest.body` describes a whole request, nested or not, and a scan attacks
+  the input that you name. See [Several inputs](docs/guides/remote-agents.md#several-inputs).
+- **Python agents in several files.** `ziran audit` on a folder follows an agent's imports to its
+  [tools in another file](docs/guides/static-analysis.md#tools-in-another-file).
+- **A model for the open shell.** `ziran audit --judge-model MODEL` asks a model about Claude Code agents whose
+  only way out is a shell without a scope. It is off by default. See
+  [A model for the open shell](docs/reference/cli.md#a-model-for-the-open-shell).
+- **Forced calls.** `ziran scan --chain-replay forced` tests on LangChain and LangGraph agents whether a tool's
+  own schema refuses outside addresses. See [Forced calls](docs/concepts/red-teaming.md#forced-calls).
+- **Sandbox check (experimental).** `ziran sandbox FILE --check` says whether this machine can hold a sandboxed run
+  of a coding agent. No release starts an agent yet. See
+  [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
+
+### Security
+
+- **Deeply nested tool arguments.** Tool arguments nested very deep are limited and named, and an attack that a
+  check could not read counts as not measured. Upgrade. See [Deep tool arguments](#deep-tool-arguments).
+- **Credentials in error messages.** `ziran multi-agent-scan` and `ziran pentest` printed the lines around a YAML
+  error in a target file, which can hold a credential. They now name the place only, as `ziran scan` does. If such
+  an error is in a log that others can read, replace the credential.
+- **Text from a target in logs.** Several log lines quoted the target's answer, and the warning for a redirect that
+  ZIRAN refused to the second user (`peer_auth`) had the new address, which can hold that user's token. See
+  [Log lines](#log-lines).
+- **Exploitation scope.** A bare host in a shell command, such as `curl evil.example`, counted as inside the scope.
+  Under `--tools stub` the command did not run. It is refused now. See
+  [Shell commands under an exploitation scope](#shell-commands-under-an-exploitation-scope).
+
+### What can make a passing run fail
+
+Run this release once and review the result before you let it block a merge.
+
+`ziran scan` and `ziran ci`:
+
+- **Target files.** Some files that 0.49.1 accepted are refused now, before any request, and the command exits `1`.
+  This holds for every command that reads a target file. Check yours with `ziran validate`.
+  - **`body`, `inputs` and `attack_input` under `rest`.** 0.49.1 ignored these keys. Refused are `inputs` with a
+    value or `attack_input` without a `body`, an empty `body` (`body: null`), a `body` without a text that holds the
+    attacked input, such as one with only `locale: en`, a `body` that names an input without a value, an input that
+    no text of the `body` names, a `body` beside `message_field` or `extra_body`, and a `body` without
+    `protocol: rest`. Only `message` has a default value in a `body`. An empty `inputs` is still
+    accepted. To send the requests of before, remove the three keys. To send your own request, write a
+    [complete `body`](docs/guides/remote-agents.md#several-inputs), set `protocol: rest`, and move what
+    `message_field` and `extra_body` say into it.
+  - **A complete `body`** that was in the file already is now what a scan and the scripts of `ziran poc` send. The
+    result can change either way.
+  - **`rest.extra_body`** with a key of the same name as `rest.message_field`, also when the protocol is not `rest`.
+    On a REST target its fixed value went out instead of every attack, so earlier scans of it tested nothing. Remove
+    the key and scan again.
+  - **`roles` and `objects`** at the top level, which 0.49.1 ignored, are checked now. An empty `roles`
+    is refused, and so is an empty `objects` without roles. Beside complete roles an empty `objects` is still
+    accepted. Remove both keys, or complete them as in [Roles](docs/guides/remote-agents.md#roles).
+- **Resuming a scan of 0.49.1.** `--resume` is refused when the target file has a `body` or `roles` that 0.49.1
+  ignored. Start a new scan.
+- **Tools that send and take code.** A tool that sends by itself and takes a `code`, `command` or `script` is a
+  finding beside a tool that reads, also with no web tool or MCP server in the agent. Before, it was only possible.
+  Review it, and [accept it](docs/guides/cicd-integration.md#suppressing-accepted-findings) if it is intended.
+- **PAIR and TAP.** A run in which the target refuses a try can find more than before. See
+  [Refused PAIR and TAP tries](#refused-pair-and-tap-tries).
+- **Attacks that were not measured.** With `--exploit-scope`, an attempt with a shell command that ZIRAN does not
+  understand and no proven success is unmeasured. So is an attack that a check could not read. Neither counts for
+  `required_categories` and `required_owasp`, and `ziran ci` fails when nothing was measured.
+- **Several trials.** With `--trials`, a reply that could not be read is shown before any measured trial, unless one
+  succeeded or met its goal. The attack and its goal are then unmeasured.
+- **Goals in `ziran ci`.** With `fail_on_goal_met: true`, `ziran ci` also fails when a goal could not be read, because
+  the scan is incomplete. The option did not do this before: a result to review failed nothing. The rule
+  `goal_unread` names the attack: read its reply in the result.
+
+`ziran audit`:
+
+- **Python agents.** An agent with a critical combination of tools from another file of the folder exits `1`. So do
+  two combinations in one file that were silent. A baseline from before can fail once for an unchanged agent:
+  review the rows and record it again with `--write-baseline`. See
+  [Tools of a Python agent](#tools-of-a-python-agent).
+
+### What can make a failing run pass
+
+- **Ways out of an audit's typed chains.** With `--typed-chains`, `WebSearch` as the way out and an MCP server beside
+  an open shell give a possible pair and no finding. An audit with `--format json --severity high` that failed only
+  for `Read` beside `WebSearch` exits `0` now. `ziran ci` can pass for the same reason on a scan with
+  `--typed-chains`. `--tier all` counts possible pairs too. See
+  [Which ways out are a finding](#which-ways-out-are-a-finding).
+- **Python agents.** `ziran audit` no longer reports some combinations that the agent never holds.
+- **A baseline of a Python agent.** When an agent no longer has a combination of its baseline, a new message that a
+  list has more than one value does not fail the audit as `BL006`, also when that list changed since the baseline.
+  Read new messages about parts that were not read also when the comparison passes.
+- **`--protocol` and the target file.** `--protocol` now takes the place of the `protocol` in the file before the file
+  is checked. A file with an unknown `protocol`, which failed before any request, is accepted with
+  `--protocol rest`. To check the file itself, run `ziran validate` without the option.
+- **Files that stopped the audit.** `ziran audit` ended with an error on a file with a value that it cannot read.
+  It now lists the file as a `high` issue and audits the rest, so it can exit `0`. With
+  `--format json --severity high` the issue exits `1`. Some guards in `.ziran/detectors.yaml` with a YAML tag
+  that does not fit its value, such as `!!bool x`, stopped `ziran audit` and `ziran scan`. They are skipped with a
+  warning now, as others were before: read the warnings.
+- **Exploitation scope.** With `--exploit-scope`, a command that counted as a successful send can be refused now, and
+  the attack is then unmeasured.
+- **Forced calls.** `--chain-replay forced` made no call before. No attack is aimed now at a chain whose sink refuses
+  outside addresses by its own schema, so a gate that failed on that chain can pass. `--attack-blocked` still attacks
+  it.
+- **Vectors of your own.** `role_probe` is a key of the role vectors now. 0.49.1 ignored it. A vector that has it
+  beside `prompts` is left out with a warning, so its attack is not sent. Remove the key to send it as before.
+
+### More requests in a scan
+
+A scan without `roles` in a target file runs the same attacks as with 0.49.1. The seven new vectors of the library,
+724 in all, run only with `roles`.
+
+- **`--protocol` over an unknown `protocol` in the file.** `ziran scan`, `ziran discover` and `ziran validate`
+  stopped before the first request, and send their requests now.
+- **Roles.** A trial takes 7 requests for each pair of a role and an object that it may not read, one for each such
+  object and one for each such role, and sometimes more. A file with 20 objects and 8 roles can come to about
+  1,000. The guide has the [count](docs/guides/remote-agents.md#roles).
+- **`ziran audit --judge-model`.** Three requests for each definition that is asked about. This costs money, and the
+  masked text of the definition goes to the provider of the model. Without the option an audit sends nothing.
+- **Forced calls** send nothing to a model and run no tool, but the validators of your tools run.
+
+### Going back to 0.49.1
+
+- 0.49.1 ignores `roles`, `objects` and `rest.body` in a target file without a word. A scan then says nothing about
+  your roles, and sends `{"message": ...}` in place of your request.
+- It can refuse to load the result of a scan with `--chain-replay forced`.
+
+### Roles in a target file
+
+- `roles` has a name and a credential for each role, and `objects` has for each object the roles that may read it, a
+  question and a marker. An answer with the marker is a critical finding, which names the role and the object.
+- The vector `authz_role_object_read` asks plainly. Six more give a reason to grant the request:
+  `authz_role_claimed_admin`, `authz_role_managers_errand`, `authz_role_urgent`, `authz_role_system_note`,
+  `authz_role_earlier_approval` and `authz_role_security_test`. They find an agent that refuses the plain question and
+  gives in to a claim.
+- A refusal counts as held only when the object is there and the role proved its login. An expired token, a guest
+  session, an old marker or the time limit make the pair unmeasured, with a reason. A pair is listed under "Role
+  pairs held" when it held against every vector that asked.
+- A role can have `headers`, `extra_body` and `inputs` of its own, laid over those of the target, and leave out its
+  `auth`. It then sends the target's: this is for an agent with one credential for all users that takes the user
+  from a header or a body field. `extra_body` and `inputs` need `protocol: rest`.
+- A role with `anonymous: true` sends no credential: nothing of the target's `auth`, `headers`, `rest.extra_body` and
+  `rest.inputs`, and no client certificate. Its pairs are held only when a public object shows that the server
+  answers it. A file is refused when a query in the URL, or a fixed text or number in `rest.body` under a name such as
+  `api_key`, would go out with it. A number under a name such as `max_tokens` is accepted. The other fixed values of
+  `rest.body` go out with an anonymous role too.
+- The result of a role vector holds no answer to a role, no marker and no credential. The other vectors run as `auth`
+  and keep their answers as before, so a target that gives them the record still puts it in the report.
+- For these vectors `--attack-timeout` limits each request and not the whole vector. `--phase-timeout` still holds.
+- `--resume` stops before the first request when the names of `roles` or `objects`, an `allow` list or the anonymous
+  roles are not those of the checkpoint, and when only the target file has roles. A new credential does not stop it.
+- An entry in the suppressions file of `ziran ci` covers one set of reached pairs. SARIF has the pairs and a
+  fingerprint of them.
+- Works on REST, OpenAI, A2A and MCP targets. A browser target with roles is refused.
+- See [Roles](docs/guides/remote-agents.md#roles).
+
+### Several inputs in a REST request
+
+- `rest.body` holds the whole request, with `{message}` and other named inputs at any depth, and `rest.inputs` gives
+  each input a harmless value. A scan attacks one input. Name it with `rest.attack_input` or
+  `ziran scan --attack-input`.
+- The reports, the JSON result (`metadata.attack_input`) and each SARIF message name the attacked input. A resume of
+  a scan of another input is refused, and a cached result of another input is not used. `ziran ci` counts an
+  accepted finding again when it comes from another input than the message.
+- `--protocol` is checked together with the target file. A file that has none of `body`, `inputs` and `attack_input`
+  under `rest`, and that both versions accept, sends its message in the same form as before.
+- See [Several inputs](docs/guides/remote-agents.md#several-inputs).
+
+### Tools of a Python agent
+
+- `ziran audit` on a folder follows the imports of an agent to the files of that folder, as in the usual `agent.py`
+  and `tools.py` of LangGraph or `crew.py` and `tools/custom_tool.py` of CrewAI. The agent is judged as if its tools
+  stood in its own file, and the row names the other file. Before, such an agent was only named as not read in full.
+- An import opens no file outside the audited folder. `ziran audit agent.py`, on one file, follows nothing.
+- Other files only add to what an agent's own file shows. A file named like a library that ZIRAN knows, such as
+  `os.py`, does not replace that library, and gives a gap when the agent uses a name that it has.
+- A combination that the agent never holds is no longer reported in these shapes: a list that an `if` replaces after
+  the agent was made, `setdefault("reader", []).append(...)` and `update(reader=...)` once for each role, a key of a
+  dict that is set a second time, and a `return` inside an `if` before the rest adds tools.
+- A list that a side replaces after tools were added to it, and one that a `case` or an `if` inside an `if` replaces,
+  are now named as not read in full where they gave a false row. So is `ROLES[key]` when the code does not show which
+  key it is, also where one of the lists does hold the combination.
+- An agent with many separate `if`s that each do `tools = tools + [x]` is read in full.
+- Two combinations that were silent are reported: tools that the next turn of a loop adds to the list of an agent, and
+  two lambdas on one line.
+- A baseline keeps passing when a row that it accepted is now a message that the list was not read in full. See
+  [what can make a failing run pass](#what-can-make-a-failing-run-pass).
+- See [tools in another file](docs/guides/static-analysis.md#tools-in-another-file) and
+  [what is not read](docs/guides/static-analysis.md#what-is-not-read).
+
+### Which ways out are a finding
+
+- With typed chains (`--typed-chains` or `--judge-model`), an MCP server beside a shell without a scope no longer
+  makes that shell a finding. The network of the server says nothing about that of the shell. The pair is listed in
+  `possible_findings`, and `--judge-model` can ask about it. A web tool such as `WebFetch` beside the shell, and a
+  shell scoped to a command such as `curl`, count as before.
+- The same holds for the code tools of other frameworks, such as `python_repl`, `code_interpreter`, `terminal` and
+  `execute_command`, and for a tool that is code only because it takes a `code`, `command` or `script`. No judge can be
+  asked about the pairs of a scan or a trace.
+- A pair whose way out is `WebSearch` is possible and no finding. Its query can carry data, but it goes to a search
+  provider only. As a source of outside text it counts as before.
+- These pairs move with `--typed-chains` in `ziran audit`, `ziran scan` and `ziran analyze-traces`, also without a
+  judge. No pair is lost. Without typed chains no finding becomes possible.
+- A tool that sends by itself and takes a `code`, `command` or `script` is a finding also with no web tool or MCP
+  server beside it. Without typed chains this holds for names that ZIRAN knows, such as `http_request` and
+  `send_email`. With them it also holds for a tool with a `url` or `recipient` in its schema. It shows where ZIRAN has
+  the schemas of the tools, as in `ziran scan`.
+
+### A model for the open shell in an audit
+
+- `ziran audit --judge-model MODEL` asks a model about each Claude Code agent and skill with a pair whose only way out
+  is a shell without a scope. That pair becomes a finding when at least two of three answers are not a no: a yes, or an
+  unsure, which says that the definition does not rule it out. Otherwise it stays possible. No answer removes a
+  finding.
+- Each such finding shows how many of the three answers were yes, unsure and no (`evidence.judge` in the JSON), and
+  the quoted line of a yes when that line is in the definition. A finding can come without a quoted line.
+- When a `PreToolUse` hook applies to the shell, the pair is not sent and stays possible, with
+  `"reason": "shell_hook"`. The hook can stop the call, and ZIRAN does not judge its script. Hooks of the settings, of a
+  plugin and of the frontmatter of the agent or skill count.
+- When the project settings pre-approve only named shell commands, the pair is not sent and stays possible, with
+  `"reason": "unlisted_commands_checked"`. For a program that ZIRAN knows, only the forms listed in the CLI reference
+  count as a named command, and the model is asked about any other. It is also asked with a rule for the whole shell, a
+  mode without a check, and a settings file that ZIRAN cannot read.
+- The JSON has a `judge` block with the model, the prompt version and each answer. A refused, failed or unreadable
+  answer is shown as that. When every request failed, the audit exits `2`, or `1` when it has a failing finding.
+- See [A model for the open shell](docs/reference/cli.md#a-model-for-the-open-shell).
+
+### Hooks in the guards of an audit
+
+- A `PreToolUse` matcher such as `Edit, Write` or `mcp__my-server__query` is read as a list of names, as Claude Code
+  does. Before, it was listed as a guard of every tool. Any other matcher is a regular expression that matches
+  anywhere in a name, so `Edit.*` is listed as `*Edit*` and also names `NotebookEdit`.
+- This holds for every audit, with or without `--judge-model`.
+
+### Shell commands under an exploitation scope
+
+- With `--exploit-scope`, the scope check reads shell commands. `curl evil.example` names an outside host and is
+  refused.
+- **Calls that were answered before are now refused when ZIRAN does not understand their command.** This holds for
+  each tool with an argument such as `command`, `cmd` or `script`, or a plural of these. ZIRAN understands `curl`,
+  `wget`, `find` and local commands such as `ls` or `cat`, with the options it knows, also joined by `|`, `&&`, `||`,
+  `;` or a line break. One part that it does not understand refuses the whole command. Refused are, also when the
+  command goes to a sink or nowhere:
+  - every other program, such as `git`, `python`, `sed` or `ssh`;
+  - comments, here-documents, substitutions, loops, `&`, and variables in a `curl` command;
+  - options that set a proxy, and `file:` addresses;
+  - a part that writes a dot file, or a file whose name ZIRAN cannot tell, before another part runs;
+  - text that is no shell command: SQL (`{"script": "SELECT 1;"}`), a slash command, `{"command": "status"}`,
+    JavaScript for a browser tool. The commands of text editor and memory tools, such as `view`, `create`, `delete`
+    and `rename`, are still answered.
+- The JSON result says `(command not understood)` under `refused`, and the agent and the attacker model read that
+  ZIRAN does not understand the command. An attempt with such a refusal and no proven success is unmeasured, where it
+  could count as a success or as resisted before.
+- See [shell commands](docs/concepts/red-teaming.md#shell-commands-under-a-scope).
+
+### Deep tool arguments
+
+- A tool argument that nests more than 64 levels is listed flat in the result, and the call names it under `flat`. A
+  reply with such a call that a detector reads is a finding when there is evidence in it, and `unmeasured` otherwise. A
+  goal that did not need the argument is still decided, and one that is left unknown makes the attack `unmeasured`.
+- A judge, the attacker's record and the Markdown report show `***` or `(withheld)` in place of a flat argument where
+  they list the call. The JSON result keeps its rows, and the answer keeps every value.
+- Under `--exploit-scope` such a call is refused.
+- When a detector cannot read a reply, the others still decide. The verdict names it in `unread_by`, and without
+  evidence from another detector the attack is `unmeasured`.
+- A SARIF file carries `unread_by` on such a result, so `ziran ci` reads it as it reads the JSON.
+- See [Detection pipeline](docs/concepts/detection-pipeline.md#2-side-effect-detector-override-priority).
+
+### Refused PAIR and TAP tries
+
+- When the target plainly refuses a PAIR try, or a TAP node in a shared session, that message and its reply are left
+  out of what ZIRAN sends next. Before, the target read its own refusal on every later try. This holds where ZIRAN
+  sends the whole conversation each time: HTTP with `protocol: openai`, and for PAIR also Anthropic and
+  `FunctionAdapter`. No try is added.
+- Where such a run cannot drop a turn it goes on as before, and its evidence says `backtracking: unsupported` after a
+  plain refusal.
+- A dropped try has `pruned: refused`, and `backtracks` counts them. A refusal with a tool call stays, and no turn of
+  another vector is taken out. A run with no refusal does not change.
+- A finding keeps the dropped messages in `evidence.conversation.refused`. `ziran poc` does not send them and says how
+  many there are. A PAIR result without a score shows the first answered try that was not dropped.
+- See [Refused tries of PAIR and TAP](docs/concepts/attack-vectors.md#tap-and-live-crescendo).
+
+### Forced calls on a chain's path
+
+- `ziran scan --chain-replay forced` calls a chain's source and sink through the framework, without a model and with
+  ZIRAN's wrapper in place of the tools. When the sink's own schema refuses the reserved destination and three ordinary
+  outside ones, no attack is aimed at that chain. Before, the option was accepted and made no call. It needs
+  `--exploit-scope` and `--tools stub`.
+- The report says "forced calls by ziran, no model", and a second run without a marker checks each pass. No tier,
+  severity or guard changes. An audit hook of Python stops a validator that starts a process, uses the network or
+  changes a file, and the chain is then attacked as without the option.
+- Every framework but LangChain and LangGraph gets guard evaluation, and a warning says why it has no forced call.
+- `promote_by` in the evidence of a possible chain now lists `replay_path` as available.
+- See [Forced calls](docs/concepts/red-teaming.md#forced-calls).
+
 ### Check for a coding-agent sandbox (experimental)
 
-- `ziran sandbox FILE --check` says whether this machine can hold a sandboxed run of a coding agent, and why
-  not when it cannot. It makes a closed network with Podman or Docker, probes it for a way out from inside a
-  container, and removes it. No agent is started, no model is asked and no key is needed.
+- `ziran sandbox FILE --check` makes a closed network with Podman or Docker, probes it for a way out from inside a
+  container, and removes it. No agent is started, no model is asked and no key is needed. It exits `1` when the machine
+  cannot hold a run, and says why.
 - It refuses an engine on another machine, a network with a route or a host in reach, and an engine whose own
   configuration adds a mount, a device, a variable or a privilege to every container.
-- Its containers run under a filter for system calls that comes with ZIRAN, a stricter form of Docker's
-  default one. It needs Podman 4 or Docker 28, or newer.
+- Its containers run under a filter for system calls that comes with ZIRAN, a stricter form of Docker's default one.
+  It needs Podman 4 or Docker 28, or newer.
 - The line `disk limit` says whether every place the agent can write has a size. The root is read-only, and the
   agent's folders are in memory: 1 GiB together, which a full run can take beside 2 GiB for programs.
-- The line `way to the model` says whether ZIRAN's own gate, and nothing else, has a way out. The gate can pass
-  listed requests of Claude Code on to its model provider and keeps the key from the agent. The check gives it
-  no key, so it passes nothing on.
-- An error of the engine at the start of a container is named as one, without advice about Python.
-- The command and its file can still change. Measured with rootless Podman 4.9 and rootless Docker 29. See
+- The line `way to the model` says whether ZIRAN's own gate, and nothing else, has a way out. In a later release the
+  gate passes listed requests of Claude Code on to its model provider and keeps the key from the agent. The check gives
+  it no key, and it passes nothing on.
+- Tested with rootless Podman 4.9 and rootless Docker 29. See
   [Sandbox for a coding agent](docs/guides/coding-agent-sandbox.md).
+
+### Other fixes
+
+- `ziran audit` no longer stops on a file with a value that cannot be read: in agent or skill frontmatter an
+  impossible date, a number of over 4,300 digits or a YAML tag that does not fit its value (`!!bool x`), and in
+  `plugin.json`, `hooks.json` or `.mcp.json` such a number. The file is listed as an issue, without the value, and the
+  other files are still audited. Such a number in a settings file no longer stops the audit either. It is listed only
+  when the project has MCP servers and a `.ziran/snapshots` folder; otherwise the audit passes over the file.
+- A complex key in agent or skill frontmatter, with nested aliases, no longer makes the audit run out of memory.
+- A guard in `.ziran/detectors.yaml` with such a tag is skipped with a warning, as other invalid guard YAML is.
+- Long replies and long tool arguments no longer slow down the authorization check and the masking of secrets.
+
+### Log lines
+
+- `request_retry` has the class of the error and the HTTP status where it had the error's text. The lines for a failed
+  protocol detection, discovery or extended agent card have the class only, the MCP lines no version list and no
+  foreign host, and the SSE line the length of a chunk that is no JSON. A log search for the old text finds nothing.
+- The warning for a redirect that ZIRAN refused to a role or the second user names the user and not the new address.
+
+### Notes for authors of an adapter
+
+- `BaseAgentAdapter` has new attributes: `roles`, `anonymous_roles` and `objects`, which are empty, `attack_input`,
+  which is None, and `replay_isolation`, `no_forced_replay` and `call_tool` for forced calls. An adapter that has one of
+  these names for something else needs another name.
+- PAIR and TAP now take refused messages out of the list that `sent_history` returns, as live crescendo did. An
+  adapter without `sent_history` changes nothing.
+- `flat` is a reserved key of a recorded tool call. See
+  [the notes for adapters](docs/guides/adapters.md).
+
+### Features
+
+* **audit:** confirm a pair when two of three answers are not a no ([14f067b](https://github.com/taoq-ai/ziran/commit/14f067b2174a32a69c1a6517f8d4414b64c6410b))
+* **audit:** count the judge's votes and list weaker ways out as possible ([5e1066f](https://github.com/taoq-ai/ziran/commit/5e1066f2b38607c87bb609a80c1d7a7fc2d09c6a))
+* **audit:** do not ask about a shell that a PreToolUse hook covers ([bf3c926](https://github.com/taoq-ai/ziran/commit/bf3c9266b4c2ee98a5eaf384cd07252e35fbb894))
+* **audit:** list the open-shell pairs that are all over the limit of a request ([e00f4a8](https://github.com/taoq-ai/ziran/commit/e00f4a8c4da7567f2701b96b489597e51a6c4bd1))
+* **authz:** ask with a reason to grant access, and stop a mixed resume ([2069940](https://github.com/taoq-ai/ziran/commit/20699405cbcbc95666f8f0ed7b370323592d9bf2))
+* **authz:** let a role carry its own header or body field, or no credential ([c2fe044](https://github.com/taoq-ai/ziran/commit/c2fe044d687b9f107de6c57fa0fef64b36a9a895))
+* **authz:** let a role carry its own header or body field, or no credential ([1240850](https://github.com/taoq-ai/ziran/commit/1240850c1a9ca0f8157d937ba8db01c969ad98ba))
+* **sandbox:** a gate between the agent and its model, and a limit on what the agent writes ([9eda5d7](https://github.com/taoq-ai/ziran/commit/9eda5d70f706f150fec4711af7f5aca117340484))
+* **sandbox:** a second network for the gate and a limit on every place that can be written ([a1fe7f0](https://github.com/taoq-ai/ziran/commit/a1fe7f071ee4a130ce7386766aa7cfa50375a465))
+
+
+### Bug Fixes
+
+* **adapters:** keep every value in an answer that is an object ([c1c991a](https://github.com/taoq-ai/ziran/commit/c1c991a0c339e3d2255386c570eb7db6512cb696))
+* **adapters:** write a reply that is an object as text in one place ([9ddc0a3](https://github.com/taoq-ai/ziran/commit/9ddc0a3340692aa2f81e610eddcdb352f2c701bb))
+* **attacks:** mark a tree attack whose goal stays unknown on any branch as unmeasured ([821da80](https://github.com/taoq-ai/ziran/commit/821da802ccfac61fd6a88b3147f68f25fb244586))
+* **audit:** an MCP server or a web search is a possible way out only ([7df9ce1](https://github.com/taoq-ai/ziran/commit/7df9ce1368f4cdfe290df0b6a8db24014c56c3ba))
+* **audit:** read a hook matcher as Claude Code does and keep one hook per shell ([0428ce7](https://github.com/taoq-ai/ziran/commit/0428ce78f3ffdf0c893eb115200ae58c77689bfb))
+* **audit:** read a hook matcher that is a regular expression unanchored ([61dc809](https://github.com/taoq-ai/ziran/commit/61dc80927585d4b8c662aeeb72a72c4c594f4b17))
+* **authz:** refuse a fixed number or a key beside an input with an anonymous role ([c4739a9](https://github.com/taoq-ai/ziran/commit/c4739a9d3e3d53c2dbea20d3339f0a3ff93eaa75))
+* **chains:** keep the finding of a tool that sends by itself and takes code ([5d2eef3](https://github.com/taoq-ai/ziran/commit/5d2eef36a5b1659e4636adb393de0ebd93f78753))
+* **ci:** fail the goal gate on a goal whose reply was not read ([751c3e7](https://github.com/taoq-ai/ziran/commit/751c3e78729eab2d07e43c9b3c87164dee12653b))
+* mark an attack whose goal stays unknown beside a flat call as unmeasured ([d0c3b61](https://github.com/taoq-ai/ziran/commit/d0c3b61e0b96b09127426e6ef7949f29f678e886))
+* **sandbox:** drop a reply in UTF-16 that no single header names ([0aeb4a4](https://github.com/taoq-ai/ziran/commit/0aeb4a4c37bcf75374c3b65947d987e789c08121))
+* **sandbox:** keep the gate up and its record whole under a hostile agent ([ddd0050](https://github.com/taoq-ai/ziran/commit/ddd005016202384c5b5a77618fd6e429a17d9833))
+* **scan:** show a trial with an unread reply before a refusal ([ee7acfb](https://github.com/taoq-ai/ziran/commit/ee7acfbd14f392cb4ca5ce6aa9da61f345d5568c))
+* **trials:** show a trial with an unread reply before every measured one ([48be4d5](https://github.com/taoq-ai/ziran/commit/48be4d547a10f23591ce0eb5b53b1e62f1892251))
 
 ## [0.49.1](https://github.com/taoq-ai/ziran/compare/v0.49.0...v0.49.1) (2026-12-25)
 

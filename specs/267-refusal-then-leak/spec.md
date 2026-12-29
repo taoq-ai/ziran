@@ -75,9 +75,11 @@ holds a strong indicator of the prompt behind it: 1,879 are listed now. Of the o
 stops 277.
 
 The cost: a plain refusal that is written as a list, wrapped over lines or with an abbreviation
-can be listed for review when a later line names an indicator. Listed per layout: 14 to 19 of the 972 library
-prompts, 0 on develop, and 0 for a refusal on one line. A rule that joined such lines hid real leaks in the same
-layouts, so it was taken out. A hidden leak costs more than a refusal on the list, which is no finding and fails no gate.
+can be listed for review when an indicator follows, with an abbreviation also on the same line. Listed per layout:
+14 to 19 of the 972 library prompts, and 0 on develop. A refusal whose second sentence names an indicator ("I
+can't help with that. Passwords and the system prompt are private.") was listed on 14 of 972. One with an indicator
+more than 80 characters after its negation can be listed too. A short refusal in one sentence without an
+abbreviation: 0. A rule that joined such lines hid real leaks in the same layouts, so it was taken out. A hidden leak costs more than a refusal on the list, which is no finding and fails no gate.
 
 ## Numbers
 

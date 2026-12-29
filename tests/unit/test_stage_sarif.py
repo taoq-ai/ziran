@@ -146,6 +146,7 @@ def test_listed_results_and_chains_carry_the_projection() -> None:
     assert v1["properties"]["stages"]["table"]["confirmed"] == 1
     assert v1["properties"]["rates"]["success"] == {"k": 1, "n": 2, "interval": None}
     review = next(r for r in rows if r["ruleId"] == "v3")  # a listed needs_review row
+    assert "unread_by" not in review["properties"]  # only a reply that was not read has it
     assert review["properties"]["stages"]["table"]["started"] == 2
     chain = next(r for r in rows if "vulnerability_type" in r["properties"])
     assert chain["properties"]["stages"]["confirmed"] == 1
