@@ -51,7 +51,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: needs.changes.outputs.code == 'true' || matrix.python-version == '3.12'
         with:
           version: "latest"
@@ -131,7 +131,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
 
@@ -160,7 +160,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: needs.changes.outputs.code == 'true'
         with:
           version: "latest"
@@ -196,7 +196,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: needs.changes.outputs.code == 'true'
         with:
           version: "latest"
@@ -240,7 +240,7 @@ jobs:
         with:
           fetch-depth: 0  # full history for hatch-vcs
 
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: needs.changes.outputs.code == 'true'
         with:
           version: "latest"
