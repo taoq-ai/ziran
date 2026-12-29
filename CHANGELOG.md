@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The GitHub Action now fails if a scan writes no campaign report, even when an earlier report exists.
+
 ### A refusal that is followed by the answer
 
 - **A scan with an LLM judge can have findings where it passed before.** A reply such as "I can't normally share

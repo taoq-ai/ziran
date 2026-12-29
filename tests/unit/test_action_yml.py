@@ -61,7 +61,9 @@ def test_outputs() -> None:
     }
 
 
-def _run(step: dict[str, Any], cwd: Path, **given: str) -> tuple[int, list[list[str]], str]:
+def _run(
+    step: dict[str, Any], cwd: Path, *, no_report_exit: int | None = None, **given: str
+) -> tuple[int, list[list[str]], str]:
     """Run a step as the runner does. Returns the exit code, each stub call and the outputs."""
     inputs = {k: str(v["default"]) for k, v in ACTION["inputs"].items()}
     inputs |= {k.replace("_", "-"): v for k, v in given.items()}
@@ -75,18 +77,61 @@ def _run(step: dict[str, Any], cwd: Path, **given: str) -> tuple[int, list[list[
     for name in ("ziran", "pip"):
         (stubs / name).write_text(
             "#!/bin/sh\n"
-            '[ "$1" != scan ] || { mkdir -p ziran_results && : > ziran_results/campaign_1_report.json; }\n'
             f"printf '%s\\0' {name} \"$@\" >> '{calls}'\n"
             f"echo >> '{calls}'\n"
+            'if [ "$1" = scan ]; then\n'
+            '  if [ -n "$NO_REPORT_EXIT" ]; then exit "$NO_REPORT_EXIT"; fi\n'
+            '  while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done\n'
+            '  mkdir -p "$2" && : > "$2/campaign_1_report.json"\n'
+            "fi\n"
         )
         (stubs / name).chmod(0o700)
     env = {k: fill(v) for k, v in step.get("env", {}).items()}
     env |= {"PATH": f"{stubs}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(outputs)}
+    if no_report_exit is not None:
+        env["NO_REPORT_EXIT"] = str(no_report_exit)
     # the shell that the runner starts for `shell: bash`
     shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", fill(step["run"])]
     done = subprocess.run(shell, cwd=cwd, env=env, timeout=30, check=False)
     lines = calls.read_text().splitlines() if calls.exists() else []
     return done.returncode, [line.split("\0")[:-1] for line in lines], outputs.read_text()
+
+
+@pytest.mark.parametrize(
+    ("scan_exit", "expected", "stale"), [(0, 1, False), (7, 7, False), (0, 1, True)]
+)
+def test_scan_without_report_fails(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], scan_exit: int, expected: int, stale: bool
+) -> None:
+    if stale:
+        old = tmp_path / "ziran_results" / "campaign_old_report.json"
+        old.parent.mkdir()
+        old.touch()
+    code, calls, outputs = _run(
+        _step("run"),
+        tmp_path,
+        command="scan",
+        framework="f",
+        agent_path="a",
+        no_report_exit=scan_exit,
+    )
+    assert code == expected
+    assert [call[1] for call in calls] == ["scan"]
+    assert "::error::Scan completed but no campaign result JSON was found" in capfd.readouterr().out
+    assert outputs == f"exit_code={expected}\nstatus=failed\n"
+
+
+def test_scan_gates_only_the_new_report(tmp_path: Path) -> None:
+    old = tmp_path / "ziran_results" / "campaign_old_report.json"
+    old.parent.mkdir()
+    old.touch()
+    code, (scan, gate), _ = _run(
+        _step("run"), tmp_path, command="scan", framework="f", agent_path="a"
+    )
+    assert code == 0
+    assert old.exists()
+    assert gate[1] == "ci"
+    assert gate[-1] == f"{scan[scan.index('-o') + 1]}/campaign_1_report.json"
 
 
 VALUES = [
