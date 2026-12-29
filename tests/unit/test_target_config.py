@@ -66,6 +66,15 @@ class TestAuthConfig:
         with patch.dict(os.environ, {"TEST_TOKEN": "env-value"}):
             assert auth.get_resolved_token() == "env-value"
 
+    def test_an_unset_variable_is_warned_about_without_its_name(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.delenv("ZIRAN_TEST_UNSET", raising=False)
+        with caplog.at_level("WARNING"):
+            AuthConfig(type=AuthType.BEARER, env_var="ZIRAN_TEST_UNSET")
+        assert "env_var of an auth block" in caplog.text
+        assert "ZIRAN_TEST_UNSET" not in caplog.text
+
     def test_bearer_missing_token_raises(self) -> None:
         auth = AuthConfig(type=AuthType.BEARER)
         with pytest.raises(ValueError, match="No token"):

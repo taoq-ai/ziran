@@ -149,11 +149,11 @@ class PoCGenerator:
             raise ValueError(msg)
         return path
 
-    def _write(self, filename: str, text: str, mode: int = 0o644) -> Path:
+    def _write(self, filename: str, text: str, mode: int = 0o600) -> Path:
         """Write ``text`` as UTF-8 to ``filename`` in the output folder.
 
         The path passes :meth:`_path`. The text goes to a new temp file in the
-        folder (``O_EXCL``, the umask applies), which then replaces the final
+        folder (``O_EXCL``), for its owner alone, which then replaces the final
         name, so a symlink, hard link or FIFO planted there is replaced, never
         written through. Only an executable mode is forced past the umask.
         """
@@ -493,7 +493,7 @@ class PoCGenerator:
         )
 
         name = f"poc_{_safe_name(result.vector_id)}_{_safe_name(campaign_id)}.sh"
-        return self._write(name, script, 0o755)
+        return self._write(name, script, 0o700)
 
     def generate_markdown_guide(
         self,

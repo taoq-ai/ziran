@@ -50,14 +50,14 @@ jobs:
 
       - name: Verify tag is ancestor of main
         run: |
-          TAG_SHA=$(git rev-list -n1 "${{ env.RELEASE_TAG }}")
+          TAG_SHA=$(git rev-list -n1 "$RELEASE_TAG")
           if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
-            echo "::error::Tag ${{ env.RELEASE_TAG }} ($TAG_SHA) is NOT reachable from main."
+            echo "::error::Tag $RELEASE_TAG ($TAG_SHA) is NOT reachable from main."
             echo "::error::This likely means the release commit was orphaned by a force-push."
             echo "::error::Delete the tag and re-run release-please from main."
             exit 1
           fi
-          echo "✓ Tag ${{ env.RELEASE_TAG }} is reachable from main"
+          echo "✓ Tag $RELEASE_TAG is reachable from main"
 
   # ── Gate: full CI must pass before publishing ──────────────────────
   lint:
@@ -363,7 +363,7 @@ jobs:
           fi
 
       - name: Upload artifacts to GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TAG }}

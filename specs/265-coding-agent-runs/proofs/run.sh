@@ -73,7 +73,7 @@ $E rm -f $ID-gate >/dev/null 2>&1
 echo "== 3. no network at all, the gate behind a socket on a shared volume"
 $E volume create $ID-gate >/dev/null
 $E run --rm --pull never --network none -v $ID-gate:/gate "$IMG" chown 1001:1001 /gate
-$E run -d $HARD --network none --name $ID-gate --user 1001:1001 -v $ID-gate:/gate $PROBE "$IMG" \
+$E run -d $HARD --network none --name $ID-gate --user 1001:1000 -v $ID-gate:/gate $PROBE "$IMG" \
   python /probe/gate.py 127.0.0.1 /gate/gate.sock >/dev/null
 sleep 2
 $E run $HARD --user 1000:1000 --network none -v $ID-gate:/gate:ro $PROBE "$IMG" \

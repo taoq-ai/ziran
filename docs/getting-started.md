@@ -49,8 +49,12 @@ pip install ziran[all]         # Everything else in one go
 
 ```bash
 docker build --build-arg ZIRAN_VERSION=<version> -t ziran .
-docker run --rm -v "$PWD:/work" -w /work ziran scan --target target.yaml
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ziran scan --target target.yaml
 ```
+
+With `--user` the files in your folder belong to you. ziran writes each proof-of-concept file for its
+owner alone, and without the option that is root. Leave it out with rootless Docker, where root in
+the container is you already.
 
 ## Your First Scan
 

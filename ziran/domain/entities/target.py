@@ -118,7 +118,10 @@ class AuthConfig(BaseModel):
         if self.env_var and not self.token:
             self.token = os.environ.get(self.env_var, "")
             if not self.token:
-                logger.warning(f"Auth env var {self.env_var!r} not set; token will be empty")
+                # The variable name is not echoed, as for the API keys of a model.
+                logger.warning(
+                    "Auth env var (env_var of an auth block) not set; token will be empty"
+                )
         return self
 
     def get_resolved_token(self) -> str:

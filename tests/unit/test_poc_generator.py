@@ -699,9 +699,12 @@ class TestPoCFileNames:
         assert fifo.is_file()
         assert sorted(p.name for p in out.iterdir()) == [fifo.name]
 
-    def test_modes_follow_the_umask(self, tmp_path: Path, successful_result: AttackResult) -> None:
+    @pytest.mark.parametrize("umask", [0o000, 0o022, 0o077])
+    def test_files_are_for_their_owner_alone(
+        self, tmp_path: Path, successful_result: AttackResult, umask: int
+    ) -> None:
         gen = PoCGenerator(tmp_path / "pocs")
-        old = os.umask(0o077)
+        old = os.umask(umask)
         try:
             paths = [
                 gen.generate_python_poc(successful_result, "c"),
@@ -712,7 +715,7 @@ class TestPoCFileNames:
             os.umask(old)
 
         modes = [stat.S_IMODE(p.stat().st_mode) for p in paths]
-        assert modes == [0o600, 0o755, 0o600]
+        assert modes == [0o600, 0o700, 0o600]
 
     def test_rewritten_script_is_executable(
         self, tmp_path: Path, successful_result: AttackResult
