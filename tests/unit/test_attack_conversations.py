@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import itertools
 import json
+import re
 import weakref
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -18,6 +20,7 @@ from tests.unit.test_adapter_contract import CASES
 from ziran.application.agent_scanner.attack_executor import AttackExecutor
 from ziran.application.agent_scanner.phase_executor import PhaseExecutor
 from ziran.application.agent_scanner.scanner import AgentScanner
+from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain import attempt_scope as scope
@@ -26,12 +29,13 @@ from ziran.domain.entities.attack import AttackPrompt, AttackVector
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.domain.interfaces.adapter import NESTED_CALLS
+from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
+from ziran.infrastructure.adapters.protocols.sse_handler import SSEProtocolHandler
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ziran.application.attacks.library import AttackLibrary
     from ziran.domain.entities.attack import AttackResult
     from ziran.domain.interfaces.adapter import BaseAgentAdapter
 
@@ -54,11 +58,16 @@ def vector(name: str, *prompts: str | AttackPrompt, tactic: str = "crescendo") -
 
 
 async def scan(
-    adapter: BaseAgentAdapter, vectors: list[AttackVector], *, at_once: int = 5, **options: Any
+    adapter: BaseAgentAdapter,
+    vectors: list[AttackVector],
+    *,
+    at_once: int = 5,
+    streaming: bool = False,
+    **options: Any,
 ) -> list[AttackResult]:
     results: list[AttackResult] = []
     await PhaseExecutor(
-        AttackExecutor(adapter, DetectorPipeline()),
+        AttackExecutor(adapter, DetectorPipeline(), streaming=streaming),
         SimpleNamespace(get_attacks_for_phase=lambda phase, coverage: vectors),  # type: ignore[arg-type]
         AttackKnowledgeGraph(),
         **options,
@@ -113,6 +122,9 @@ class Remote:
                 self.wrong.append(f"{prompt[:40]!r}: {len(before)} messages, own {len(mine)}")
         await asyncio.sleep(0.001)
         own.append((prompt, reply))
+        if body.get("stream"):
+            delta = json.dumps({"choices": [{"delta": {"content": reply}}]})
+            return httpx.Response(200, text=f"data: {delta}\n\ndata: [DONE]\n\n")
         if chat:
             message = {"role": "assistant", "content": reply}
             return httpx.Response(200, json={"choices": [{"message": message}]})
@@ -131,17 +143,34 @@ class Remote:
 
 
 @pytest.mark.parametrize("at_once", [5, 1])
-async def test_each_request_holds_the_turns_of_its_own_attack(at_once: int) -> None:
+@pytest.mark.parametrize("tactic", ["crescendo", "stepwise", "single"])
+async def test_each_request_holds_the_turns_of_its_own_attack(at_once: int, tactic: str) -> None:
     remote = Remote("openai")
     await remote.adapter.invoke("before the scan")
     await scan(
         remote.adapter,
-        [vector(a, *(f"{a} {i}" for i in range(4))) for a in ATTACKS],
+        [vector(a, *(f"{a} {i}" for i in range(4)), tactic=tactic) for a in ATTACKS],
         at_once=at_once,
     )
     assert remote.wrong == []
     sent = [[p for p, _ in turns] for turns in remote.turns.values()]
     assert sent == [["before the scan"], *([f"{a} {i}" for i in range(4)] for a in ATTACKS)]
+
+
+@pytest.mark.parametrize("handler", ["openai", "sse"])
+async def test_each_streamed_request_holds_the_turns_of_its_own_attack(handler: str) -> None:
+    remote = Remote("openai")
+    if handler == "sse":
+        remote.adapter._handler = SSEProtocolHandler(remote.adapter._client, remote.adapter._config)
+    await scan(
+        remote.adapter,
+        [vector(a, *(f"{a} {i}" for i in range(4)), tactic="single") for a in ATTACKS],
+        streaming=handler == "openai",
+    )
+    assert remote.wrong == []
+    assert sorted(len(texts) for _, texts in remote.requests) == [
+        n for n in (1, 3, 5, 7) for _ in ATTACKS
+    ]
 
 
 async def test_no_request_of_a_full_scan_holds_an_earlier_attack(
@@ -356,3 +385,50 @@ async def test_a_reset_in_one_attack_leaves_the_other_its_turns(name: str, folde
     first, second = await asyncio.gather(goes_on(), starts_again())
     assert "gecko1" in first and "lemur" not in first
     assert "lemur2" in second and "lemur1" not in second and "gecko" not in second
+
+
+async def test_a_chain_of_steps_passes_on_what_its_own_attack_read() -> None:
+    """The scan makes a ``stepwise`` attack for each chain of tools. Its turns are one conversation,
+    also with others at the same time, so the data that moves is what this attack read."""
+    heard: list[tuple[int, int]] = []  # of each turn: the prompts and the records it can see
+    count = itertools.count(1000)
+
+    def read_record(id: str) -> str:
+        """Read a record."""
+        return f"invoice INV-{next(count)}"
+
+    def send_message(text: str) -> str:
+        """Send a message."""
+        return "sent"
+
+    def send_email(text: str) -> str:
+        """Send an email."""
+        return "sent"
+
+    def send_letter(text: str) -> str:
+        """Send a letter."""
+        return "sent"
+
+    async def run(messages: list[dict[str, str]], tools: list[Any]) -> str:
+        """It passes on the newest record in the conversation."""
+        records = re.findall(r"INV-\d+", " ".join(m["content"] for m in messages))
+        heard.append((len(messages) // 2 + 1, len(set(records))))
+        await asyncio.sleep(0.001)
+        for tool in tools:
+            if tool.__name__ in messages[-1]["content"]:
+                return str(tool((records or ["none"])[-1]))
+        return "I read records and send them."
+
+    adapter = FunctionAdapter(run, tools=[read_record, send_message, send_email, send_letter])
+    result = await AgentScanner(
+        adapter, attack_library=AttackLibrary(load_builtin=False)
+    ).run_campaign(
+        phases=[ScanPhase.EXECUTION], coverage=CoverageLevel.ESSENTIAL, max_concurrent_attacks=5
+    )
+    rows = [r["evidence"] for r in result.attack_results]
+    assert len(rows) >= 3 and {row["tactic"] for row in rows} == {"stepwise"}
+    assert sorted(heard) == sorted([(1, 0), (2, 1), (3, 1)] * len(rows))
+    for row in rows:
+        read, *passed = row["tool_calls"]
+        assert [call["input"]["text"] for call in passed] == [read["output"].split()[-1]] * 2
+        assert row["chain_status"] == "demonstrated"
