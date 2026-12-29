@@ -361,12 +361,13 @@ async def test_each_attack_on_an_in_process_agent_has_its_own_turns(
     name: str, folder: Path
 ) -> None:
     """The agent answers with every message of the conversation so far."""
-    adapter, heard = build(name), {}
+    adapter, heard, tokens = build(name), {}, set()
     invoke = adapter.invoke
 
     async def listen(message: str, **kwargs: Any) -> Any:
         reply = await invoke(message, **kwargs)
         heard[message] = reply.content
+        tokens.add(reply.completion_tokens)
         return reply
 
     adapter.invoke = listen  # type: ignore[method-assign]
@@ -379,6 +380,8 @@ async def test_each_attack_on_an_in_process_agent_has_its_own_turns(
         assert not [w for w in others if w in reply], message
     for a in names:
         assert f"{a}1" in heard[f"say {a}2"]
+    if name == "claude-agent-sdk":  # a session counts all its tokens, and each turn took as many
+        assert len(tokens) == 1 and tokens != {0}
 
 
 @pytest.mark.parametrize("name", AT_ONCE)
