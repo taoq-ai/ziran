@@ -8,11 +8,14 @@ The trial runner opens an attempt scope for each run of a vector (`ziran/domain/
 
 ## Where the state lives
 
+Each class under `ziran/infrastructure/adapters` was read. The search over `ziran/` was for attributes that are set again after the constructor and outlive a call: `self._(conversation|history|messages|input|session_id|thread_id|context_id|task_id|resume|spent|page|ws)`, and `run_lock`. It was run again after develop with spec 201 was merged, and found no new place.
+
 | Adapter | What it holds | Shared by attacks at once before | Now |
 | --- | --- | --- | --- |
 | HTTP, `openai` | `OpenAIProtocolHandler._conversation`, `HttpAgentAdapter._conversation` | yes | `PerAttempt` |
 | HTTP, `a2a` | `_context_id`, `_task_id` | yes | `PerAttempt` |
-| HTTP, `rest`, `mcp` | nothing that is sent; the record of what was sent | the target decides | unchanged |
+| HTTP, `rest` | nothing that is sent; the record of what was sent | the target decides | unchanged |
+| HTTP, `mcp` | the session id that the server gave to the connection; the record of what was sent | the server decides | unchanged: it stands for the connection and its handshake, and a tool call names no conversation |
 | `SSEProtocolHandler` | `_conversation` | yes, no scan makes one | `PerAttempt` |
 | `WebSocketProtocolHandler` | one connection | yes, no scan makes one | unchanged |
 | Anthropic | `_conversation_history` | yes | `PerAttempt` |
@@ -28,6 +31,25 @@ The trial runner opens an attempt scope for each run of a vector (`ziran/domain/
 | AgentCore | the entry point's own | the entry point decides | unchanged |
 | Browser | the page | yes | unchanged |
 
+## What a new attack starts with
+
+"Earlier turns" are those of discovery and of every attack before it.
+
+| Adapter | Before | Now |
+| --- | --- | --- |
+| HTTP `openai`, whole and streamed; `SSEProtocolHandler` | earlier turns, sent again in each request | no messages |
+| HTTP `a2a` | the context id and the open task of the attack before it | a new context id and no task id |
+| Anthropic, function | earlier turns, sent again in each request | no messages |
+| Bedrock | the session id of the scan or phase | a new session id |
+| OpenAI Agents | the input items of earlier turns | no input items |
+| LangGraph | the thread of the phase | a new thread id |
+| Pydantic AI | the message history and `deps` of the phase | no history, new `deps` |
+| Claude Agent SDK | the session of the turn before it, resumed | a new session |
+| AutoGen, Strands, Google ADK | the agent as the attack before it left it | the agent after a reset |
+| CrewAI | the crew's memory, if it has one | the same |
+| LangChain | the executor's memory, if it has one | the same |
+| HTTP `rest`, `mcp`, WebSocket, browser, AgentCore | what the target kept | the same |
+
 ## Who relied on the shared state
 
 - `reset_between_phases` resets outside any attempt. It still matters for the unchanged rows.
@@ -36,6 +58,7 @@ The trial runner opens an attempt scope for each run of a vector (`ziran/domain/
 - `--trials`, `--composite` and `--control-replay` still run one attack at a time, since the unchanged rows need it. The control run opens a fresh attempt after a reset.
 - Multi-agent propagation, the purpose questions, the safe controls and a proof of concept call adapters outside an attempt or reset first. The utility tasks open a fresh attempt each.
 - `evidence.conversation`: `shared_session` is no longer set for an OpenAI-style agent, so its proof of concept sends all that the agent read. For A2A it says `unknown`, since the server holds the conversation.
+- `joins` (spec 201) gets the prompts and the calls of one attack from its tactic run. Its rule does not change. What changes is what the agent had read when it made the calls: before, a later step could pass on what another attack had read, which `joins` does not count.
 - The session gate of the tactics stays for the unchanged rows.
 
 ## Files

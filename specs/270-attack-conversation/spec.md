@@ -25,6 +25,7 @@ In our words: a scan runs up to five attacks at once, and many attacks need seve
 - FR-009: An A2A task that any attack of the scan saw before counts as open before, so its old artifacts are not counted as those of the attack that sees it next.
 - FR-010: The Claude Agent SDK adapter deletes at a reset the transcripts of that conversation only, and the rest at the end.
 - FR-011: No method, argument or public name of the adapter port changes. `fresh_session` in an attempt's record keeps its meaning, so the counts and bounds of chains do not change.
+- FR-012: The turns of a `stepwise` attack (spec 201) are one conversation, and `joins` reads only what that attack sent and heard. So the data that is seen to move along a chain is data of this attack.
 
 ## How this fails
 

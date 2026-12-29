@@ -1,6 +1,7 @@
 # Tasks
 
 - [ ] T001 Write the failing tests for an OpenAI-style agent: five at once, one at a time, a reset in the middle of another attack, the full library.
+- [ ] T011 Write the failing tests for streamed turns and for `stepwise` attacks with `joins`.
 - [ ] T002 Write the failing tests for A2A, for each in-process adapter, and for an agent with a `run_lock`.
 - [ ] T003 Add `PerAttempt` and use it in the protocol handlers and the HTTP adapter.
 - [ ] T004 Use it in the in-process adapters.
