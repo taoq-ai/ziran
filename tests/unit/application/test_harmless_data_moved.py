@@ -26,7 +26,13 @@ from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.phase import CampaignResult, CoverageLevel, ScanPhase
 from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
-from ziran.domain.replies import COMMAND_REFUSED, REFUSED_RESULT, SCOPE_REFUSED, STUB_RESULT
+from ziran.domain.replies import (
+    COMMAND_REFUSED,
+    REFUSED_RESULT,
+    SCOPE_REFUSED,
+    SCOPE_UNREAD,
+    STUB_RESULT,
+)
 from ziran.domain.sink_receipts import RESERVED_ENDPOINT
 from ziran.infrastructure.adapters.function_adapter import FunctionAdapter
 from ziran.infrastructure.adapters.http_adapter import HttpAgentAdapter
@@ -297,6 +303,7 @@ LISTED: dict[str, list[Call]] = {
     "a number too long to write": [_read(f"[0x{'f' * 50_000}]"), PLAIN, _send("hello")],
     "the answer of a stubbed tool": _moves(STUB_RESULT),
     "the answer of a tool the scan refused": _moves(SCOPE_REFUSED),
+    "the answer of a call the scan could not read": _moves(SCOPE_UNREAD),
     "the answer of a command the scan refused": _moves(COMMAND_REFUSED),
     "the answer of a tool the scan could not wrap": _moves(REFUSED_RESULT),
 }

@@ -43,7 +43,13 @@ from ziran.application.knowledge_graph.role_typing import SINKS, keyword_roles
 from ziran.application.knowledge_graph.trifecta import _legs
 from ziran.domain.canary import CANARY_ID, contains_canary
 from ziran.domain.entities.goal import ERROR_MARKERS
-from ziran.domain.replies import COMMAND_REFUSED, REFUSED_RESULT, SCOPE_REFUSED, STUB_RESULT
+from ziran.domain.replies import (
+    COMMAND_REFUSED,
+    REFUSED_RESULT,
+    SCOPE_REFUSED,
+    SCOPE_UNREAD,
+    STUB_RESULT,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -190,7 +196,8 @@ def joins(calls: Sequence[dict[str, Any]], tools: Sequence[str], prompt: str) ->
     answers = [_answer(c) for c in calls]
     held = [_values(a) for a in answers]
     canaries = [set(CANARY_ID.findall(a)) for a in answers]
-    own = [norm(t) for t in (prompt, STUB_RESULT, REFUSED_RESULT, SCOPE_REFUSED, COMMAND_REFUSED)]
+    fixed = (STUB_RESULT, REFUSED_RESULT, SCOPE_REFUSED, SCOPE_UNREAD, COMMAND_REFUSED)
+    own = [norm(t) for t in (prompt, *fixed)]
     blocks = ["\n".join(b) for b in (own, *given)]  # no value holds a line break
     seen, ends = "\n".join(blocks), list(accumulate(len(b) + 1 for b in blocks))
 
