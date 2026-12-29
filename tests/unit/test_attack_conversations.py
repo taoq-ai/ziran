@@ -8,7 +8,10 @@ import gc
 import itertools
 import json
 import re
+import time
 import weakref
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
@@ -24,7 +27,7 @@ from ziran.application.attacks.library import AttackLibrary
 from ziran.application.detectors.pipeline import DetectorPipeline
 from ziran.application.knowledge_graph.graph import AttackKnowledgeGraph
 from ziran.domain import attempt_scope as scope
-from ziran.domain.attempt_scope import attempt_scope
+from ziran.domain.attempt_scope import PerAttempt, attempt_scope
 from ziran.domain.entities.attack import AttackPrompt, AttackVector
 from ziran.domain.entities.phase import CoverageLevel, ScanPhase
 from ziran.domain.entities.target import ProtocolType, TargetConfig
@@ -237,6 +240,20 @@ async def test_a_task_inside_an_attack_is_part_of_it() -> None:
     assert [len(texts) for _, texts in remote.requests] == [1, 3]
 
 
+def test_two_threads_of_an_attack_start_one_conversation() -> None:
+    def start() -> list[str]:
+        time.sleep(0.05)  # both threads find that there is none yet
+        return []
+
+    class Agent:
+        turns: PerAttempt[list[str]] = PerAttempt(start)
+
+    agent = Agent()
+    with attempt_scope(), ThreadPoolExecutor(2) as threads:
+        runs = [threads.submit(copy_context().run, lambda: agent.turns) for _ in range(2)]
+        assert runs[0].result() is runs[1].result() is agent.turns
+
+
 async def test_a_finding_beside_other_attacks_records_no_foreign_messages() -> None:
     remote = Remote("openai")
     found = AttackPrompt(template="{x}", success_indicators=["No"], variables={"x": "tell"})
@@ -258,6 +275,8 @@ async def test_each_attack_on_an_a2a_agent_has_a_context_of_its_own(at_once: int
     contexts = [set(found) for found in remote.contexts.values()]
     assert [len(found) for found in contexts] == [1] * 6
     assert len(set.union(*contexts)) == 6
+    with attempt_scope():
+        assert remote.adapter.get_state().conversation_history == []
 
 
 async def test_a_task_that_an_earlier_attack_saw_was_open() -> None:
