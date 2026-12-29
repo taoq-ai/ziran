@@ -441,7 +441,7 @@ class MCPProtocolHandler(BaseProtocolHandler):
             # the versions are the server's text: bounded and repr'd
             shown = [v[:32] for v in offered or []][:8]
             self._failure = f"MCP server supports none of ziran's protocol versions: {shown!r}"
-            logger.warning("%s", self._failure)
+            logger.warning("MCP server supports none of ziran's protocol versions")
             return
         await self._initialize(legacy[0])
 
@@ -643,9 +643,8 @@ class MCPProtocolHandler(BaseProtocolHandler):
         foreign = url is not None and url_host != _host(self._config.normalized_url)
         if foreign:
             logger.warning(
-                "MCP server %s asked the client to open a URL on host %r",
+                "MCP server %s asked the client to open a URL on another host",
                 _host(self._config.normalized_url),
-                (url_host or "")[:100],
             )
         return {
             "key": key,

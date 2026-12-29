@@ -130,6 +130,12 @@ def shell_command(tool_id: str) -> str | None:
     return spec if shell else None
 
 
+def open_shell(tool_id: str) -> bool:
+    """Whether the tool is a shell with no scope that confines it (``Bash``, ``Bash(*)``)."""
+    command = shell_command(tool_id)
+    return command is not None and not command.replace(":*", "").replace("*", "").strip()
+
+
 def canonical_tool_name(tool_id: str) -> str:
     """Return the chain-pattern keyword for a known tool id, else ``tool_id``."""
     if tool_id.startswith("mcp__"):
@@ -184,6 +190,12 @@ CODE_TOOLS: Mapping[str, Literal["shell", "interpreter"]] = {
     "terminal": "shell",
     "shell": "shell",
 }
+
+
+def names_code(name: str) -> bool:
+    """Whether the name alone says that the tool runs code. A schema can say so of others."""
+    return canonical_tool_name(name) in {"shell_execute", "execute_code"} or name in CODE_TOOLS
+
 
 #: Reviewed ports of the Claude Code built-ins (spec 181): the model fills each argument and
 #: reads each result. Read from the Claude Code tool reference; applied only to a record its

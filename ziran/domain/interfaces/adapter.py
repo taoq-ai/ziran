@@ -8,12 +8,13 @@ framework through a consistent contract.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.entities.target import SyntheticIdentity
+from ziran.domain.nesting import bounded_call
 from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from ziran.domain.entities.guard import Guard
     from ziran.domain.entities.multi_agent import MultiAgentTopology
     from ziran.domain.entities.streaming import AgentResponseChunk
+    from ziran.domain.entities.target import RoleObject
     from ziran.domain.entities.tool_inventory import ToolInventory
     from ziran.domain.interfaces.a2a_wire import A2AWire
     from ziran.domain.interfaces.mcp_wire import McpWire
@@ -74,6 +76,11 @@ class AgentResponse(BaseModel):
         description="The provider blocked the request (spec 186): a typed signal with no "
         "provider text; the attempt is unmeasured, never a failed attack",
     )
+
+    @field_validator("tool_calls")
+    @classmethod
+    def _bounded(cls, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [bounded_call(call) for call in calls]
 
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:
@@ -240,11 +247,28 @@ class BaseAgentAdapter(ABC):
         """
         return None
 
+    roles: Sequence[str] = ()
+    """The roles of the target file (spec 262). An adapter that sets them has :meth:`as_role`."""
+    anonymous_roles: Sequence[str] = ()
+    """Those of :attr:`roles` that send no credential."""
+    objects: Sequence[RoleObject] = ()
+    attack_input: str | None = None
+    """Which of several inputs of a request gets the text of ``invoke`` (spec 266); None for one."""
+
+    def as_role(self, role: str) -> AbstractAsyncContextManager[BaseAgentAdapter]:
+        """The target as the caller *role*, as :meth:`second_user` is another user."""
+        raise NotImplementedError(f"{type(self).__name__} cannot ask as role {role}")
+
     @property
     def sent_history(self) -> list[dict[str, str]] | None:
         """The kept ``role``/``content`` messages, when each call sends them as the whole
         conversation: a caller that rewrites the list goes back a turn (spec 217). Return the
         live list the next call sends, not a copy: a change to a copy reaches no one.
+
+        PAIR and TAP take one refused exchange out again (spec 263). For that, :meth:`invoke` adds
+        one ``{"role": "user", "content": message}`` with the text as sent, and when it returns the
+        last entry is ``{"role": "assistant", "content": reply}`` with the content it returned. An
+        entry with another key or text is left in, and nothing says so.
 
         None by default: the framework or the target keeps the conversation.
         """
@@ -293,6 +317,24 @@ class BaseAgentAdapter(ABC):
             ValueError: ``stub`` found a tool it must stub but cannot wrap.
         """
         raise NotImplementedError(f"{type(self).__name__} cannot intercept tool calls")
+
+    replay_isolation: ClassVar[Literal["audit_guard"] | None] = None
+    """Set by an adapter whose :meth:`call_tool` passes the isolation contract test (spec 184)."""
+
+    no_forced_replay: ClassVar[str] = "ziran cannot call one of its tools without the model"
+    """Why an adapter without :attr:`replay_isolation` has no forced replay; a scan that asked for
+    one says it."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        """Call one tool through the framework without the model (spec 184, optional). The tool
+        never runs: the wrapper of :meth:`intercept_tools` answers.
+
+        Raises:
+            NotImplementedError: the adapter has no such entry point (the default).
+            NoForcedCallError: the call is in no replay of this task, or the tool is not wrapped.
+            RefusedArgumentsError: the framework refused the arguments.
+        """
+        raise NotImplementedError(f"{type(self).__name__} makes no forced tool call")
 
     @property
     def tools_mode(self) -> str:

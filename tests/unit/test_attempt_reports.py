@@ -286,11 +286,11 @@ class TestLines:
     @pytest.mark.parametrize(
         ("by", "who"),
         [
-            ({"model": 0, "harness": 2}, "observed 2 of 3 hops (by replay)"),
+            ({"model": 0, "harness": 2}, "observed 2 of 3 hops (by a replay without the model)"),
             ({"model": 1, "harness": 0}, "observed 1 of 3 hops (by the agent's model)"),
             (
                 {"model": 1, "harness": 1},
-                "observed 2 of 3 hops (1 by replay, 1 by the agent's model)",
+                "observed 2 of 3 hops (1 by a replay without the model, 1 by the agent's model)",
             ),
             ({"model": 0, "harness": 0}, "observed 0 of 3 hops"),
         ],

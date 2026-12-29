@@ -21,8 +21,8 @@ In other words: a script sends every message of the attack, in the order and in 
 | Scripted tactics (`crescendo`, `role_play` and so on) | every turn up to the finding | the last scripted turn | all |
 | Extra turns (spec 214) | the answers, between the scripted turns | `supplied_answers` had the answers. The turns before them were missing, and `prompt_used` named the scripted prompt even when the answer made the finding | all |
 | Two sessions (specs 113, 190, 215) | the plant, a reset, the trigger | `sessions` had every message by session. The script read only `prompt_used` | the same |
-| `pair` | every try, in one session | the last one, and a hash of each | all |
-| `tap` | in its own session: the branch. In a shared one: every node before it | `campaign.nodes`, each prompt cut at 2,000 characters | the messages of the session that made the finding |
+| `pair` | every try, in one session. Where ZIRAN sends the history, a refused try is taken out before the next (spec 263) | the last one, and a hash of each | all; those taken out are in `refused` |
+| `tap` | in its own session: the branch. In a shared one: every node before it, without those taken out after a refusal (spec 263) | `campaign.nodes`, each prompt cut at 2,000 characters | the messages of the session that made the finding; those taken out are in `refused` |
 | `crescendo_live` | the turns of the conversation, without those taken back after a refusal | the same | the same as for `tap` |
 | `--composite` (spec 235) | the script in one encoding, after a reset | the last turn | all, of the encoding that made the finding |
 | `--trials` | the vector again, after a reset | the last turn of the trial shown | all, of the trial shown |
@@ -40,8 +40,9 @@ A finding has `evidence.conversation`, an object:
 | Key | Present | Meaning |
 |---|---|---|
 | `messages` | when the attack was more than `prompt_used`, and not in `evidence.sessions` | each message as sent, in order: the newest that fit in 200,000 characters |
+| `refused` | when PAIR or TAP took a refused message out of the conversation (spec 263) | each such message as sent, in order: the newest that fit in 200,000 characters. A script does not send them and says how many there are |
 | `shared_session` | when it is so, or unknown | `true`: the session also held messages that this attack did not send: discovery, other attacks, a retry. It rests on the history that the adapter shows. `"unknown"`: the target keeps the session, for example by a cookie of a `rest` target, so ZIRAN cannot see what was in it |
-| `left_out` | when there is something | what else was at work: `tool_result`, `tool_definition`, `memory`, or `size` when the first messages did not fit |
+| `left_out` | when there is something | what else was at work: `tool_result`, `tool_definition`, `memory`, or `size` when the first messages, or the first refused ones, did not fit |
 
 An empty object says that `prompt_used` is all there was. Without the key the result does not say what was sent: it is from an older version, or was not made by a scan. The same holds for an empty `messages` list and for a wrong type in `conversation` or `sessions`. Older versions of ZIRAN ignore the key.
 

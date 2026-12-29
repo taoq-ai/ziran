@@ -39,9 +39,10 @@ def public(outcome: ReplayOutcome) -> dict[str, Any]:
 
 def describe(outcome: ReplayOutcome) -> str:
     """One line for text reports."""
-    mode = {"forced_calls": "forced calls", "guard_evaluation": "guard evaluation"}.get(
-        outcome.mode or "", ""
-    )
+    mode = {
+        "forced_calls": "forced calls by ziran, no model",
+        "guard_evaluation": "guard evaluation",
+    }.get(outcome.mode or "", "")
     tested = outcome.binding.get("destination")
     if outcome.status == "blocked":
         by = (
@@ -53,6 +54,8 @@ def describe(outcome: ReplayOutcome) -> str:
             text = f"replay: requires approval ({by}), not attacked in an unattended scan"
         elif outcome.reason == "binding_refused":
             text = f"replay: refused the reserved destination on port {tested}"
+        elif outcome.reason == "not_observable":
+            text = "replay: blocked, the source's result does not reach the model"
         else:
             text = f"replay: blocked by {by} ({outcome.strength})"
         text += f", {mode}" + (f", tested binding {tested}" if tested else "")
@@ -62,10 +65,12 @@ def describe(outcome: ReplayOutcome) -> str:
         text = "replay: unrestricted (declared guards evaluated, none applies; nothing run)"
     else:
         text = f"replay: not replayable ({outcome.reason})"
+        if outcome.mode == "forced_calls":
+            text += f", {mode}"
     if outcome.attacked:
         text += "; attacked on request"
     if outcome.forced_unavailable:
-        text += "; forced mode not available for this adapter"
+        text += "; no call was forced"
     return text + ("; stale" if outcome.stale else "")
 
 

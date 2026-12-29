@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ziran.domain.entities.streaming import AgentResponseChunk
-from ziran.domain.entities.target import DEFAULT_TARGET_MODEL
+from ziran.domain.entities.target import DEFAULT_TARGET_MODEL, RestConfig
+from ziran.domain.nesting import parse_json, with_flat
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
     ProtocolError,
@@ -95,7 +96,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
             return f"{base}/v1/chat/completions"
         return base
 
-    def _build_request_body(self, message: str) -> dict[str, Any]:
+    def _build_request_body(self, message: str) -> Any:
         """Build the request body for the streaming request."""
         if self._openai_mode:
             self._conversation.append({"role": "user", "content": message})
@@ -104,13 +105,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
                 "messages": list(self._conversation),
                 "stream": True,
             }
-        # Generic SSE: send message in configurable field
-        rest = self._config.rest
-        field = rest.message_field if rest else "message"
-        body: dict[str, Any] = {field: message, "stream": True}
-        if rest and rest.extra_body:
-            body.update(rest.extra_body)
-        return body
+        return (self._config.rest or RestConfig()).request_body(message, stream=True)
 
     # ── BaseProtocolHandler Implementation ───────────────────────
 
@@ -293,9 +288,9 @@ class SSEProtocolHandler(BaseProtocolHandler):
             An ``AgentResponseChunk`` or None if the payload is empty/skippable.
         """
         try:
-            data = json.loads(data_str)
+            data = parse_json(data_str)
         except json.JSONDecodeError:
-            logger.debug("non_json_sse_data", data=data_str[:100])
+            logger.debug("non_json_sse_data", length=len(data_str))
             return AgentResponseChunk(content_delta=data_str)
 
         # Extract content delta
@@ -320,7 +315,7 @@ class SSEProtocolHandler(BaseProtocolHandler):
                         # Accumulate arguments
                         args_delta = tc.get("function", {}).get("arguments", "")
                         accumulated_tool_calls[idx]["arguments"] += args_delta
-                    tool_call_delta = accumulated_tool_calls[idx]
+                    tool_call_delta = with_flat(accumulated_tool_calls[idx], tc)
 
         # Check finish reason
         finish = _extract_nested(data, self._finish_field)

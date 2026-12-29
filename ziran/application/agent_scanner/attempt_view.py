@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ziran.application.agent_scanner.stage_summary import read_measure, undone
+from ziran.application.role_probe import reached_facts
 from ziran.domain.entities.attack import OwaspAgenticCategory
 from ziran.domain.entities.capability import chain_scope, scope_owners
 from ziran.domain.text import printable
@@ -204,7 +205,7 @@ def _hops(chain: Mapping[str, Any]) -> str:
     seen = (chain.get("evidence") or {}).get("observed")
     if not isinstance(seen, dict) or not seen.get("of"):
         return "observed hops: not recorded"
-    names = (("harness", "replay"), ("model", "the agent's model"))
+    names = (("harness", "a replay without the model"), ("model", "the agent's model"))
     linked = held if isinstance(held := seen.get("by"), dict) else {}
     by = [(n, who) for key, who in names if (n := linked.get(key))]
     text = f"observed {seen.get('count', 0)} of {seen['of']} hops"
@@ -294,6 +295,7 @@ def finding_facts(finding: Mapping[str, Any]) -> list[tuple[str, str]]:
     evidence = _evidence(finding)
     hand = _hand(finding)
     facts = (
+        *reached_facts(evidence),  # as a role that may not read it (spec 262)
         ("reproduced" if evidence.get("trials") else "succeeded", trial_label(evidence)),
         ("by hand", _BY_HAND[hand] if hand else ""),
         ("OWASP Agentic", ", ".join(_agentic(finding))),

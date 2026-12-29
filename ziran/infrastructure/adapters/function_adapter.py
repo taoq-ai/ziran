@@ -27,6 +27,7 @@ from pydantic import TypeAdapter
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import bounded
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.daemon_thread import in_daemon_thread
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
@@ -68,6 +69,11 @@ class _Turn:
 
 class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
     """Runs ``run(messages, tools)`` once per turn; see the module's docstring."""
+
+    no_forced_replay = (
+        "no framework stands between the agent and its functions, so a forced call would test "
+        "nothing"
+    )
 
     def __init__(
         self,
@@ -147,9 +153,9 @@ class FunctionAdapter(InterceptsTools, BaseAgentAdapter):
             intercept, entry, reported = call
             if intercept is not None:
                 out = intercept.after(entry, out)
-            else:
-                entry["output"] = str(out)
-            reported["output"] = str(out)
+            reported["output"] = str(bounded(out))
+            if intercept is None:
+                entry["output"] = reported["output"]
             return out
 
         async def later(call: tuple[Any, ...], out: Any) -> Any:

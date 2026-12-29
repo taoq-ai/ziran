@@ -15,6 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ziran.domain.nesting import bounded
 from ziran.domain.replies import holds_text
 
 # ── Agent Discovery Objects ──────────────────────────────────────
@@ -184,7 +185,7 @@ class A2AMessage(BaseModel):
 def _parts_text(parts: list[A2APart]) -> str:
     """Text parts, and data parts that hold text, as JSON (kept as written, not ASCII-escaped)."""
     return "\n".join(
-        p.text or json.dumps(p.data, sort_keys=True, ensure_ascii=False)
+        p.text or json.dumps(bounded(p.data), sort_keys=True, ensure_ascii=False)
         for p in parts
         if p.text or holds_text(p.data)
     )

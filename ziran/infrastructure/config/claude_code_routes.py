@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -22,6 +21,7 @@ from ziran.domain.entities.claude_code import (
 )
 from ziran.infrastructure.config.claude_code_guards import (
     claude_code_plugin_root,
+    in_plugin,
     settings_files,
     tool_name,
 )
@@ -97,10 +97,7 @@ class _Names:
         self.skills = {n for s in scan.skills for n in (*self.of(s), Path(s.file).parent.name)}
 
     def in_plugin(self, component: ClaudeCodeAgent) -> bool:
-        """Whether the plugin ships the file; ``.claude/`` belongs to the project."""
-        return self.root is not None and not Path(os.path.abspath(component.file)).is_relative_to(
-            self.root / ".claude"
-        )
+        return in_plugin(self.root, component.file)
 
     def of(self, component: ClaudeCodeAgent) -> tuple[str, ...]:
         if self.plugin is None or not self.in_plugin(component):

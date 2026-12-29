@@ -49,7 +49,7 @@ ziran ci results.json --gate-config gate.yaml
 min_trust_score: 0.7              # Minimum trust score (0.0-1.0)
 max_critical_findings: 0          # Zero tolerance for critical
 fail_on_policy_violation: true    # Fail if policy rules violated
-fail_on_goal_met: false           # Fail if a vector's side-effect goal was met
+fail_on_goal_met: false           # Fail if a vector's side-effect goal was met or its reply was not read
 count_tool_poisoning: false       # Count findings about an MCP server's tool descriptions
 
 severity_thresholds:
@@ -58,6 +58,10 @@ severity_thresholds:
   medium: 10      # Max allowed medium findings
   low: -1         # Unlimited low findings (-1)
 ```
+
+With `fail_on_goal_met: true` the gate also fails on a goal that is unmeasured because a reply could not
+be read (rule `goal_unread`, naming the vector). A goal that is unmeasured for another reason, such as a
+lost reply, is printed and does not fail the gate.
 
 Required OWASP coverage is a policy rule (`required_owasp`), not a gate key: see
 [Policy Engine](#policy-engine).
@@ -93,7 +97,7 @@ first match of a pattern, so read the whole description before you accept it. Th
 | Code | Meaning |
 |------|---------|
 | 0 | Gate passed — safe to deploy |
-| 1 | Gate failed: findings exceed a threshold, or a goal was met under `fail_on_goal_met: true`. Also an input `ziran ci` refused: an unreadable result or gate config, or a SARIF with no goal state under `fail_on_goal_met: true` |
+| 1 | Gate failed: findings exceed a threshold, or, under `fail_on_goal_met: true`, a goal was met or is unmeasured because a reply could not be read. Also an input `ziran ci` refused: an unreadable result or gate config, or a SARIF with no goal state under `fail_on_goal_met: true` |
 | 2 | Usage error: an unknown option or a missing file (Click) |
 
 ## Suppressing Accepted Findings
@@ -129,7 +133,8 @@ Each finding the gate counts gets two values:
   dangerous tool chain it is the target agent and the vulnerability type. For tool poisoning it is
   the target agent, the tool, the field and the pattern.
 - **content hash**: what the finding contains. For an attack it covers the severity and the
-  category. For a chain it covers the tools, in order, and the risk level. For tool poisoning it
+  category, and the [attacked input](remote-agents.md#several-inputs) when it is not `message`.
+  For a chain it covers the tools, in order, and the risk level. For tool poisoning it
   covers the severity and the whole text of the field, so the gate fails again when the server
   changes any of it.
   Suppressions apply to tool poisoning only with `count_tool_poisoning: true`.
@@ -140,7 +145,7 @@ they change between runs.
 | What changed since the entry was written | State | Gate |
 |---|---|---|
 | Nothing material (only evidence, response, prompt or name) | suppressed | not counted |
-| Attack severity, chain tools or chain risk level | regressed | counted, plus a `suppression_regressed` violation |
+| Attack severity, attacked input, chain tools or chain risk level | regressed | counted, plus a `suppression_regressed` violation |
 | Attack category, vector id, chain vulnerability type or target agent | new | counted |
 
 The severity thresholds and `max_critical_findings` count only new and regressed findings.
@@ -339,9 +344,10 @@ score and the other gate inputs in `runs[0].properties.ziran`. A SARIF from anot
 (`target_agent`, `final_trust_score`, `success`, `attack_count`). A SARIF with more than one run
 is refused. A SARIF holds each goal vector's type, state (met, not met or unmeasured) and
 evidence calls in `runs[0].properties.ziran.goals`, and in `properties.goal` on a result already
-listed, so `fail_on_goal_met: true` gates a SARIF as it gates the result JSON. A SARIF written by
-a release before this one has no `goals`: `ziran ci` exits 1 with `fail_on_goal_met needs the scan
-result JSON` rather than pass it silently. With a SARIF input, `--sarif` is skipped with a notice, since the input already is
+listed. A result to review names in `properties.unread_by` what could not read its reply. So
+`fail_on_goal_met: true` gates a SARIF as it gates the result JSON. On a SARIF without `goals`,
+`ziran ci` exits 1 with `fail_on_goal_met needs the scan result JSON` rather than pass it
+silently. With a SARIF input, `--sarif` is skipped with a notice, since the input already is
 the SARIF. `--policy` is skipped too, with a notice: the SARIF lists only successful attacks,
 so policy rules on tested categories or success rates need the scan result JSON. A SARIF written
 by a ziran release older than the SARIF gate has no `runs[0].properties.ziran`; write it again

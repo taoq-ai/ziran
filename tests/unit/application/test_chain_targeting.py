@@ -1123,14 +1123,6 @@ class TestReplaySteering:
             steering = await self._steer(shared_attack_library, guard, include_possible=True)
             assert self._exfil(steering).replay is not None
 
-    async def test_forced_without_an_isolated_adapter_says_so(
-        self, shared_attack_library: AttackLibrary
-    ) -> None:
-        steering = await self._steer(shared_attack_library, chain_replay="forced")
-        replay = self._exfil(steering).replay
-        assert replay is not None and replay.forced_unavailable
-        assert replay.mode is None  # still guard evaluation's answer
-
     def test_two_chains_sharing_a_sink_keep_separate_outcomes(self) -> None:
         from ziran.domain.entities.capability import ReplayOutcome, chain_key
 

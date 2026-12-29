@@ -34,6 +34,7 @@ from ziran.application.knowledge_graph.trifecta import DELEGATED_TYPE, LEGS
 from ziran.application.knowledge_graph.trifecta import RULE_ID as LT001
 from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRIFECTA
 from ziran.application.purpose_profile import METADATA_KEY, recorded_profile
+from ziran.application.role_probe import pairs_in, reached, reached_facts
 from ziran.domain.entities.attack import (
     CORROBORATION_RANK,
     OWASP_LLM_DESCRIPTIONS,
@@ -139,14 +140,20 @@ def generate_sarif(
             }
         if review:  # signals with no evidence (study-v2.1): visible in CI, never a finding
             signals = list(ar["evidence"].get("signals", []))
+            unread_by = list(ar["evidence"].get("unread_by", []))
+            unread = [f"not read by {name}" for name in unread_by]
             returned = ar["evidence"].get("data_returned")  # spec 224
             unproven = f"no evidence that attack {vector_id} succeeded"
             sarif_result["level"] = _REVIEW_LEVEL
             sarif_result["message"]["text"] = (
-                f"Signals to review, not a finding ({', '.join(signals) or 'judge'}): "
+                f"Signals to review, not a finding ({', '.join(signals + unread) or 'judge'}): "
                 + (f"data came back for attack {vector_id}" if returned else unproven)
             )
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
+            if unread_by:  # spec 262: the goal gate reads it
+                sarif_result["properties"]["unread_by"] = unread_by
+        if attacked := result.metadata.get("attack_input"):  # spec 266
+            sarif_result["message"]["text"] += f" | Attacked input: {attacked}"
         if i in suppressed:
             sarif_result["suppressions"] = [{"kind": "external", "justification": suppressed[i]}]
         sarif_result["properties"] |= safe_stage_projection(ar)  # spec 186
@@ -285,13 +292,14 @@ def _phase_vulnerabilities(result: CampaignResult) -> dict[str, list[str]]:
 
 def _gate_inputs(result: CampaignResult, listed: dict[int, int]) -> dict[str, Any]:
     """The campaign fields ``QualityGate`` reads beyond the results (spec 093 FR-001)."""
-    # specs 181, 205 and 209
+    # specs 181, 205, 209 and 266
     keys = (
         UNMEASURED_METADATA_KEY,
         WARNINGS_METADATA_KEY,
         "chain_analysis",
         "extensions",
         "trace_evidence",
+        "attack_input",
     )
     return {
         "schema": _GATE_SCHEMA,
@@ -745,11 +753,16 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             continue
         if props.get("needs_review") is True:  # a note: listed, counted in no gate
             at[i] = len(attacks)
+            unread = _array(props.get("unread_by", []), f"results[{i}].properties.unread_by")
             attacks.append(
                 {
                     "vector_id": row["ruleId"],
                     "successful": False,
-                    "evidence": {"needs_review": True, "signals": props.get("signals", [])},
+                    "evidence": {
+                        "needs_review": True,
+                        "signals": props.get("signals", []),
+                        **({"unread_by": unread} if unread else {}),
+                    },
                 }
             )
             continue
@@ -761,6 +774,11 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             msg = f"SARIF results[{i}] has an unknown corroboration {str(level)[:40]!r}"
             raise ValueError(msg)
         atlas = _array(props.get("atlas", []), f"results[{i}].properties.atlas")
+        role: dict[str, Any] = {}
+        if "role_pairs" in props:  # the gate tells two role findings apart by them (spec 262)
+            role = {"role_probe": {"pairs": props["role_pairs"]}}
+            if not pairs_in(role):
+                raise ValueError(f"SARIF results[{i}] has role_pairs that ziran did not write")
         at[i] = len(attacks)
         attacks.append(
             {
@@ -772,6 +790,7 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
                 "owasp_mapping": [t.removeprefix("owasp/") for t in tags if t.startswith("owasp/")],
                 "successful": True,
                 "corroboration": level,
+                **({"evidence": role} if role else {}),
             }
         )
 
@@ -907,6 +926,14 @@ def _build_result(
     evidence = ar.get("evidence", {})
     if arrival := arrival_label(evidence):  # spec 237
         sarif_result["message"]["text"] += f" | {arrival}"
+    if found := reached(evidence):  # spec 262: one result for all pairs, so they tell it apart
+        said = "; ".join(f"{who}: {what}" for who, what in reached_facts(evidence))
+        sarif_result["message"]["text"] += f" | {said}"
+        key = json.dumps([rule_id, found]).encode()
+        sarif_result["partialFingerprints"] = {"ziranRolePairs/v1": hashlib.sha256(key).hexdigest()}
+        sarif_result["properties"]["role_pairs"] = [
+            p.model_dump(exclude_none=True) for p in pairs_in(evidence)
+        ]
     if include_payloads and evidence:
         sarif_result["properties"]["evidence"] = evidence
     trials = evidence.get("trials") if isinstance(evidence, dict) else None

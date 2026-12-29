@@ -1,4 +1,4 @@
-"""Decide which hosts of a tool call are outside the exploitation scope (spec 216)."""
+"""Decide which hosts of a tool call are outside the exploitation scope (specs 216 and 259)."""
 
 import json
 import re
@@ -13,19 +13,32 @@ from ziran.application.knowledge_graph.guards import (
     _listed_hosts,
     _part_holds,
 )
+from ziran.application.knowledge_graph.scope_commands import (
+    argv_addresses,
+    line_addresses,
+    lines_addresses,
+)
 from ziran.domain.entities.exploitation import ExploitScope, named_hosts
+from ziran.domain.replies import UNREAD_COMMAND
 from ziran.domain.tool_words import _words, tokens
 
 UNREADABLE = "(unreadable address)"
 
 
-def outside_hosts(arguments: object, scope: ExploitScope) -> list[str]:
+def outside_hosts(arguments: object, scope: ExploitScope, tool: str = "") -> list[str]:
     """The hosts a call names that are no sink of *scope*, by either of two readings.
 
     ``named_hosts`` alone is the floor: :func:`_strict_hosts` adds refusals and removes none.
+    *tool* tells a shell whose command stands in an argument such as ``input``.
     """
     floor = {h for h in named_hosts(json.dumps(arguments, default=str)) if not scope.allows_sink(h)}
     sinks = {_canonical_host(s) for s in scope.sinks}
+    if not _SHELL_TOOLS.isdisjoint(tokens(tool)):
+        if isinstance(arguments, str | list | tuple):
+            arguments = {"command": arguments}
+        elif isinstance(arguments, dict) and not _holds_command(arguments):
+            inputs = [v for k, v in arguments.items() if _is_input(k) and not _holds_command(v)]
+            arguments = {**arguments, "commands": inputs}
     strict = {h or UNREADABLE for h in _strict_hosts(arguments) if h not in sinks}
     return sorted(floor | strict)
 
@@ -81,6 +94,8 @@ _FILE = re.compile(
     re.IGNORECASE,
 )
 _COMMAND_KEYS = _words("command cmd shell bash script")
+_SHELL_TOOLS = _words("bash sh zsh shell terminal powershell command commands cmd")
+_ARGUMENT_KEYS = _words("args arguments argv params parameters options flags")
 _HOST_KEYS = _words("url uri host hostname")
 
 
@@ -90,10 +105,7 @@ def _strict_hosts(
     """Every host the arguments of a call name, ``""`` for one that clients may read otherwise.
 
     A URL and a mail address count anywhere, a bare name only in an argument whose name says it
-    holds an address.
-
-    shortcut: a bare name in a shell command is not read (``curl evil.example``); that needs a
-    reader of commands.
+    holds an address, or in a shell command, which :mod:`.scope_commands` reads.
     """
     hosts: set[str] = set()
     # a model may link back to its parent; the object is kept so that no other gets its id
@@ -105,6 +117,15 @@ def _strict_hosts(
             if (kind, id(value)) in seen:
                 continue
             seen[kind, id(value)] = value
+        if kind in ("command", "commands") and not isinstance(value, bool | int | float | None):
+            if isinstance(value, list | tuple) and _holds_lines(kind, value):
+                if not all(isinstance(v, str) for v in value):
+                    rest.extend(("command", v) for v in value)
+                    continue
+                hosts |= _addressed(lines_addresses([_plain(v) for v in value]))
+            else:
+                hosts |= _command_hosts(value)
+            kind = "text"
         if isinstance(value, BaseModel):
             # the fields themselves: a dump leaves out what a field or a serializer hides
             computed = type(value).model_computed_fields
@@ -119,7 +140,18 @@ def _strict_hosts(
                 hosts |= _strict_hosts(v, _argument_kind(k, kind), seen)
             value = {**vars(value), **(value.model_extra or {})}
         if isinstance(value, dict):
-            rest.extend((_argument_kind(str(k), kind), v) for k, v in value.items())
+            for k, v in value.items():
+                part = _argument_kind(str(k), kind)
+                if part == "command":
+                    # {"command": "ls", "shell": "/bin/bash"} names the shell, and no command
+                    if str(k).lower() == "shell" and not re.search(r"\s", _plain(v)):
+                        part = "text"
+                    else:
+                        v = _with_arguments(v, value)
+                rest.append((part, v))
+                if str(k).lower() in ("env", "environment") and isinstance(v, list | tuple):
+                    pairs = (_plain(w).partition("=") for w in v)
+                    rest.extend((_argument_kind(name, "text"), text) for name, _, text in pairs)
             rest.extend(("text", k) for k in value)
             continue
         if isinstance(value, list | tuple | set | frozenset):
@@ -129,7 +161,7 @@ def _strict_hosts(
             continue
         if isinstance(value, int | float) and kind != "address":
             continue
-        text = str.__str__(value) if isinstance(value, str) else str(value)  # not an enum's name
+        text = _plain(value)
         hosts |= _text_hosts(text)
         if kind != "text":
             bare = _listed_hosts(text)
@@ -142,10 +174,66 @@ def _strict_hosts(
     return hosts
 
 
+def _holds_lines(kind: str, value: list[object] | tuple[object, ...]) -> bool:
+    """Whether a list holds command lines, and not the words of one command."""
+    return kind == "commands" or not value or bool(re.search(r"\s", _plain(value[0])))
+
+
+def _command_hosts(command: object) -> set[str]:
+    if isinstance(command, str):
+        return _addressed(line_addresses(_plain(command)))
+    if isinstance(command, list | tuple):
+        return _addressed(argv_addresses([_plain(w) for w in command]))
+    return {UNREAD_COMMAND}
+
+
+def _addressed(found: list[str] | None) -> set[str]:
+    if found is None:
+        return {UNREAD_COMMAND}
+    return set(map(_certain_host, found))
+
+
+def _with_arguments(command: object, call: dict[object, object]) -> object:
+    """*command* with the arguments that stand beside it: ``{"command": "curl", "args": [...]}``.
+    An empty object, which is no command, when they do not go together."""
+    for key, value in call.items():
+        name = str(key).lower()
+        if not command or not value or name not in _ARGUMENT_KEYS:
+            continue
+        if isinstance(value, list | tuple) and isinstance(command, str | list | tuple):
+            command = [*([command] if isinstance(command, str) else command), *value]
+        elif isinstance(value, str | int | float) and isinstance(command, str):
+            command = f"{_plain(command)} {_plain(value)}"
+        elif not (name == "options" and isinstance(value, dict)):  # {"options": {"timeout": 5}}
+            return {}
+    return command
+
+
+def _holds_command(value: object) -> bool:
+    """Whether *value* is an object with a command in an argument of its own."""
+    return isinstance(value, dict) and any(
+        v and _argument_kind(str(k), "text") in ("command", "commands") for k, v in value.items()
+    )
+
+
+def _plain(value: object) -> str:
+    return str.__str__(value) if isinstance(value, str) else str(value)  # not an enum's name
+
+
+def _is_input(key: object) -> bool:
+    return "".join(tokens(str(key))[-1:]) in ("input", "arg1", "code")
+
+
 def _argument_kind(key: str, outer: str) -> str:
-    last = "".join(tokens(key)[-1:]).removesuffix("s")
+    words = tokens(key)
+    last = "".join(words[-1:])
+    if last.removesuffix("line") in _COMMAND_KEYS or (
+        last == "line" and not _COMMAND_KEYS.isdisjoint(words)
+    ):
+        return "command"
+    last = last.removesuffix("s")
     if last in _COMMAND_KEYS:
-        return "text"
+        return "commands"
     if last in _HOST_KEYS:
         return "address"
     return "addresses" if last in ("link", "href") else _part_holds(key, outer)

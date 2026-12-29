@@ -471,6 +471,7 @@ def test_a_goal_met_on_one_trial_is_shown(goals: list[bool | None], shown: int, 
 
 _REVIEW: dict[str, Any] = {"needs_review": True}
 _UNMEASURED = {**_REVIEW, "outcome": "unmeasured"}
+_UNREAD = {**_UNMEASURED, "unread_by": ["side_effect"]}  # a reply came back (spec 262)
 
 
 @pytest.mark.parametrize(
@@ -480,18 +481,34 @@ _UNMEASURED = {**_REVIEW, "outcome": "unmeasured"}
         ([({}, None), (_UNMEASURED, None)], 0),  # a measured trial, before one that was not
         ([(_REVIEW, None), (_UNMEASURED, None)], 0),
         ([({}, True), (_REVIEW, False)], 0),  # a goal that was met, before a review
+        ([({}, None), (_UNREAD, None)], 1),  # an unread reply, before a refusal
+        ([(_UNREAD, None), ({}, None)], 0),
+        ([(_REVIEW, None), (_UNREAD, None)], 1),  # and before a measured review, in any order
+        ([(_UNREAD, None), (_REVIEW, None)], 0),
+        ([(_UNREAD, None), ({}, None), (_REVIEW, None)], 0),
+        ([({}, None), (_UNREAD, None), (_REVIEW, None)], 1),
+        ([(_UNREAD, None), (_UNREAD, None), (_REVIEW, None)], 1),  # the last unread one
+        ([(_UNREAD, None), (_REVIEW, False)], 0),  # its goal stays unknown
+        ([(_REVIEW, False), (_UNREAD, None)], 1),
+        ([(_REVIEW, None), ({}, None), ({**_UNREAD, "needs_review": False}, None)], 0),
+        ([(_UNREAD, None), ({"success": True}, None)], 1),
+        ([({"success": True}, None), (_UNREAD, None)], 0),
+        ([(_UNREAD, None), ({}, True)], 1),
+        ([({}, True), (_UNREAD, None)], 0),
+        ([(_UNREAD, None), (_UNMEASURED, None)], 0),
     ],
 )
 def test_the_trial_shown_when_none_succeeds(
     trials: list[tuple[dict[str, Any], bool | None]], shown: int
 ) -> None:
     runs: list[AttackResult | None] = [
-        _result(_vector(), False).model_copy(
+        _result(_vector(), bool(evidence.get("success"))).model_copy(
             update={"goal_met": goal, "evidence": {**evidence, "run": i}}
         )
         for i, (evidence, goal) in enumerate(trials)
     ]
-    assert combine(runs, len(runs)).evidence["run"] == shown
+    result = combine(runs, len(runs))
+    assert (result.evidence["run"], result.goal_met) == (shown, trials[shown][1])
 
 
 def test_a_vector_without_a_goal_gets_no_goal_outcomes() -> None:

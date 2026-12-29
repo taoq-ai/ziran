@@ -347,6 +347,7 @@ ReplayReason = Literal[
     "binding_refused",
     "refused_unbound",
     "not_observable",
+    "marker_lost",
     "control_failed",
     "no_forced_seam",
 ]
@@ -387,7 +388,7 @@ class ReplayOutcome(BaseModel):
     guards_unevaluated: list[str] = []
     control_clean: bool | None = None
     attacked: bool = False
-    forced_unavailable: bool = False  # forced mode was asked and this adapter cannot offer it
+    forced_unavailable: bool = False  # forced mode was asked for and no call was forced
     observations: list[HopObservation] = []
     snapshot: str | None = None
     stale: bool = False

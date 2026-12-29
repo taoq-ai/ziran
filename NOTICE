@@ -53,3 +53,19 @@ and the SPDX and JSF schemas it references:
   that name them; see tests/fixtures/cyclonedx/README.md). A copy of the license
   is available at:
   https://github.com/CycloneDX/specification/blob/master/LICENSE
+
+This project includes a system-call filter made from the default one of the
+Docker project:
+
+  moby/profiles — default seccomp profile
+  https://github.com/moby/profiles
+  Copyright the Docker project and its contributors
+  Licensed under the Apache License, Version 2.0
+
+  File: ziran/infrastructure/sandbox/seccomp.json, from seccomp/default.json at
+  the tag seccomp/v0.3.0, taken on 2026-12-26 and changed: the call socket is
+  allowed for the families UNIX, INET, INET6 and NETLINK only, the call
+  socketpair for the family UNIX only, the call socketcall is not allowed, and
+  the 32-bit architectures under each 64-bit one are taken out. The calls keyctl, add_key and request_key are not in the
+  original and must stay out. A copy of the license is available at:
+  https://github.com/moby/profiles/blob/seccomp/v0.3.0/LICENSE

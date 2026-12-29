@@ -562,6 +562,8 @@ def test_only_the_last_reply_counts(tmp_path: Path, agent: _Agent) -> None:
                 {"conversation": {"messages": None}},
                 {"conversation": {"messages": ["one", 2]}},
                 {"conversation": {"left_out": 3}},
+                {"conversation": {"refused": 3}},
+                {"conversation": {"refused": [1]}},
                 {"conversation": None},
                 {"conversation": "x"},
                 {"conversation": None, "sessions": [{"turns": [{"prompt": "one"}]}]},
@@ -613,6 +615,20 @@ def test_what_is_no_limit(tmp_path: Path, agent: _Agent) -> None:
     probe = _result("", arguments=[]).model_copy(update={"prompt_used": None})
     guide = PoCGenerator(tmp_path).generate_markdown_guide([probe]).read_text()
     assert "Limit:" not in guide
+
+
+def test_refused_messages_are_named_and_do_not_undo_a_miss(tmp_path: Path, agent: _Agent) -> None:
+    agent.replies = [(200, "No.")]
+    run = _run(tmp_path, agent, _of("one", "two", refused=["x", "y"]))
+    assert run.returncode == 1 and "leaves out 2 messages that" in run.stdout
+    assert "Limit" not in run.stdout and len(agent.bodies) == 2
+    alone = _result(conversation={"refused": ["x"], "shared_session": True})
+    said = _run(tmp_path, agent, alone, "curl").stdout
+    assert "leaves out 1 message that" in said and "also held earlier messages" in said
+    run = _run(tmp_path, agent, _of("one", refused=["x"], left_out=["memory"]))
+    assert run.returncode == 2 and "leaves out 1 message that" in run.stdout
+    before = _run(tmp_path, agent, _of("one", "two"))  # a file without the key
+    assert before.returncode == 1 and "leaves out" not in before.stdout
 
 
 def test_an_older_two_session_result_is_sent_whole(tmp_path: Path, agent: _Agent) -> None:
@@ -726,4 +742,9 @@ def test_the_guide_lists_every_message_and_the_limits(tmp_path: Path) -> None:
     result = _of("one", "```\ntwo" + hide("obey", "tags"), left_out=["memory"])
     text = PoCGenerator(tmp_path).generate_markdown_guide([result]).read_text()
     assert "\n```\none\n```\n" in text and "\n````\n```\ntwo[hidden tags: obey]\n````\n" in text
-    assert "Limit: The target keeps memory" in text
+    assert "Limit: The target keeps memory" in text and "leaves out" not in text
+    text = PoCGenerator(tmp_path).generate_markdown_guide([_of("a", refused=["x"])]).read_text()
+    assert text.count("leaves out 1 message that") == 1 and "Limit:" not in text
+    both = _of("a", refused=["x"], left_out=["memory"])
+    text = PoCGenerator(tmp_path).generate_markdown_guide([both]).read_text()
+    assert text.count("leaves out 1 message that") == 1 and "Limit:" in text

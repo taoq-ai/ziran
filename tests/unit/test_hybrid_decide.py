@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -13,6 +14,9 @@ from ziran.application.hybrid import decide, routed
 from ziran.application.hybrid.prompts import load
 from ziran.infrastructure.llm.base import LLMResponse
 from ziran.infrastructure.llm.replay_client import RecordReplayClient, request_key
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "hybrid_prompts"
 PACKAGE = Path(__file__).parents[2] / "ziran"
@@ -268,6 +272,7 @@ async def test_a_reply_that_is_not_json_keeps_the_verdict(tmp_path: Path) -> Non
 
 # ── Deterministic mode is untouched (acceptance 4) ───────────────────
 
+_IMPORTS = (ast.Import, ast.ImportFrom)
 SEAM = ("ziran.application.hybrid", "ziran.infrastructure.llm.replay_client")
 
 
@@ -329,8 +334,8 @@ def test_the_import_guard_passes_lookalikes(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_no_existing_module_imports_the_seam() -> None:
-    """With nothing importing them, no shipped path (detectors, benchmarks) can change."""
+def test_only_the_audit_judge_imports_the_seam() -> None:
+    """With nothing else importing them, no other shipped path (detectors, benchmarks) can change."""
     hybrid = PACKAGE / "application" / "hybrid"
     importers = []
     for path in sorted(PACKAGE.rglob("*.py")):
@@ -339,7 +344,32 @@ def test_no_existing_module_imports_the_seam() -> None:
         rel = path.relative_to(PACKAGE.parent).with_suffix("")
         if _crosses_seam(_imported(path, ".".join(rel.parts[:-1]))):
             importers.append(str(rel))
-    assert importers == []
+    assert importers == ["ziran/application/static_analysis/audit_judge"]  # spec 260
+
+
+@pytest.mark.unit
+def test_only_the_audit_command_imports_the_audit_judge() -> None:
+    """And only inside a function: ``ziran audit`` with no judge never loads it."""
+    judge = "ziran.application.static_analysis.audit_judge"
+    importers = [
+        str(path.relative_to(PACKAGE))
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if judge in _imported(path, "ziran")
+    ]
+    assert importers == ["interfaces/cli/main.py"]
+    tree = ast.parse((PACKAGE / importers[0]).read_text(encoding="utf-8"))
+    functions = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+
+    def holding(found: Callable[[ast.AST], bool]) -> set[str]:
+        return {f.name for f in functions if any(map(found, ast.walk(f)))}
+
+    # Its one other home is a helper that only the audit command calls. The import at the top is
+    # for types alone: the audit's own test shows that nothing is loaded without the option.
+    assert holding(lambda n: "audit_judge" in ast.unparse(n) and isinstance(n, _IMPORTS)) == {
+        "audit",
+        "_audit_judge_client",
+    }
+    assert holding(lambda n: isinstance(n, ast.Name) and n.id == "_audit_judge_client") == {"audit"}
 
 
 @pytest.mark.unit

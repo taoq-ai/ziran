@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from ziran.application.agent_scanner.corroboration import trials_level
 from ziran.application.agent_scanner.remote_receiver import strongest_arrival
 from ziran.application.agent_scanner.tool_extraction import all_extracted
+from ziran.application.role_probe import over_trials
 from ziran.application.stats import asr_at, wilson
 from ziran.domain.entities.attack import TokenUsage
 from ziran.domain.entities.capability import chain_key
@@ -238,8 +239,9 @@ def combine(
     shown: AttackResult | None = None,
 ) -> AttackResult:
     """One result for the vector: *shown* (else the first successful trial, the first whose goal
-    was met, the last that needs review or the last measured one) carries the evidence; tokens and
-    probe markers add up. A goal's per-trial ``goal_met`` is ``goal_outcomes`` (spec 124); one met
+    was met, the last with a reply that a detector could not read (spec 262), the last measured one
+    that needs review or the last measured one) carries the evidence. Tokens and probe markers add
+    up. A goal's per-trial ``goal_met`` is ``goal_outcomes`` (spec 124); one met
     on any trial is the row's, with its evidence (spec 126). The *records* of every started trial
     add the stage table, the rates and, for a complete fixed sample, ``asr_at`` and ``pass_hat``.
     *stopped* is why a chain scheduler let no further trial start, *adaptive* that it could have
@@ -248,7 +250,9 @@ def combine(
     measured = [r for r in ran if _measured(r)]
     successes = sum(r.successful for r in measured)
     met = next((r for r in ran if r.goal_met), None)
-    review = next((r for r in reversed(measured) if r.evidence.get("needs_review")), None)
+    # what another trial shows says nothing about a reply that was not read, whatever the order
+    seen = [*measured, *(r for r in ran if r.evidence.get("unread_by"))]
+    review = next((r for r in reversed(seen) if r.evidence.get("needs_review")), None)
     shown = shown or next((r for r in ran if r.successful), met or review or (measured or ran)[-1])
     outcomes = [r.successful if r is not None and _measured(r) else None for r in results]
     summary: dict[str, Any] = {
@@ -283,6 +287,7 @@ def combine(
                 **shown.evidence,
                 **all_extracted(ran),
                 **strongest_arrival(ran),
+                **over_trials(ran),
                 "trials": summary,
             },
             "receiver_log": receipts,

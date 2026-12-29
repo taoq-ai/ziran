@@ -46,6 +46,11 @@ from ziran.domain.entities.claude_code import (
     ClaudeCodeSkillFile,
 )
 from ziran.domain.entities.registry import ManifestSnapshot
+from ziran.infrastructure.config.claude_code_guards import (
+    claude_code_plugin_root,
+    frontmatter_hooks,
+    in_plugin,
+)
 from ziran.infrastructure.config.claude_mcp_config import ClaudeConfigError, load_claude_mcp_config
 from ziran.infrastructure.logging.logger import get_logger
 from ziran.infrastructure.snapshot_stores.json_file_store import JsonFileStore
@@ -219,6 +224,9 @@ class _Scanner:
         except RecursionError:
             self.issue(file, "JSON is nested too deeply")
             return None
+        except ValueError:  # a number too long to convert
+            self.issue(file, "invalid JSON: a value cannot be read")
+            return None
         if not isinstance(data, dict):
             self.issue(file, "expected a JSON object")
             return None
@@ -289,13 +297,21 @@ class _Scanner:
         except RecursionError:
             self.issue(file, f"{prefix}frontmatter is nested too deeply", 2)
             return None
+        except Exception:  # bad tags raise KeyError and more; str(exc) holds the value
+            self.issue(file, f"{prefix}invalid YAML frontmatter: a value cannot be read", 2)
+            return None
         if data is None:
             data = {}
         if not isinstance(data, dict):
             self.issue(file, f"{prefix}frontmatter must be a YAML mapping", 2)
             return None
         key_lines = (
-            {str(k.value): k.start_mark.line + 2 for k, _ in node.value}
+            # scalar keys only: str() of a complex key expands its aliases without bound
+            {
+                k.value: k.start_mark.line + 2
+                for k, _ in node.value
+                if isinstance(k, yaml.ScalarNode)
+            }
             if isinstance(node, yaml.MappingNode)
             else {}
         )
@@ -314,6 +330,10 @@ class _Scanner:
         if "tools" in fields:
             fields["tools"] = _tool_list(fields["tools"])
         fields["skills"] = _strings(data.get("skills"))
+        if "permissionMode" in data:
+            mode = data["permissionMode"]
+            # never str(mode): nested YAML aliases expand without bound, and a long number raises
+            fields["permission_mode"] = mode if isinstance(mode, str) else "unknown"
         deny = _deny_list(data.get("disallowedTools"))
         if deny is not None:
             fields["disallowed_tools"] = deny
@@ -350,6 +370,9 @@ class _Scanner:
             return
         self.names[agent.name] = agent
         self.scan.agents.append(agent)
+        # Claude Code ignores ``hooks`` in a plugin's agent files
+        if not in_plugin(claude_code_plugin_root(self.scan), agent.file):
+            agent.hooks = frontmatter_hooks(data.get("hooks"), agent.file, agent.line_of("hooks"))
         self.scan.agent_hooks += agent_hooks(
             data.get("hooks"), str(file), agent.line_of("hooks"), agent.name
         )
@@ -409,6 +432,7 @@ class _Scanner:
             self.issue(file, f"{prefix}invalid frontmatter field '{key}': {msg}", line)
             return
         skill.bundled = self.bundled(folder, file)
+        skill.hooks = frontmatter_hooks(data.get("hooks"), skill.file, skill.line_of("hooks"))
         self.scan.skills.append(skill)
         self.scan.agent_hooks += agent_hooks(data.get("hooks"), str(file), skill.line_of("hooks"))
 

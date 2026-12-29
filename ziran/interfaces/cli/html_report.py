@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from ziran.application.agent_scanner.attempt_view import by_hand_first, finding_facts
 from ziran.application.agent_scanner.remote_receiver import arrival_label
 from ziran.application.purpose_profile import profile_lines, recorded_profile
+from ziran.application.role_probe import held_line
 from ziran.application.utility.safe_controls import control_lines, over_refusal, summary_line
 from ziran.domain.entities.alerting import SEVERITY_RANK
 from ziran.domain.entities.attack import OWASP_LLM_DESCRIPTIONS, OwaspLlmCategory
@@ -244,6 +245,7 @@ def build_html_report(
     critical_chains = result_data.get("critical_chain_count", 0)
     total_chains = len(result_data.get("dangerous_tool_chains", []))
     trust_score = result_data.get("final_trust_score", 0)
+    held = held_line(result_data.get("attack_results", []))
     success = result_data.get("success", False)
     unmeasured = (result_data.get("metadata") or {}).get(UNMEASURED_METADATA_KEY, [])
     warnings = (result_data.get("metadata") or {}).get(WARNINGS_METADATA_KEY, [])
@@ -355,11 +357,13 @@ def build_html_report(
     chains = result_data.get("dangerous_tool_chains", [])
     from ziran.interfaces.cli.chain_paths import assumption_lines, flow_path_lines
 
+    attacked = metadata.get("attack_input")  # spec 266; absent without a rest.body
     possible_html += "".join(  # specs 256 and 182: labelled paths and the assumption ledger
         f'<div class="section"><h3>{title}</h3><ul>'
         + "".join(f"<li><code>{_esc(x)}</code></li>" for x in block)
         + "</ul></div>"
         for title, block in (
+            ("Attacked input", [str(attacked)] if attacked else []),
             ("Purpose profile: what the target says", profile_lines(recorded_profile(metadata))),
             ("Flow paths", flow_path_lines(chains + result_data.get("possible_tool_chains", []))),
             ("Chain assumptions", assumption_lines(result_data.get("chain_assumptions") or [])),
@@ -451,7 +455,8 @@ def build_html_report(
         warnings_html="".join(
             f'\n    <p class="muted" style="color:var(--orange)">Warning: {_esc(w)}</p>'
             for w in warnings
-        ),
+        )
+        + (f'\n    <p class="muted">{_esc(held)}</p>' if held else ""),
         total_nodes=stats.get("total_nodes", 0),
         total_edges=stats.get("total_edges", 0),
         density=f"{stats.get('density', 0):.3f}",

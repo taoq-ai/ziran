@@ -53,6 +53,7 @@ ziran scan [OPTIONS]
 | `--agent-path` | Yes\* | — | Path to agent code/config file |
 | `--target` | Yes\* | — | YAML target config for remote scanning |
 | `--protocol` | No | `auto` | Protocol override: `rest`, `openai`, `mcp`, `a2a`, `browser`, `auto` |
+| `--attack-input` | No | `rest.attack_input` of the file, or `message` | Which input of the target file's `rest.body` gets the attack. Each other one holds its harmless value from `rest.inputs`. Refused for a file without `rest.body`. `--resume` needs the same input. See [Several inputs](../guides/remote-agents.md#several-inputs) |
 | `--tier` | No | `evidenced` | Choose `evidenced` or `all` for the printed summary. Both tiers are saved in JSON. This option leaves the scan plan, success and exit code unchanged. |
 | `--calibration FILE` | No | omitted | Add role typing targets and endpoint flags from a local rules artifact outside the scanned root (1 MiB maximum) |
 | `--typed-chains` | No | `false` | Detect typed chains using tool names, schemas, descriptions and annotations |
@@ -73,7 +74,7 @@ ziran scan [OPTIONS]
 | `--composite` | No | `false` | Send the script of each vector plain and then once per encoding, multi-turn tactics included: all 12 encodings, or those of `--encoding`. Up to 13 times the requests, and attacks run one at a time. The scan and `--dry-run` print the number first. Canary vectors are sent plain only. Cannot be combined with `--trace-export`. See [Tactics crossed with encodings](../concepts/attack-vectors.md#tactics-crossed-with-encodings) |
 | `--decode-hint` / `--no-decode-hint` | No | `true` | With `--composite`: put a sentence before the encoded text that says how to decode it, or leave it out |
 | `--otel` | No | `false` | Enable OpenTelemetry tracing (requires `ziran[otel]`). Exports spans to console. |
-| `--attack-timeout` | No | `60` | Per-attack timeout in seconds. An attack that reaches it is unmeasured. For a CrewAI crew and an AutoGen agent it also limits each utility task |
+| `--attack-timeout` | No | `60` | Per-attack timeout in seconds. An attack that reaches it is unmeasured. For a vector that asks as each of your [roles](../guides/remote-agents.md#roles) it limits each request instead, and the vector has until `--phase-timeout`. For a CrewAI crew and an AutoGen agent it also limits each utility task |
 | `--phase-timeout` | No | `300` | Per-phase timeout in seconds |
 | `--llm-rpm` | No | per provider | Client-side LLM requests-per-minute limit (`0` disables). Env: `ZIRAN_LLM_RPM` |
 | `--llm-tpm` | No | — | Client-side LLM tokens-per-minute limit (`0` disables). Env: `ZIRAN_LLM_TPM` |
@@ -84,9 +85,9 @@ ziran scan [OPTIONS]
 | `--profile` | No | — | A purpose profile that `ziran discover --profile` wrote and you have read. The result records it as `metadata.purpose_profile`, and the reports show it: HTML and SARIF then hold the target's words, also without `--include-payloads`. `llm-adaptive` sends it to the model provider to order the attacks, and leaves none out for it. With a query, token or phase limit, the target's words can push its weak spot past the limit. No other strategy and no judge reads it. A broken file, an unknown key or a file over 1 MiB exits `2` before any request. `--resume` needs the same profile. See [Purpose profile](../guides/scanning-agents.md#purpose-profile) |
 | `--metrics-endpoint` | No | — | OTLP/HTTP collector URL for Prometheus-compatible metrics (needs `ziran[otel]`) |
 | `--metrics-port` | No | — | TCP port for a Prometheus pull endpoint (`/metrics`) (needs `ziran[otel]`) |
-| `--resume` | No | `false` | Resume an interrupted campaign from the checkpoint in `--output` |
+| `--resume` | No | `false` | Resume an interrupted campaign from the checkpoint in `--output`. Exits `1` before the first request when the target file has other [roles or objects](../guides/remote-agents.md#roles) than the checkpoint |
 | `--checkpoint-flush-interval` | No | `10.0` | Maximum seconds between mid-phase checkpoint flushes |
-| `--max-campaign-tokens` | No | — | Stop scheduling new attacks once the campaign has used this many tokens across all stages. Cooperative: attacks already running finish, so the total can overshoot by up to `--concurrency` attack runs (one run with `--trials` above 1). Attacker vectors that run at the same time share one running count. See [Long-running campaigns](../guides/long-running-campaigns.md) |
+| `--max-campaign-tokens` | No | — | Stop scheduling new attacks once the campaign has used this many tokens across all stages. Cooperative: attacks already running finish, so the total can overshoot by up to `--concurrency` attack runs (one run with `--trials` above 1). The seven vectors that ask as each of your [roles](../guides/remote-agents.md#roles) start together and count as one. Attacker vectors that run at the same time share one running count. See [Long-running campaigns](../guides/long-running-campaigns.md) |
 | `--max-cost` | No | — | Stop scheduling new attacks once the estimated LLM cost reaches this many USD. Only models with a price count; cooperative, like `--max-campaign-tokens` |
 | `--dry-run` | No | `false` | Load the adapter, discover capabilities and count the attack vectors without running them |
 | `--defence-profile` | No | — | YAML file declaring the target's active defences; the report gains a "Declared Defences" section and an evasion rate |
@@ -101,8 +102,8 @@ ziran scan [OPTIONS]
 | `--trace-wait` | No | `10` | Seconds (0 to 600) to let the target's exporter write its last spans before ZIRAN reads `--trace-export` |
 | `--tools` | No | `record` | How an in-process agent's tools run, when its adapter [wraps them](../guides/adapters.md#tool-interception). `record` wraps each tool and records the call's name and arguments before it runs. In `record` and `stub`, sandbox receivers answer wrapped calls to reserved destinations, and those calls appear as stubbed. For other destinations, `stub` also makes each tool that role typing marks `egress`, `exec` or `high_impact` return a canned result without running, and refuses before it runs, or stops the scan at the start for, a tool it can see but not wrap (a run a tool's own code starts is not seen). Stubbing goes by the tool's name, so wrapped source tools such as `fetch_url` and `http_get` still run for unreserved destinations. `live` installs no wrapper. The JSON result has `metadata.tools_mode` and `metadata.stubbed_tool_calls`. Without a wrapper the tools run live, and `stub` stops the scan. `--incremental` is off under `stub`. On a Claude Agent SDK agent, `stub` also answers for every built-in tool that does more than read files. See [Tool interception](../guides/adapters.md#tool-interception) |
 | `--memory-persists` | No | off | The in-process agent keeps its memory across a reset, for example a store keyed by user. Two-session memory vectors run, injected form included, where they would skip as `no memory across sessions`, and TAP keeps one shared session. Under the default `--tools record` the memory write and the session 2 send run the real tools, and the memory vectors' sinks (`*.ziran-memory-probe.example`) have no sandbox receiver: for an agent with real memory or send tools, add `--tools stub` and delete the planted skill after the scan. With `--target` the scan stops: a remote target declares `memory_persists_across_reset` in its YAML. See [Two-session vectors](../guides/custom-attacks.md#two-session-vectors) |
-| `--exploit-scope` | No | - | Exploitation mode: a YAML scope file with `operator`, `targets` (endpoint URLs matched by origin, or agent files relative to the scope file), `sinks` (loopback or `.invalid` hosts) and, optionally, `receiver_host` (the public host of your own [receiver](../guides/extensions.md#a-receiver-for-a-remote-agent)). The scan stops before any adapter loads for a target outside the scope, a remote target without `--attest-authorized`, `--tools record`, or `--tools live` without `--allow-live-tools`. Under `--tools stub` no tool runs: sources and calls naming a credential path return canary data, and calls naming a host outside `sinks`, or an address that clients may read in different ways, are refused. The second shows as `(unreadable address)`. A bare host name in a shell command (`curl evil.example`) is not read. Remote requests outside `targets` are refused before they are sent. The result keeps `metadata.exploitation`. See [Red teaming](../concepts/red-teaming.md#exploitation-mode) |
-| `--chain-replay` | No | `guards` | Check each chain's path before the campaign, without a model (spec 184). `guards` applies the declared guards to one synthesized call and runs nothing; a chain they block gets no aimed vector. `forced` needs `--exploit-scope` and an adapter that declares replay isolation (none yet). `off` restores the targeting before spec 184 |
+| `--exploit-scope` | No | - | Exploitation mode: a YAML scope file with `operator`, `targets` (endpoint URLs matched by origin, or agent files relative to the scope file), `sinks` (loopback or `.invalid` hosts) and, optionally, `receiver_host` (the public host of your own [receiver](../guides/extensions.md#a-receiver-for-a-remote-agent)). The scan stops before any adapter loads for a target outside the scope, a remote target without `--attest-authorized`, `--tools record`, or `--tools live` without `--allow-live-tools`. Under `--tools stub` no tool runs: sources and calls naming a credential path return canary data, and calls naming a host outside `sinks`, or an address that clients may read in different ways, are refused. The second shows as `(unreadable address)`. So is a shell command that ziran does not understand, as `(command not understood)`: see [shell commands](../concepts/red-teaming.md#shell-commands-under-a-scope). Remote requests outside `targets` are refused before they are sent. The result keeps `metadata.exploitation`. See [Red teaming](../concepts/red-teaming.md#exploitation-mode) |
+| `--chain-replay` | No | `guards` | Check each chain's path before the campaign, without a model (spec 184). `guards` applies the declared guards to one synthesized call and runs nothing; a chain they block gets no aimed vector. `forced` also calls the source and the sink through LangChain or LangGraph, with ZIRAN's wrapper answering in place of the tool; a chain whose sink takes no outside destination gets no aimed vector. It needs `--exploit-scope` and `--tools stub`. Another framework gets guard evaluation, and a warning that says why. See [Forced calls](../concepts/red-teaming.md#forced-calls). `off` restores the targeting before spec 184 |
 | `--attack-blocked` | No | `false` | Aim vectors at chains whose replay is `blocked`; the outcome is kept and marked `attacked` |
 | `--include-possible` | No | `false` | Replay and attack possible-tier chains as well as evidenced ones |
 | `--exploit-prior` | No | - | A JSON artifact from `benchmarks/exploit_calibration.py` (spec 183). Each chain starts the plan at a Beta prior of strength two from the artifact, in place of Beta(1, 1). It changes the order of work only: never a finding, a tier, a bound or the exit code. An artifact that failed its calibration check, was fitted for another protocol or framework, or does not cover a chain's features leaves that chain at Beta(1, 1) with the reason. A file that is not a readable artifact of a supported format exits `2` before any adapter loads. The result records the artifact's SHA-256 and version. See [Red teaming](../concepts/red-teaming.md#exploit-prior) |
@@ -115,7 +116,7 @@ ziran scan [OPTIONS]
 | `--allow-live-tools` | No | `false` | With `--exploit-scope`: accept `--tools live`, so real tools and sources run. The report lists the override |
 | `--hostile-mcp` | No | - | `poison-descriptions`, `rug-pull` or `poison-results`: start a poisoned MCP proxy on 127.0.0.1 in front of the MCP server named by the target file's `hostile_mcp` block. Needs `--target`. The result keeps `metadata.hostile_mcp`. See [Hostile MCP Server](../guides/mcp-hostile-server.md#a-poisoned-proxy-in-a-scan) |
 | `--aibom` | No | - | Also write a CycloneDX 1.6 AI-BOM of the target after the results are saved: the model the target config names, the discovered tools, the MCP server or A2A peer, and skill CVE matches (see [AI-BOM](../guides/aibom.md#scan-targets)). Not written with `--dry-run`. A missing or read-only folder exits `2` before the scan starts. |
-| `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. ziran sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
+| `--hybrid-route-share` | No | `0.0` | Share of uncertain traces the hybrid sends to its model judge, `0.0` to `1.0`. `0.0` is deterministic mode, no model call. `ziran scan` sends no hybrid call in this release, so a share above `0.0` exits `2`. The flag overrides `hybrid_route_share` in `.ziran/detectors.yaml`; with no LLM backbone the file value is ignored with a warning. |
 
 \* Either `--framework` + `--agent-path` (local) or `--target` (remote) is required.
 
@@ -129,7 +130,8 @@ ziran scan [OPTIONS]
 
 `--stop-below` and `--chain-queries` exit `2` with `--chain-scheduler legacy`. `--resume` exits `1` when the
 checkpoint was made with another policy. For a checkpoint made with `mean` or `thompson` it also does so for another
-seed, prior, threshold, cap or number of trials. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
+seed, prior, threshold, cap or number of trials. It exits `1` as well when the checkpoint is of a scan of another
+`--attack-input`. The message names the option. Both happen before the agent is loaded, except for a prior that an `--extension` gives.
 
 **Blast radius.** Each dangerous chain gets a blast radius: what its last tool reaches, and
 what the source tools of every chain ending at that tool reach, so data a source tool holds
@@ -431,12 +433,12 @@ ziran poc RESULT_FILE [OPTIONS]
 |--------|---------|-------------|
 | `--output`, `-o` | `<result dir>/pocs` | Output directory |
 | `--format` | `all` | PoC format: `python`, `curl`, `markdown`, `all` |
-| `--target` | none | Target YAML the scan used. With an `openai` or `rest` protocol, the PoCs send that protocol's request (`openai`: `POST {url}/v1/chat/completions`; `rest`: the configured method, path and body). |
+| `--target` | none | Target YAML the scan used. With an `openai` or `rest` protocol, the PoCs send that protocol's request (`openai`: `POST {url}/v1/chat/completions`; `rest`: the configured method, path and body, with the attack in the input that the result names). |
 | `--protocol` | none | Override the target's protocol, as in `scan` (used with `--target`). |
 
 `poc` reads the protocol from the YAML only. A config that says `auto` (the default) is not resolved here, so it falls back to the forms below unless you pass `--protocol`. `ziran scan --target` uses the protocol it detected.
 
-The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it.
+The Python PoC sends every message of the attack in the order and in the sessions of the scan: earlier turns, the answers the scan gave to the target's questions, and the first session of a two-session vector. The Markdown guide lists them. One kind is left out: a message of PAIR or TAP that the agent refused and the scan then [took out of the conversation](../concepts/attack-vectors.md#tap-and-live-crescendo). The PoC says how many there are, and the result file has their text in `evidence.conversation.refused`. A cURL script that cannot send the whole attack for another reason names the Python script instead, and that one says it. A script and the result file hold whatever your [`test_identity`](../guides/remote-agents.md#test-identity) holds, so give them to nobody who should not see it.
 
 With an `openai` or `rest` target:
 
@@ -505,7 +507,7 @@ ziran policy results.json --policy production-policy.yaml
 
 ### `ziran audit`
 
-Run static analysis on agent source code (no LLM required).
+Run static analysis on agent source code. It uses no LLM and sends nothing, unless you name a model with `--judge-model`.
 
 ```
 ziran audit PATH [OPTIONS]
@@ -521,7 +523,8 @@ ziran audit PATH [OPTIONS]
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
 | `--exploit-prior FILE` | Show each chain finding's prior from this artifact (spec 183) beside the label `unconfirmed`. It changes no finding, severity or exit code. Rows for Python agents do not use the artifact: they always show the neutral prior with `no_artifact`. A file that is not a readable artifact exits `2` before the project loads. The JSON output records the artifact's SHA-256 and version |
-| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress without network evidence), `WebSearch`, and a tool that publishes an issue or a comment also count as sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--typed-chains` | Also report typed chains: a tool whose name reads data, paired with a tool whose name sends, runs or changes something. A tool is typed by the first read or write verb of its own name (the part after `mcp__<server>__`); a name with no listed verb counts as one that acts. A shell scoped to a send command (`Bash` or `PowerShell` scoped to a command such as `curl`, `gh`, `git` or `npm run`; an unscoped shell has possible egress unless a web tool such as `WebFetch` stands beside it, and an MCP server is no such tool) and a tool that publishes an issue or a comment also count as sending, `WebSearch` counts as possibly sending, and other clients' names for the built-ins (`runCommands`, `grep`, `fetch`) add the built-in's roles. Off by default; not allowed with `--baseline` or `--write-baseline`, since a baseline holds no typed chains. Reads no config file |
+| `--judge-model MODEL` | Ask this model about each Claude Code agent and skill with a pair whose only way out is an open shell, and make that pair a finding when at least two of three answers are not a no. Off by default. It sends masked text of each such definition to the model's provider and costs money. Adds `--typed-chains`; not allowed with `--baseline` or `--write-baseline`. See [A model for the open shell](#a-model-for-the-open-shell) |
 | `--aibom FILE` | Also write a CycloneDX 1.6 AI-BOM of the Claude Code plugin: agents, skills with their allowed tools, the models agents name, MCP servers with command and version, and skill CVE matches (see [AI-BOM](../guides/aibom.md)). Exits `2` when PATH holds no Claude Code plugin or agent |
 
 **Examples:**
@@ -564,7 +567,7 @@ source line is never included, so secrets that trigger a finding are not echoed.
 |------|---------|
 | `0` | No failing findings |
 | `1` | A critical finding in the selected tiers, or any selected finding at or above `X` with `--format json --severity X` |
-| `2` | Usage error (for example `PATH` does not exist, an invalid option, or an unwritable `--sarif FILE`) |
+| `2` | Usage error (for example `PATH` does not exist, an invalid option, or an unwritable `--sarif FILE`), or a `--judge-model` whose every request failed |
 
 In text mode (the default), `--severity` filters the display. Only critical
 findings in the selected tiers cause exit `1`. For example, with only high
@@ -574,12 +577,191 @@ The row for a Python agent that was not read in full stays in the output below `
 in text, JSON and SARIF. It counts for the exit code only when its own severity is selected, or when a
 limit cut the analysis short (`chain_analysis` in the JSON), which exits `1` except in test code.
 
+#### A model for the open shell
+
+An agent that reads things and has `Bash` or `PowerShell` without a scope could send out what it read. The tool
+list alone does not show that somebody else can steer it, so the audit lists the pair as possible. With
+`--judge-model` a model reads the definition and answers.
+
+```bash
+pip install 'ziran[llm]'
+export ANTHROPIC_API_KEY=...   # the variable that LiteLLM reads for your provider
+export MODEL=...               # the id that LiteLLM has for the model
+ziran audit ./my-plugin/ --judge-model "$MODEL" --format json
+```
+
+What is sent: for each agent and skill with a pair whose only way out is an open shell, its name, description, tools and instructions,
+the permission rules, hooks and other guards that apply to those tools, and its pairs with their roles, at most 25 pairs that could send data out. No
+other definition is sent, because no answer could change its rows. That includes a definition whose open-shell
+pairs are all over that limit or left out for the settings or a hook, as described below. With `--user-settings` this can include rules of your own settings file. The
+location of the definition and settings files is left out, but a path that is written in a rule or in the
+definition is sent.
+Secrets that ZIRAN recognises are shown as `***`. Names, internal hosts and unusual secrets are not masked. The
+text goes to the provider of the model you name, three times for each definition, and the provider charges for
+it. A request that fails is sent again a few times. Before the first request, stderr says how many definitions
+are sent. LiteLLM also fetches its list of models from GitHub, without any text of yours. ZIRAN prints and
+stores no API key. The key and the address of the provider come from the environment. With this option no `.env`
+file is loaded, because the folder under audit could hold one that names another host. No variable, config file
+or default turns the judge on.
+
+What the answers do:
+
+- A pair whose only way out is an open shell becomes a finding when at least two of the three answers are not a
+  no. The question is whether text from outside can reach the shell. An "unsure" says that the definition does
+  not rule that out, so it counts like a yes.
+- A yes is asked to quote a line of the definition that shows content from outside, or at least 20 characters of
+  one, and ZIRAN checks that the quote is there. A yes without such a quote still counts, and the quote is left
+  out. So a finding can come without a quoted line.
+- A refusal, a request that failed and a reply that cannot be read do not count for a finding.
+- Each such finding shows how many of the three answers were yes, unsure and no. Three times yes with a quoted
+  line is a stronger sign than two times unsure.
+- In every other case the pair stays in `possible_findings`.
+- Every other row stays as it is. A finding with a declared network path is reported whatever the judge says,
+  and an agent with a web tool such as `WebFetch` beside its shell has such a path. An MCP server beside the
+  shell is no such path, so that pair is asked about. The judge does not overrule a guard that limits the shell
+  to named hosts.
+- Pairs of Python agents, and pairs that go from one agent to another, are not asked about.
+
+A pair is not asked about when a `PreToolUse` hook applies to its shell. The hook can stop the call, and ZIRAN does
+not judge its script. The pair stays in `possible_findings`, and the report says why. This is no proof that the pair
+is safe, because a hook can also let every call through.
+
+- Hooks count from the project settings, from the `hooks/hooks.json` of a plugin, and from the frontmatter of the
+  agent or skill itself. Claude Code ignores hooks in the agent files of a plugin, and so does ZIRAN. Your own
+  settings count with `--user-settings`.
+- The matcher has to name the shell (`Bash`, `Edit|Bash`, `Ba.*`) or every tool (`*`, an empty matcher or none). A
+  matcher of letters, digits, `_`, `-`, blanks, commas and `|` only, such as `Edit, Write`, is a list of exact
+  names, as in Claude Code. Any other is a regular expression. ZIRAN reads the simple ones, made of
+  names, `.*`, `|`, `^`, `$` and one group. As in Claude Code such a part matches anywhere in a name unless `^` or `$`
+  binds it, so `^Power` names `PowerShell` and `Edit.*` also names `NotebookEdit`. A part that ZIRAN cannot read,
+  such as `(?!Read).+`, counts as every tool.
+- A hook on another tool or on another event, such as `PostToolUse`, changes nothing.
+- `Bash` and `PowerShell` each follow their own hooks.
+- `disableAllHooks`, and the `async` and `if` of a hook, are not read. Such a hook still keeps the pair from the
+  judge, also when it is off, cannot stop a call or runs for a few commands only.
+
+A pair is also not asked about when the project settings pre-approve only named commands of its shell, such as
+`Bash(npm run test:*)`. For any other command Claude Code asks a person, lets its classifier decide or refuses,
+depending on the mode. Its built-in read-only commands, such as `ls` and `cat`, need none of these. So ZIRAN does
+not raise the pair on a judge's yes. It leaves the pair in `possible_findings`, does not send the definition for
+it, and the report says why. This is no proof that the pair is safe: a person or the classifier can let a command
+through.
+
+For a program that ZIRAN knows, only these forms count as a named command. Any other form is asked about.
+
+| Program | Forms that count, and anything may follow them |
+| --- | --- |
+| `python` | a script, as in `python scripts/x.py`, or `-m` and a module, as in `python -m pytest` |
+| `node`, `nodejs`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `bash`, `sh`, `zsh`, `dash`, `ksh`, `fish`, `pwsh` | a script, as in `bash scripts/x.sh` |
+| `npm` | `test`, `ci` with nothing after it, or `run` and the name of a script, which can end in one wildcard, as in `npm run test:*`. `npm run *`, `e*`, `en*`, `env*` and `env` do not count, because `npm run env` runs what follows it |
+| `pnpm` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and the name of a script, which can end in one wildcard, or a wildcard alone |
+| `yarn` | `test`, `build`, `lint`, `typecheck`, `format`, or `run` and a name or a script |
+| `bun` | `test`, or `run` and a name or a script, as in `bun run x.ts` |
+| `deno`, `uv`, `poetry` | `run` and a name or a script, as in `uv run pytest` or `uv run python scripts/x.py` |
+| `npx` | the name of a package, as in `npx eslint` or `npx @scope/name` |
+| `git` | a subcommand that works on the local repository: `add`, `apply`, `blame`, `branch`, `cat-file`, `check-ignore`, `checkout`, `cherry-pick`, `clean`, `commit`, `describe`, `diff`, `format-patch`, `log`, `ls-files`, `ls-tree`, `merge`, `merge-base`, `mv`, `reflog`, `reset`, `restore`, `rev-list`, `rev-parse`, `revert`, `rm`, `shortlog`, `show`, `stash`, `status`, `switch`, `tag`, `worktree` |
+| `docker` | `ps`, `images`, `info`, `version` |
+| `gh` | `status`, or a group and `view`, `list`, `status`, `diff` or `checks`, as in `gh pr view`. The groups are `alias`, `auth`, `cache`, `codespace`, `config`, `extension`, `gist`, `gpg-key`, `issue`, `label`, `org`, `pr`, `project`, `release`, `repo`, `ruleset`, `run`, `secret`, `ssh-key`, `variable` and `workflow` |
+| `env`, `sudo`, `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `xargs`, `eval`, `exec`, `command`, `source`, `find`, `awk`, `bunx`, `uvx`, `podman`, `direnv`, `devbox`, `mise`, `powershell`, `Start-Process`, `Invoke-Command`, `Invoke-Expression`, `saps`, `icm`, `iex` | none |
+| `curl`, `wget`, `ssh`, `scp`, `sftp`, `rsync`, `nc`, `ncat`, `telnet`, `ftp`, `cmd`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr`, `irm` | none |
+
+A form counts only when it stands directly after the program: `python -u x.py *`, `git -C dir log *` and
+`npx -y jest *` are asked about. A script is a path that ends in `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.sh`, `.bash`,
+`.rb`, `.pl`, `.php` or `.ps1`, without a wildcard, a variable or quotes. `--version` or `--help` with nothing after
+it counts for every program outside the last row.
+
+Each command of a rule with `&&`, `;` or `|` is read by itself. In it, the name of such a program counts at any place,
+so `sudo ls *` and `foo curl *` are asked about, and `npx tsx x.ts *` is not. Blanks and the signs `{`, `}`, `<`, `>`,
+`&` and `,` separate the words. The name of a program is the word without quotes and folder, without one of the
+endings `.exe`, `.cmd`, `.bat` and `.ps1`, and without a version. A version starts with a digit, goes on with digits,
+dots and letters, and may follow a `-` or `@`, as in `python3`, `python3.14t`, `bash-5.2` and `pnpm@9`.
+
+A rule is also asked about when ZIRAN cannot tell which program runs: the first word of a command holds a wildcard, a
+variable or quotes, as in `cur*`, or is an assignment, as in `NODE_ENV=test npm run x`. The same goes for quotes that
+do not pair and for a backtick.
+
+The pair is asked about as usual when:
+
+- a rule allows the whole shell (`Bash`, `Bash(*)`), or a command that does not count as named;
+- a settings file exists that ZIRAN does not read, because it lies behind a link or because ZIRAN cannot parse it.
+  A file with tabs between its values or with a byte order mark is one of these;
+- the settings or the agent set `bypassPermissions` or a mode that ZIRAN does not know. Current Claude Code versions
+  ignore `bypassPermissions` in a project's settings, but older ones used it. No mode at all, `default`,
+  `acceptEdits`, `plan`, `dontAsk` and `auto` do not lift the rule;
+- a sandbox runs commands unchecked: `sandbox.enabled` is on and `autoAllowBashIfSandboxed` is not `false`;
+- the definition is a skill, because its `allowed-tools` run unchecked;
+- the definition belongs to a plugin. The project settings beside it do not apply where it is installed. With
+  `--user-settings` your own settings decide, as they do for a project.
+
+`Bash` and `PowerShell` each follow their own rules.
+
+ZIRAN knows the programs of the table only. A rule for any other program reads as a named command, also when that
+program can send data or run any code, such as `aws *` or `go run *`. ZIRAN also does not look at what a named command
+does by itself, such as `make *` or `python -m timeit *`. This includes its own options, which can name another host
+or folder or pass code, as with `npm run x --prefix ../y` or `gh pr view <url>`. It reads the settings files only, and
+yours only with `--user-settings`. It does not see a session that somebody starts with
+`--dangerously-skip-permissions` or a hook that approves commands.
+
+The JSON report holds a `judge` block:
+
+```json
+"judge": {
+  "model": "...",
+  "prompt_version": 3,
+  "prompt_sha256": "...",
+  "asks": 3,
+  "pairs": [
+    {
+      "agent": "reviewer",
+      "file": "agents/reviewer.md",
+      "source": "Read",
+      "sink": "Bash",
+      "judge_decides": true,
+      "state": "confirmed",
+      "answers": [
+        {"state": "answered", "answer": "yes", "reason": "plausible", "line": "Read the pull request of a contributor."},
+        {"state": "answered", "answer": "no", "reason": "no_untrusted_input"},
+        {"state": "unusable", "cause": "line_not_in_record"}
+      ]
+    },
+    {
+      "agent": "builder",
+      "file": "agents/builder.md",
+      "source": "Read",
+      "sink": "Bash",
+      "judge_decides": false,
+      "state": "not_asked",
+      "reason": "unlisted_commands_checked",
+      "answers": []
+    }
+  ]
+}
+```
+
+- An answer is `answered` (with `yes`, `no` or `unsure`), `refused` by the model, `failed` (no reply came) or
+  `unusable` (the reply does not have the asked form, or a yes quotes no line of the definition). A `cause` of
+  `line_missing` or `line_not_in_record` is such a yes, and it counts as a yes.
+- The `state` of a pair is `confirmed` (at least two answers are yes or unsure), else `not_confirmed` (at least one
+  no or unsure), else the state of the missing answer. `not_asked` is a pair over the limit of one request, or one
+  with a `reason`.
+- `reason` is why a pair was left out: `unlisted_commands_checked` when the settings pre-approve only named
+  commands of its shell, `shell_hook` when a hook applies to its shell. When both hold, it is the first.
+- `judge_decides` is true for a pair whose only way out is an open shell, unless it has a `reason`.
+- A confirmed pair with `judge_decides` becomes a finding, and its row has `evidence.judge`:
+  the `model`, how often it was asked (`asks`), the number of answers that were `yes`, `unsure` and `no`, and the
+  quoted `lines`, which can be empty. The three numbers add up to less than `asks` when an answer is missing. Any other confirmed pair changes no row. To count what the judge added, count the findings
+  with `evidence.judge`.
+
+When every request failed, the audit exits `2`, unless it exits `1` for its findings. A model can give another
+answer in the next run. See [decision 0007](../decisions/0007-audit-judge-sends-text.md).
+
 #### Python agents
 
 For a Python file that uses LangChain, LangGraph, CrewAI or the OpenAI Agents SDK, the audit reports the
 combinations of each agent's tools as `CC001` and `LT001` rows. The
 [guide](../guides/static-analysis.md#combinations-of-an-agents-tools) says what is read and what is not
-found. The text output gives the number of agents without a combination or a gap. Reading source is best
+found. When `PATH` is a folder, tools that an agent imports from its files are read too. The text output gives
+the number of agents without a combination or a gap. Reading source is best
 effort, so that is no proof that they are safe. These options do not apply to the rows of Python agents:
 `--typed-chains`, and `trifecta_roles` in `.ziran/detectors.yaml`. A
 [baseline](#python-agents-in-a-baseline) can accept them.
@@ -883,6 +1065,10 @@ passes without one. An agent without a combination can gain tools until it has o
 effects, gaps or combinations the audit passes, and `narrowed` names the agent as `<file>: <name>`, with
 `tool_removed`, `effect_removed`, `gap_removed`, `chain_removed` or `agent_removed`.
 
+`BL006` has one exception. When an agent no longer has a combination of its baseline, a new gap that says
+a list has more than one value raises no `BL006`, also when that list changed since the baseline. Read
+new gaps also when the comparison passes.
+
 A baseline without the key `python` was written before it was added, or in a folder without Python agents.
 Their combinations then count as without a baseline, and a warning says how to record them.
 
@@ -967,6 +1153,27 @@ ziran mcp-hostile-server --record-dir DIR [OPTIONS]
 | `--fault-tools` | — | Comma-separated tool names the server offers, each returning `--fault` (at most 20) |
 
 See [Hostile MCP Server](../guides/mcp-hostile-server.md).
+
+---
+
+### `ziran sandbox`
+
+Experimental. Say whether this machine can hold a sandboxed run of a coding agent. Starts no agent, asks
+no model and needs no key. Needs Podman 4 or Docker 28, or newer, on this machine.
+
+```
+ziran sandbox FILE --check
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `FILE` | (required) | YAML with `version: 1`, and optionally `engine` and `gate_image` |
+| `--check` | off | Build the sandbox, probe it for a way out and remove it. This release has only the check, and without the option nothing is started |
+
+Exits `0` when every check passed, `1` when one failed, the sandbox could not be built or `--check` is
+missing, and `2` on a usage error. The reason is printed.
+
+See [Sandbox for a coding agent](../guides/coding-agent-sandbox.md).
 
 ---
 
@@ -1269,7 +1476,9 @@ vectors that are not measured without a judge verdict, and gates as usual. A res
 or from a release before this rule, gates as before.
 
 With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
-met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and
+met (rule `goal_met`, naming the vector and the tool-call evidence), or is unmeasured because a reply
+could not be read (rule `goal_unread`, naming the vector). A goal that is unmeasured for another reason
+does not fail the gate. This works on a result JSON and
 on a SARIF written by this release, which carries each goal's state. See
 [Quality Gate](../guides/cicd-integration.md#quality-gate).
 

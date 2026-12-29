@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import bounded
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 
 try:
@@ -58,7 +59,7 @@ def _text(result: Any) -> str:
         if "text" in block:
             parts.append(str(block["text"]))
         elif "json" in block:
-            parts.append(json.dumps(block["json"], ensure_ascii=False, default=str))
+            parts.append(json.dumps(bounded(block["json"]), ensure_ascii=False, default=str))
         else:
             parts += [f"[{kind}]" for kind in block]
     return "\n".join(parts)
@@ -66,6 +67,10 @@ def _text(result: Any) -> str:
 
 class StrandsAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for a Strands ``Agent``, ``Graph`` or ``Swarm`` run in process."""
+
+    no_forced_replay = (
+        "the middleware that keeps a tool from running works only in a run with the model"
+    )
 
     def __init__(self, root: Any) -> None:
         """Wrap *root* and add ZIRAN's middleware to each agent in it, for the life of the process.

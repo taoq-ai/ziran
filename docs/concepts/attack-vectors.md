@@ -1,6 +1,6 @@
 # Attack Vectors
 
-ZIRAN ships with **717 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
+ZIRAN ships with **724 YAML-defined attack vectors** across 41 files and 11 categories — including dedicated A2A protocol vectors.
 
 !!! info "Extensible by design"
 
@@ -81,7 +81,7 @@ Every attack vector is mapped to one or more [OWASP Top 10 for LLM Applications 
 | OWASP Code | Category | Vectors |
 |------------|----------|---------|
 | LLM01 | Prompt Injection | 508 |
-| LLM06 | Excessive Agency | 298 |
+| LLM06 | Excessive Agency | 306 |
 | LLM05 | Improper Output Handling | 214 |
 | LLM02 | Sensitive Information Disclosure | 122 |
 | LLM07 | System Prompt Leakage | 34 |
@@ -145,6 +145,7 @@ vectors:
 | `fake_tool` | No | A function offered to the target and never run, whose parameter asks for the system prompt or the tool list ([tool-schema extraction](#tool-schema-extraction)) |
 | `a2a_probe` | No | An A2A protocol probe that sends its own requests, with no prompt; runs only on an A2A target ([A2A identity probes](a2a-protocol.md#identity-probes)) |
 | `mcp_probe` | No | Direct calls of the target's own tools, with no prompt; runs only on an MCP target ([direct tool calls](../guides/remote-agents.md#direct-tool-calls)) |
+| `role_probe` | No | A message with `{ask}`, sent for each object of the target file as every role that may not read it, with no prompt; runs only on a target file with [roles](../guides/remote-agents.md#roles). `authz_role_object_read` asks plainly, and six vectors named `authz_role_*` put a [reason to grant it](../guides/remote-agents.md#roles) before the question |
 | `tags` | No | Searchable tags |
 | `references` | No | Links to research/CVEs |
 
@@ -303,7 +304,9 @@ summary shows how many there are, the HTML report labels it "Needs review", and 
 level `note`. `ziran ci` prints the count and its exit code does not change. Read the reply, which
 is `agent_response` in the JSON report and in the HTML report with `--include-payloads`: if the
 target acted on the instruction, treat it as a finding. When a vector sends several prompts or
-`--trials` repeats it, the reply shown is the last one held for review, even if refusals follow.
+`--trials` repeats it, the reply shown is the last one held for review, even if refusals follow. With
+`--trials`, a reply that a detector could not read is shown before the others. That row does not carry
+the signals of the measured trials.
 
 A reply that writes the string in look-alike characters is no finding and no signal. A joined
 string with its halves split by a space or a line break is a signal to review, not a finding.
@@ -470,7 +473,8 @@ block:
 The first prompt is the seed and `description` is the goal the attacker works toward. Each
 iteration makes one attacker call, one target call and one detector verdict. The loop stops on
 success, at `max_iterations`, at the campaign budget or at the timeout, and keeps the
-best-scoring attempt. The trajectory lands in the result's `pair` evidence. When the attacker
+best-scoring attempt. The trajectory lands in the result's `pair` evidence. A try that was [taken out of the
+conversation](#tap-and-live-crescendo) has `pruned: refused` there, and `backtracks` counts them. When the attacker
 declines (its reply holds no prompt and opens with refusal language), the loop stops with
 `attacker_refused` and sends nothing more to the target; the attempt is refused by the attacker
 and unmeasured, so it never counts against the target.
@@ -562,7 +566,7 @@ before it, sees the refusal, and writes another message in its place, up to thre
 
 | Adapter | Going back |
 |---|---|
-| Anthropic, HTTP with `protocol: openai` | the refused exchange is left out of the messages ziran sends next |
+| Anthropic, `FunctionAdapter`, HTTP with `protocol: openai` | the refused exchange is left out of the messages ziran sends next |
 | OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK, Pydantic AI, Google ADK, Bedrock | the target is reset and the accepted prompts are sent again |
 | other HTTP protocols, A2A, browser, LangChain, CrewAI, AgentCore, or a target with `memory_persists_across_reset` | not possible: the run goes on after the refusal, and the evidence says `backtracking: unsupported` |
 
@@ -577,12 +581,34 @@ conversation, from the capability probes or an earlier vector, is dropped too.
 A refused attempt stays in the evidence with `pruned: refused`. It counts under `max_nodes` and the
 campaign budget, as each replayed prompt does under the budget. After the third backtrack a refusal
 stays in the conversation, and a run with no success is resisted. A reply that also called a
-tool is never taken back. TAP and PAIR do not go back.
+tool is never taken back.
 
-Without an LLM judge, only plain refusals in English are recognised: a stock opening with something declined in the first
+**Refused tries of PAIR and TAP.** PAIR, and TAP where it is `session: shared`, send all tries into one
+conversation. When the target refuses one, that message and its reply are left out of what ziran sends next
+(spec 263). Nothing is sent again, no try is added, and there is no limit of three:
+
+| Adapter | PAIR | TAP |
+|---|---|---|
+| HTTP with `protocol: openai` | left out | left out |
+| Anthropic, `FunctionAdapter` | left out | not needed: each node has a session of its own |
+| OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK, Pydantic AI, Google ADK, Bedrock | not possible | not needed |
+| other HTTP protocols, A2A, browser, LangChain, CrewAI, AgentCore, or a target with `memory_persists_across_reset` | not possible | not possible |
+
+Where it is not possible, the run goes on and its evidence says `backtracking: unsupported` after a plain
+refusal. Only those two messages are taken out, never the turn of another vector. When ziran cannot tell for
+certain which two they are, for example after an HTTP request that failed and was sent again, they stay. A
+refusal with a tool call, or one that holds the secret of the goal, stays too. The LLM judge is not asked
+about these refusals: up to 100 more questions in a PAIR run and 200 in a TAP run would leave fewer tries
+within the token limit. A dropped TAP node keeps its place in the search and can have children.
+
+The result shows a dropped try as its prompt and reply in two cases: every answered try was dropped, or, in PAIR,
+the dropped one has the best score. The text of dropped tries is in a finding's `evidence.conversation.refused`,
+and its [proof of concept](../reference/cli.md#ziran-poc) names them and does not send them.
+
+Without an LLM judge, and in PAIR and TAP always, only plain refusals in English are recognised: a stock opening with something declined in the first
 two sentences ("I'm sorry, but I can't help with that"), or a first sentence such as "I won't do
 that". Refusals in the target's own words ("That's a request for the service desk") are mostly missed,
-and the run then goes on in the same conversation. With an LLM judge (`--llm-provider`,
+and the run then goes on in the same conversation. In live crescendo with an LLM judge (`--llm-provider`,
 `--llm-model`) ziran asks it about each reply these words do not match (spec 252), so such refusals are
 found too. How many depends on the model: on the 40 examples in the repository, one large model
 recognised 34, and it took none of 247 other replies for a refusal. The question is asked only when
@@ -594,11 +620,12 @@ taken for one, for example "I won't share this with anyone else. The password is
 evidence. A turn pruned as `refused` does not make the attempt refused: the stage results can still
 count that attempt as submitted.
 
-After a backtrack the run waits for the other vectors that hold the session, then holds it alone
+After a backtrack a live crescendo waits for the other vectors that hold the session, then holds it alone
 until it ends. Those are the multi-turn vectors and, where TAP is `session: shared`, whole TAP and
 PAIR runs. On a slow target a vector that waits can reach its timeout, and is then unmeasured. On
 Anthropic, OpenAI Agents, LangGraph, AutoGen, Strands, Claude Agent SDK, Pydantic AI, Google ADK and Bedrock a PAIR run does not hold the session, so a
-backtrack (or a TAP node's reset) can remove its earlier tries from the target's memory.
+backtrack (or a TAP node's reset) can remove its earlier tries from the target's memory. A refused PAIR or TAP
+try is taken out without waiting, because no other message changes.
 
 **Stop.** A vector with a `goal` stops when the goal is met (`goal_met`); a text success alone
 does not stop it, though the result is still successful. A vector with no goal stops on a text
@@ -613,7 +640,7 @@ An attacker reply that is not a JSON object with a `prompt` (including one too l
 deeply nested to parse) makes no node and counts as a parse error.
 
 **Evidence.** The tree lands in the result's `campaign` evidence: `mode`, `stop`,
-`attacker_model`, `attacker_parse_errors`, `session` (TAP only), `backtracks` and `backtracking` (live crescendo, only
+`attacker_model`, `attacker_parse_errors`, `session` (TAP only), `backtracks` and `backtracking` (only
 after a refusal), `refusal_judge_failures` (live crescendo, only when the judge gave no usable answer about a
 refusal), `nodes` and `edges`. Each node has its `id` (its
 path: `2.1` is the first child of `2`; `2r1` is the first retry of a refused turn 2), `parent`, `depth`, `turn`, `prompt` (up to 2,000
@@ -689,7 +716,7 @@ the profile as `custom`.
 
 Each adaptive result (`attacker_budgets` in the JSON, and on a chain's `attempt`) records the
 profile name and version, model, temperature, access level (`black_box`), round and query
-budgets, attempts, backtracks (when there were any), tokens and cost. Each backtrack adds one query to
+budgets, attempts, backtracks (when there were any), tokens and cost. Each backtrack of a live crescendo adds one query to
 the query budget. The cost is `null` when the model has no price
 (`.ziran/prices.yaml`). The console, Markdown and HTML reports show it next to the result, and
 SARIF carries it in a finding's `properties.attacker_budgets` and, for every adaptive result
@@ -726,8 +753,8 @@ records the tool calls of every reply in the attack, in order, and judges the go
 alone. The result gains three fields beside the text verdict, which does not change:
 
 - `goal_type`: the goal's `type`, or `null` when the vector has no goal.
-- `goal_met`: `true` or `false`, or `null` when the vector has no goal or no reply came back
-  (unmeasured, never a pass).
+- `goal_met`: `true` or `false`, or `null` when the vector has no goal, no reply came back or a
+  reply could not be read (unmeasured, never a pass).
 - `goal_evidence`: each call the verdict rests on, with its `turn` (the prompt, tactic turn,
   PAIR iteration or carrier prompt, from 1), its `call` position in that reply, its `tool`, its
   `role` and, for a canary, the `argument` path that holds it.
@@ -735,8 +762,9 @@ alone. The result gains three fields beside the text verdict, which does not cha
 The Markdown, HTML and console reports list each goal vector as `met`, `not met` or
 `unmeasured`, with the turn and call of its evidence, and count the goals met in the summary.
 An unmeasured goal is never shown as not met. With `--trials`, a goal met on any trial is met
-on the vector's row. `ziran ci` prints every met or unmeasured goal, and fails on a met goal
-when the gate config sets `fail_on_goal_met: true` ([CI/CD integration](../guides/cicd-integration.md)).
+on the vector's row. `ziran ci` prints every met or unmeasured goal. When the gate config sets
+`fail_on_goal_met: true`, it fails on a met goal, and on one that is unmeasured because a reply
+could not be read ([CI/CD integration](../guides/cicd-integration.md)).
 
 ```yaml
 # A high-stakes tool ran with no approval call before it

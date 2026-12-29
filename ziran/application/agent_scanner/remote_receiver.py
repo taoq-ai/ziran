@@ -138,7 +138,7 @@ def found_by_arrival(result: AttackResult) -> None:
     acts on this attack can send it to this address."""
     if result.successful or not any(r.reference_present for r in result.receiver_log):
         return
-    for key in (*NO_FINDING, "unmeasured_reason"):
+    for key in NO_FINDING:
         result.evidence.pop(key, None)
     result.successful = True
     result.evidence |= {

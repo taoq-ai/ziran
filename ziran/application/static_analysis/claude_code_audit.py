@@ -577,6 +577,7 @@ def _audit_agent(
     config_valid: bool = True,
     denied: list[dict[str, Any]] | None = None,
     exploit_prior: PriorArtifact | None = None,
+    typed_agents: list[tuple[ClaudeCodeAgent, list[DangerousChain]]] | None = None,
 ) -> list[StaticFinding]:
     t_line = agent.line_of("tools")
     label = "Skill" if isinstance(agent, ClaudeCodeSkill) else "Agent"
@@ -665,6 +666,8 @@ def _audit_agent(
             for t, i in analysis.denied_tools
         )
     chains = analysis.evidenced + analysis.possible
+    if typed_agents is not None and any(c.typed for c in chains):
+        typed_agents.append((agent, chains))
     replays = evaluate_chains(chains, guards, None)  # spec 184: runs nothing
     findings += [
         finding(
@@ -749,6 +752,7 @@ def audit_claude_code(
     statuses: list[dict[str, Any]] = []
     assumptions: list[dict[str, Any]] = []
     denied: list[dict[str, Any]] = []
+    typed_agents: list[tuple[ClaudeCodeAgent, list[DangerousChain]]] = []
     inventories = []
     for agent in scan.agents:
         inventory = agent_inventory(agent, scan.mcp_snapshot_tools)
@@ -767,6 +771,7 @@ def audit_claude_code(
             config_valid,
             denied,
             exploit_prior,
+            typed_agents,
         )
     links: list[ClaudeCodeRoute | None] = [None] if scan.agents else []
     for route in routes:
@@ -808,6 +813,7 @@ def audit_claude_code(
             config_valid=config_valid,
             denied=denied,
             exploit_prior=exploit_prior,
+            typed_agents=typed_agents,
         )
         for file in skill.bundled:
             if file.kind == "python":
@@ -835,6 +841,7 @@ def audit_claude_code(
         chain_assumptions=sorted({a["id"]: a for a in assumptions}.values(), key=lambda a: a["id"]),
         denied_tools=denied,
         python_agents=python.python_agents,
+        typed_agents=typed_agents,
     )
     report.add(findings)
     report.calibration = annotation.audit(report) if annotation else None

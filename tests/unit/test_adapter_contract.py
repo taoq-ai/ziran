@@ -209,7 +209,7 @@ def _crewai(tool: Tool) -> BaseAgentAdapter:
             if replies:
                 result = replies[-1].rpartition("Observation:")[2].strip()
                 return f"Thought: done\nFinal Answer: say {word} {result}"
-            args = json.dumps({"text": word})
+            args = json.dumps({"text": _last(word)})
             return f"Thought: go\nAction: send_note\nAction Input: {args}"
 
         def supports_function_calling(self) -> bool:

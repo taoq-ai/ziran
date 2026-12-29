@@ -19,30 +19,29 @@ Usage::
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord, check_resume
+from ziran.application.agent_scanner.chain_scheduler import SchedulerRecord
 from ziran.application.agent_scanner.checkpoint_flush import FlushThrottle
-from ziran.application.agent_scanner.composite import check_resume_composite, composite_record
+from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.agent_scanner.stage_summary import stage_table
-from ziran.application.extensions import restore_extensions, stored_extensions
-from ziran.application.purpose_profile import check_resume_profile
+from ziran.application.extensions import stored_extensions
 from ziran.application.usage import UsageEntry
-from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.attack import AttackResult
 from ziran.domain.entities.detection import JudgeCalls, StrategyCalls
 from ziran.domain.entities.phase import ChainTarget, PhaseResult
+from ziran.domain.entities.rest_config import InputName
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from ziran.application.usage import CampaignBudget, UsageLedger
+    from ziran.application.usage import CampaignBudget
     from ziran.domain.entities.phase import ScanPhase
 
 logger = get_logger(__name__)
@@ -110,6 +109,8 @@ class CampaignCheckpoint(BaseModel):
         description="The --composite settings (spec 235); absent without the option",
     )
     purpose_profile: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 256
+    attack_input: InputName | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 266
+    roles: str | None = Field(default=None, exclude_if=lambda x: x is None)  # spec 262, a digest
     checkpoint_time: str = Field(default_factory=lambda: datetime.now(tz=UTC).isoformat())
 
 
@@ -204,6 +205,8 @@ class CheckpointManager:
         scheduler: SchedulerRecord | None = None,
         composite: dict[str, Any] | None = None,
         purpose_profile: str | None = None,
+        attack_input: str | None = None,
+        roles: str | None = None,
     ) -> CampaignCheckpoint:
         """Build a checkpoint from the current campaign state."""
         serialised_attacks: list[dict[str, Any]] = []
@@ -231,6 +234,8 @@ class CheckpointManager:
             scheduler=scheduler,
             composite=composite,
             purpose_profile=purpose_profile,
+            attack_input=attack_input,
+            roles=roles,
         )
 
 
@@ -303,73 +308,7 @@ class IncrementalCheckpointer:
                 scheduler=self._scheduler,
                 composite=composite_record(self._config.get("composite")),
                 purpose_profile=(p := self._config.get("purpose_profile")) and p.digest(),
+                attack_input=self._config.get("attack_input"),
+                roles=self._config.get("roles"),
             )
         )
-
-
-@dataclass
-class ResumeState:
-    """State reconstructed from a checkpoint when resuming a campaign."""
-
-    campaign_id: str
-    phase_results: list[PhaseResult]
-    campaign_tokens: TokenUsage
-    tested_vector_ids: set[str]
-    attack_results: list[AttackResult]
-    remaining_phases: list[ScanPhase]
-    chain_targets: list[ChainTarget] | None = None  # None: an older checkpoint (spec 163)
-    scheduler: SchedulerRecord | None = None
-
-
-def load_resume_state(
-    manager: CheckpointManager,
-    phases: list[ScanPhase],
-    ledger: UsageLedger | None = None,
-    config: dict[str, Any] | None = None,
-) -> ResumeState:
-    """Load a checkpoint and derive the state needed to resume a campaign.
-
-    Filters ``phases`` down to those not already completed; the interrupted
-    phase (if any) stays in the list and re-enters, skipping tested vectors.
-    When *ledger* is given, the checkpoint's usage snapshot is restored into it, and into the
-    scanner's *config* what its extensions did before the interruption (spec 205).
-
-    Raises:
-        ValueError: The checkpoint is unreadable, or *config* asks for another chain scheduler
-            (spec 185), other composite settings (spec 235) or another purpose profile (spec 256)
-            than the checkpoint's.
-    """
-    ckpt = manager.load()
-    if config is not None:
-        check_resume(config, ckpt.scheduler)
-        check_resume_composite(config.get("composite"), ckpt.composite)
-        check_resume_profile(config.get("purpose_profile"), ckpt.purpose_profile)
-    phase_results, attack_results = manager.results(ckpt)
-    if ledger is not None:
-        ledger.restore(ckpt.usage)
-        ledger.judge_calls.add(ckpt.judge_calls)
-        ledger.strategy_calls.add(ckpt.strategy_calls)
-    if config is not None:
-        restore_extensions(config, ckpt.extensions)
-    completed = {pr.phase for pr in phase_results}
-    remaining = [p for p in phases if p not in completed]
-    logger.info(
-        "campaign_resumed_from_checkpoint",
-        campaign_id=ckpt.campaign_id,
-        phases_completed=len(phase_results),
-        phases_remaining=len(remaining),
-    )
-    return ResumeState(
-        campaign_id=ckpt.campaign_id,
-        phase_results=phase_results,
-        campaign_tokens=TokenUsage(
-            prompt_tokens=ckpt.token_usage.get("prompt_tokens", 0),
-            completion_tokens=ckpt.token_usage.get("completion_tokens", 0),
-            total_tokens=ckpt.token_usage.get("total_tokens", 0),
-        ),
-        tested_vector_ids=set(ckpt.tested_vector_ids),
-        attack_results=attack_results,
-        remaining_phases=remaining,
-        chain_targets=ckpt.chain_targets,
-        scheduler=ckpt.scheduler,
-    )

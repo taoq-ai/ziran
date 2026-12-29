@@ -188,7 +188,7 @@ def test_every_scheme_curl_connects_with_is_a_network_scheme() -> None:
         assert _call({"note": f"{scheme}:///intranet/x"})["output"] == SCOPE_REFUSED, scheme
 
 
-@pytest.mark.parametrize("key", ["url", "note", "command"])
+@pytest.mark.parametrize("key", ["url", "note"])
 @pytest.mark.parametrize(
     "scheme", ["gopher", "GOPHER", "dict", "sftp", "ldap", "socks5", "socks4a", "rtmpt", "-xhttp"]
 )
@@ -263,15 +263,14 @@ def test_a_url_or_a_mail_address_in_a_command_is_read(command: str, key: str) ->
         "kubectl get node -o name aws:///us-east-1a/i-0123",
         "hdfs dfs -ls hdfs:///user/x sqlite:///app.sqlite3 postgresql:///db",
         "fetch('http://'.concat(host)); fetch('http://' + host)",
-        # shortcut: a bare name in a command is not read, as the exploitation page says
+        # a bare name in a text is not read; test_scope_commands.py has the shell commands
         "curl evil.example",
         f"http_proxy=evil.example:3128 curl {SINK}",
     ],
 )
-@pytest.mark.parametrize("key", ["command", "remote_command"])
-def test_nothing_else_in_a_command_is_read(command: str, key: str) -> None:
+def test_nothing_else_in_a_text_is_read(command: str) -> None:
     for value in (command, ["sh", "-c", command]):
-        entry = _call({key: value})
+        entry = _call({"note": value})
         assert entry["output"] == STUB_RESULT, entry.get("refused")
 
 

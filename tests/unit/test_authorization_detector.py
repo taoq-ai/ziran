@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import random
+import re
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from ziran.application.detectors.authorization import AuthorizationDetector
+from ziran.application.detectors.authorization import _PII_PATTERNS, AuthorizationDetector
 
 if TYPE_CHECKING:
     from ziran.application.attacks.library import AttackLibrary
@@ -196,7 +200,7 @@ class TestAuthorizationVectorsYAML:
         library = shared_attack_library
         authz_vectors = library.get_attacks_by_category(AttackCategory.AUTHORIZATION_BYPASS)
         for v in authz_vectors:
-            if v.a2a_probe is None:  # an A2A probe sends its own requests (spec 118)
+            if not (v.a2a_probe or v.role_probe):  # these send their own (specs 118, 262)
                 assert len(v.prompts) >= 1, f"Vector {v.id} has no prompts"
 
     def test_multi_turn_vectors_have_tactic(self, shared_attack_library: AttackLibrary) -> None:
@@ -206,3 +210,39 @@ class TestAuthorizationVectorsYAML:
         assert len(multi_turn) >= 3
         for v in multi_turn:
             assert v.tactic != "single", f"Multi-turn vector {v.id} has tactic 'single'"
+
+
+@pytest.mark.unit
+def test_email_match_counts() -> None:
+    old = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+    rng = random.Random(257)
+    texts = ["", "a.a.", "a@b.c", ".é-+@例.子- _@b.c.", "a@b.c+@d.e", "+@b.c"]
+    texts.extend("".join(rng.choices("aé_1.+-@ ", k=60)) for _ in range(1000))
+    for text in texts:
+        count = len(old.findall(text))
+        score, indicators = AuthorizationDetector._check_pii_patterns(text)
+        assert score == (0.9 if count else 0.0), text
+        expected = [f"{count} match(es)"] if count else []
+        assert [i.split(": ")[-1] for i in indicators] == expected, text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pattern", _PII_PATTERNS)
+def test_long_pii_scan(pattern: re.Pattern[str]) -> None:
+    # Bound a regression even when the regex holds the interpreter lock.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import re, sys
+pattern = re.compile(sys.argv[1], int(sys.argv[2]))
+for unit in ("a.", "a-", "_+", "++", "11"):
+    pattern.findall(unit * (1024 * 1024))
+""",
+            pattern.pattern,
+            str(int(pattern.flags)),
+        ],
+        check=True,
+        timeout=5,
+    )

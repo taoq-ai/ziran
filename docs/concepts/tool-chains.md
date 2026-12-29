@@ -89,13 +89,18 @@ With typed chains (`ziran audit --typed-chains`), a shell scoped to a send comma
 role beside execution: `Bash` or `PowerShell` scoped to `curl`, `wget`, `gh`, `ssh`, `scp`, `rsync`, `npx`,
 bare `git` or `npm`, or `npm run`. So `Read -> Bash(curl:*)` is a `typed_data_exfiltration` chain. An
 unscoped shell (`Bash`, `Bash(*)`, `PowerShell`, or another client's shell name such as `runCommands`)
-takes the egress role only when the same agent also has a web or MCP tool: an `mcp__` tool, `WebFetch` or
-`WebSearch` (scoped or not), or a tool that maps to `http_request` or `browse_url`. So `Read, Bash, WebFetch`
+takes the egress role only when the same agent also has a web tool: `WebFetch` or `WebSearch` (scoped or
+not), or a tool that maps to `http_request` or `browse_url`. An `mcp__` tool does not count, because the network
+of its server says nothing about that of the shell. So `Read, Bash, WebFetch`
 gives `Read -> Bash` as a `typed_data_exfiltration` chain, while `Read, Bash` gives only a
 `typed_untrusted_execution` chain. A shell scoped to another command (`Bash(npm test:*)`,
-`Bash(git status:*)`) stays execution only. `WebSearch` is egress too (its
-query carries data out), and so is a tool that publishes an issue or a comment
+`Bash(git status:*)`) stays execution only. A tool that publishes an issue or a comment is egress too
 (`mcp__github__add_issue_comment`; deleting or closing one, or a comment on a pending review, is not).
+`WebSearch` is a possible way out: its query can carry data, but the tool sends it to a search provider only. So
+`Read -> WebSearch` is a possible chain. As a source of outside text `WebSearch` counts as before.
+An open shell without such a tool gives a possible chain, which `--judge-model` can
+[settle with a model](../reference/cli.md#a-model-for-the-open-shell), unless the project settings
+pre-approve only named commands of that shell or a `PreToolUse` hook applies to it.
 These roles are for the typed chains only: scan goals (`canary_egress`) keep the name rules.
 
 An unscoped `Bash` (or `Bash(*)`) tool is also reported on its own as a single-tool

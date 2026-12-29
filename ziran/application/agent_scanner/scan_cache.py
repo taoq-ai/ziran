@@ -36,8 +36,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ziran.application.agent_scanner.composite import composite_record
 from ziran.application.detectors.thresholds import DetectorThresholds
+from ziran.application.role_probe import pairs_in
 from ziran.domain.attempt_scope import attempt_scope
-from ziran.domain.entities.attack import AttackResult, TokenUsage
+from ziran.domain.entities.attack import AttackResult, TokenUsage, is_unmeasured
 from ziran.infrastructure.logging.logger import get_logger
 
 if TYPE_CHECKING:
@@ -85,6 +86,8 @@ class CacheContext(BaseModel):
     memory_persists: bool = False  # --memory-persists: two-session vectors run or skip (195)
     # --composite: its encodings and hint (spec 235); absent without it, so old keys stay
     composite: dict[str, Any] | None = Field(default=None, exclude_if=lambda x: x is None)
+    # the attacked input of a rest.body (spec 266), which the scanner sets; absent without one
+    attack_input: str | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class CacheEntry(BaseModel):
@@ -179,9 +182,11 @@ def is_cacheable(result: AttackResult) -> bool:
     attacker (specs 081, 128)."""
     if result.error is not None or {"pair", "campaign"} & result.evidence.keys():
         return False
-    if result.successful:
-        return True
-    return result.agent_response is not None and not result.evidence.get("prompt_errors")
+    if result.successful:  # an open pair of role and object is tried again (spec 262)
+        return all(p.outcome != "unmeasured" for p in pairs_in(result.evidence))
+    if result.agent_response is None or is_unmeasured(result):
+        return False
+    return not result.evidence.get("prompt_errors")
 
 
 def cache_disabled_reason(

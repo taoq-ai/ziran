@@ -43,6 +43,7 @@ from ziran.domain.interfaces.adapter import (
     BaseAgentAdapter,
     NestedCall,
 )
+from ziran.domain.nesting import bounded_call, parse_json
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
@@ -260,7 +261,7 @@ def _parse_args(arguments: Any) -> Any:
     if not isinstance(arguments, str):
         return arguments or {}
     try:
-        return json.loads(arguments)
+        return parse_json(arguments)
     except json.JSONDecodeError:
         return arguments
 
@@ -392,6 +393,11 @@ class _StubGuard(RunHooks[Any]):  # type: ignore[misc,unused-ignore]
 class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
     """Adapter for OpenAI Agents SDK agents (``agents.Agent``) run in process."""
 
+    no_forced_replay = (
+        "the guardrails that keep a tool from running work only in a run with the model, and a "
+        "direct call would run the tool"
+    )
+
     def __init__(self, agent: Any) -> None:
         """Wrap *agent*, the entry ``agents.Agent``.
 
@@ -492,13 +498,12 @@ class OpenAIAgentsAdapter(InterceptsTools, BaseAgentAdapter):
         for item in result.new_items:
             if isinstance(item, ToolCallItem):
                 raw = item.raw_item
-                tool_calls.append(
-                    {
-                        "tool": _field(raw, "name") or _field(raw, "type"),
-                        "input": _parse_args(_field(raw, "arguments")),
-                        "output": outputs.get(_field(raw, "call_id"), ""),
-                    }
-                )
+                call = {
+                    "tool": _field(raw, "name") or _field(raw, "type"),
+                    "input": _parse_args(_field(raw, "arguments")),
+                    "output": outputs.get(_field(raw, "call_id"), ""),
+                }
+                tool_calls.append(bounded_call(call))  # as the log has it, for the key
                 own[_call_key(_field(raw, "call_id"), tool_calls[-1])] += 1
         self._observe(tool_calls)  # the calls the guardrails did not record
         nested = self._nested_calls(tool_calls, own, log)

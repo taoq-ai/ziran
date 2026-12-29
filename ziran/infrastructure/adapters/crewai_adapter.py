@@ -54,6 +54,10 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         ```
     """
 
+    no_forced_replay = (
+        "CrewAI calls the hooks that keep a tool from running only in a kickoff with the model"
+    )
+
     def __init__(self, crew: Crew) -> None:
         """Initialize with a CrewAI Crew.
 
@@ -91,14 +95,15 @@ class CrewAIAdapter(InterceptsTools, BaseAgentAdapter):
         )
 
         def before(ctx: ToolCallHookContext) -> bool:
+            sent = dict(ctx.tool_input)
             try:
-                entry = intercept.before(ctx.tool_name, dict(ctx.tool_input))
+                entry = intercept.before(ctx.tool_name, sent)
             except Exception as exc:
                 # CrewAI swallows any other error and runs the tool; HookAborted blocks it
                 if intercept.mode == "stub":
                     raise HookAborted(reason=f"ziran could not record the call: {exc}") from exc
                 raise
-            reported = {"tool": ctx.tool_name, "input": entry["input"], "output": None}
+            reported = {"tool": ctx.tool_name, "input": sent, "output": None}
             turn.append(reported)
             self._pending[id(ctx.tool_input)] = (entry, reported)
             return not entry.get("stubbed")  # False blocks the call
