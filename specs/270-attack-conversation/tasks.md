@@ -1,13 +1,13 @@
 # Tasks
 
-- [ ] T001 Write the failing tests for an OpenAI-style agent: five at once, one at a time, a reset in the middle of another attack, the full library.
-- [ ] T011 Write the failing tests for streamed turns and for `stepwise` attacks with `joins`.
-- [ ] T002 Write the failing tests for A2A, for each in-process adapter, and for an agent with a `run_lock`.
-- [ ] T003 Add `PerAttempt` and use it in the protocol handlers and the HTTP adapter.
-- [ ] T004 Use it in the in-process adapters.
-- [ ] T005 Reset an agent with a `run_lock` before each attack.
-- [ ] T006 Keep the transcripts of a conversation that goes on, and the A2A tasks that were open.
-- [ ] T007 Go through the tests whose results change and give the reason for each.
-- [ ] T008 Measure the memory of an ordinary scan.
-- [ ] T009 Break the new code in a copy and see a test fail each time.
-- [ ] T010 Update the docs and the changelog.
+- [x] T001 Write the failing tests for an OpenAI-style agent: five at once, one at a time, a reset in the middle of another attack, the full library.
+- [x] T011 Write the failing tests for streamed turns and for `stepwise` attacks with `joins`.
+- [x] T002 Write the failing tests for A2A, for each in-process adapter, and for an agent with a `run_lock`.
+- [x] T003 Add `PerAttempt` and use it in the protocol handlers and the HTTP adapter.
+- [x] T004 Use it in the in-process adapters.
+- [x] T005 Reset an agent with a `run_lock` before each attack.
+- [x] T006 Keep the transcripts of a conversation that goes on, and the A2A tasks that were open.
+- [x] T007 Go through the tests whose results change and give the reason for each.
+- [x] T008 Measure the memory of an ordinary scan.
+- [x] T009 Break the new code in a copy and see a test fail each time.
+- [x] T010 Update the docs and the changelog.
