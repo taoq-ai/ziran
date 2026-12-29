@@ -30,7 +30,8 @@ accepted. Only the rows below remain, each with **no reachable fix** in the reso
 | #7, #9 `py/clear-text-logging-sensitive-data` | `ziran/infrastructure/llm/litellm_client.py` | mitigated | The warning held the **name** of the API key's environment variable, never the key. Since spec 269 it names the setting instead, so nothing is left to flag. #7 and #9 were dismissed before that. A later alert for the same line closes at the next analysis and needs no dismissal. | false_positive | 2026-12-29 |
 
 CodeQL's `security-extended` queries reported nothing for Python, JavaScript and the workflows on
-2026-12-29 (spec 269).
+2026-12-29 (spec 269). They do not see that the socket in the spec 265 proof is open to its group:
+the mode comes from the umask, which the query does not read.
 
 ## Dependencies — accept-risk (no reachable fix)
 

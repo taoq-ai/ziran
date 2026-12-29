@@ -50,14 +50,14 @@ jobs:
 
       - name: Verify tag is ancestor of main
         run: |
-          TAG_SHA=$(git rev-list -n1 "${{ env.RELEASE_TAG }}")
+          TAG_SHA=$(git rev-list -n1 "$RELEASE_TAG")
           if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
-            echo "::error::Tag ${{ env.RELEASE_TAG }} ($TAG_SHA) is NOT reachable from main."
+            echo "::error::Tag $RELEASE_TAG ($TAG_SHA) is NOT reachable from main."
             echo "::error::This likely means the release commit was orphaned by a force-push."
             echo "::error::Delete the tag and re-run release-please from main."
             exit 1
           fi
-          echo "✓ Tag ${{ env.RELEASE_TAG }} is reachable from main"
+          echo "✓ Tag $RELEASE_TAG is reachable from main"
 
   # ── Gate: full CI must pass before publishing ──────────────────────
   lint:

@@ -114,6 +114,7 @@ jobs:
         with:
           command: ci
           result-file: results.sarif
+          upload-sarif: "false"
           ziran-version: "."  # default sarif-output: a SARIF input skips the re-emit
         continue-on-error: true
 

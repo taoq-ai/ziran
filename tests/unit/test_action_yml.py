@@ -5,6 +5,7 @@ WUWEI and other consumers pin the action's input/output names and defaults.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -195,12 +196,17 @@ def test_a_missing_input_or_an_unknown_command_stops(
 
 def test_a_sarif_path_cannot_set_another_output(tmp_path: Path) -> None:
     path = "x.sarif\nstatus=passed"
-    (tmp_path / path).touch()
-    _, _, outputs = _run(_step("run"), tmp_path, result_file="r.json", sarif_output=path)
-    head, _, rest = outputs.partition("sarif_file<<")
-    mark, _, rest = rest.partition("\n")
-    assert rest == f"{path}\n{mark}\n"
-    assert head == "exit_code=0\nstatus=passed\n"
+    marks = set()
+    for cwd in (tmp_path / "one", tmp_path / "two"):
+        cwd.mkdir()
+        (cwd / path).touch()
+        _, _, outputs = _run(_step("run"), cwd, result_file="r.json", sarif_output=path)
+        head, _, rest = outputs.partition("sarif_file<<")
+        mark, _, rest = rest.partition("\n")
+        assert rest == f"{path}\n{mark}\n"
+        assert head == "exit_code=0\nstatus=passed\n"
+        marks.add(mark)
+    assert len(marks) == 2  # a path could hold a delimiter that is always the same
 
 
 def test_the_upload_can_be_switched_off() -> None:
@@ -209,11 +215,17 @@ def test_the_upload_can_be_switched_off() -> None:
     assert "inputs.upload-sarif != 'false'" in upload["if"]
 
 
-@pytest.mark.parametrize("path", COMPOSITES, ids=lambda p: p.parent.name)
-def test_no_script_holds_an_input_or_a_step_output(path: Path) -> None:
-    steps = yaml.safe_load(path.read_text())["runs"]["steps"]
-    for script in [step["run"] for step in steps if "run" in step]:
-        assert not re.findall(r"\$\{\{\s*(?:inputs|steps)\b.*", script), "pass it through env:"
+@pytest.mark.parametrize("path", [*COMPOSITES, *WORKFLOWS], ids=lambda p: p.name)
+def test_no_script_holds_text_from_outside(path: Path) -> None:
+    """The runner pastes an expression into the script, ``env.NAME`` like any other."""
+    outside = r"inputs|env|github\.event|github\.head_ref" + (
+        "|steps" if path in COMPOSITES else ""
+    )
+    document = yaml.safe_load(path.read_text())
+    for job in document.get("jobs", {"": document.get("runs")}).values():
+        for script in [step["run"] for step in job["steps"] if "run" in step]:
+            pasted = re.findall(rf"\$\{{\{{[^}}]*\b(?:{outside})\b.*", script)
+            assert not pasted, "pass it through env: and use the shell variable"
 
 
 @pytest.mark.parametrize("path", [*COMPOSITES, *WORKFLOWS], ids=lambda p: p.name)
@@ -223,22 +235,31 @@ def test_outside_actions_are_pinned_to_a_commit(path: Path) -> None:
             assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", ref), ref
 
 
-def test_a_push_clears_the_sample_findings() -> None:
+def test_a_push_clears_the_sample_findings(tmp_path: Path) -> None:
     """Every job of the self-test that uploads on a pull request uploads no result on a push."""
     jobs = yaml.safe_load((ROOT / ".github/workflows/action-test.yml").read_text())["jobs"]
     cleared = []
     for name, job in jobs.items():
-        uploads = [
-            step["with"]
-            for step in job["steps"]
-            if step.get("uses") == "./" and step["with"].get("upload-sarif")
+        runs = [step["with"] for step in job["steps"] if step.get("uses") == "./"]
+        samples = [
+            w for w in runs if w.get("sarif-output") != "" and w.get("upload-sarif") != "false"
         ]
-        assert all(w["upload-sarif"] == "${{ github.event_name != 'push' }}" for w in uploads)
         clear = [s for s in job["steps"] if "upload-sarif@" in s.get("uses", "")]
-        assert len(clear) == len(uploads)
-        for step in clear:
-            assert step["if"] == "github.event_name == 'push'"
-            assert "category" not in step["with"]
+        for sample, upload in zip(samples, clear, strict=True):
+            assert sample["upload-sarif"] == "${{ github.event_name != 'push' }}"
+            assert upload["if"] == "github.event_name == 'push'"
+            assert "category" not in upload["with"]
+            cwd = tmp_path / name
+            cwd.mkdir()
+            tool = {"driver": {"name": "ZIRAN"}}
+            report = {"runs": [{"tool": tool, "results": [{"ruleId": "BL001"}]}] * 2}
+            written = sample.get("sarif-output", ACTION["inputs"]["sarif-output"]["default"])
+            (cwd / written).write_text(json.dumps(report))
+            for step in job["steps"][: job["steps"].index(upload)]:
+                if step.get("if") == upload["if"]:
+                    subprocess.run(["bash", "-ec", step["run"]], cwd=cwd, timeout=30, check=True)
+            sent = json.loads((cwd / upload["with"]["sarif_file"]).read_text())
+            assert sent == {"runs": [{"tool": tool, "results": []}] * 2}
             cleared.append(name)
     # GitHub makes the category from the workflow path and the job id: a renamed job clears nothing
     assert cleared == ["test-ci-command", "test-audit-command", "test-audit-claude-code-plugin"]
