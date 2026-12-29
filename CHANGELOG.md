@@ -7,8 +7,9 @@
 - **Results of ordinary scans can change, so do not compare a new report with an older one attack by attack.** Before,
   a scan of an OpenAI-style agent held one conversation from start to end. An attack was sent with the prompts and
   replies of the attacks before it, and the turns of attacks that ran together were mixed. Now an attack is sent
-  with its own turns only. An attack that needed an earlier one no longer succeeds, and one that failed because
-  the agent was already wary can.
+  with its own turns only, also when the replies are streamed. An attack that needed an earlier one no longer
+  succeeds, and one that failed because the agent was already wary can. `--resume` keeps the results of the vectors
+  that an older version already ran, so start a new scan after the upgrade.
 - The same holds for A2A (a new context id for each attack) and for Anthropic, Bedrock, OpenAI Agents,
   LangGraph, Pydantic AI, Claude Agent SDK and function agents. AutoGen, Strands and Google ADK agents are reset before
   each attack.
@@ -19,6 +20,8 @@
   targets, and LangChain, CrewAI and AgentCore agents with a memory. See
   [One conversation for each attack](docs/guides/scanning-agents.md#one-conversation-for-each-attack).
 - The requests no longer grow with the scan, so a scan of an OpenAI-style agent sends fewer tokens and needs less memory.
+- The steps of a `stepwise` attack are one conversation, and no other attack's text is in it. So the data that such an
+  agent passes along the chain is what this attack read.
 - What discovery asked is in no attack's conversation. Each task of `--utility-tasks` has its own too.
 - **For authors of an adapter:** a scan calls `reset_state()` before each attack on an adapter with a `run_lock`.
   Nothing else changes for an adapter of your own.
