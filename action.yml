@@ -210,11 +210,12 @@ runs:
               exit 1
             fi
 
-            # Keep earlier reports, but only gate a report from this scan.
-            SCAN_DIR=ziran_results
-            if [ -d "$SCAN_DIR" ]; then
-              SCAN_DIR=$(mktemp -d ziran_results/scan.XXXXXXXX) || exit 1
-            fi
+            # Overlapping scans can share a workspace. Gate only this scan's files.
+            SCAN_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ziran.XXXXXXXX") || {
+              echo "::error::Could not create a temporary scan directory"
+              exit 1
+            }
+            trap 'rm -rf -- "$SCAN_DIR"' EXIT
             SCAN_ARGS=(
               "--framework=$ZIRAN_INPUT_FRAMEWORK"
               "--agent-path=$ZIRAN_INPUT_AGENT_PATH"
@@ -234,12 +235,18 @@ runs:
             RESULT_JSON=$(find "$SCAN_DIR" -type f -name 'campaign_*_report.json' | head -n1)
             if [ -z "$RESULT_JSON" ]; then
               echo "::error::Scan completed but no campaign result JSON was found"
+              ZIRAN_INPUT_SARIF=""
               [ "$EXIT_CODE" -eq 0 ] && EXIT_CODE=1
             else
               echo "::group::Running ZIRAN CI gate"
               ziran ci "${GATE_ARGS[@]}" -- "$RESULT_JSON"
               EXIT_CODE=$?
               echo "::endgroup::"
+            fi
+
+            if ! mkdir -p ziran_results || ! cp -R "${SCAN_DIR:?}/." ziran_results/; then
+              echo "::error::Could not copy scan results to ziran_results"
+              [ "$EXIT_CODE" -eq 0 ] && EXIT_CODE=1
             fi
             ;;
           ci)

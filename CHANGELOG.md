@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- The GitHub Action now fails if a scan writes no campaign report, even when an earlier report exists.
+### What can make a passing run fail
+
+- Workflows that passed when a GitHub Action scan wrote no campaign report now fail.
 
 ### A refusal that is followed by the answer
 
