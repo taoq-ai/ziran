@@ -23,6 +23,6 @@ Read across the spec, the plan, the tasks and the code of the branch. Tests are 
 | FR-010 | none | covered | `test_a_reset_in_one_attack_leaves_the_other_its_turns[claude-agent-sdk]` |
 | FR-011 | none | covered; the kit for adapters and the tests of chain bounds are unchanged | `tests/unit/test_adapter_contract.py`, `tests/unit/application/test_trials.py` |
 | FR-012 | none | covered with the attacks that a scan makes, five at once | `test_a_chain_of_steps_passes_on_what_its_own_attack_read` |
-| Existing tests | none | four held that attacks at the same time share a conversation, and two read it after their attack had ended; each now holds the new rule | `tests/unit/test_refused_tries.py`, `tests/unit/test_pydantic_ai_adapter.py`, `tests/unit/test_carrier_executor.py` |
+| Existing tests | none | four held that attacks at the same time share a conversation, two read it after their attack had ended, and one held that a proof of concept leaves out what discovery asked; each now holds the new rule | `tests/unit/test_refused_tries.py`, `tests/unit/test_pydantic_ai_adapter.py`, `tests/unit/test_carrier_executor.py`, `tests/integration/test_poc_replay_scan.py` |
 
 No finding is CRITICAL or HIGH.
