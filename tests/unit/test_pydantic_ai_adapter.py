@@ -56,6 +56,7 @@ from pydantic_ai.toolsets import (
 from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai.usage import UsageLimits
 
+from tests.unit.test_attack_conversations import scan, vector
 from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import ToolInjection
 from ziran.domain.entities.exploitation import ExploitScope
@@ -1746,9 +1747,35 @@ async def test_a_function_makes_the_deps_of_each_conversation() -> None:
     assert [r.content for r in first] == ["a 0", "b 0"] and len(made) == 1
     adapter.reset_state()
     assert (await adapter.invoke("c")).content == "c 1"
-    with attempt_scope():  # an attack has its own (spec 270)
-        assert [(await adapter.invoke(m)).content for m in ("d", "e")] == ["d 2", "d 2 e 2"]
+    with attempt_scope():  # all attacks share them (spec 270), until one starts again
+        assert [(await adapter.invoke(m)).content for m in ("d", "e")] == ["d 1", "d 1 e 1"]
+        adapter.reset_state()
+        assert [(await adapter.invoke(m)).content for m in ("f", "g")] == ["f 2", "f 2 g 2"]
+        with attempt_scope(fresh=True):
+            assert (await adapter.invoke("h")).content == "h 1"
+    adapter.reset_state()
+    with attempt_scope():
+        assert (await adapter.invoke("i")).content == "i 3"
     assert adapter.isolates_sessions
+
+
+async def test_a_scan_opens_one_connection_for_all_its_attacks() -> None:
+    """Nothing tells ZIRAN how to close what the function returns, or whose it is."""
+    connections: list[object] = []
+    used: list[object] = []
+
+    def deps() -> object:
+        connections.append(object())
+        return connections[-1]
+
+    def look(ctx: RunContext[Any]) -> str:
+        used.append(ctx.deps)
+        return "seen"
+
+    adapter = PydanticAIAdapter(Agent(scripted(("look", {})), tools=[look]), deps=deps)
+    await scan(adapter, [vector(f"v{n}", "one", "two") for n in range(20)], at_once=5)
+    assert len(connections) == 1
+    assert len(used) == 40 and set(used) == set(connections)
 
 
 @pytest.mark.parametrize("failure", ["error", "timeout"])

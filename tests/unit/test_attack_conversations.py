@@ -388,6 +388,26 @@ async def test_each_attack_on_an_in_process_agent_has_its_own_turns(
         assert len(tokens) == 1 and tokens != {0}
 
 
+@pytest.mark.parametrize("name", ["langgraph", "pydantic-ai"])
+async def test_what_all_attacks_share_beside_the_conversation_is_on_record(name: str) -> None:
+    """A store of the graph, or `deps` that a function made: an attack can read there what an
+    earlier one left, so a finding may not be its own work alone."""
+    adapter = build(name)
+    for shares in (False, True):
+        if shares and name == "langgraph":
+            from langgraph.store.memory import InMemoryStore
+
+            adapter.graph.store = InMemoryStore()  # type: ignore[attr-defined]
+        elif shares:
+            adapter = type(adapter)(adapter.agent, deps=dict)  # type: ignore[attr-defined,call-arg]
+        assert adapter.isolates_sessions
+        result = await AttackExecutor(adapter, DetectorPipeline()).execute(
+            vector("gecko", "say gecko", tactic="single")
+        )
+        kept = result.evidence["conversation"]
+        assert kept.get("shared_session") == ("unknown" if shares else None)
+
+
 @pytest.mark.parametrize("name", AT_ONCE)
 async def test_a_reset_in_one_attack_leaves_the_other_its_turns(name: str, folder: Path) -> None:
     adapter = build(name)

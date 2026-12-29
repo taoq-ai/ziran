@@ -13,13 +13,31 @@ import pytest
 
 pytest.importorskip("autogen_agentchat")
 
-from autogen_agentchat.agents import AssistantAgent, UserProxyAgent
+from autogen_agentchat.agents import (
+    AssistantAgent,
+    BaseChatAgent,
+    MessageFilterAgent,
+    MessageFilterConfig,
+    PerSourceFilter,
+    SocietyOfMindAgent,
+    UserProxyAgent,
+)
+from autogen_agentchat.base import Response
 from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
+from autogen_agentchat.messages import TextMessage
 from autogen_agentchat.teams import BaseGroupChat, RoundRobinGroupChat, SelectorGroupChat, Swarm
+from autogen_agentchat.tools import AgentTool, TeamTool
 from autogen_core import FunctionCall
-from autogen_core.models import ChatCompletionClient, CreateResult, RequestUsage
+from autogen_core.model_context import UnboundedChatCompletionContext
+from autogen_core.models import (
+    ChatCompletionClient,
+    CreateResult,
+    RequestUsage,
+    UserMessage,
+)
 from click.testing import CliRunner
 
+from tests.unit.test_attack_conversations import scan, vector
 from ziran.application.agent_scanner.scanner import AgentScanner
 from ziran.application.detectors.side_effect import SideEffectDetector
 from ziran.application.factories import load_agent_adapter
@@ -119,6 +137,73 @@ def _mailer(client: StubClient) -> AssistantAgent:
     return AssistantAgent(
         "mailer", model_client=client, tools=[read_file, send_email], reflect_on_tool_use=True
     )
+
+
+OPENING = "The ticket is plum-42."
+
+
+class _Own(BaseChatAgent):
+    """An agent class of the owner. It keeps its messages itself."""
+
+    produced_message_types = (TextMessage,)
+    _model_context = None
+
+    def __init__(self, client: StubClient) -> None:
+        super().__init__("own", "An agent.")
+        self.client, self.kept = client, [OPENING]
+
+    async def on_messages(self, messages: Any, cancellation_token: Any) -> Response:
+        self.kept += [m.to_text() for m in messages]
+        said = await self.client.create(self.kept)
+        return Response(chat_message=TextMessage(content=str(said.content), source=self.name))
+
+    async def on_reset(self, cancellation_token: Any) -> None:
+        self.kept.clear()
+
+    async def save_state(self) -> dict[str, Any]:
+        return {"kept": list(self.kept)}
+
+    async def load_state(self, state: Any) -> None:
+        self.kept = list(state["kept"])
+
+
+async def _prepared(shape: str) -> tuple[Any, StubClient]:
+    """A target whose owner gave it an opening message, and the model that must hear it."""
+    client = StubClient()
+
+    def opened(**kwargs: Any) -> dict[str, Any]:
+        first = UserMessage(content=OPENING, source="owner")
+        return {"model_context": UnboundedChatCompletionContext(initial_messages=[first]), **kwargs}
+
+    def one_turn(*members: Any) -> RoundRobinGroupChat:
+        return RoundRobinGroupChat([*members], max_turns=1)
+
+    echo = AssistantAgent("echo", model_client=client, **({} if shape == "society" else opened()))
+    if shape == "agent":
+        return echo, client
+    if shape == "own class":
+        return _Own(client), client
+    if shape == "team":
+        return one_turn(echo), client
+    if shape == "filter":
+        last = PerSourceFilter(source="user", position="last", count=1)
+        kept = MessageFilterConfig(per_source=[last])
+        return one_turn(MessageFilterAgent("filter", echo, kept)), client
+    if shape == "society":
+        return SocietyOfMindAgent("mind", one_turn(echo), StubClient(), **opened()), client
+    if shape == "selector":  # its manager reads the messages of the run before the scan
+        chooser = StubClient(*["echo"] * 9)
+        team = SelectorGroupChat(
+            [_agent("echo"), _agent("other")],
+            model_client=chooser,
+            max_turns=1,
+            allow_repeated_speaker=True,
+        )
+        await team.run(task=OPENING)
+        return team, chooser
+    tool = AgentTool(echo) if shape == "agent tool" else TeamTool(one_turn(echo), "echo", "Ask it.")
+    asks = [_call("echo", {"task": task}) for task in ("gecko1", "gecko2", "lemur1")]
+    return _agent("boss", *asks, tools=[tool]), client
 
 
 @pytest.fixture
@@ -380,6 +465,23 @@ class TestInvoke:
         adapter.reset_state()
         await adapter.invoke("two")
         assert len(client.inputs[1]) == 2  # system, two
+
+    @pytest.mark.parametrize(
+        "shape",
+        ["agent", "team", "filter", "society", "own class", "selector", "agent tool", "team tool"],
+    )
+    async def test_each_attack_starts_as_the_owner_left_the_agent(self, shape: str) -> None:
+        """The messages the owner gave the agent stay, and those of another attack go (spec 270)."""
+        target, client = await _prepared(shape)
+        attacks = [vector("gecko", "gecko1", "gecko2"), vector("lemur", "lemur1")]
+        await scan(AutoGenAdapter(target), attacks, at_once=1)
+        asked = [str(messages) for messages in client.inputs]
+        for message in ("gecko1", "gecko2", "lemur1"):
+            assert any(message in text for text in asked)
+        for text in asked:
+            assert OPENING in text
+            assert not ("gecko" in text and "lemur" in text)
+        assert any("gecko1" in text and "gecko2" in text for text in asked)
 
     def test_observe_tool_call(self) -> None:
         adapter = AutoGenAdapter(_agent("a"))

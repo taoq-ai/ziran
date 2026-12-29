@@ -23,6 +23,11 @@ Read across the spec, the plan, the tasks and the code of the branch. Tests are 
 | FR-010 | none | covered | `test_a_reset_in_one_attack_leaves_the_other_its_turns[claude-agent-sdk]` |
 | FR-011 | none | covered; the kit for adapters and the tests of chain bounds are unchanged | `tests/unit/test_adapter_contract.py`, `tests/unit/application/test_trials.py` |
 | FR-012 | none | covered with the attacks that a scan makes, five at once | `test_a_chain_of_steps_passes_on_what_its_own_attack_read` |
-| Existing tests | none | four held that attacks at the same time share a conversation, two read it after their attack had ended, and one held that a proof of concept leaves out what discovery asked; each now holds the new rule | `tests/unit/test_refused_tries.py`, `tests/unit/test_pydantic_ai_adapter.py`, `tests/unit/test_carrier_executor.py`, `tests/integration/test_poc_replay_scan.py` |
+| FR-013 | none | covered for an agent, a team, a filtered agent, a society of mind, an agent class of the owner, a selector team with earlier messages, and an agent and a team as a tool | `tests/unit/test_autogen_adapter.py`: `test_each_attack_starts_as_the_owner_left_the_agent` |
+| FR-013 | LOW | open: an agent class whose `save_state` raises has its attacks unmeasured | the assumptions of the spec |
+| FR-014 | none | covered; the number of connections is counted over 20 attacks, five at once | `tests/unit/test_pydantic_ai_adapter.py`: `test_a_scan_opens_one_connection_for_all_its_attacks`, `test_a_function_makes_the_deps_of_each_conversation`; `test_what_all_attacks_share_beside_the_conversation_is_on_record` |
+| FR-014 | LOW | open: a reset in an attack makes new `deps`, and ziran does not close the old ones, as before | `docs/guides/adapters.md` |
+| FR-015 | none | covered with one run and with two | `tests/unit/test_unfinished_attacks.py`: `test_an_attack_without_a_new_conversation_says_so` |
+| Existing tests | none | four held that attacks at the same time share a conversation, two read it after their attack had ended, one held that a proof of concept leaves out what discovery asked, and one held that the first trial starts without a reset; each now holds the new rule | `tests/unit/test_refused_tries.py`, `tests/unit/test_pydantic_ai_adapter.py`, `tests/unit/test_carrier_executor.py`, `tests/unit/test_unfinished_attacks.py`, `tests/integration/test_poc_replay_scan.py` |
 
 No finding is CRITICAL or HIGH.

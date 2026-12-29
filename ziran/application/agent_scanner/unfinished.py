@@ -48,9 +48,10 @@ async def finished(runner: TrialRunner, attack: AttackVector) -> AttackResult | 
         return unfinished(attack, runner.phase, "--attack-timeout", note)
     except Exception as exc:
         logger.exception("attack_execution_failed", vector_id=attack.id)
-        return unfinished(
-            attack, runner.phase, "error", f"The attack ended with {type(exc).__name__}"
-        )
+        note = f"The attack ended with {type(exc).__name__}"
+        if runner.log.missed.get(f"{attack.id}#{runner.trials - 1}") == "reset failed":
+            note += ": the reset before it failed"
+        return unfinished(attack, runner.phase, "error", note)
 
 
 def cut_short(

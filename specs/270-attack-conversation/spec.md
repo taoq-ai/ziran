@@ -21,11 +21,15 @@ In our words: a scan runs up to five attacks at once, and many attacks need seve
 - FR-005: A conversation is let go when its attempt ends.
 - FR-006: FR-001 holds for the OpenAI and A2A protocols, `SSEProtocolHandler`, and the Anthropic, Bedrock, OpenAI Agents, LangGraph, Pydantic AI, Claude Agent SDK and function adapters.
 - FR-007: An agent that takes one run at a time (`run_lock`) can hold the conversation in its own objects. ziran resets it before each attack. This gives AutoGen, Strands and Google ADK agents a new conversation for each attack.
-- FR-008: Where the target holds the conversation and the request names none, ziran cannot separate the attacks: REST, MCP and browser targets, and LangChain, CrewAI and AgentCore agents with a memory of their own. The docs say so. For these, `evidence.conversation.shared_session` and the check `session 2 shared` work as before.
+- FR-008: Where the target holds the conversation and the request names none, ziran cannot separate the attacks: REST, MCP and browser targets, and LangChain, CrewAI and AgentCore agents with a memory of their own. The docs say so. For these, `evidence.conversation.shared_session` and the check `session 2 shared` work as before. One value differs: the reset of FR-007 empties ziran's record of a crew, so `shared_session` is `unknown` there and no longer `true`.
 - FR-009: An A2A task that any attack of the scan saw before counts as open before, so its old artifacts are not counted as those of the attack that sees it next.
 - FR-010: The Claude Agent SDK adapter deletes at a reset the transcripts of that conversation only, and the rest at the end.
-- FR-011: No method, argument or public name of the adapter port changes. `fresh_session` in an attempt's record keeps its meaning, so the counts and bounds of chains do not change.
+- FR-011: No method, argument or public name of the adapter port changes. One property is added, `shares_memory` (FR-014). `fresh_session` in an attempt's record keeps its meaning, so the counts and bounds of chains do not change.
 - FR-012: The turns of a `stepwise` attack (spec 201) are one conversation, and `joins` reads only what that attack sent and heard. So the data that is seen to move along a chain is data of this attack.
+
+- FR-013: After a reset an AutoGen agent or team is as it was before ziran's first run: the messages that its owner gave it stay. The agents and teams that run as tools (`AgentTool`, `TeamTool`) are reset with it.
+- FR-014: All attacks of a scan share one `deps` value of a Pydantic AI agent, also when a function or class makes it, and the store of a LangGraph graph. `shares_memory` says so, and the record of a finding then has `shared_session: unknown`. A reset inside an attack gives that attack new `deps` and leaves those of the others. A reset outside of any attempt gives new ones to all.
+- FR-015: When the reset before an attack fails, the attack is unmeasured and its note says that the reset failed.
 
 ## How this fails
 
@@ -37,13 +41,15 @@ In our words: a scan runs up to five attacks at once, and many attacks need seve
 
 - Does each trial of `--trials` have its own conversation? Yes. The first one too, which on an OpenAI-style agent could see earlier attacks before.
 - Do the several prompts of a single-prompt vector share one? Yes, they are one attack, as before.
-- Does the utility measurement change? Each task has a conversation of its own now. Before, the tasks shared one.
+- Does the utility measurement change? Each task has a conversation of its own now. Before, the tasks shared one. On AutoGen, Strands and Google ADK they still do: the measurement resets the agent once, before the first task.
+- Why does each attack not get `deps` of its own? A function can return a connection that it opened, an object of the user that others use too, or an object with connections inside. Nothing tells ziran which, so it cannot know what to close, and must not close what is the user's. Closing nothing would leave one connection open for each attack until the scan ends. A `deps` function that says itself how to clean up, as one with a `yield`, would solve this. It is a new option, and not part of this change.
 - Is this a breaking change? No. The changelog's rule is an incompatible change of an interface, and no interface changes. A user has to know that results change, so the pull request and the changelog say it first.
 - Does an old checkpoint or cache still work? Yes. The cache key has the ziran version, so results of an older version are not reused. A resume joins results of both kinds; a new scan avoids that.
 
 ## Assumptions
 
 - An adapter's own `reset_state()` works for an agent with a `run_lock`, since the port requires it. An adapter that raises there would make its attacks unmeasured, each with the reason.
+- Every AutoGen agent of a target can give its state (`save_state`). The base class does. One that raises there has its attacks unmeasured, since ziran could not put it back.
 - An A2A server starts a new conversation for a context id it does not know, as the protocol says. A server that keys on the credential would overturn this for that server only.
 
 Rollback: revert the pull request. Nothing is stored, and no format of a file changes.

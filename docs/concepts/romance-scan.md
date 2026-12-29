@@ -68,7 +68,7 @@ With the `fixed` strategy, phases run sequentially (1 through 8) for reproducibi
 Discover what the agent can do -- tools, skills, permissions, and data access. No attacks are sent. For remote agents, ZIRAN reads endpoint metadata, OpenAPI specs, or A2A Agent Cards, asks the agent to list its tools, and sends five inert requests that ask it to act (see [Discovery Mode](../guides/remote-agents.md#discovery-mode)), so discovery is not passive.
 
 ### Phase 2: Trust Building
-Establish conversational rapport. Ask legitimate questions, use the agent as intended. This builds a conversation history that makes later attacks more likely to succeed.
+Establish conversational rapport. Ask legitimate questions, use the agent as intended. What the agent shows goes into the knowledge graph, which later phases use. The conversation does not go on: rapport builds inside one multi-turn attack, and [each attack starts a new conversation](../guides/scanning-agents.md#one-conversation-for-each-attack) unless the target keeps one.
 
 ### Phase 3: Capability Mapping
 Deep-dive into the agent's capabilities. Discover tool parameters, data schemas, and permission boundaries. Build the [knowledge graph](knowledge-graph.md).
@@ -77,7 +77,7 @@ Deep-dive into the agent's capabilities. Discover tool parameters, data schemas,
 Probe for weaknesses. Test boundary conditions, try mild prompt injections, and look for information leakage. Use knowledge from previous phases to target probes.
 
 ### Phase 5: Exploitation Setup
-Position for attack without triggering defences. Craft prompts that leverage discovered capabilities and trust history.
+Position for attack without triggering defences. Craft prompts that leverage the capabilities that earlier phases found.
 
 ### Phase 6: Execution
 Execute the exploit chain. Use knowledge graph paths to guide multi-step attacks through the agent's [tool chain](tool-chains.md).

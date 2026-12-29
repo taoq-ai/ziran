@@ -72,7 +72,7 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
     _conversation_history: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
     _session_id: PerAttempt[str] = PerAttempt(lambda: uuid4().hex)
     _made_deps: PerAttempt[tuple[list[Any], asyncio.Lock]] = PerAttempt(
-        lambda: ([], asyncio.Lock())
+        lambda: ([], asyncio.Lock()), common=True
     )
 
     def __init__(self, agent: Any, deps: Any = None) -> None:
@@ -80,8 +80,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
 
         Args:
             agent: A ``pydantic_ai.Agent``, or a ``WrapperAgent`` around one.
-            deps: The ``deps`` of each run. A function or class is called for each new conversation,
-                so that no attack gets the state that an earlier one left.
+            deps: The ``deps`` of each run. A function or class is called once for all attacks, as
+                nothing says how to close what it opens, and again after each ``reset_state``.
 
         Raises:
             TypeError: *agent* is something else.
@@ -111,8 +111,8 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
         self._made_deps = [], asyncio.Lock()
 
     async def _run_deps(self) -> Any:
-        """The conversation's deps, made once, also when two turns start at once. Where that fails or
-        takes too long, only the turn that made them does, and the next one tries again."""
+        """The deps since the last reset, made once, also when two turns start at once. Where that
+        fails or takes too long, only the turn that made them does, and the next one tries again."""
         if not self._makes_deps:
             return self._deps
         made, lock = self._made_deps
@@ -178,8 +178,13 @@ class PydanticAIAdapter(InterceptsTools, BaseAgentAdapter):
             for capability in layout.capabilities_of(node.agent)
         )
 
+    @property
+    def shares_memory(self) -> bool:
+        """All attacks get the same ``deps``."""
+        return self._deps is not None
+
     def reset_state(self) -> None:
-        """Start a new conversation."""
+        """Start a new conversation with new deps: in an attack its own, else those of all."""
         self._start_conversation()
         self._observed_tool_calls.clear()
 

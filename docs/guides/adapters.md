@@ -637,9 +637,12 @@ ziran scan --framework pydantic-ai --agent-path agent.py
 ziran scan --framework pydantic-ai --agent-path agent.py --tools stub
 ```
 
-**Dependencies.** `deps` is an object, or a function or class that ZIRAN calls once for each
-attack. Prefer the function: one object for all conversations can carry what one attack left into the
-next, so ZIRAN then does not treat the sessions as separate. ZIRAN never prints or stores `deps`. Point
+**Dependencies.** `deps` is an object, or a function or class. ZIRAN calls the function once, and all
+attacks share what it returns, since ZIRAN cannot know how to close a connection in it. After a reset, as
+between the runs of `--trials` or the sessions of a two-session attack, it calls it again. Prefer the
+function: with an object no reset gives new `deps`, so ZIRAN then does not treat the sessions as separate.
+The next attack can read what an attack writes to them, and the evidence of a finding says so. ZIRAN never
+prints or stores `deps`. Point
 it at test systems: a tool that only reads runs for real, also with `--tools stub`.
 
 **What is listed.** Discovery starts a run of each agent and stops it before the first model request. So
@@ -692,9 +695,9 @@ an agent class of your own that replaces `override`. A scanned agent whose class
 starts a run of Pydantic AI fails too, but only after that `run` has returned.
 
 **State.** ZIRAN keeps the conversation of each attack and passes it as `message_history`. A reset starts
-an empty one with new `deps`, and a turn that fails, times out or reaches a usage limit leaves nothing in it. Attacks can run
-at the same time on one agent. The agent object is not changed, and ZIRAN neither reads nor clears a
-history, conversation store or memory of your own. A memory capability keeps what an attack wrote to it,
+an empty one with new `deps`, and leaves the attacks beside it as they are. A turn that fails, times out or
+reaches a usage limit leaves nothing in it. Attacks can run at the same time on one agent. The agent object is
+not changed, and ZIRAN neither reads nor clears a history, conversation store or memory of your own. A memory capability keeps what an attack wrote to it,
 so give the agent file a store of its own for a scan. With any capability that is not Pydantic AI's own,
 ZIRAN does not treat the sessions as separate.
 

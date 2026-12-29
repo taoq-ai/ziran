@@ -127,12 +127,17 @@ holds depends on who keeps the conversation:
 |---|---|
 | HTTP with `protocol: openai`, Anthropic, `FunctionAdapter` | its own messages, which ZIRAN sends in full each time |
 | HTTP with `protocol: a2a` | its own context id. The server decides what it does with it |
-| OpenAI Agents, Pydantic AI | its own conversation, and with Pydantic AI its own `deps` when they are a function or class |
-| LangGraph | its own checkpointer thread |
+| OpenAI Agents | its own conversation |
+| Pydantic AI | its own conversation. All attacks share one `deps` |
+| LangGraph | its own checkpointer thread. All attacks share a store |
 | Bedrock, Claude Agent SDK | its own session |
 | AutoGen, Strands, Google ADK | the agent after a reset |
 | HTTP with `protocol: rest` or `mcp`, a browser target | what the target keeps. The request names no conversation, so ZIRAN cannot separate them |
 | LangChain, CrewAI, AgentCore | the agent as it is. A memory of its own is shared by all attacks |
+
+With AutoGen, the opening messages that you gave an agent are there for each attack, and an agent or team that
+runs as a tool (`AgentTool`, `TeamTool`) starts again too. For an agent class of your own, that holds for what
+its `save_state` returns.
 
 A server can also know the caller by a cookie, a credential or a fixed field of the target file. It then sees one
 user in every attack, whatever ZIRAN sends. A memory that outlives a session is shared by all attacks too. Start

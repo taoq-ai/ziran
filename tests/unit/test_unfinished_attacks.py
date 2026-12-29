@@ -153,6 +153,25 @@ async def test_an_attack_that_raises_is_unmeasured(
     )
 
 
+@pytest.mark.parametrize("trials", [1, 2])
+async def test_an_attack_without_a_new_conversation_says_so(crew: Crew, trials: int) -> None:
+    """The first of two trials reaches its time limit, and the reset before the second fails."""
+    scanner = _scanner(
+        crew, [_vector("slow", ScanPhase.EXECUTION)], attack_timeout=0.1, trials=trials
+    )
+    resets = []
+
+    def broken() -> None:
+        resets.append(1)
+        if len(resets) == trials:
+            raise RuntimeError("secret text")
+
+    scanner.adapter.reset_state = broken  # type: ignore[method-assign]
+    result = await scanner.run_campaign(phases=[ScanPhase.EXECUTION])
+    evidence = result.attack_results[0]["evidence"]
+    assert evidence["note"] == "The attack ended with RuntimeError: the reset before it failed"
+
+
 async def test_an_attacker_vector_without_phase_time_left_is_unmeasured() -> None:
     async def never(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError
@@ -246,12 +265,23 @@ async def test_a_resumed_scan_tries_a_cut_attack_again_and_keeps_the_phase_warni
 
 
 async def test_the_reset_of_a_trial_waits_for_the_stopped_kickoff(crew: Crew) -> None:
+    """Each trial starts after a reset (spec 270), and never while the last one still works."""
     scanner = _scanner(crew, [_vector("slow", ScanPhase.EXECUTION)], attack_timeout=0.1, trials=2)
-    busy: list[bool] = []
-    reset = scanner.adapter.reset_state
-    scanner.adapter.reset_state = lambda: (busy.append(crew.busy.locked()), reset())[1]  # type: ignore[method-assign]
+    seen: list[str] = []
+    kickoff, reset = crew.kickoff, scanner.adapter.reset_state
+
+    def watched(inputs: dict[str, Any]) -> str:
+        seen.append("start")
+        try:
+            return kickoff(inputs)
+        finally:
+            seen.append("end")
+
+    crew.kickoff = watched  # type: ignore[method-assign]
+    scanner.adapter.reset_state = lambda: (seen.append("reset"), reset())[1]  # type: ignore[method-assign]
     await scanner.run_campaign(phases=[ScanPhase.EXECUTION])
-    assert busy == [False]
+    assert seen[:5] == ["reset", "start", "end", "reset", "start"]
+    assert seen.count("reset") == 2
 
 
 def test_the_end_of_a_scan_does_not_wait_for_a_kickoff_that_hangs() -> None:

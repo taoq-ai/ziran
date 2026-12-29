@@ -178,10 +178,16 @@ _NO_ATTEMPT = Attempt()  # the key of the calls outside any attempt
 class PerAttempt(Generic[T]):
     """An attribute with a value for each attempt, made by *new* and dropped when the attempt is
     gone (spec 270). Calls outside any attempt share one value. So do all calls of an object for
-    which *when* is false."""
+    which *when* is false. With *common*, an attempt has that value too until it sets its own."""
 
-    def __init__(self, new: Callable[[], T], when: Callable[[Any], bool] | None = None) -> None:
-        self._new, self._when = new, when
+    def __init__(
+        self,
+        new: Callable[[], T],
+        when: Callable[[Any], bool] | None = None,
+        *,
+        common: bool = False,
+    ) -> None:
+        self._new, self._when, self._common = new, when, common
 
     def __set_name__(self, owner: type, name: str) -> None:
         self._name = name
@@ -193,6 +199,8 @@ class PerAttempt(Generic[T]):
 
     def __get__(self, holder: Any, owner: type) -> T:
         values, attempt = self._values(holder)
+        if self._common and attempt not in values:
+            attempt = _NO_ATTEMPT
         if attempt not in values:
             values.setdefault(attempt, self._new())  # two threads can come at once
         return values[attempt]

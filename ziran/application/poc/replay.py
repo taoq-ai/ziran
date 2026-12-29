@@ -98,7 +98,7 @@ def miss_note(result: AttackResult) -> str:
     return f"{refused or '.'} This script started a new session. The scan's session " + (
         "also held earlier messages, which it did not send."
         if shared is True
-        else "may have held earlier messages: the target keeps it, and ZIRAN cannot see them."
+        else "may have held what earlier attacks left: the target keeps that, and ZIRAN cannot see it."
     )
 
 

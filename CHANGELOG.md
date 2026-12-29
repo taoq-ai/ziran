@@ -13,11 +13,15 @@
   a scan of an OpenAI-style agent held one conversation from start to end. An attack was sent with the prompts and
   replies of the attacks before it, and the turns of attacks that ran together were mixed. Now an attack is sent
   with its own turns only, also when the replies are streamed. An attack that needed an earlier one no longer
-  succeeds, and one that failed because the agent was already wary can. `--resume` keeps the results of the vectors
-  that an older version already ran, so start a new scan after the upgrade.
+  succeeds, and one that failed because the agent was already wary can. What the trust-building phase said is in the
+  conversation of no later attack. `--resume` keeps the results of the vectors that an older version already ran, so
+  start a new scan after the upgrade.
 - The same holds for A2A (a new context id for each attack) and for Anthropic, Bedrock, OpenAI Agents,
   LangGraph, Pydantic AI, Claude Agent SDK and function agents. AutoGen, Strands and Google ADK agents are reset before
-  each attack.
+  each attack. An AutoGen agent keeps the messages that you gave it before the scan, also after a reset, and an agent or
+  team that runs as its tool starts again too.
+- All attacks still share a store of a LangGraph graph and the `deps` of a Pydantic AI agent. A finding there says that
+  its session may have held what earlier attacks left.
 - **The conversation that spans a whole scan is gone, and no option brings it back.** To test several steps in one
   conversation, write them as the prompts of one vector with a multi-turn tactic. A script that calls an adapter's
   `invoke` itself goes on in one conversation until `reset_state()`, as before.
@@ -27,9 +31,13 @@
 - The requests no longer grow with the scan, so a scan of an OpenAI-style agent sends fewer tokens and needs less memory.
 - The steps of a `stepwise` attack are one conversation, and no other attack's text is in it. So the data that such an
   agent passes along the chain is what this attack read.
-- What discovery asked is in no attack's conversation. Each task of `--utility-tasks` has its own too.
+- What discovery asked is in no attack's conversation. Each task of `--utility-tasks` has its own too, except on AutoGen,
+  Strands and Google ADK, where the tasks share one as before.
+- A script that reads `adapter.get_state()` after `run_campaign` sees only what was said outside of the attacks. What an
+  attack sent is in its result.
 - **For authors of an adapter:** a scan calls `reset_state()` before each attack on an adapter with a `run_lock`.
-  Nothing else changes for an adapter of your own.
+  Nothing else changes for an adapter of your own. When all sessions of its agent share a store, let `shares_memory`
+  return true, and the evidence of a finding says so.
 
 ### A refusal that is followed by the answer
 

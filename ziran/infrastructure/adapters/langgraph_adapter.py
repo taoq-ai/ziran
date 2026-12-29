@@ -468,6 +468,11 @@ class LangGraphAdapter(InterceptsLangChainTools, BaseAgentAdapter):
         """A reset starts a new checkpointer thread (spec 133)."""
         return True
 
+    @property
+    def shares_memory(self) -> bool:
+        """A store is one for all threads."""
+        return self.graph.store is not None
+
     def reset_state(self) -> None:
         """Clear history and observed calls and start a new checkpointer thread."""
         self._conversation_history.clear()

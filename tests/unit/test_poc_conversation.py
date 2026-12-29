@@ -608,7 +608,7 @@ def test_what_is_no_limit(tmp_path: Path, agent: _Agent) -> None:
     run = _run(tmp_path, agent, every)
     assert run.returncode == 1 and "Limit" not in run.stdout
     unseen = _run(tmp_path, agent, _result(conversation={"shared_session": "unknown"}))
-    assert unseen.returncode == 1 and "ZIRAN cannot see them" in unseen.stdout
+    assert unseen.returncode == 1 and "may have held what earlier attacks left" in unseen.stdout
     config = TargetConfig(url=agent.url, protocol="mcp", headers={"X-Key": "k"})
     script = PoCGenerator(tmp_path, target=config).generate_python_poc(_result(conversation={}))
     assert runpy.run_path(str(script))["LIMITS"] == []  # the adapter sends them

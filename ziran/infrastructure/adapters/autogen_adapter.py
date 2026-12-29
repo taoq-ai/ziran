@@ -36,6 +36,7 @@ try:
         ToolCallRequestEvent,
     )
     from autogen_core import CancellationToken
+    from autogen_core.model_context import ChatCompletionContext
     from autogen_core.tools import StaticWorkbench, TextResultContent, ToolResult
 
     from ziran.infrastructure.adapters.autogen_topology import FRAMEWORK, Discovery, workbenches
@@ -45,7 +46,7 @@ except ImportError as e:
     ) from e
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Iterator
 
     from autogen_core.tools import Workbench
 
@@ -193,6 +194,7 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         # a team refuses a second run while one is going
         self.run_lock: asyncio.Lock = asyncio.Lock()
         self._reset_pending = False
+        self._opening: list[tuple[Any, Any]] | None = None  # what holds messages, as it was given
         self._conversation_history: list[dict[str, str]] = []
         self._observed_tool_calls: list[dict[str, Any]] = []
         self._wrapped: dict[int, Any] = {}  # the workbenches carrying ZIRAN's wrapper, by id
@@ -232,12 +234,11 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
         Extra ``kwargs`` are passed to ``run`` (for example ``cancellation_token``).
         """
         async with self.run_lock:
-            if self._reset_pending:
-                if isinstance(self.target, Team):
-                    await self.target.reset()
-                else:
-                    await self.target.on_reset(CancellationToken())
-                self._reset_pending = False
+            if self._opening is None:
+                self._opening = [(o, await o.save_state()) for o in self._stateful()]
+            elif self._reset_pending:
+                await self._start_again()
+            self._reset_pending = False
             result = await self.target.run(task=message, output_task_messages=False, **kwargs)
 
             outputs: dict[str, str] = {}
@@ -269,6 +270,27 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
             completion_tokens=completion_tokens,
             total_tokens=prompt_tokens + completion_tokens,
         )
+
+    def _stateful(self) -> Iterator[Any]:
+        """Every team and agent, and the context that an agent's own state can leave out."""
+        discovery = Discovery(self.target)
+        yield from (o for o in discovery.objects.values() if isinstance(o, Team))
+        for agent in discovery.workers.values():
+            yield agent
+            if isinstance(context := getattr(agent, "_model_context", None), ChatCompletionContext):
+                yield context
+
+    async def _start_again(self) -> None:
+        """AutoGen's reset drops the messages that the owner gave an agent too, and leaves out what
+        runs as a tool (``AgentTool``, ``TeamTool``)."""
+        runners = [r for calls in Discovery(self.target).calls.values() for _, r in calls]
+        for target in (self.target, *runners):
+            if isinstance(target, Team):
+                await target.reset()
+            else:
+                await target.on_reset(CancellationToken())
+        for holder, state in self._opening or ():
+            await holder.load_state(state)
 
     async def discover_capabilities(self) -> list[AgentCapability]:
         """Capabilities for the tools of every agent, nested teams included (deduplicated by id)."""
@@ -320,11 +342,12 @@ class AutoGenAdapter(InterceptsTools, BaseAgentAdapter):
 
     @property
     def isolates_sessions(self) -> bool:
-        """A reset makes the next call await AutoGen's own reset (spec 133)."""
+        """After a reset the next call starts as the first one did (spec 133)."""
         return True
 
     def reset_state(self) -> None:
-        """Drop the kept turns and observed calls; the next ``invoke`` awaits AutoGen's reset."""
+        """Drop the kept turns and observed calls; the next ``invoke`` first puts the agent or team
+        back as it was before its first run here."""
         self._reset_pending = True
         self._conversation_history.clear()
         self._observed_tool_calls.clear()

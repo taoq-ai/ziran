@@ -11,3 +11,6 @@
 - [x] T008 Measure the memory of an ordinary scan.
 - [x] T009 Break the new code in a copy and see a test fail each time.
 - [x] T010 Update the docs and the changelog.
+- [x] T012 Share one `deps` value again, and count what a scan opens.
+- [x] T013 Keep the opening messages of an AutoGen agent, and reset the agents that run as its tools.
+- [x] T014 Put a shared store, shared `deps` and a failed reset on record.
