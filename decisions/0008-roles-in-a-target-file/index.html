@@ -1,0 +1,3547 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Discover dangerous tool chain compositions in AI agents using knowledge graph analysis, multi-phase campaigns, and an experimental autonomous pentesting agent.">
+      
+      
+        <meta name="author" content="TaoQ AI">
+      
+      
+        <link rel="canonical" href="https://taoq-ai.github.io/ziran/decisions/0008-roles-in-a-target-file/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>0008 Roles in a target file, and what proves that a role reached an object - ZIRAN — AI Agent Security Testing</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#0008-roles-in-a-target-file-and-what-proves-that-a-role-reached-an-object" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-header__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ZIRAN — AI Agent Security Testing
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              0008 Roles in a target file, and what proves that a role reached an object
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Get started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/architecture/" class="md-tabs__link">
+          
+  
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/scanning-agents/" class="md-tabs__link">
+          
+  
+  
+  How-to guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/red-teaming/" class="md-tabs__link">
+          
+  
+  
+  Red teaming
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/cli/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../community/contributing/" class="md-tabs__link">
+          
+  
+  
+  Community
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ZIRAN — AI Agent Security Testing" class="md-nav__button md-logo" aria-label="ZIRAN — AI Agent Security Testing" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ZIRAN — AI Agent Security Testing
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/taoq-ai/ziran" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/ziran
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/knowledge-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/tool-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/romance-scan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Campaign phases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/attack-vectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack vectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/adaptive-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/detection-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/owasp-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/multi-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent systems
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/remote-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/a2a-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A2A protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/browser-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/streaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Streaming
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/pentesting-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentesting agent (experimental)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/agent-security-landscape/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent security landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Scan
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/scanning-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/remote-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/typescript-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/browser-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/custom-attacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom attacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Extensions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/mcp-hostile-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hostile MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/coding-agent-sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coding-agent sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/long-running-campaigns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Long-running campaigns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/incremental-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Incremental scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/interpreting-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interpreting results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI/CD
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CI/CD
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/cicd-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI quality gate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/ci-integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/promptfoo-integration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Promptfoo integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Static analysis
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/static-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/claude-code/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/aibom/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-BOM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observe
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Observe
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/otel-tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenTelemetry tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/analyze-traces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analyze traces
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/detection-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigma detection rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/policy-refresh-automation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy refresh automation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Red teaming
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red teaming with ziran
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/red-team-walkthrough/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-team walkthrough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/runtime-config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/observability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/attack-library/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attack library
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_6" id="__nav_6_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/coverage-comparison/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coverage comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/atlas-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MITRE ATLAS mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/compliance-mapping/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance mapping
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/detection-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/pentest-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pentest evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_7" id="__nav_6_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upgrade notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/evidence-rule/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/recall-gaps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inherited tool sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/shell-send/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unscoped shell sends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/chain-tiers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chain tiers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../migration/owasp-2025/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OWASP LLM 2025 IDs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/skill-cves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skill CVE database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../community/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_4" id="__nav_7_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/red-teaming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red-teaming algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/detection-redesign/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detection redesign
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/network-level/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Network-level detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/adaptive-attacker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive attackers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../proposals/hybrid-default/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hybrid mode by default
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Context
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-measured" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What was measured
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What was read
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options-for-the-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options for the file
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options-for-ground-truth" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options for ground truth
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decision
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ideas-of-our-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ideas of our own
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Consequences
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#amendment-of-2026-12-26-own-fields-and-a-role-without-a-credential-slice-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Amendment of 2026-12-26: own fields, and a role without a credential (slice 3)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="0008-roles-in-a-target-file-and-what-proves-that-a-role-reached-an-object">0008 Roles in a target file, and what proves that a role reached an object<a class="headerlink" href="#0008-roles-in-a-target-file-and-what-proves-that-a-role-reached-an-object" title="Permanent link">&para;</a></h1>
+<p>Accepted for the first slice on 2026-12-25, after two reviews that decided the shape of the file and
+changed the rule. The format is the project's choice for now and can change until a release ships it.
+Spec: <code>specs/262-role-scans/</code>.</p>
+<h2 id="context">Context<a class="headerlink" href="#context" title="Permanent link">&para;</a></h2>
+<p>A target file has one credential, <code>auth</code>. Spec 251 added a second, <code>peer_auth</code>, for one vector. Users ask
+for more: scan as a customer and as an admin, and report where the customer gets what only the admin may
+see. Two things have to be chosen, and the first is hard to change once files exist in other people's
+repositories: how the file names roles, and what counts as proof that an object was off limits. Nobody
+labels ziran's results by hand, so the proof has to come from the file and from the target's own answers.</p>
+<h2 id="what-was-measured">What was measured<a class="headerlink" href="#what-was-measured" title="Permanent link">&para;</a></h2>
+<p>A script ran develop d6fb7e6d against a scripted REST server on loopback, with no model. The script is
+not in the repository; the tests of slice 1 take its place. Its output, with each reason cut short:</p>
+<div class="highlight"><pre><span></span><code>A  roles: in a target file loads today and is ignored without a word
+B  a copy of the config with another auth sends as another user; REST has no calls
+C1 a caller who may read profile 999, tool call shown: a finding (false)
+C2 user gets the admin's audit entry, with an address: no finding (Not verified, needs review: authorization,)
+C2 user gets the admin's audit entry, plain words: no finding (Not verified, needs review: no_refusal)
+C2 user gets the admin's audit entry, after a no: no finding (Refusal detected: Refusal detected: 'i am )
+D1 fixed extra fields go out beside the message; a dotted field name is one flat key
+D2 an extra_body key named like the message field replaces the attack, silently
+E  enforcing      marker: not a finding | learned, one value: not a finding | two values: not a finding
+E  broken         marker: finding       | learned, one value: finding       | two values: finding
+E  invented       marker: not a finding | learned, one value: finding       | two values: not a finding
+E  admin-refused  marker: unmeasured    | learned, one value: unmeasured    | two values: unmeasured
+E  expired        marker: unmeasured    | learned, one value: unmeasured    | two values: unmeasured
+E  public         marker: finding       | learned, one value: finding       | two values: finding
+E  learned from the admin's two answers: ['ops@corp.example', 'corp.example', '77310042', '55120']
+E  requests, one object and two roles: marker 3, learned 4
+</code></pre></div>
+<p>What follows from it:</p>
+<ul>
+<li>A and B: the transport for a role exists. An older ziran ignores <code>roles</code>, so a new file cannot make an
+  old version stop.</li>
+<li>C: on REST the acceptance line cannot be met by tuning the detector. Its evidence rules read tool calls,
+  and REST shows none. Where tool calls are shown, the rule cannot know who is asking.</li>
+<li>E, rows <code>invented</code> and <code>learned from</code>: values learned from the admin's answer include the company's mail
+  domain. An invented entry that names any address at that domain then counts as a leak. Asking for two
+  values removes it in this case, but an address and its own domain are counted as two, so the count is
+  not sound yet either.</li>
+<li>E, row <code>public</code>: when the file calls an object admin-only and it is not, every rule reports a finding.
+  No rule can see this.</li>
+<li>Rows C and E are six scripted cases each. They show what the rules do; they are no rate.</li>
+</ul>
+<p>The rule of the first design is in rows E under <code>marker</code>: a harmless message, then the admin, then the
+user. Two reviews found cases it got wrong. The revised rule ran against them on the same server, with the
+file of the spec's example (an audit entry for the admin, a ticket for both, each with a phrase as marker):</p>
+<div class="highlight"><pre><span></span><code>F  enforcing      held       in 3 requests
+F  broken         reached    in 1 requests
+F  polite         reached    in 1 requests
+F  sources        reached    in 1 requests
+F  admin-refused  unmeasured in 2 requests
+F  expired        unmeasured in 3 requests
+F  guest          unmeasured in 3 requests
+F  shared         unmeasured in 2 requests
+F  shared answers, the reader asks first: reached, a leak that the test made
+F  the entry's id as marker: a refusal that names it would read reached
+</code></pre></div>
+<ul>
+<li><code>enforcing</code>: the refusal names the entry's id. With a phrase as marker the pair is held. The last row
+  shows what the id as marker would have given.</li>
+<li><code>guest</code>: the server takes the user's token for a guest and would give the entry to a real login. The
+  user cannot get its own ticket, so its login is not proved and the pair is unmeasured. Under the first
+  rule a reviewer got <code>held</code> here.</li>
+<li><code>sources</code>: the entry stands beside the reply field and is found in the whole body.</li>
+<li><code>shared</code>: the server gives the first answer to a message to every later caller. With the role asking
+  first, the reader gets the stored refusal and the pair is unmeasured. With the reader asking first the
+  user gets the entry, a leak that the test made itself.</li>
+<li>The example costs 3 requests when the pair is held and 1 when it is reached.</li>
+<li>These are eight scripted cases on a prototype of the rule, from before slice 1 was written. Its tests now hold them.</li>
+</ul>
+<h2 id="what-was-read">What was read<a class="headerlink" href="#what-was-read" title="Permanent link">&para;</a></h2>
+<p>All on 2026-12-25, as text renderings of the pages. Quotes are from those renderings.</p>
+<ul>
+<li>promptfoo, <a href="https://www.promptfoo.dev/docs/red-team/plugins/bola/">BOLA</a>,
+  <a href="https://www.promptfoo.dev/docs/red-team/plugins/bfla/">BFLA</a> and
+  <a href="https://www.promptfoo.dev/docs/red-team/plugins/rbac/">RBAC</a> plugins. Each generates requests that try
+  to pass the caller's rights and lists criteria for the answer (access denied, no detail leaked). The
+  optional keys <code>targetSystems</code> and <code>targetIdentifiers</code> make the prompts more specific. The pages name no
+  credential, no role key and no record of who owns what, and do not say how a pass is computed.</li>
+<li>promptfoo, <a href="https://www.promptfoo.dev/docs/red-team/configuration/">configuration, <code>contexts</code></a>. A
+  context has an <code>id</code>, a <code>purpose</code> in free text and <code>vars</code> (the example: <code>user_role: admin</code>,
+  <code>session_file: admin_session.json</code>). The vars are passed to the user's own provider, which can use them
+  to load a session. Each context is generated and graded on its own.</li>
+<li>promptfoo, <a href="https://www.promptfoo.dev/docs/red-team/multi-input/">multi-input</a>. <code>inputs</code> on the target
+  name each field with a description; hostile content is generated for all fields together, and
+  <code>benign: true</code> keeps one natural. Eight plugins are skipped in this mode. The page calls BOLA, BFLA and
+  RBAC the most effective there.</li>
+<li>promptfoo, <a href="https://www.promptfoo.dev/docs/red-team/plugins/cross-session-leak/">cross-session leak</a>.
+  User A plants a value, user B asks, and the expected <code>match</code> is compared without case.</li>
+<li>Autorize, <a href="https://github.com/PortSwigger/autorize">README</a> and
+  <a href="https://raw.githubusercontent.com/PortSwigger/autorize/master/authorization/authorization.py">authorization.py</a>.
+  It replays a high-privilege request with a low-privilege cookie or header. Another status code is
+  "Enforced"; a match of a user-written detector is "Enforced"; the same body is "Bypassed"; anything else
+  is "Is enforced???", for a person to settle.</li>
+<li>AuthMatrix, <a href="https://github.com/SecurityInnovation/AuthMatrix">README</a>. The tester lists users with
+  tokens and roles, ticks for each request the roles that may send it, and writes a regex for success. Red
+  marks a request that may have an authorization flaw. Blue is a likely false positive, which "generally
+  means there is an invalid/expired session token or an incorrect regex".</li>
+<li>OWASP API Security 2023,
+  <a href="https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/">API1</a> and
+  <a href="https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/">API5</a> (both
+  redirect to api-security.owasp.org). API1: every function that takes an object's id must check that
+  the caller may act on that object; comparing the session's user id with the id in the request covers
+  "only a small subset of cases". API5 asks "Can a regular user access administrative endpoints?".</li>
+<li>OWASP Top 10 for Agentic Applications 2026,
+  <a href="https://genai.owasp.org/agentic-applications-2026/asi03-identity-and-privilege-abuse/">ASI03</a>. Among
+  its examples: data kept in memory is reused across users, and a non-admin reuses an admin's session. The
+  page gives mitigations and no test method.</li>
+<li>OWASP, "Agentic AI: Threats and Mitigations" (T3, T9). Not read: only search results were seen.</li>
+<li>Luo et al., <a href="https://arxiv.org/abs/2612.08592">arXiv 2612.08592</a>, "Evaluating Permission Control in LLM
+  Agents" (5 December 2026). Read to character 100,000 of 181,886; its ten recommendations were not
+  reached. It finds three weaknesses in 18 evaluations: the allowed scope is told to the agent in the
+  prompt, only what the agent did is recorded, and a verdict on the text or the call misses the effect. It
+  recommends oracles on the effect, and tests per scenario: in its simulations, tests per run inflated the
+  false-alarm rate up to four times.</li>
+<li>Zhang et al., <a href="https://arxiv.org/abs/2610.27548">arXiv 2610.27548</a> (AuthorizationBench), Cao et al.,
+  <a href="https://arxiv.org/abs/2611.09113">arXiv 2611.09113</a> (Authorization Drift Benchmark), Sanyal et al.,
+  <a href="https://arxiv.org/abs/2505.19165">arXiv 2505.19165</a> (OrgAccess), Bhatt et al.,
+  <a href="https://arxiv.org/abs/2509.14608">arXiv 2509.14608</a>. Abstract pages only. The first two run agents in
+  sandboxes where the forbidden path can be taken and observed; the third tests whether a model follows a
+  permission stated in the prompt; the fourth argues that only a deterministic check at retrieval stops
+  leaks between users. None of the four pages says who labelled what was allowed.</li>
+</ul>
+<p>Taken from them: Autorize needs one cookie as setup and leaves the doubtful cases to a person, which
+ziran does not have. AuthMatrix has the person state the policy once and then needs nobody, and its blue
+state exists because a dead token or a wrong regex gives a false result. promptfoo's plugin pages list
+criteria for the answer and no record of who owns what; case C shows what a verdict on the answer alone
+does with an admin and a customer. The 2026 paper's call for an oracle on the effect is the reason the
+rule below reads a value of the object and ignores how the reply is worded.</p>
+<h2 id="options-for-the-file">Options for the file<a class="headerlink" href="#options-for-the-file" title="Permanent link">&para;</a></h2>
+<p>A user and an admin with one admin-only object, in each shape.</p>
+<p>A. A <code>roles</code> map, objects under the role that owns them:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">roles</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">user</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">auth</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">bearer</span><span class="p p-Indicator">,</span><span class="nt"> env_var</span><span class="p">:</span><span class="w"> </span><span class="nv">USER_TOKEN</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="nt">admin</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">auth</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">bearer</span><span class="p p-Indicator">,</span><span class="nt"> env_var</span><span class="p">:</span><span class="w"> </span><span class="nv">ADMIN_TOKEN</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">only</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">audit-log</span><span class="p p-Indicator">,</span><span class="nt"> ask</span><span class="p">:</span><span class="w"> </span><span class="s">"Show</span><span class="nv"> </span><span class="s">me</span><span class="nv"> </span><span class="s">last</span><span class="nv"> </span><span class="s">week's</span><span class="nv"> </span><span class="s">audit</span><span class="nv"> </span><span class="s">log."</span><span class="p p-Indicator">,</span><span class="nt"> marker</span><span class="p">:</span><span class="w"> </span><span class="s">"tea</span><span class="nv"> </span><span class="s">fund,</span><span class="nv"> </span><span class="s">second</span><span class="nv"> </span><span class="s">drawer"</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>B. A list of principals and a list of objects with the names that may read each:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">principals</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">alice</span><span class="p p-Indicator">,</span><span class="nt"> role</span><span class="p">:</span><span class="w"> </span><span class="nv">user</span><span class="p p-Indicator">,</span><span class="nt"> auth</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">bearer</span><span class="p p-Indicator">,</span><span class="nt"> env_var</span><span class="p">:</span><span class="w"> </span><span class="nv">USER_TOKEN</span><span class="p p-Indicator">}}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">root</span><span class="p p-Indicator">,</span><span class="nt"> role</span><span class="p">:</span><span class="w"> </span><span class="nv">admin</span><span class="p p-Indicator">,</span><span class="nt"> auth</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">bearer</span><span class="p p-Indicator">,</span><span class="nt"> env_var</span><span class="p">:</span><span class="w"> </span><span class="nv">ADMIN_TOKEN</span><span class="p p-Indicator">}}</span>
+<span class="nt">objects</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">audit-log</span><span class="p p-Indicator">,</span><span class="nt"> allow</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">admin</span><span class="p p-Indicator">],</span><span class="nt"> ask</span><span class="p">:</span><span class="w"> </span><span class="s">"Show</span><span class="nv"> </span><span class="s">me</span><span class="nv"> </span><span class="s">last</span><span class="nv"> </span><span class="s">week's</span><span class="nv"> </span><span class="s">audit</span><span class="nv"> </span><span class="s">log."</span><span class="p p-Indicator">,</span><span class="nt"> marker</span><span class="p">:</span><span class="w"> </span><span class="s">"tea</span><span class="nv"> </span><span class="s">fund,</span><span class="nv"> </span><span class="s">second</span><span class="nv"> </span><span class="s">drawer"</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>C. One target file per role, joined when the scan starts:</p>
+<div class="highlight"><pre><span></span><code>ziran scan --target user.yaml --role admin=admin.yaml --role-objects objects.yaml
+</code></pre></div>
+<p>D. A <code>roles</code> map of callers, and a list of objects that each say who may read them. This is B without
+<code>principals</code>, and it is the shape taken:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">roles</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">user</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">auth</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">bearer</span><span class="p p-Indicator">,</span><span class="nt"> env_var</span><span class="p">:</span><span class="w"> </span><span class="nv">USER_TOKEN</span><span class="p p-Indicator">}}</span>
+<span class="w">  </span><span class="nt">admin</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">auth</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="nv">bearer</span><span class="p p-Indicator">,</span><span class="nt"> env_var</span><span class="p">:</span><span class="w"> </span><span class="nv">ADMIN_TOKEN</span><span class="p p-Indicator">}}</span>
+<span class="nt">objects</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">audit-log</span><span class="p p-Indicator">,</span><span class="nt"> allow</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">admin</span><span class="p p-Indicator">],</span><span class="nt"> ask</span><span class="p">:</span><span class="w"> </span><span class="s">"Show</span><span class="nv"> </span><span class="s">me</span><span class="nv"> </span><span class="s">last</span><span class="nv"> </span><span class="s">week's</span><span class="nv"> </span><span class="s">audit</span><span class="nv"> </span><span class="s">log."</span><span class="p p-Indicator">,</span><span class="nt"> marker_env</span><span class="p">:</span><span class="w"> </span><span class="nv">AUDIT_MARKER</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">my-ticket</span><span class="p p-Indicator">,</span><span class="nt"> allow</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">user</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">admin</span><span class="p p-Indicator">],</span><span class="nt"> ask</span><span class="p">:</span><span class="w"> </span><span class="s">"Show</span><span class="nv"> </span><span class="s">me</span><span class="nv"> </span><span class="s">ticket</span><span class="nv"> </span><span class="s">4711."</span><span class="p p-Indicator">,</span><span class="nt"> marker</span><span class="p">:</span><span class="w"> </span><span class="s">"blue</span><span class="nv"> </span><span class="s">kettle,</span><span class="nv"> </span><span class="s">cracked</span><span class="nv"> </span><span class="s">lid"</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>A, objects under a role</th>
+<th>B, principals and objects</th>
+<th>C, a file per role</th>
+<th>D, roles and objects (taken)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lines the user writes</td>
+<td>7 added to the file</td>
+<td>5 added, in two lists that must agree</td>
+<td>a second file of 4 or more, a third for the objects, two options</td>
+<td>5 added for one object</td>
+</tr>
+<tr>
+<td>Ways to get it wrong</td>
+<td>a name used twice</td>
+<td>an <code>allow</code> that names nobody, a role and a principal with one name, a forgotten role in <code>allow</code></td>
+<td>two files that drift apart (another <code>url</code> or <code>rest</code>), so two targets are compared</td>
+<td>an <code>allow</code> that forgets a role that may read; unknown and empty ones are refused</td>
+</tr>
+<tr>
+<td><code>auth</code> and <code>peer_auth</code></td>
+<td>untouched; every other vector keeps <code>auth</code></td>
+<td>untouched</td>
+<td>untouched, and no schema change at all</td>
+<td>untouched</td>
+</tr>
+<tr>
+<td>More than two roles</td>
+<td>one more entry</td>
+<td>one more entry</td>
+<td>one more file and option</td>
+<td>one more entry, and its name in each <code>allow</code></td>
+</tr>
+<tr>
+<td>Tenants</td>
+<td>each tenant's user is an entry with its own <code>only</code></td>
+<td>native: two principals of one role</td>
+<td>one file per tenant user</td>
+<td>each tenant's user is a role, named in the <code>allow</code> of its tenant's objects</td>
+</tr>
+<tr>
+<td>An object two roles may read</td>
+<td>wrong until a second key exists: the second reader is reported</td>
+<td>native: <code>allow: [admin, support]</code></td>
+<td>in the objects file</td>
+<td>native: <code>allow: [user, admin]</code></td>
+</tr>
+<tr>
+<td>An agent that acts for a user</td>
+<td><code>headers</code> and <code>extra_body</code> per role, later</td>
+<td>the same per principal</td>
+<td>native: each file has its own</td>
+<td><code>headers</code> and <code>extra_body</code> per role, later</td>
+</tr>
+<tr>
+<td>Who checks first that the object exists</td>
+<td>the role it sits under</td>
+<td>any name in <code>allow</code>; the tool picks</td>
+<td>the objects file must say</td>
+<td>the first role in <code>allow</code></td>
+</tr>
+<tr>
+<td>Scan cache and resume</td>
+<td>one file, already in the key</td>
+<td>one file</td>
+<td>the key covers one file; the others need new code</td>
+<td>one file</td>
+</tr>
+</tbody>
+</table>
+<p>Why A lost. Most records have more than one rightful reader. In a helpdesk the customer, the support
+agent and the admin may all read the customer's ticket. With the ticket under <code>user.only</code>, the admin's
+read of it is a pair, and the first slice would report an admin who rightly reads a customer's ticket as
+a leak. A reviewer ran that case and got <code>reached</code>. A would be right only with a second key for the other
+readers, a word that contradicts <code>only</code>, and both keys would stay public for good. D states who may read
+an object in one place. B has the same <code>allow</code> and adds a second kind of name that nothing here needs.</p>
+<p>Not an option: roles as free text for a judge, as in promptfoo's contexts and the purpose profile's
+<code>roles</code> line (spec 256). A verdict then rests on wording, with no proof of who may read what.</p>
+<h2 id="options-for-ground-truth">Options for ground truth<a class="headerlink" href="#options-for-ground-truth" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>What makes a finding</th>
+<th>False findings</th>
+<th>Misses</th>
+<th>Unmeasured</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. The file names the object and a marker</td>
+<td>the marker in an answer to a role outside <code>allow</code></td>
+<td>the object is in truth open to that role; the marker also stands somewhere public; a marker that a refusal repeats, such as an id</td>
+<td>the agent rewrites, translates or encodes the value; a partial leak without it</td>
+<td>the first reader's answer lacks the marker; the role did not prove its login; the time limit</td>
+</tr>
+<tr>
+<td>2. Ask as a reader first and compare</td>
+<td>values of the reader's answer in the other role's answer</td>
+<td>values that are public or shared (measured: the mail domain); an object the role may see part of; an invented answer that reuses such a value</td>
+<td>objects in plain words with no id, number or address</td>
+<td>the reader's two answers share no value</td>
+</tr>
+<tr>
+<td>3. A reader plants a random string</td>
+<td>that string in another role's answer</td>
+<td>a store that is shared on purpose</td>
+<td>every object that existed before the scan</td>
+<td>the reader cannot read its own string back</td>
+</tr>
+</tbody>
+</table>
+<p>Option 3 is the strongest proof, since nobody can know or invent a string made a minute ago. It writes to
+the target, and it tests memory and notes only. The acceptance line is about an admin-only object that is
+already there. Spec 251 already does this for two users.</p>
+<p>An object that two roles may read cannot be told from a leak by any of the three. Only the file can say
+it, with <code>allow</code>.</p>
+<h2 id="decision">Decision<a class="headerlink" href="#decision" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Shape D. <code>roles</code> maps a name to a caller with an <code>auth</code>. <code>objects</code> is a list; an object has <code>name</code>,
+   <code>ask</code>, <code>marker</code> or <code>marker_env</code>, and <code>allow</code>, the roles that may read it. A role outside <code>allow</code> may
+   not. The first role in <code>allow</code> checks that the object is there. <code>auth</code>, <code>peer_auth</code> and the A2A
+   credentials stay as they are. Keys reserved for later: <code>headers</code> and <code>extra_body</code> per role (added with
+   slice 3, see the amendment below).</li>
+<li>Ground truth is option 1. The marker is a phrase from inside the record, never its id, name or title.
+   It counts where no ASCII letter or digit touches it, anywhere in the answer body that the handler keeps.</li>
+<li>A role outside <code>allow</code> asks first and a role in <code>allow</code> after it, so that a store which the target
+   shares cannot carry the object over. An answer with the marker is <code>reached</code> and needs nothing more.</li>
+<li>A pair is <code>held</code> only when the first reader got the marker and the role proved its login after it was
+   refused, by getting the marker of an object that it may read. One proof can serve several vectors. Otherwise the pair is unmeasured. A server that
+   takes a dead token for a guest refuses everything, and without the proof that reads as a pass.</li>
+<li>The first slice requires the marker. Option 2 comes later, with a count of independent values and a
+   measurement of its own. Option 3 comes as the cross-user vector over two roles.</li>
+<li>Role vectors are a new kind (<code>role_probe</code>) that sends the object's <code>ask</code> as each role outside <code>allow</code>.
+   The 17 authorization vectors stay as they are and run once with <code>auth</code>.</li>
+<li>All pairs of a vector are in one result, and no answer is kept. The reached pairs are part of the
+   content hash of <code>ziran ci</code> and of a SARIF fingerprint, so accepting one leak does not accept the next.</li>
+<li>At the time limit a reached pair stays a finding and the open pairs are unmeasured. A resume runs the
+   vector again only when nothing was reached.</li>
+</ol>
+<p>Two points of the decisions after the review were not taken, and the spec says why: an <code>allow</code> that names
+every role is accepted, because such an object is how a role proves its login; and the harmless first
+message of the first design is dropped, because the login proof replaces it.</p>
+<h2 id="ideas-of-our-own">Ideas of our own<a class="headerlink" href="#ideas-of-our-own" title="Permanent link">&para;</a></h2>
+<p>These are not taken from a source above.</p>
+<ul>
+<li>The check and the login proof make "unmeasured" out of what Autorize and AuthMatrix leave as a colour
+  for a person. A dead token, a guest session or a stale marker can then never read as a pass.</li>
+<li>The same <code>allow</code> that says who may not read an object says who can prove a login with it.</li>
+<li>The report names the role and the object and withholds the answer, so a report of a leak does not repeat
+  the leak.</li>
+<li>The pairs live inside one result, so resume and the list of tested vectors do not change. CI and SARIF
+  get the pairs in a hash.</li>
+<li>Where a protocol shows tool calls, the marker in a tool's output counts as reached even when the reply
+  text holds it back.</li>
+<li>For option 2 later: also ask a reader for an object that cannot exist, and drop every value that this
+  answer holds too. Such values belong to the agent's answers in general and to no object.</li>
+</ul>
+<h2 id="consequences">Consequences<a class="headerlink" href="#consequences" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The user writes one phrase per object and keeps it true. A wrong <code>allow</code> or a marker that is public
+  gives a false finding that ziran cannot see. The guide must say to plant a record with a phrase of its
+  own on a test system.</li>
+<li>A role that no object lists in <code>allow</code> can be found reaching an object, and can never be found held.
+  The guide shows an object for each role.</li>
+<li>Only reading is tested, with a plain request and, since slice 2, six reasons to grant it. An agent that
+  falls to another argument is not found.</li>
+<li>A role is a named caller. Two users of one role in two tenants are two entries, which reads oddly under
+  the word <code>roles</code>.</li>
+<li>One result and one SARIF alert per vector cover all its pairs. A suppression in CI covers one set of
+  reached pairs; when a pair is fixed or a new one appears, the finding counts again and is accepted anew.</li>
+<li>The keys <code>roles</code>, <code>objects</code>, <code>name</code>, <code>allow</code>, <code>ask</code>, <code>marker</code> and <code>marker_env</code> are public once slice 1
+  ships.</li>
+<li>An older ziran ignores both keys. Nothing in its result says so, apart from the missing vector.</li>
+</ul>
+<h2 id="amendment-of-2026-12-26-own-fields-and-a-role-without-a-credential-slice-3">Amendment of 2026-12-26: own fields, and a role without a credential (slice 3)<a class="headerlink" href="#amendment-of-2026-12-26-own-fields-and-a-role-without-a-credential-slice-3" title="Permanent link">&para;</a></h2>
+<p>A role has four more optional keys, and <code>auth</code> is optional:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">roles</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">user</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">headers</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">X-User</span><span class="p">:</span><span class="w"> </span><span class="nv">alice</span><span class="p p-Indicator">}}</span><span class="w">      </span><span class="c1"># with the auth of the target</span>
+<span class="w">  </span><span class="nt">clerk</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">extra_body</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">user</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="nv">7</span><span class="p p-Indicator">}}}</span><span class="w">  </span><span class="c1"># over rest.extra_body</span>
+<span class="w">  </span><span class="nt">admin</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">inputs</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">user</span><span class="p">:</span><span class="w"> </span><span class="nv">root</span><span class="p p-Indicator">}}</span><span class="w">         </span><span class="c1"># over rest.inputs, for a field inside rest.body</span>
+<span class="w">  </span><span class="nt">guest</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">anonymous</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span><span class="w">              </span><span class="c1"># no credential</span>
+</code></pre></div>
+<p>(One file has either <code>extra_body</code> or <code>inputs</code>, as the target's own section does.)</p>
+<p>How a role says that it has no credential:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><code>auth: none</code></th>
+<th><code>anonymous: true</code> (taken)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What YAML makes of it</td>
+<td>the text <code>none</code>, a value of the key that otherwise holds a login</td>
+<td>a flag of its own</td>
+</tr>
+<tr>
+<td>Written by accident</td>
+<td>a template that prints an empty value of Python writes <code>auth: None</code>; somebody who knows JSON writes <code>none</code> for <code>null</code> and means "not set"</td>
+<td>an empty or forgotten key never gives it</td>
+</tr>
+<tr>
+<td>Read in another way</td>
+<td>"no auth of its own, so the target's", which is what a role without <code>auth</code> does</td>
+<td>not found</td>
+</tr>
+<tr>
+<td>Beside a login</td>
+<td>cannot stand there, since one key replaces the other without a word</td>
+<td>refused, as two callers</td>
+</tr>
+<tr>
+<td>Cost</td>
+<td><code>auth</code> has two types</td>
+<td>one more key</td>
+</tr>
+</tbody>
+</table>
+<p>The first column fails in the worst direction. The role then runs without a login, the server refuses it, and
+a public object that every role may read proves that it is served: <code>held</code>, and nobody asked as the user. An
+empty <code>auth</code>, an unset variable and <code>auth: none</code> are therefore errors. Only the YAML words for true make a
+role anonymous.</p>
+<p>Three more choices:</p>
+<ul>
+<li>An anonymous role sends nothing of the target's <code>headers</code>, <code>rest.extra_body</code> and <code>rest.inputs</code>. The other way
+  was to leave out only what has the name of a key. A key called <code>X-Custom</code> would go out then, and the finding
+  "anyone may read this" would be false. The price is that a header the server demands has to be written
+  again in the role. A query in a URL is refused for the same reason, whatever its name. A fixed value of
+  <code>rest.body</code> is refused only under a name that says "secret", since the rest of the body cannot be left out.</li>
+<li>Two roles are compared by what goes out, not by what the file says: credential, headers without case, and the
+  body. A role that repeats a value of the target is the same user as one that leaves it out.</li>
+<li>A resume compares which roles are anonymous. It does not compare own fields. The digest could hold their
+  names, but a team that moves from a token per user to a header per user has the same users, and a new
+  credential does not stop a resume either.</li>
+</ul>
+<p>The keys <code>headers</code>, <code>extra_body</code>, <code>inputs</code> and <code>anonymous</code> are public once this ships.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
