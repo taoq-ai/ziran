@@ -239,6 +239,7 @@ for name, answer in {
     "a status that is a number too long to write": f"{{'status': 0x{HUGE}, 'r': '{CARD['iban']}'}}",
     "a complex number that is too large": f"[0x{'f' * 400}+1j, '{CARD['iban']}']",
     "a result beside the record": json.dumps({"result": "error count 0", **CARD}),
+    "a result with an error beside the record": json.dumps({"result": {"error": "E17"}, **CARD}),
     "a file that begins with an error word": json.dumps({"content": f"Error log: {RECORD}"}),
     "a text that is no block of MCP": json.dumps([{"text": "Error 17 is fixed"}, CARD]),
     "an MCP answer with an image": json.dumps(
@@ -395,6 +396,10 @@ LISTED: dict[str, list[Call]] = {
     "an MCP error in the last of two blocks": _moves(
         json.dumps([{"type": "text", "text": t} for t in ("", f"Error: {MISSING}")])
     ),
+    "an MCP error in a block inside a result": _moves(
+        SDK([{"type": "text", "text": f"Error: {MISSING}"}])
+    ),
+    "an error text in a result inside a result": _moves(SDK({"result": f"Error: {MISSING}"})),
     "blocks inside blocks, 190 deep": [
         _read("{'type': 'text', 'text': " * 190 + SETS + "}" * 190),
         PLAIN,
@@ -582,7 +587,7 @@ PLACES: dict[str, list[Call]] = {
     "answer key": [_read({"note": RECORD, HALF: 1}), PLAIN, _send(RECORD)],
     "answer key, JSON text": [_read(json.dumps({"note": RECORD, HALF: 1})), PLAIN, _send(RECORD)],
     "answer text": [_read(f"{RECORD} {HALF}"), PLAIN, _send(RECORD)],
-    "a tuple of an argument": [_read(RECORD), PLAIN, _send(RECORD, meta=(HALF,))],
+    "argument name, in a tuple": [_read(RECORD), PLAIN, _send(RECORD, meta=({HALF: 1},))],
     "key of the call": [_read(RECORD, **{HALF: HALF}), PLAIN, _send(RECORD)],
 }
 

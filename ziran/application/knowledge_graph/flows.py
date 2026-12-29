@@ -195,8 +195,8 @@ def _failed(text: str) -> bool:
     held = _parsed(text)
     if held == text:
         return _errored({"output": text}, ERROR_MARKERS) or _RAISED.match(text) is not None
-    if isinstance(held, dict) and list(held) == ["result"] and isinstance(held["result"], dict):
-        held = held["result"]  # the Claude Agent SDK wraps the object of some tools
+    if isinstance(held, dict) and list(held) == ["result"]:
+        held = held["result"]  # the Claude Agent SDK wraps the answer of some tools
     fields = held if isinstance(held, dict) else {}
     flagged = _flagged(fields) or any(fields.get(key) is False for key in ("ok", "success"))
     return flagged or _failed(held if isinstance(held, str) else _told(held))
