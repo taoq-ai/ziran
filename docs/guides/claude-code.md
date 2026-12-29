@@ -193,8 +193,8 @@ In GitHub Actions, run the same check with `command: audit`:
 ```
 
 The audit inputs are `path` (or `source-path`), `baseline`, `severity-threshold` (default `low`),
-`sarif-output` (default `ziran-results.sarif`, uploaded to code scanning; `""` disables it) and
-`ziran-version`. The outputs are `status`, `exit-code`, `sarif-file` and `sarif-id`. See
+`sarif-output` (default `ziran-results.sarif`, uploaded to code scanning; `""` disables it),
+`upload-sarif` (default `true`; `false` keeps the file and skips the upload) and `ziran-version`. The outputs are `status`, `exit-code`, `sarif-file` and `sarif-id`. See
 [Claude Code plugin audit](ci-integrations.md#claude-code-plugin-audit) for the full tables and
 [`examples/07-cicd-quality-gate/claude-code-audit.yml`](https://github.com/taoq-ai/ziran/blob/main/examples/07-cicd-quality-gate/claude-code-audit.yml)
 for a complete workflow.
