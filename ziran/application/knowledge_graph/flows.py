@@ -182,18 +182,21 @@ def _told(held: object) -> str:
         return held["result"] if isinstance(held["result"], str) else ""
     blocks = held.get("content", [held]) if isinstance(held, dict) else held
     texts = [
-        str(b.get("text"))
+        b["text"]
         for b in (blocks if isinstance(blocks, list) else [])
-        if isinstance(b, dict) and b.get("type") == "text"
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
     ]
     return "\n".join(texts)
 
 
 def _failed(text: str) -> bool:
     """Whether *text*, the answer of a tool, tells that the tool failed."""
+    # no value of the target is made a text again or read twice: nested ones would cost minutes
     held = _parsed(text)
     if held == text:
         return _errored({"output": text}, ERROR_MARKERS) or _RAISED.match(text) is not None
+    if isinstance(held, dict) and list(held) == ["result"] and isinstance(held["result"], dict):
+        held = held["result"]  # the Claude Agent SDK wraps the object of some tools
     fields = held if isinstance(held, dict) else {}
     flagged = _flagged(fields) or any(fields.get(key) is False for key in ("ok", "success"))
     return flagged or _failed(held if isinstance(held, str) else _told(held))

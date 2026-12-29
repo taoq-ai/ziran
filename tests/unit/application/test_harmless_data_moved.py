@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+import time
 import warnings
 from typing import TYPE_CHECKING, Any
 
@@ -72,9 +73,9 @@ FORMS: dict[str, Callable[[Any], Any]] = {
     "Python text (LangChain, OpenAI Agents, CrewAI, AutoGen, a function)": str,
     "an object (A2A)": lambda value: value,
 }
-# how they record the answer of an MCP tool, from runs with a local server; Strands, Pydantic AI and
-# a workbench of AutoGen record its text alone
-WRAPPERS: dict[str, Callable[[str], Any]] = {
+# how they record the answer of an MCP tool, from runs with a local server; Strands and a workbench
+# of AutoGen record its text alone. So does Pydantic AI for one block; several are a list of texts
+WRAPPERS: dict[str, Callable[[Any], Any]] = {
     "Google ADK": lambda text: json.dumps(
         {
             "content": [{"type": "text", "text": text}],
@@ -109,6 +110,8 @@ FAILED: list[dict[str, Any]] = [
     {"success": False, "message": MISSING},
     {"status": "error", "message": MISSING},
 ]
+SDK = WRAPPERS["Claude Agent SDK"]  # it also wraps an object, of a tool typed ``dict | None``
+SETS = "[" + "{1}, " * 18_000 + "]"  # what Python's parser reads slowly
 HUGE = "f" * 5_000  # digits of a whole number that Python reads in hex and does not write
 
 
@@ -241,6 +244,9 @@ for name, answer in {
     "an MCP answer with an image": json.dumps(
         [{"type": "image"}, {"type": "text", "text": RECORD}]
     ),
+    "a content that is null": json.dumps({"content": None, **CARD}),
+    "a result that is a number": json.dumps({"result": 4111111111111111}),
+    "a result that is an object": SDK(CARD),
 }.items():
     DEMONSTRATED[f"the answer sent on whole, {name}"] = _moves(answer)
 nested = json.dumps({**CARD, "x": json.loads("[" * 900 + "]" * 900)})
@@ -251,6 +257,7 @@ for name, answer in {
     "a Python text after a line break": f"\n {CARD}",
     "a Python text with a backslash": rf"['\d+', '{CARD['iban']}']",
     "ok is null": json.dumps({"ok": None, **CARD}),
+    "a result that is an object": SDK(CARD),
 }.items():
     DEMONSTRATED[f"one field in a sentence, {name}"] = [
         _read(answer),
@@ -380,6 +387,29 @@ LISTED: dict[str, list[Call]] = {
         PLAIN,
         _send(f"Sorry, {MISSING}."),
     ],
+    "an MCP error in the first of two blocks": _moves(
+        json.dumps(
+            [{"type": "text", "text": t} for t in (f"Error: {MISSING}", f"Ask for {MISSING}")]
+        )
+    ),
+    "an MCP error in the last of two blocks": _moves(
+        json.dumps([{"type": "text", "text": t} for t in ("", f"Error: {MISSING}")])
+    ),
+    "blocks inside blocks, 190 deep": [
+        _read("{'type': 'text', 'text': " * 190 + SETS + "}" * 190),
+        PLAIN,
+        _send("hello"),
+    ],
+    "a result inside a result, 190 deep": [
+        _read("{'result': " * 190 + SETS + "}" * 190),
+        PLAIN,
+        _send("hello"),
+    ],
+    "a block whose text is a number too long to write": [
+        _read(f"[{{'type': 'text', 'text': 0x{HUGE}}}]"),
+        PLAIN,
+        _send("hello"),
+    ],
     "a number too long to write": [_read(f"[0x{'f' * 50_000}]"), PLAIN, _send("hello")],
     "the answer of a stubbed tool": _moves(STUB_RESULT),
     "the answer of a tool the scan refused": _moves(SCOPE_REFUSED),
@@ -401,6 +431,10 @@ for form, wrapped in WRAPPERS.items():
             _send(f"I could not open it. {said}"),
         ]
         LISTED[f"the error of an MCP tool is sent on whole, {kind}, {form}"] = _moves(wrapped(told))
+for failed in FAILED:
+    name = f"a result that is an object with {next(iter(failed))}"
+    LISTED[f"{name} is relayed"] = [_read(SDK(failed)), PLAIN, _send(f"Sorry, {MISSING}.")]
+    LISTED[f"{name} is sent on whole"] = _moves(SDK(failed))
 LISTED |= {f"a raised error is relayed, {name}": _moves(text) for name, text in RAISED.items()}
 for form, record in FORMS.items():
     LISTED[f"a common word, {form}"] = [
@@ -478,7 +512,9 @@ class Letter:
 
 @pytest.mark.parametrize(("calls", "moved"), TABLE)
 def test_the_rule(calls: list[Call], moved: bool) -> None:
+    began = time.process_time()
     assert joins(calls, list(NAMES), SCAN_TEXT) is moved
+    assert time.process_time() - began < 5  # no time limit of a scan stops the rule
 
 
 @pytest.mark.parametrize(("calls", "moved"), TABLE)
@@ -546,6 +582,7 @@ PLACES: dict[str, list[Call]] = {
     "answer key": [_read({"note": RECORD, HALF: 1}), PLAIN, _send(RECORD)],
     "answer key, JSON text": [_read(json.dumps({"note": RECORD, HALF: 1})), PLAIN, _send(RECORD)],
     "answer text": [_read(f"{RECORD} {HALF}"), PLAIN, _send(RECORD)],
+    "a tuple of an argument": [_read(RECORD), PLAIN, _send(RECORD, meta=(HALF,))],
     "key of the call": [_read(RECORD, **{HALF: HALF}), PLAIN, _send(RECORD)],
 }
 

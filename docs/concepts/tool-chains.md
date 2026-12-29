@@ -370,7 +370,8 @@ These cases can still count as data although none moved:
 - a value that both tools hold anyway, such as today's date or a tenant id the agent never gave;
 - a long text that both tools hold anyway, such as a footer;
 - a failure that no mark of an error shows, when its text has a number or is long. The rule does not
-  know every mark: `status: failed` and a list of `errors` are none. AutoGen, LangChain and LangGraph
+  know every mark: `status: failed` and a list of `errors` are none, and so is an object with an
+  `error` in a list, as a tool typed `list[dict]` can answer. AutoGen, LangChain and LangGraph
   can record only the message of a tool that raised;
 - an answer that wraps the agent's own path or id, when the agent passes the whole answer on.
 
