@@ -156,7 +156,9 @@ def test_each_input_reaches_ziran_as_one_argument(tmp_path: Path, value: str) ->
 def test_the_defaults_leave_out_what_is_not_set(tmp_path: Path) -> None:
     def run(name: str, **given: str) -> list[list[str]]:
         (tmp_path / name).mkdir()
-        return _run(_step("run"), tmp_path / name, **given)[1]
+        _, calls, outputs = _run(_step("run"), tmp_path / name, **given)
+        assert "sarif_file" not in outputs  # the stub wrote none
+        return calls
 
     sarif = "--sarif=ziran-results.sarif"
     assert run("ci", result_file="r.json") == [["ziran", "ci", sarif, "--", "r.json"]]
@@ -169,11 +171,22 @@ def test_the_defaults_leave_out_what_is_not_set(tmp_path: Path) -> None:
     assert scan[0][-1] == "--no-stop-on-critical"
 
 
-@pytest.mark.parametrize("command", ["scan", "ci", "$(touch pwned)", "ci --help", "x\n::error::y"])
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"command": "scan", "agent_path": "a"},
+        {"command": "scan", "framework": "f"},
+        {"command": "ci"},
+        {"command": "$(touch pwned)"},
+        {"command": "ci --help"},
+        {"command": "x\n::error::y"},
+    ],
+    ids=str,
+)
 def test_a_missing_input_or_an_unknown_command_stops(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str], command: str
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], given: dict[str, str]
 ) -> None:
-    code, calls, _ = _run(_step("run"), tmp_path, command=command)
+    code, calls, _ = _run(_step("run"), tmp_path, **given)
     assert (code, calls) == (1, [])
     assert not (tmp_path / "pwned").exists()
     out = capfd.readouterr().out

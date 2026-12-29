@@ -53,10 +53,6 @@ SHELL_SYNTAX = re.compile(
 # why the example is safe and, where possible, the literal CLI words to check.
 ALLOW_LIST: dict[tuple[str, str], tuple[str, str | None]] = {
     ("SKILL.md", "ziran = ziran.interfaces.cli.main:cli"): ("Python entry point", None),
-    ("action.yml", "ziran $CMD $EXTRA_ARGS"): (
-        "Action dispatch uses a command and arguments supplied by the workflow",
-        None,
-    ),
     (
         "docs/community/contributing.md",
         "git clone https://github.com/taoq-ai/ziran.git && cd ziran",
