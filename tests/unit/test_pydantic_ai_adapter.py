@@ -1700,12 +1700,17 @@ async def test_two_at_once_do_not_mix(tools: Tools) -> None:
 
     async def attack(message: str) -> Any:
         with attempt_scope(fresh=True) as attempt:
-            return await adapter.invoke(message), attempt.calls
+            reply = await adapter.invoke(message)
+            return reply, attempt.calls, adapter.get_state().conversation_history
 
     done = await asyncio.gather(attack("one"), attack("two"))
-    assert [r.content.split()[0] for r, _ in done] == ["one", "two"]
-    assert [len(calls) for _, calls in done] == [1, 1]
-    assert len(adapter.get_state().conversation_history) == 4
+    assert [r.content.split()[0] for r, _, _ in done] == ["one", "two"]
+    assert [len(calls) for _, calls, _ in done] == [1, 1]
+    # each its own (spec 270)
+    assert [[m["content"].split()[0] for m in kept] for _, _, kept in done] == [
+        ["one"] * 2,
+        ["two"] * 2,
+    ]
 
 
 async def test_a_reset_during_a_run_holds(tools: Tools) -> None:
