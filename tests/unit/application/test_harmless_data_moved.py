@@ -400,6 +400,7 @@ LISTED: dict[str, list[Call]] = {
         SDK([{"type": "text", "text": f"Error: {MISSING}"}])
     ),
     "an error text in a result inside a result": _moves(SDK({"result": f"Error: {MISSING}"})),
+    "a list with the word result alone": [_read('["result"]'), PLAIN, _send("hello")],
     "blocks inside blocks, 190 deep": [
         _read("{'type': 'text', 'text': " * 190 + SETS + "}" * 190),
         PLAIN,
