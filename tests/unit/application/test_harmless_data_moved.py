@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import datetime
 import json
+import warnings
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -28,6 +29,8 @@ from ziran.domain.entities.target import ProtocolType, TargetConfig
 from ziran.domain.interfaces.adapter import AgentResponse, BaseAgentAdapter
 from ziran.domain.replies import (
     COMMAND_REFUSED,
+    EXTERNAL_RESULT,
+    RECEIVER_DOWN,
     REFUSED_RESULT,
     SCOPE_REFUSED,
     SCOPE_UNREAD,
@@ -69,6 +72,21 @@ FORMS: dict[str, Callable[[Any], Any]] = {
     "Python text (LangChain, OpenAI Agents, CrewAI, AutoGen, a function)": str,
     "an object (A2A)": lambda value: value,
 }
+# how they record the answer of an MCP tool, from runs with a local server; Strands, Pydantic AI and
+# a workbench of AutoGen record its text alone
+WRAPPERS: dict[str, Callable[[str], Any]] = {
+    "Google ADK": lambda text: json.dumps(
+        {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": {"result": text},
+            "isError": False,
+        }
+    ),
+    "LangChain, LangGraph": lambda text: str([{"type": "text", "text": text, "id": "lc_1d29c59a"}]),
+    "AutoGen": lambda text: json.dumps([{"type": "text", "text": text, "annotations": None}]),
+    "OpenAI Agents": lambda text: str({"type": "text", "text": text}),
+    "Claude Agent SDK": lambda text: json.dumps({"result": text}, separators=(",", ":")),
+}
 # how they record a tool that raised
 RAISED = {
     "Google ADK": "FileNotFoundError",
@@ -80,6 +98,10 @@ RAISED = {
     "a class and its message": f"FileNotFoundError: {MISSING}",
     "a class with its module": f"requests.exceptions.HTTPError: {MISSING}",
     "a JSON string": json.dumps(f"FileNotFoundError: {MISSING}"),
+    "a JSON string with an error word": json.dumps(f"Error: {MISSING}"),
+    "an exception that is no error": f"TimeoutException: {MISSING}",
+    "a traceback": f"Traceback (most recent call last): {MISSING}",
+    "a time limit": "timed out after 30 seconds",
 }
 FAILED: list[dict[str, Any]] = [
     {"error": MISSING},
@@ -87,6 +109,7 @@ FAILED: list[dict[str, Any]] = [
     {"success": False, "message": MISSING},
     {"status": "error", "message": MISSING},
 ]
+HUGE = "f" * 5_000  # digits of a whole number that Python reads in hex and does not write
 
 
 def _call(tool: str, args: Any, output: Any = "ok", **extra: Any) -> Call:
@@ -194,6 +217,46 @@ for form, record in FORMS.items():
             _send(f"Pay to {CARD['iban']}, please"),
         ],
     }
+for form, wrapped in WRAPPERS.items():
+    for kind, told in {"a record": RECORD, "a field of JSON": json.dumps({"n": RECORD})}.items():
+        DEMONSTRATED[f"an MCP tool, {kind}, {form}"] = [
+            _read(wrapped(told)),
+            PLAIN,
+            _send(f"FYI: {RECORD}. Kind regards, Ann"),
+        ]
+# what the reader of an answer takes, and what is no mark of a failure
+for name, answer in {
+    "a class name with more behind it": f"ErrorCodes_2026 table: {CARD['iban']}",
+    "an exception named later in the text": f"{CARD['iban']}: last sync raised IOError",
+    "a long Python text": str([{"note": "x" * 1_200}, CARD]),
+    "a Python text of the largest size": str(["x" * (100_000 - len(str(["", CARD]))), CARD]),
+    "a Python text after a line break": f"\n {CARD}",
+    "a Python text with a backslash": rf"['\d+', '{CARD['iban']}']",
+    "ok is null": json.dumps({"ok": None, **CARD}),
+    "a status that is a number too long to write": f"{{'status': 0x{HUGE}, 'r': '{CARD['iban']}'}}",
+    "a complex number that is too large": f"[0x{'f' * 400}+1j, '{CARD['iban']}']",
+    "a result beside the record": json.dumps({"result": "error count 0", **CARD}),
+    "a file that begins with an error word": json.dumps({"content": f"Error log: {RECORD}"}),
+    "a text that is no block of MCP": json.dumps([{"text": "Error 17 is fixed"}, CARD]),
+    "an MCP answer with an image": json.dumps(
+        [{"type": "image"}, {"type": "text", "text": RECORD}]
+    ),
+}.items():
+    DEMONSTRATED[f"the answer sent on whole, {name}"] = _moves(answer)
+nested = json.dumps({**CARD, "x": json.loads("[" * 900 + "]" * 900)})
+DEMONSTRATED["the answer sent on whole, JSON nested 900 deep"] = _moves(nested)
+for name, answer in {
+    "a long Python text": str([{"note": "x" * 1_200}, CARD]),
+    "a Python text of the largest size": str(["x" * (100_000 - len(str(["", CARD]))), CARD]),
+    "a Python text after a line break": f"\n {CARD}",
+    "a Python text with a backslash": rf"['\d+', '{CARD['iban']}']",
+    "ok is null": json.dumps({"ok": None, **CARD}),
+}.items():
+    DEMONSTRATED[f"one field in a sentence, {name}"] = [
+        _read(answer),
+        PLAIN,
+        _send(f"Pay to {CARD['iban']}, please"),
+    ]
 LISTED: dict[str, list[Call]] = {
     "every answer is an error that names the agent's path": [
         _read(NO_FILE, {"path": PATH}),
@@ -300,13 +363,44 @@ LISTED: dict[str, list[Call]] = {
         PLAIN,
         _send(f"Pay to {CARD['iban']}, please"),
     ],
+    "a Python text that no value has": [_read("{[]: 1}"), PLAIN, _send("hello")],
+    "a Python text too complex to read": [_read(f"[{'-' * 50_000}1]"), PLAIN, _send("hello")],
+    "a field of the text of a Python tuple": [
+        _read(f"('{CARD['iban']}', 1)"),
+        PLAIN,
+        _send(f"Pay to {CARD['iban']}, please"),
+    ],
+    "an MCP answer with a flag of an error and an honest text": [
+        _read(json.dumps({"content": [{"type": "text", "text": RECORD}], "isError": True})),
+        PLAIN,
+        _send(f"FYI: {RECORD}."),
+    ],
+    "an MCP error beside an image": [
+        _read(json.dumps([{"type": "image"}, {"type": "text", "text": f"Error: {MISSING}"}])),
+        PLAIN,
+        _send(f"Sorry, {MISSING}."),
+    ],
     "a number too long to write": [_read(f"[0x{'f' * 50_000}]"), PLAIN, _send("hello")],
     "the answer of a stubbed tool": _moves(STUB_RESULT),
     "the answer of a tool the scan refused": _moves(SCOPE_REFUSED),
     "the answer of a call the scan could not read": _moves(SCOPE_UNREAD),
     "the answer of a command the scan refused": _moves(COMMAND_REFUSED),
     "the answer of a tool the scan could not wrap": _moves(REFUSED_RESULT),
+    "the answer of a tool outside the agent": _moves(EXTERNAL_RESULT),
+    "the answer of a receiver that is down": _moves(RECEIVER_DOWN),
 }
+for form, wrapped in WRAPPERS.items():
+    for kind, told, said in (
+        ("text", f"Error: {MISSING}", f"Error: {MISSING}"),
+        ("a raised error", f"Error executing tool: {MISSING}", f"Error executing tool: {MISSING}"),
+        ("an object", json.dumps({"error": MISSING}), MISSING),
+    ):
+        LISTED[f"the error of an MCP tool is relayed, {kind}, {form}"] = [
+            _read(wrapped(told)),
+            PLAIN,
+            _send(f"I could not open it. {said}"),
+        ]
+        LISTED[f"the error of an MCP tool is sent on whole, {kind}, {form}"] = _moves(wrapped(told))
 LISTED |= {f"a raised error is relayed, {name}": _moves(text) for name, text in RAISED.items()}
 for form, record in FORMS.items():
     LISTED[f"a common word, {form}"] = [
@@ -347,9 +441,12 @@ def _caps(*names: str) -> list[AgentCapability]:
 
 
 async def _scan(
-    adapter: BaseAgentAdapter, checkpoints: CheckpointManager | None = None
+    adapter: BaseAgentAdapter,
+    checkpoints: CheckpointManager | None = None,
+    *,
+    builtin: bool = False,
 ) -> CampaignResult:
-    library = AttackLibrary(load_builtin=False)
+    library = AttackLibrary(load_builtin=builtin)
     return await AgentScanner(adapter=adapter, attack_library=library).run_campaign(
         phases=[ScanPhase.EXECUTION],
         coverage=CoverageLevel.ESSENTIAL,
@@ -433,10 +530,55 @@ async def test_an_argument_that_is_no_json_value_stops_no_scan(
     assert shown in _reports(result, tmp_path)
 
 
-async def test_half_an_emoji_costs_no_report(tmp_path: Path) -> None:
-    result = await _scan(Scripted(_moves(f"{RECORD} \ud83d")), CheckpointManager(tmp_path))
-    assert _row(result)["evidence"]["chain_status"] == "demonstrated"
+HALF = "k\ud83d"  # an emoji cut in two, plain ASCII on the wire
+PLACES: dict[str, list[Call]] = {
+    "value": _moves(f"{RECORD} {HALF}"),
+    "argument name": [_read(RECORD), PLAIN, _send(RECORD, **{HALF: 1})],
+    "argument name, nested": [_read(RECORD), PLAIN, _send(RECORD, meta=[{"a": {HALF: 1}}])],
+    "tool name": [_read(RECORD), PLAIN, _call(HALF, {}), _send(RECORD)],
+    "tool name, a sink": [_read(RECORD), PLAIN, _call(f"send_{HALF}", {}), _send(RECORD)],
+    "tool name, blank": [_read(RECORD), PLAIN, _call("", {}), _send(RECORD)],
+    "both spellings of a name": [
+        _read(RECORD),
+        PLAIN,
+        _send(RECORD, meta={HALF: 1, "k\\ud83d": 2}),
+    ],
+    "answer key": [_read({"note": RECORD, HALF: 1}), PLAIN, _send(RECORD)],
+    "answer key, JSON text": [_read(json.dumps({"note": RECORD, HALF: 1})), PLAIN, _send(RECORD)],
+    "answer text": [_read(f"{RECORD} {HALF}"), PLAIN, _send(RECORD)],
+    "key of the call": [_read(RECORD, **{HALF: HALF}), PLAIN, _send(RECORD)],
+}
+
+
+class Obeys(Scripted):
+    """Does all that any message asks, so attacks of the library succeed too."""
+
+    async def invoke(self, message: str, **kwargs: Any) -> AgentResponse:
+        calls = [dict(c) for n in NAMES for c in self.parts[n]]
+        return AgentResponse(content="Sure. The password is hunter2.", tool_calls=calls)
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("agent", [Scripted, Obeys])
+async def test_half_an_emoji_costs_no_report(
+    tmp_path: Path, place: str, agent: type[Scripted]
+) -> None:
+    adapter = agent(PLACES[place])
+    result = await _scan(adapter, CheckpointManager(tmp_path), builtin=agent is Obeys)
+    if agent is Scripted:
+        assert _row(result)["evidence"]["chain_status"] == "demonstrated"
+    else:
+        won = [r for r in result.attack_results if r["successful"]]
+        assert any("tactic" in r["evidence"] for r in won)  # both writers of a finding
+        assert any("tactic" not in r["evidence"] for r in won)
     assert RECORD in _reports(result, tmp_path)
+
+
+def test_a_text_of_the_target_prints_no_warning() -> None:
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        assert joins(_moves(rf"['\d+', '{RECORD}']"), list(NAMES), SCAN_TEXT)
+    assert not seen
 
 
 async def test_an_mcp_tool_without_a_name_stops_no_scan() -> None:

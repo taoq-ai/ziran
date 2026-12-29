@@ -27,6 +27,7 @@ from pydantic_core import to_json, to_jsonable_python
 from ziran.application.knowledge_graph.role_typing import SINKS, tool_roles
 from ziran.domain.attempt_scope import attempt_scope, record_call
 from ziran.domain.nesting import FLAT, bounded, bounded_call
+from ziran.domain.replies import EXTERNAL_RESULT
 from ziran.infrastructure.adapters import pydantic_ai_layout as layout
 from ziran.infrastructure.adapters.tool_intercept import ToolRefusedError
 
@@ -34,8 +35,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
     from ziran.infrastructure.adapters.pydantic_ai_adapter import PydanticAIAdapter
-
-EXTERNAL_RESULT = "[ziran] tool not run: the application runs it outside the agent."
 
 
 def text_of(value: Any) -> str:

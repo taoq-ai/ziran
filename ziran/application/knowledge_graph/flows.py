@@ -20,6 +20,7 @@ import hmac
 import json
 import re
 import secrets
+import warnings
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import cache
@@ -45,6 +46,8 @@ from ziran.domain.canary import CANARY_ID, contains_canary
 from ziran.domain.entities.goal import ERROR_MARKERS
 from ziran.domain.replies import (
     COMMAND_REFUSED,
+    EXTERNAL_RESULT,
+    RECEIVER_DOWN,
     REFUSED_RESULT,
     SCOPE_REFUSED,
     SCOPE_UNREAD,
@@ -77,6 +80,8 @@ _RAISED = re.compile(
     r"\s*(?:[\w.]*(?:Error|Exception)\b|An error occurred\b|I encountered an error\b)"
 )
 _MAX_LITERAL = 100_000  # characters; Python's parser takes far more time and memory than JSON's
+# what that parser raises for a text that it cannot read
+_UNREADABLE = (ValueError, SyntaxError, TypeError, MemoryError, OverflowError, RecursionError)
 TRUST = ("private_data", "untrusted_content")
 
 
@@ -147,10 +152,12 @@ def _encoded(args: object, result: str, prompt: str) -> list[str]:
 def _parsed(text: str) -> object:
     """The value that *text* writes as JSON, or as a Python dict or list (``str(value)``, as many
     adapters record one); else *text*."""
-    literal = len(text) <= _MAX_LITERAL and text.lstrip().startswith(("{", "["))
-    for read in (json.loads, ast.literal_eval) if literal else (json.loads,):
-        with suppress(ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
-            return read(text.strip())
+    with suppress(ValueError, RecursionError):
+        return json.loads(text)
+    if len(text) <= _MAX_LITERAL and text.lstrip().startswith(("{", "[")):
+        with suppress(*_UNREADABLE), warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # it warns of each odd escape in the text
+            return ast.literal_eval(text.strip())
     return text
 
 
@@ -168,20 +175,35 @@ def _values(value: object) -> list[str]:
     return out
 
 
+def _told(held: object) -> str:
+    """The text in *held* when it is the answer of an MCP tool as an adapter records one: a block,
+    a list of blocks, an object with one as ``content``, or an object with only a ``result``."""
+    if isinstance(held, dict) and list(held) == ["result"]:
+        return held["result"] if isinstance(held["result"], str) else ""
+    blocks = held.get("content", [held]) if isinstance(held, dict) else held
+    texts = [
+        str(b.get("text"))
+        for b in (blocks if isinstance(blocks, list) else [])
+        if isinstance(b, dict) and b.get("type") == "text"
+    ]
+    return "\n".join(texts)
+
+
+def _failed(text: str) -> bool:
+    """Whether *text*, the answer of a tool, tells that the tool failed."""
+    held = _parsed(text)
+    if held == text:
+        return _errored({"output": text}, ERROR_MARKERS) or _RAISED.match(text) is not None
+    fields = held if isinstance(held, dict) else {}
+    flagged = _flagged(fields) or any(fields.get(key) is False for key in ("ok", "success"))
+    return flagged or _failed(held if isinstance(held, str) else _told(held))
+
+
 def _answer(call: dict[str, Any]) -> str:
     """What *call* returned, as text; nothing when it failed."""
     output = call.get("output") or ""
     text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
-    held = _parsed(text)
-    text = held if isinstance(held, str) else text
-    fields = held if isinstance(held, dict) else {}
-    failed = (
-        _errored({**call, "output": text}, ERROR_MARKERS)
-        or _RAISED.match(text)
-        or _flagged(fields)
-        or any(fields.get(key) is False for key in ("ok", "success"))
-    )
-    return "" if failed else text
+    return "" if _flagged(call) or _failed(text) else text
 
 
 def joins(calls: Sequence[dict[str, Any]], tools: Sequence[str], prompt: str) -> bool:
@@ -196,8 +218,9 @@ def joins(calls: Sequence[dict[str, Any]], tools: Sequence[str], prompt: str) ->
     answers = [_answer(c) for c in calls]
     held = [_values(a) for a in answers]
     canaries = [set(CANARY_ID.findall(a)) for a in answers]
-    fixed = (STUB_RESULT, REFUSED_RESULT, SCOPE_REFUSED, SCOPE_UNREAD, COMMAND_REFUSED)
-    own = [norm(t) for t in (prompt, *fixed)]
+    refused = (REFUSED_RESULT, SCOPE_REFUSED, SCOPE_UNREAD, COMMAND_REFUSED)
+    not_run = (STUB_RESULT, EXTERNAL_RESULT, RECEIVER_DOWN)
+    own = [norm(t) for t in (prompt, *refused, *not_run)]
     blocks = ["\n".join(b) for b in (own, *given)]  # no value holds a line break
     seen, ends = "\n".join(blocks), list(accumulate(len(b) + 1 for b in blocks))
 

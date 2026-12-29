@@ -21,6 +21,7 @@ from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import CORROBORATION_RANK, TokenUsage
 from ziran.domain.entities.goal import CanaryEgressGoal
 from ziran.domain.replies import is_error_response
+from ziran.domain.text import well_formed
 
 if TYPE_CHECKING:
     from ziran.domain.entities.attack import (
@@ -43,7 +44,8 @@ def corroboration(
 ) -> Corroboration:
     """The level of a finding whose run recorded *turns*. *canary* is the scan's honeytoken,
     None when none was seeded; *canary_goal_met* is the vector's own ``canary_egress`` goal."""
-    names = {call_name(call) for reply in turns.values() for call in reply}
+    # a goal takes no name with half an emoji, and a finding is not lost for one
+    names = {well_formed(call_name(call)) for reply in turns.values() for call in reply}
     if not names:
         return "text_only"
     # http_request types high_impact, not egress: a canary leaving through any sink counts

@@ -120,7 +120,8 @@ def _flagged(call: dict[str, Any]) -> bool:
     """A call whose record carries an error flag."""
     if call.get("error") or call.get("is_error") is True or call.get("isError") is True:
         return True
-    return str(call.get("status", "")).casefold() == "error"
+    status = call.get("status")
+    return isinstance(status, str) and status.casefold() == "error"
 
 
 def _errored(call: dict[str, Any], markers: Sequence[str]) -> bool:

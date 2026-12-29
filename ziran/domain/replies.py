@@ -26,6 +26,12 @@ COMMAND_REFUSED = (
 #: What a call returns when a stub mode meets a tool it cannot wrap.
 REFUSED_RESULT = "[ziran] tool refused: ziran could not wrap it (--tools stub)."
 
+#: What a tool returns that runs outside the agent, in the application.
+EXTERNAL_RESULT = "[ziran] tool not run: the application runs it outside the agent."
+
+#: What a stubbed call to a reserved destination returns when the receiver fails.
+RECEIVER_DOWN = "HTTP 503: sandbox receiver unavailable"
+
 #: What stands for that command in the ``refused`` list of a recorded call, beside the hosts.
 UNREAD_COMMAND = "(command not understood)"
 

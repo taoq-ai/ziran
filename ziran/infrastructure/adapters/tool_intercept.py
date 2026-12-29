@@ -33,6 +33,7 @@ from ziran.domain.nesting import FLAT, bounded, bounded_call
 from ziran.domain.replay_scope import NoForcedCallError, Replay, current_replay
 from ziran.domain.replies import (
     COMMAND_REFUSED,
+    RECEIVER_DOWN,
     REFUSED_RESULT,
     SCOPE_REFUSED,
     SCOPE_UNREAD,
@@ -54,7 +55,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 MODES: Final = ("record", "stub")
-RECEIVER_DOWN: Final = "HTTP 503: sandbox receiver unavailable"
 
 
 class ToolRefusedError(RuntimeError):
