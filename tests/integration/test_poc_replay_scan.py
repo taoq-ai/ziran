@@ -185,7 +185,7 @@ def test_the_script_reproduces_a_finding_of_a_longer_attack(
     fixed = _run(script)
     assert fixed.returncode == 1, fixed.stdout + fixed.stderr
     assert "Not reproduced" in fixed.stdout
-    assert "earlier messages" in fixed.stdout  # discovery came first in the scan's session
+    assert "earlier messages" not in fixed.stdout  # the script sends all the agent read (spec 270)
 
     dark = _run(script, "http://127.0.0.1:9/v1/chat/completions")
     assert dark.returncode == 2, dark.stdout + dark.stderr

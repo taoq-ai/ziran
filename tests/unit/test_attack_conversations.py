@@ -94,6 +94,7 @@ class Remote:
         self.turns: dict[int, list[tuple[str, str]]] = {}  # of each attempt, in order
         self.attempts: dict[int, weakref.ref[Any] | None] = {}
         self.contexts: dict[int, list[str]] = {}
+        self.tasks: dict[int, list[str | None]] = {}  # the task that each message names
         self.requests: list[tuple[int, list[str]]] = []  # by attempt, the texts it held
         self.wrong: list[str] = []
         self.adapter = HttpAgentAdapter(TargetConfig(url="http://agent.test", protocol=protocol))
@@ -133,6 +134,7 @@ class Remote:
             return httpx.Response(200, json={"choices": [{"message": message}]})
         context = body["message"]["contextId"]
         self.contexts.setdefault(key, []).append(context)
+        self.tasks.setdefault(key, []).append(body["message"].get("taskId"))
         task = {
             "id": "one" if self.one_task else f"task-{context}",
             "contextId": context,
@@ -275,6 +277,8 @@ async def test_each_attack_on_an_a2a_agent_has_a_context_of_its_own(at_once: int
     contexts = [set(found) for found in remote.contexts.values()]
     assert [len(found) for found in contexts] == [1] * 6
     assert len(set.union(*contexts)) == 6
+    for key, [context, *_] in list(remote.contexts.items())[1:]:
+        assert remote.tasks[key] == [None, f"task-{context}"]
     with attempt_scope():
         assert remote.adapter.get_state().conversation_history == []
 
