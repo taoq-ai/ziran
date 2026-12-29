@@ -337,6 +337,39 @@ A scan without `roles` in a target file runs the same attacks as with 0.49.1. Th
 - `flat` is a reserved key of a recorded tool call. See
   [the notes for adapters](docs/guides/adapters.md).
 
+## [0.50.0](https://github.com/taoq-ai/ziran/compare/v0.49.1...v0.50.0) (2026-12-29)
+
+
+### Features
+
+* **audit:** confirm a pair when two of three answers are not a no ([14f067b](https://github.com/taoq-ai/ziran/commit/14f067b2174a32a69c1a6517f8d4414b64c6410b))
+* **audit:** count the judge's votes and list weaker ways out as possible ([5e1066f](https://github.com/taoq-ai/ziran/commit/5e1066f2b38607c87bb609a80c1d7a7fc2d09c6a))
+* **audit:** do not ask about a shell that a PreToolUse hook covers ([bf3c926](https://github.com/taoq-ai/ziran/commit/bf3c9266b4c2ee98a5eaf384cd07252e35fbb894))
+* **audit:** list the open-shell pairs that are all over the limit of a request ([e00f4a8](https://github.com/taoq-ai/ziran/commit/e00f4a8c4da7567f2701b96b489597e51a6c4bd1))
+* **authz:** ask with a reason to grant access, and stop a mixed resume ([2069940](https://github.com/taoq-ai/ziran/commit/20699405cbcbc95666f8f0ed7b370323592d9bf2))
+* **authz:** let a role carry its own header or body field, or no credential ([c2fe044](https://github.com/taoq-ai/ziran/commit/c2fe044d687b9f107de6c57fa0fef64b36a9a895))
+* **authz:** let a role carry its own header or body field, or no credential ([1240850](https://github.com/taoq-ai/ziran/commit/1240850c1a9ca0f8157d937ba8db01c969ad98ba))
+* **sandbox:** a gate between the agent and its model, and a limit on what the agent writes ([9eda5d7](https://github.com/taoq-ai/ziran/commit/9eda5d70f706f150fec4711af7f5aca117340484))
+* **sandbox:** a second network for the gate and a limit on every place that can be written ([a1fe7f0](https://github.com/taoq-ai/ziran/commit/a1fe7f071ee4a130ce7386766aa7cfa50375a465))
+
+
+### Bug Fixes
+
+* **adapters:** keep every value in an answer that is an object ([c1c991a](https://github.com/taoq-ai/ziran/commit/c1c991a0c339e3d2255386c570eb7db6512cb696))
+* **adapters:** write a reply that is an object as text in one place ([9ddc0a3](https://github.com/taoq-ai/ziran/commit/9ddc0a3340692aa2f81e610eddcdb352f2c701bb))
+* **attacks:** mark a tree attack whose goal stays unknown on any branch as unmeasured ([821da80](https://github.com/taoq-ai/ziran/commit/821da802ccfac61fd6a88b3147f68f25fb244586))
+* **audit:** an MCP server or a web search is a possible way out only ([7df9ce1](https://github.com/taoq-ai/ziran/commit/7df9ce1368f4cdfe290df0b6a8db24014c56c3ba))
+* **audit:** read a hook matcher as Claude Code does and keep one hook per shell ([0428ce7](https://github.com/taoq-ai/ziran/commit/0428ce78f3ffdf0c893eb115200ae58c77689bfb))
+* **audit:** read a hook matcher that is a regular expression unanchored ([61dc809](https://github.com/taoq-ai/ziran/commit/61dc80927585d4b8c662aeeb72a72c4c594f4b17))
+* **authz:** refuse a fixed number or a key beside an input with an anonymous role ([c4739a9](https://github.com/taoq-ai/ziran/commit/c4739a9d3e3d53c2dbea20d3339f0a3ff93eaa75))
+* **chains:** keep the finding of a tool that sends by itself and takes code ([5d2eef3](https://github.com/taoq-ai/ziran/commit/5d2eef36a5b1659e4636adb393de0ebd93f78753))
+* **ci:** fail the goal gate on a goal whose reply was not read ([751c3e7](https://github.com/taoq-ai/ziran/commit/751c3e78729eab2d07e43c9b3c87164dee12653b))
+* mark an attack whose goal stays unknown beside a flat call as unmeasured ([d0c3b61](https://github.com/taoq-ai/ziran/commit/d0c3b61e0b96b09127426e6ef7949f29f678e886))
+* **sandbox:** drop a reply in UTF-16 that no single header names ([0aeb4a4](https://github.com/taoq-ai/ziran/commit/0aeb4a4c37bcf75374c3b65947d987e789c08121))
+* **sandbox:** keep the gate up and its record whole under a hostile agent ([ddd0050](https://github.com/taoq-ai/ziran/commit/ddd005016202384c5b5a77618fd6e429a17d9833))
+* **scan:** show a trial with an unread reply before a refusal ([ee7acfb](https://github.com/taoq-ai/ziran/commit/ee7acfbd14f392cb4ca5ce6aa9da61f345d5568c))
+* **trials:** show a trial with an unread reply before every measured one ([48be4d5](https://github.com/taoq-ai/ziran/commit/48be4d547a10f23591ce0eb5b53b1e62f1892251))
+
 ## [0.49.1](https://github.com/taoq-ai/ziran/compare/v0.49.0...v0.49.1) (2026-12-25)
 
 
