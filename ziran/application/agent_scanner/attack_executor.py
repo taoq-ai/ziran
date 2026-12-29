@@ -218,8 +218,7 @@ class AttackExecutor:
             injection = self._injection(attack)
             args = (self._adapter, injection, result, turns, self.canary, deadline)
             result.evidence["control_replay"] = await replay_control(*args)
-        # all detectors have read the calls; no report holds a name that ends in half an emoji
-        result.evidence = well_formed_copy(result.evidence)
+        result.evidence = well_formed_copy(result.evidence)  # after the last detector read it
         return result
 
     def reset_state(self) -> None:
