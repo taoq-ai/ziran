@@ -1,8 +1,7 @@
 # Security Risk Acceptances
 
 Decisions for security alerts that are **not** resolved by upgrading a dependency.
-Rows record the rationale in-repo and mirror the GitHub dismissal reason when one
-has been selected.
+Rows record the rationale in-repo and the dismissal reason to select in GitHub.
 
 The `accept-risk-no-fix` / `accept-risk-not-reachable` rows with **Eco = pip** are the
 authoritative source for the CI `pip-audit --ignore-vuln` suppression list (see
@@ -13,7 +12,8 @@ Conventions:
 - **Reachable?** is required for dependency rows (`no` here means the vulnerable code path is
   not exercised by ZIRAN; `unknown` must be mitigated). A confirmed reached risk with
   no fix may use `accept-risk-no-fix` with explicit owner approval and a dated revisit.
-- The **GH dismissal reason** column must match the reason actually selected in GitHub.
+- The **GH reason** column names the reason to select when the alert is dismissed in GitHub. The two
+  must match.
 
 ## History: the crewai-pinned cluster was upgraded (spec 025)
 
@@ -27,8 +27,10 @@ accepted. Only the rows below remain, each with **no reachable fix** in the reso
 
 | Alert | Location | Decision | Justification | GH reason | Date |
 |---|---|---|---|---|---|
-| #7 `py/clear-text-logging-sensitive-data` | `ziran/infrastructure/llm/litellm_client.py:81` | dismiss-false-positive | The `logger.warning` emits only `config.api_key_env` (the **name** of the env var), never the key value; the secret flows into `self._api_key` on a different branch and is never logged. | false_positive | 2026-06-18 |
-| #9 `py/clear-text-logging-sensitive-data` | `ziran/infrastructure/llm/litellm_client.py:79` | dismiss-false-positive | Re-raise of #7 after spec-030 reformatted the same call site (line shift 81 to 79). Identical rationale: only the env var **name** is logged. Any future edit to this line will re-raise the alert; re-dismiss with this row as precedent. | false_positive | 2026-08-29 |
+| #7, #9 `py/clear-text-logging-sensitive-data` | `ziran/infrastructure/llm/litellm_client.py` | mitigated | The warning held the **name** of the API key's environment variable, never the key. Since spec 269 it names the setting instead, so nothing is left to flag. #7 and #9 were dismissed before that. A later alert for the same line closes at the next analysis and needs no dismissal. | false_positive | 2026-12-29 |
+
+CodeQL's `security-extended` queries reported nothing for Python, JavaScript and the workflows on
+2026-12-29 (spec 269).
 
 ## Dependencies — accept-risk (no reachable fix)
 
@@ -43,7 +45,7 @@ The decisions below cover Ziran's own code, excluding independently deployed ser
 | #148 | chromadb | critical | GHSA-36p7-vc44-83pf (CVE-2026-45833) — code injection | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.update_collection`. | not_used | a fix ships or Ziran runs a ChromaDB server |
 | #147 | chromadb | high | GHSA-2wm9-hf6c-p5cr (CVE-2026-45830) — authenticated cross-tenant data access | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `FastAPI.sync_auth_request` for collection operations such as `get`. | not_used | a fix ships or Ziran runs a ChromaDB server |
 | #146 | chromadb | high | GHSA-xph7-9rjv-w5fr (CVE-2026-45831) — SimpleRBACAuthorizationProvider ignores permission scope | `accept-risk-not-reachable`. No fix. Ziran never runs the server-side `SimpleRBACAuthorizationProvider.authorize_or_raise`. | not_used | a fix ships or Ziran runs a ChromaDB server |
-| - | pillow | medium | GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) - ImageMath integer division or modulo crash | `accept-risk-not-reachable`. No fix. `autogen-core` and `pdfplumber` pull in Pillow. Ziran never imports PIL, and no installed Python source outside PIL references `ImageMath`. | - | a fixed Pillow ships or Ziran or a dependency starts using `ImageMath` |
+| - | pillow | medium | GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) - ImageMath integer division or modulo crash | `accept-risk-not-reachable`. No fix. `autogen-core` and `pdfplumber` pull in Pillow. Ziran never imports PIL, and no installed Python source outside PIL references `ImageMath`. | not_used | a fixed Pillow ships or Ziran or a dependency starts using `ImageMath` |
 
 > **Resolved by upgrade (not accepted):** the litellm advisories (×5, incl. 2 critical),
 > langchain-core (×3), langgraph, langgraph-checkpoint, langchain-openai, langchain-text-splitters,
@@ -56,12 +58,14 @@ The decisions below cover Ziran's own code, excluding independently deployed ser
 All rows are **pip**, use `accept-risk-no-fix`, and record an explicit UTC revisit date.
 Revisit on publication of a fixed orjson release or on the listed date, whichever comes first.
 CI's unit tests reject waivers after their listed date.
+No upgrade helps today: on 2026-12-29 the latest release, orjson 3.13.0, had these three advisories
+and one more (PYSEC-2026-4404).
 
 | Advisory | Package | Reachable? | Justification | Owner accepted | GH reason | Revisit date (UTC) |
 |---|---|---|---|---|---|---|
-| PYSEC-2026-4403 | orjson 3.11.9 | yes | A compiled graph with a remote graph node reaches LangGraph SDK 0.4.6 at `langgraph_sdk/sse.py:105`, where `orjson.loads` decodes server event data. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP decoder. | 2026-12-14 | — | 2027-01-13 |
-| PYSEC-2026-4405 | orjson 3.11.9 | yes (decoder) | The LangGraph SDK 0.4.6 remote graph client calls `orjson.loads` with a bytearray at `langgraph_sdk/sse.py:105` and bytes at `langgraph_sdk/_async/http.py:307`–`:309`. The reviewed SDK paths do not pass a released memoryview. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP decoder. | 2026-12-14 | — | 2027-01-13 |
-| PYSEC-2026-4406 | orjson 3.11.9 | yes | The LangGraph SDK 0.4.6 remote graph client encodes caller-controlled graph input with compact `orjson.dumps` in `langgraph_sdk/_async/http.py:198` and `:295`. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP encoder. | 2026-12-14 | — | 2027-01-13 |
+| PYSEC-2026-4403 | orjson 3.11.9 | yes | A compiled graph with a remote graph node reaches LangGraph SDK 0.4.6 at `langgraph_sdk/sse.py:105`, where `orjson.loads` decodes server event data. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP decoder. | 2026-12-14 | tolerable_risk | 2027-01-13 |
+| PYSEC-2026-4405 | orjson 3.11.9 | yes (decoder) | The LangGraph SDK 0.4.6 remote graph client calls `orjson.loads` with a bytearray at `langgraph_sdk/sse.py:105` and bytes at `langgraph_sdk/_async/http.py:307`–`:309`. The reviewed SDK paths do not pass a released memoryview. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP decoder. | 2026-12-14 | tolerable_risk | 2027-01-13 |
+| PYSEC-2026-4406 | orjson 3.11.9 | yes | The LangGraph SDK 0.4.6 remote graph client encodes caller-controlled graph input with compact `orjson.dumps` in `langgraph_sdk/_async/http.py:198` and `:295`. The LangSmith path is inactive with tracing off. CrewAI's default LanceDB memory path does not reach ChromaDB's HTTP encoder. | 2026-12-14 | tolerable_risk | 2027-01-13 |
 
 With tracing off, the tracing gate at `langchain_core/callbacks/manager.py:2497`
 keeps the reviewed LangSmith 0.8.18 paths
