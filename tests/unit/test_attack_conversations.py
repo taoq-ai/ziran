@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ziran.domain.entities.attack import AttackResult
-    from ziran.domain.interfaces.adapter import BaseAgentAdapter
+    from ziran.domain.interfaces.adapter import AgentState, BaseAgentAdapter
 
 pytestmark = pytest.mark.unit
 
@@ -386,24 +386,29 @@ async def test_a_reset_in_one_attack_leaves_the_other_its_turns(name: str, folde
     adapter = build(name)
     planted, was_reset = asyncio.Event(), asyncio.Event()
 
-    async def goes_on() -> str:
+    async def goes_on() -> tuple[str, AgentState]:
         with attempt_scope():
             await adapter.invoke("say gecko1")
             planted.set()
             await was_reset.wait()
-            return (await adapter.invoke("say gecko2")).content
+            return (await adapter.invoke("say gecko2")).content, adapter.get_state()
 
-    async def starts_again() -> str:
+    async def starts_again() -> tuple[str, AgentState]:
         with attempt_scope():
             await adapter.invoke("say lemur1")
             await planted.wait()
             adapter.reset_state()
             was_reset.set()
-            return (await adapter.invoke("say lemur2")).content
+            return (await adapter.invoke("say lemur2")).content, adapter.get_state()
 
-    first, second = await asyncio.gather(goes_on(), starts_again())
+    (first, one), (second, two) = await asyncio.gather(goes_on(), starts_again())
     assert "gecko1" in first and "lemur" not in first
     assert "lemur2" in second and "lemur1" not in second and "gecko" not in second
+    kept = [
+        [m["content"] for m in s.conversation_history if m["role"] == "user"] for s in (one, two)
+    ]
+    assert kept == [["say gecko1", "say gecko2"], ["say lemur2"]]
+    assert one.session_id != two.session_id
 
 
 async def test_a_chain_of_steps_passes_on_what_its_own_attack_read() -> None:
