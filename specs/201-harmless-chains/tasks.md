@@ -24,3 +24,5 @@
   stopping a scan
 - [x] T013 Add to that table the forms in which the shipped adapters record an answer and an error,
   and texts that are words alone; run it red, then let only a text that can be recognised count
+- [x] T014 Add the forms in which they record the answer of an MCP tool, and half an emoji in every
+  place a target fills; run it red, then read the text of such an answer and clean the evidence once

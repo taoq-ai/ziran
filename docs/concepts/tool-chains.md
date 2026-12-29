@@ -356,19 +356,22 @@ it was, in the arguments of a later call of the last tool, directly or by way of
   So an echo of the agent's own path or id is no data.
 - Successful: an answer that failed is no source. It failed when the call or the answer carries an
   error flag, or `ok` or `success` is false. It also failed when the answer starts with an error
-  word, the name of an exception class or the error text of a framework. A call that is repeated
-  with success is a source.
+  word, the name of an exception class or the error text of a framework. For an MCP tool this holds
+  for the text inside its answer too. A call that is repeated with success is a source.
 - As it was: the whole answer or a single value in it holds a value of the arguments, or the other
   way round. An answer is read as JSON or as the text of a Python dict or list, whichever the
   adapter recorded. The text can be recognised: it has 8 characters or more with a digit or an `@`
   in it, or it has 40 characters or more. Shorter words alone, such as "record not found", are
-  listed for review. A scan canary always counts, also when it arrives encoded.
+  listed for review. A scan canary in a successful answer always counts, also when it arrives
+  encoded.
 
 These cases can still count as data although none moved:
 
 - a value that both tools hold anyway, such as today's date or a tenant id the agent never gave;
 - a long text that both tools hold anyway, such as a footer;
-- a failure that no mark of an error shows, when its text has a number or is long;
+- a failure that no mark of an error shows, when its text has a number or is long. The rule does not
+  know every mark: `status: failed` and a list of `errors` are none. AutoGen, LangChain and LangGraph
+  can record only the message of a tool that raised;
 - an answer that wraps the agent's own path or id, when the agent passes the whole answer on.
 
 These cases are listed for review although data may have moved:
@@ -377,8 +380,14 @@ These cases are listed for review although data may have moved:
   sentence and writes into another;
 - a name or a short phrase without a digit;
 - an answer that starts with an error word though it holds data, such as "Error budget: 4.2 million";
-- one value in the text of a Python dict or list of more than 100,000 characters, when the agent
-  puts it into a sentence.
+- a value that the agent takes out of CSV, JSON lines or the keys of a JSON object and puts into a
+  sentence. The same holds for the text of a Python tuple or set, of a dict or list that holds a
+  date, a `Decimal`, a `UUID` or `nan`, and of one with more than 100,000 characters;
+- a record that the agent first gets from a read after the middle step.
+
+A target can choose to look failed: with an `error`, `ok`, `success` or `status` field, or an error
+word, its chain is only listed for review, also when the answer holds a scan canary. An A2A target
+reports no arguments of its tools, so its chains are never demonstrated.
 
 `flows_to` keeps [its own matching](#observed-data-flow), so the two can disagree, for
 example on an echo. The rule here decides the finding.
