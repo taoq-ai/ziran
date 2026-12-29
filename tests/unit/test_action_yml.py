@@ -66,6 +66,7 @@ def _run(
     cwd: Path,
     *,
     scan_script: str = ': > "$2/campaign_1_report.json"',
+    gate_script: str = "",
     gate_exit: int = 0,
     **given: str,
 ) -> tuple[int, list[list[str]], str]:
@@ -87,9 +88,9 @@ def _run(
             f"echo >> '{calls}'\n"
             'if [ "$1" = scan ]; then\n'
             '  while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done\n'
-            '  mkdir -p "$2" || exit 1\n'
             f"  {scan_script}\n"
             'elif [ "$1" = ci ]; then\n'
+            f"  {gate_script}\n"
             f"  exit {gate_exit}\n"
             "fi\n"
         )
@@ -122,8 +123,10 @@ def test_scan_without_report_fails(
         command="scan",
         framework="f",
         agent_path="a",
-        scan_script=f"exit {scan_exit}",
+        scan_script=f'echo trace > "$2/scan.log"; exit {scan_exit}',
     )
+    assert (tmp_path / "ziran_results/scan.log").read_text() == "trace\n"
+    assert not any((tmp_path / "runner temp").iterdir())
     assert code == expected
     assert [call[1] for call in calls] == ["scan"]
     assert "::error::Scan completed but no campaign result JSON was found" in capfd.readouterr().out
@@ -173,18 +176,44 @@ def _fail_command(tmp_path: Path, name: str) -> None:
     (stubs / name).chmod(0o700)
 
 
-def test_scan_requires_temporary_directory(tmp_path: Path) -> None:
+def test_scan_requires_temporary_directory(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     _fail_command(tmp_path, "mktemp")
     code, calls, _ = _run(_step("run"), tmp_path, **SCAN_INPUTS)
     assert code == 1
     assert not calls
+    assert "::error::Could not create a temporary scan directory" in capfd.readouterr().out
 
 
 def test_scan_propagates_gate_failure(tmp_path: Path) -> None:
     code, (_, gate), outputs = _run(_step("run"), tmp_path, gate_exit=3, **SCAN_INPUTS)
     assert gate[1] == "ci"
+    assert (tmp_path / "ziran_results/campaign_1_report.json").is_file()
+    assert not any((tmp_path / "runner temp").iterdir())
     assert code == 3
     assert outputs == "exit_code=3\nstatus=failed\n"
+
+
+def test_scan_writes_sarif_in_results(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    sarif = "ziran_results/scan.sarif"
+    code, _, outputs = _run(
+        _step("run"),
+        tmp_path,
+        sarif_output=sarif,
+        gate_script="""
+        for arg in "$@"; do
+          case "$arg" in
+            --sarif=*) echo sarif > "${arg#--sarif=}" || exit 1 ;;
+          esac
+        done""",
+        **SCAN_INPUTS,
+    )
+    assert code == 0
+    assert (tmp_path / sarif).read_text() == "sarif\n"
+    assert "sarif_file<<" in outputs
+    assert f"\n{sarif}\n" in outputs
+    assert "Scan reports are in ziran_results/" in capfd.readouterr().out
 
 
 def test_scan_gates_only_the_new_report(tmp_path: Path) -> None:
@@ -207,9 +236,16 @@ def test_scan_gates_only_the_new_report(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("gate_exit", "expected"), [(0, 1), (3, 3)])
-def test_scan_copy_failure(tmp_path: Path, gate_exit: int, expected: int) -> None:
-    _fail_command(tmp_path, "cp")
-    code, _, outputs = _run(_step("run"), tmp_path, gate_exit=gate_exit, **SCAN_INPUTS)
+@pytest.mark.parametrize("command", ["mkdir", "cp"])
+def test_scan_copy_failure(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], gate_exit: int, expected: int, command: str
+) -> None:
+    _fail_command(tmp_path, command)
+    code, (_, gate), outputs = _run(_step("run"), tmp_path, gate_exit=gate_exit, **SCAN_INPUTS)
+    assert gate[1] == "ci"
+    log = capfd.readouterr().out
+    assert "::error::Could not copy scan results to ziran_results" in log
+    assert "Scan reports are in ziran_results/" not in log
     assert code == expected
     assert outputs == f"exit_code={expected}\nstatus=failed\n"
 

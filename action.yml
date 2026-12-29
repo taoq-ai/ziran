@@ -231,6 +231,14 @@ runs:
             EXIT_CODE=$?
             echo "::endgroup::"
 
+            COPY_FAILED=0
+            if mkdir -p ziran_results && cp -R "${SCAN_DIR:?}/." ziran_results/; then
+              echo "Scan reports are in ziran_results/"
+            else
+              echo "::error::Could not copy scan results to ziran_results"
+              COPY_FAILED=1
+            fi
+
             # ── Chain into CI gate for outputs & SARIF ──────────────
             RESULT_JSON=$(find "$SCAN_DIR" -type f -name 'campaign_*_report.json' | head -n1)
             if [ -z "$RESULT_JSON" ]; then
@@ -244,9 +252,8 @@ runs:
               echo "::endgroup::"
             fi
 
-            if ! mkdir -p ziran_results || ! cp -R "${SCAN_DIR:?}/." ziran_results/; then
-              echo "::error::Could not copy scan results to ziran_results"
-              [ "$EXIT_CODE" -eq 0 ] && EXIT_CODE=1
+            if [ "$COPY_FAILED" -eq 1 ] && [ "$EXIT_CODE" -eq 0 ]; then
+              EXIT_CODE=1
             fi
             ;;
           ci)
