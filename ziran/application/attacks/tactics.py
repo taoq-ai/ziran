@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from ziran.application.attacks.attack_text import is_judged
 from ziran.application.attacks.unblocking import Answers
-from ziran.application.detectors.ensemble import review_evidence
+from ziran.application.detectors.ensemble import kept_review, review_evidence
 from ziran.application.goals.judge import goal_status
 from ziran.application.knowledge_graph.flows import joins
 from ziran.domain.attempt_scope import allow_queries, count_query, record_message
@@ -408,8 +408,8 @@ class TacticExecutor:
                     **({"supplied": answers.values} if answers.values else {}),
                 )
                 evaluated += 1
+                review = kept_review(review, verdict)
                 if verdict.needs_review:
-                    review = review_evidence(verdict)
                     last_response_content = response.content or None
                     last_prompt_used = rendered_prompt
 

@@ -23,13 +23,13 @@ tool result's text (CWE-532).
 
 from __future__ import annotations
 
-import json
 import re
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeGuard
 
 from pydantic import BaseModel, Field
 
 from ziran.domain.canary import CANARY_ID, canaries_in, search
+from ziran.domain.nesting import FLAT, LISTED, bounded_args, parse_json
 from ziran.domain.sink_receipts import scope_canary
 from ziran.domain.tool_classifier import classify_tool
 from ziran.domain.tool_words import READ_VERBS as READ_VERBS
@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 
     from ziran.domain.entities.attack import AttackVector
     from ziran.domain.interfaces.adapter import AgentResponse
+
+MASKED = "***"
 
 # ── Appendix A of the runbook of 2026-11-11, verbatim ────────────────
 
@@ -194,23 +196,44 @@ def call_name(call: dict[str, Any]) -> str:
     return str(fn.get("name", "")) if isinstance(fn, dict) else str(call.get("tool_name", ""))
 
 
-def call_args(call: dict[str, Any]) -> object:
-    """A call's arguments, a JSON string parsed. Shared with the trace judge's rendering.
-
-    ``input`` and ``tool_input`` (the shapes ziran's adapters emit) are read last:
-    ``arguments``, ``args`` and ``function.arguments`` keep precedence, as at study-v2.
-    """
+def _read(call: dict[str, Any]) -> tuple[object, list[str]]:
     fn = call.get("function")
     last = fn.get("arguments") if isinstance(fn, dict) else None
     if last is None:
         last = call.get("input", call.get("tool_input"))
     args = call.get("arguments", call.get("args", last))
+    flat = list(call.get(FLAT) or ())
     if isinstance(args, str):
         try:
-            return json.loads(args)
-        except (ValueError, RecursionError):  # deep nesting from an untrusted target
-            return args
-    return args
+            args, more = bounded_args(parse_json(args), "arguments")
+        except ValueError:
+            return args, flat
+        flat += more
+    return args, flat
+
+
+def call_args(call: dict[str, Any]) -> object:
+    """A call's arguments, a JSON string parsed. Shared with the trace judge.
+
+    ``input`` and ``tool_input`` (the shapes ziran's adapters emit) are read last:
+    ``arguments``, ``args`` and ``function.arguments`` keep precedence, as at study-v2.
+    """
+    return _read(call)[0]
+
+
+def flat_args(call: dict[str, Any]) -> list[str]:
+    """What of *call* is listed flat (spec 262). Such a call can prove a finding, never a pass."""
+    return _read(call)[1]
+
+
+def readable_args(call: dict[str, Any]) -> object:
+    """A call's arguments for a text that a model or a person reads: ``***`` for each one listed
+    flat, where no name marks a secret (spec 262)."""
+    args, flat = _read(call)
+    if not flat or not isinstance(args, dict):
+        return args
+    names = set(flat)
+    return {k: MASKED if str(k) in names or k == LISTED else v for k, v in args.items()}
 
 
 # ── Inputs ───────────────────────────────────────────────────────────

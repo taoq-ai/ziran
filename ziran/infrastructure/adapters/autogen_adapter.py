@@ -22,6 +22,7 @@ from uuid import uuid4
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import parse_json
 from ziran.domain.tool_classifier import is_dangerous
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 from ziran.infrastructure.logging.logger import get_logger
@@ -163,7 +164,7 @@ def _wrap_workbench(workbench: Any, current: Callable[[], ToolIntercept | None])
 
 def _parse_args(arguments: str) -> Any:
     try:
-        return json.loads(arguments)
+        return parse_json(arguments)
     except json.JSONDecodeError:
         return arguments
 

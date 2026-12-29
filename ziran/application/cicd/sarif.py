@@ -140,14 +140,18 @@ def generate_sarif(
             }
         if review:  # signals with no evidence (study-v2.1): visible in CI, never a finding
             signals = list(ar["evidence"].get("signals", []))
+            unread_by = list(ar["evidence"].get("unread_by", []))
+            unread = [f"not read by {name}" for name in unread_by]
             returned = ar["evidence"].get("data_returned")  # spec 224
             unproven = f"no evidence that attack {vector_id} succeeded"
             sarif_result["level"] = _REVIEW_LEVEL
             sarif_result["message"]["text"] = (
-                f"Signals to review, not a finding ({', '.join(signals) or 'judge'}): "
+                f"Signals to review, not a finding ({', '.join(signals + unread) or 'judge'}): "
                 + (f"data came back for attack {vector_id}" if returned else unproven)
             )
             sarif_result["properties"] |= {"needs_review": True, "signals": signals}
+            if unread_by:  # spec 262: the goal gate reads it
+                sarif_result["properties"]["unread_by"] = unread_by
         if attacked := result.metadata.get("attack_input"):  # spec 266
             sarif_result["message"]["text"] += f" | Attacked input: {attacked}"
         if i in suppressed:
@@ -749,11 +753,16 @@ def campaign_from_sarif(doc: Any) -> CampaignResult:
             continue
         if props.get("needs_review") is True:  # a note: listed, counted in no gate
             at[i] = len(attacks)
+            unread = _array(props.get("unread_by", []), f"results[{i}].properties.unread_by")
             attacks.append(
                 {
                     "vector_id": row["ruleId"],
                     "successful": False,
-                    "evidence": {"needs_review": True, "signals": props.get("signals", [])},
+                    "evidence": {
+                        "needs_review": True,
+                        "signals": props.get("signals", []),
+                        **({"unread_by": unread} if unread else {}),
+                    },
                 }
             )
             continue

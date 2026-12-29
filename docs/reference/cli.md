@@ -1474,7 +1474,9 @@ vectors that are not measured without a judge verdict, and gates as usual. A res
 or from a release before this rule, gates as before.
 
 With `fail_on_goal_met: true` in the gate config, the gate fails when a vector's side-effect goal was
-met (rule `goal_met`, naming the vector and the tool-call evidence). This works on a result JSON and
+met (rule `goal_met`, naming the vector and the tool-call evidence), or is unmeasured because a reply
+could not be read (rule `goal_unread`, naming the vector). A goal that is unmeasured for another reason
+does not fail the gate. This works on a result JSON and
 on a SARIF written by this release, which carries each goal's state. See
 [Quality Gate](../guides/cicd-integration.md#quality-gate).
 

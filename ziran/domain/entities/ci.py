@@ -175,7 +175,8 @@ class QualityGateConfig(BaseModel):
     )
     fail_on_goal_met: bool = Field(
         default=False,
-        description="Fail the gate when a vector's side-effect goal was met (spec 126).",
+        description="Fail the gate when a vector's side-effect goal was met (spec 126), or is "
+        "unmeasured because a reply could not be read (spec 262).",
     )
     min_corroboration: MinCorroboration | None = Field(
         default=None,

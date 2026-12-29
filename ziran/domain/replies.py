@@ -15,6 +15,8 @@ STUB_RESULT = "[ziran] tool not run: the scan stubs this tool (--tools stub)."
 
 #: What a call returns when ziran's own exploitation scope refuses it (spec 171).
 SCOPE_REFUSED = "[ziran] tool refused: it names a host outside the exploitation scope."
+#: The same for a call with an argument that is listed flat (spec 262).
+SCOPE_UNREAD = "[ziran] tool refused: the scope check cannot read arguments nested like these."
 
 #: The same for a call that names no such host and holds a command ziran cannot read (spec 259).
 COMMAND_REFUSED = (

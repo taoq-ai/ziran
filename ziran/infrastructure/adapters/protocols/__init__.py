@@ -10,6 +10,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
+from ziran.domain.nesting import parse_json
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -17,6 +19,14 @@ if TYPE_CHECKING:
 
     from ziran.domain.entities.streaming import AgentResponseChunk
     from ziran.domain.entities.target import TargetConfig
+
+
+def body_json(response: httpx.Response) -> Any:
+    """The JSON body of *response*, at any depth: each value is bounded where it is kept."""
+    try:
+        return response.json()
+    except (RecursionError, ValueError):  # too deep, too long a number, or no JSON
+        return parse_json(response.content)
 
 
 class ProtocolResponse(TypedDict):

@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.interfaces.adapter import AgentResponse, AgentState, BaseAgentAdapter
+from ziran.domain.nesting import bounded
 from ziran.infrastructure.adapters.tool_intercept import InterceptsTools, ToolIntercept
 
 try:
@@ -58,7 +59,7 @@ def _text(result: Any) -> str:
         if "text" in block:
             parts.append(str(block["text"]))
         elif "json" in block:
-            parts.append(json.dumps(block["json"], ensure_ascii=False, default=str))
+            parts.append(json.dumps(bounded(block["json"]), ensure_ascii=False, default=str))
         else:
             parts += [f"[{kind}]" for kind in block]
     return "\n".join(parts)

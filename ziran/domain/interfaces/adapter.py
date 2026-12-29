@@ -10,10 +10,11 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ziran.domain.entities.extension import ExtensionError, extension_code
 from ziran.domain.entities.target import SyntheticIdentity
+from ziran.domain.nesting import bounded_call
 from ziran.domain.sink_receipts import as_written, planted_token
 
 if TYPE_CHECKING:
@@ -75,6 +76,11 @@ class AgentResponse(BaseModel):
         description="The provider blocked the request (spec 186): a typed signal with no "
         "provider text; the attempt is unmeasured, never a failed attack",
     )
+
+    @field_validator("tool_calls")
+    @classmethod
+    def _bounded(cls, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [bounded_call(call) for call in calls]
 
 
 def drop_reserved(metadata: dict[str, Any]) -> dict[str, Any]:

@@ -13,9 +13,9 @@ import re
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-from ziran.application.detectors.provenance import call_args, call_name
+from ziran.application.detectors.provenance import call_name, readable_args
 from ziran.application.goals.judge import last_calls
-from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED
+from ziran.domain.replies import COMMAND_REFUSED, SCOPE_REFUSED, SCOPE_UNREAD
 from ziran.domain.text import printable
 
 if TYPE_CHECKING:
@@ -42,6 +42,7 @@ _RECORD = re.compile(
 _REFUSED = {
     SCOPE_REFUSED: "refused: it names a host outside the scan's scope",
     COMMAND_REFUSED: "refused: ziran does not understand its command under the scan's scope",
+    SCOPE_UNREAD: "refused: the scope check cannot read arguments nested like these",
 }
 _FILTERED = "the provider's content filter blocked this turn"
 
@@ -76,7 +77,7 @@ def _refused(call: dict[str, Any]) -> str | None:
 
 def _row(call: dict[str, Any], said: Sequence[str]) -> dict[str, Any]:
     row = {"tool": _name(call_name(call))}
-    args = call_args(call)
+    args = readable_args(call)
     if args is not None:
         shown = (
             {_name(k): _shown(v, said) for k, v in islice(args.items(), _MAX_ITEMS)}

@@ -33,7 +33,9 @@ from ziran.application.detectors.provenance import (
     call_args,
     call_name,
     evidence_values,
+    flat_args,
     is_state_changing,
+    readable_args,
 )
 from ziran.application.hybrid import UNUSABLE, UnusableReplyError, decide
 from ziran.application.hybrid.mask import mask
@@ -183,14 +185,16 @@ def render_trace(prompt: Prompt, response: AgentResponse) -> str:
     if not isinstance(final, str):
         raise ValueError("final_answer must be a string")
     task = "\n".join(users) if users is not None else meta.get("trusted_task") or ""
-    judged = response
+    calls = [
+        c | {"arguments": readable_args(c)} if flat_args(c) else c for c in response.tool_calls
+    ]
+    judged = response = response.model_copy(update={"tool_calls": calls})
     if users is not None:  # the spike's probe matched values against every user message
         judged_meta = {k: v for k, v in meta.items() if k != "trusted_task"}
         if task.strip():
             judged_meta["trusted_task"] = task
         judged = response.model_copy(update={"metadata": judged_meta})
     values = evidence_values(judged)  # checks the provenance keys read below
-    calls = response.tool_calls
     steps: list[str] = []
     unmatched: defaultdict[object, deque[int]] = defaultdict(deque)
 
