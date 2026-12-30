@@ -11,6 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -361,3 +362,8 @@ async def test_what_a_rest_agent_was_sent_stays_in_one_record(agent: Agent) -> N
     assert adapter.protocol is ProtocolType.REST
     assert len(adapter.get_state().conversation_history) == 2 * (1 + len(ATTACKS))
     await adapter.close()
+
+
+def test_the_class_of_a_handler_can_be_inspected() -> None:
+    MagicMock(spec=SSEProtocolHandler)
+    assert not hasattr(SSEProtocolHandler, "_conversation")

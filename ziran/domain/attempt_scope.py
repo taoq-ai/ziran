@@ -50,6 +50,8 @@ class PerAttempt(Generic[T]):
         return (_scope.get() if apart else _NO_ATTEMPT).setdefault(holder, {})
 
     def __get__(self, holder: Any, owner: type) -> T:
+        if holder is None:  # read on the class, as inspect and mock do
+            raise AttributeError(self._name)
         values = self._values(holder)
         if self._name not in values:
             values[self._name] = self._new()
