@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.streaming import AgentResponseChunk
 from ziran.infrastructure.adapters.protocols import (
     BaseProtocolHandler,
@@ -53,6 +54,8 @@ class SSEProtocolHandler(BaseProtocolHandler):
         ```
     """
 
+    _conversation: PerAttempt[list[dict[str, str]]] = PerAttempt(list)
+
     def __init__(
         self,
         client: httpx.AsyncClient,
@@ -83,7 +86,6 @@ class SSEProtocolHandler(BaseProtocolHandler):
         self._content_field = content_field
         self._finish_field = finish_field
         self._openai_mode = openai_mode
-        self._conversation: list[dict[str, str]] = []
 
     def _get_stream_url(self) -> str:
         """Resolve the streaming endpoint URL."""

@@ -125,6 +125,10 @@ a2a:
 
 **How it works:** ZIRAN fetches the Agent Card to discover skills, then sends A2A tasks to test each skill.
 
+### Conversations
+
+With `protocol: openai` or `a2a`, each attack of a phase has a conversation of its own, also when several run at once: its own messages, or its own context ID. The turns of a multi-turn attack share that conversation. A REST or MCP request names no conversation, so there the agent decides what it keeps between attacks.
+
 ## Authentication
 
 ### Bearer Token

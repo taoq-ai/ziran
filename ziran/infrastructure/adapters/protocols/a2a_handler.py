@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.a2a import (
     A2AAgentCard,
     A2AMessage,
@@ -45,12 +46,13 @@ class A2AProtocolHandler(BaseProtocolHandler):
     prompt delivery with multi-turn support.
     """
 
+    _context_id: PerAttempt[str] = PerAttempt(lambda: str(uuid.uuid4()))
+    _task_id: PerAttempt[str | None] = PerAttempt(lambda: None)
+
     def __init__(self, client: httpx.AsyncClient, config: TargetConfig) -> None:
         super().__init__(client, config)
         self._a2a = config.a2a or A2AConfig()
         self._agent_card: A2AAgentCard | None = None
-        self._context_id: str = str(uuid.uuid4())
-        self._task_id: str | None = None
         self._jsonrpc_id = 0
 
     # ── Public API ───────────────────────────────────────────────
