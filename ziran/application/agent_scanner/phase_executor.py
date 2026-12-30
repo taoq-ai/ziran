@@ -19,6 +19,7 @@ from ziran.application.agent_scanner.progress import (
 )
 from ziran.application.attacks.pair import is_pair, queue_pair_last, run_in_phase
 from ziran.application.usage import TARGET_MODEL
+from ziran.domain.attempt_scope import attempt_scope
 from ziran.domain.entities.attack import AttackResult, TokenUsage
 from ziran.domain.entities.phase import CoverageLevel, PhaseResult, ScanPhase
 from ziran.infrastructure.logging.context import bind_phase
@@ -247,12 +248,13 @@ class PhaseExecutor:
                         metrics.attack_started(phase.value)
                         started = perf_counter()
                         try:
-                            if is_pair(attack):  # deadline taken here, after the acquire
-                                executor = self._attack_executor.execute
-                                result = await run_in_phase(executor, attack, phase_deadline)
-                            else:
-                                async with asyncio.timeout(self._attack_timeout):
-                                    result = await self._attack_executor.execute(attack)
+                            with attempt_scope():
+                                if is_pair(attack):  # deadline taken here, after the acquire
+                                    executor = self._attack_executor.execute
+                                    result = await run_in_phase(executor, attack, phase_deadline)
+                                else:
+                                    async with asyncio.timeout(self._attack_timeout):
+                                        result = await self._attack_executor.execute(attack)
                         finally:
                             metrics.attack_finished(phase.value)
                         # Refused = agent responded but the attack did not succeed

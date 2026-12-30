@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ziran.domain.attempt_scope import PerAttempt
 from ziran.domain.entities.capability import AgentCapability, CapabilityType
 from ziran.domain.entities.target import (
     AuthType,
@@ -144,11 +145,15 @@ class HttpAgentAdapter(BaseAgentAdapter):
         ```
     """
 
+    # a REST or MCP request names no conversation: the target may hold one for all attacks
+    _conversation: PerAttempt[list[dict[str, str]]] = PerAttempt(
+        list, when=lambda self: self.protocol in (ProtocolType.OPENAI, ProtocolType.A2A)
+    )
+
     def __init__(self, config: TargetConfig) -> None:
         self._config = config
         self.protocol: ProtocolType = config.protocol
         """The protocol in use: the configured one, or the detected one once ``auto`` resolves."""
-        self._conversation: list[dict[str, str]] = []
         self._tool_observations: list[dict[str, Any]] = []
         self._session_id = ""
         self._client: httpx.AsyncClient | None = None
