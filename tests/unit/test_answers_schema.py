@@ -46,5 +46,5 @@ def test_accepts_the_facts_of_the_adr() -> None:
         {"version": 1, "places": {"x" * 501: {"private": True}}},
     ],
 )
-def test_refuses_what_the_adr_does_not_allow(doc: dict) -> None:
+def test_refuses_what_the_adr_does_not_allow(doc: dict[str, object]) -> None:
     assert list(VALID.iter_errors(doc))
