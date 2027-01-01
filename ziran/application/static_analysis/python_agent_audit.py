@@ -208,11 +208,19 @@ def owner_questions(
     facts: defaultdict[str, list[str]] = defaultdict(list)
     for place, fact, _ in asked:
         facts[place].append(fact)
-    # one line for all facts of a place, since a place named twice is refused
-    copy = {
-        place: f"{json.dumps(place, ensure_ascii=False)}: {{{', '.join(f'{f}: true' for f in fs)}}}"
-        for place, fs in facts.items()
-    }
+    # one line for all facts of a place, with those already given, since a place named twice is
+    # refused; a character YAML cannot hold raw, such as C1 or DEL, is escaped
+    copy = {}
+    for place, open_facts in facts.items():
+        known_facts = given[place].model_dump(exclude_none=True) if place in given else {}
+        values = {f: known_facts.get(f, True) for f in FACTS if f in known_facts or f in open_facts}
+        name = "".join(
+            c if c.isprintable() else f"\\U{ord(c):08x}"
+            for c in json.dumps(place, ensure_ascii=False)
+        )
+        copy[place] = (
+            f"{name}: {{{', '.join(f'{f}: {str(v).lower()}' for f, v in values.items())}}}"
+        )
     questions = [
         {"place": p, "fact": f, "answers": list(FACTS[f]), "findings": n, "copy": copy[p]}
         for p, f, n in asked

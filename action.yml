@@ -272,7 +272,7 @@ runs:
             ziran audit "${AUDIT_ARGS[@]}" -- "${ZIRAN_INPUT_PATH:-$ZIRAN_INPUT_SOURCE_PATH}"
             EXIT_CODE=$?
             if [ $EXIT_CODE -eq 2 ]; then
-              echo "::error::ziran audit could not run (exit 2): check the path, baseline and severity-threshold inputs"
+              echo "::error::ziran audit could not run (exit 2): check the path, baseline and severity-threshold inputs and .ziran/answers.yaml"
             fi
             ;;
           policy)

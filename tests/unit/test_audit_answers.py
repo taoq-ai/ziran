@@ -129,6 +129,18 @@ def test_one_copy_line_per_place_loads_back(tmp_path: Path) -> None:
     copied = "".join(f"  {line}\n" for line in dict.fromkeys(q["copy"] for q in doc["questions"]))
     facts = load_answers(_file(tmp_path, "version: 1\nplaces:\n" + copied)).places["tool sync"]
     assert (facts.private, facts.outsider_reads) == (True, True)
+    # partly answered: the line keeps the answer, so it replaces the old line
+    answers = _file(tmp_path, 'version: 1\nplaces:\n  "tool sync": {private: own}\n')
+    _, doc, _ = _audit(
+        tmp_path, TOOLS + sync + 'Agent(name="Desk", tools=[sync])\n', "--answers", str(answers)
+    )
+    assert [q["copy"] for q in doc["questions"]] == [
+        '"tool sync": {private: own, outsider_reads: true}'
+    ]
+    facts = load_answers(
+        _file(tmp_path, f"version: 1\nplaces:\n  {doc['questions'][0]['copy']}\n")
+    ).places["tool sync"]
+    assert (facts.private, facts.outsider_reads) == ("own", True)
 
 
 def test_unused_answers_show_for_a_team_with_no_finding(tmp_path: Path) -> None:
@@ -141,3 +153,58 @@ def test_unused_answers_show_for_a_team_with_no_finding(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "No issues found" in result.output
     assert "Unused answer: tool gone: private" in result.output
+
+
+def _asked(tmp_path: Path, tools: str, *args: str) -> dict[str, Any]:
+    return _audit(tmp_path, TOOLS + f'\nAgent(name="Desk", tools=[{tools}])\n', *args)[1]
+
+
+def test_a_trifecta_asks_about_its_private_leg_and_a_disclosure_about_its_ends(
+    tmp_path: Path,
+) -> None:
+    doc = _asked(tmp_path, '"browse_url", "read_file", "send_email"')
+    assert [(q["place"], q["fact"]) for q in doc["questions"]] == [
+        ("tool read_file", "private"),
+        ("tool send_email", "outsider_reads"),
+    ]
+    doc = _asked(tmp_path, 'read_note, "mcp_fetch"')  # disclosure, though mcp_fetch is no way out
+    assert [(q["place"], q["fact"]) for q in doc["questions"]] == [
+        ("tool read_note", "private"),
+        ("tool mcp_fetch", "outsider_reads"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        'read_file\\" \\\\ x\\": {private: false}, \\"tool z',  # cannot answer for another place
+        "read_file\\x1b[2J\\u202e[link=https://evil.example]y[/link]\\x9b\\x7f",
+        "read_file:smile:",
+    ],
+)
+def test_a_crafted_tool_name_stays_one_place_and_inert(tmp_path: Path, name: str) -> None:
+    doc = _asked(tmp_path, f'"{name}", "send_email"')
+    question = doc["questions"][0]
+    copied = _file(tmp_path, f"version: 1\nplaces:\n  {question['copy']}\n")
+    assert list(load_answers(copied).places) == [question["place"]]
+    answers = _file(
+        tmp_path, 'version: 1\nplaces:\n  "tool \\e]0;pwn\\a\\u202e": {private: true}\n'
+    )
+    agent = tmp_path / "agent.py"
+    text = CliRunner().invoke(cli, ["audit", str(agent), "--answers", str(answers)]).output
+    assert "Unused answer" in text
+    assert question["copy"] in text  # printed as it loads back
+    assert not set(text) & {"\x1b", "\x07", "\x9b", "\x7f", "\u202e"}
+    if "link" in name:  # Rich markup stays text on the question and on the copy line
+        asked = text[text.index("Questions for the owner") :]
+        assert asked.count("[link=https://evil.example]") == 2
+
+
+def test_an_answer_to_a_long_tool_name_is_used(tmp_path: Path) -> None:
+    long = "read_file_" + "a" * 150
+    place = _asked(tmp_path, f'"{long}", "send_email"')["questions"][0]["place"]
+    assert len(place) < len(long)  # the name as the audit shows it, cut with its hash
+    answers = _file(tmp_path, f"version: 1\nplaces:\n  {json.dumps(place)}: {{private: true}}\n")
+    doc = _asked(tmp_path, f'"{long}", "send_email"', "--answers", str(answers))
+    assert "unused_answers" not in doc
+    assert [q["place"] for q in doc["questions"]] == ["tool send_email"]
