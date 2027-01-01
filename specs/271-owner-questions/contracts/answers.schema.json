@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/taoq-ai/ziran/blob/develop/specs/271-owner-questions/contracts/answers.schema.json",
+  "title": "ziran owner answers (.ziran/answers.yaml), version 1",
+  "description": "What the owner of a team of agents states about the places it reads from and sends to. ADR 0011. The loader also refuses a place named twice, which a parsed document cannot show.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "places"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "places": {
+      "type": "object",
+      "description": "Each key is a place name as ziran audit prints it in a question, copied exactly. No pattern matching: '*' is part of the name.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "^\\S(.*\\S)?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "private": {
+            "enum": [true, false, "own"],
+            "description": "Whether what the place gives is private. own: only data of the person who asks."
+          },
+          "outsider_reads": {
+            "type": "boolean",
+            "description": "Whether somebody outside the owner's organisation reads what reaches the place."
+          }
+        }
+      }
+    }
+  }
+}
