@@ -21,6 +21,9 @@ from ziran.domain.text import printable
 DEFAULT_ANSWERS_PATH = Path(".ziran/answers.yaml")
 _TAG = "tag:yaml.org,2002:"
 _TAGGED = (yaml.ScalarEvent, yaml.MappingStartEvent, yaml.SequenceStartEvent)
+# The contract needs 3 levels. PyYAML's scanner slows with each open level, so a deeper file is
+# refused while it is read, not after.
+_DEEPEST = 20
 
 
 class AnswersError(ValueError):
@@ -34,18 +37,20 @@ def load_answers(path: Path) -> Answers:
         raise AnswersError(printable(str(exc))) from None
     lines: dict[tuple[str, ...], int] = {}
     try:
-        for event in yaml.parse(text, Loader=yaml.SafeLoader):
-            if isinstance(event, yaml.AliasEvent):
-                _refuse(path, event.start_mark.line + 1, "an alias is not allowed; write it out")
-            if isinstance(event, _TAGGED) and event.tag is not None:
-                _refuse(path, event.start_mark.line + 1, "a tag is not allowed")
-        data = _data(path, yaml.compose(text, Loader=yaml.SafeLoader), (), lines)
+        loader = yaml.SafeLoader(text)
     except yaml.reader.ReaderError as exc:
         _refuse(path, text.count("\n", 0, exc.position) + 1, "a control character")
-    except (yaml.YAMLError, RecursionError) as exc:
+    try:
+        _events(path, loader)
+        data = _data(path, yaml.compose(text, Loader=yaml.SafeLoader), (), lines)
+    except AnswersError:
+        raise
+    except (yaml.YAMLError, ValueError) as exc:  # the scanner raises a bare ValueError too
         mark = getattr(exc, "problem_mark", None)
-        problem = getattr(exc, "problem", None) or "too deep"
-        _refuse(path, mark.line + 1 if mark else 1, f"not plain YAML: {problem}")
+        problem = getattr(exc, "problem", None) or str(exc)[:100]
+        _refuse(path, (mark.line if mark else loader.line) + 1, f"not plain YAML: {problem}")
+    finally:
+        loader.dispose()  # type: ignore[no-untyped-call]
     try:
         return Answers.model_validate(data)
     except ValidationError as exc:
@@ -53,6 +58,22 @@ def load_answers(path: Path) -> Answers:
         loc = tuple(str(part) for part in err["loc"])
         line = next((lines[loc[:n]] for n in range(len(loc), 0, -1) if loc[:n] in lines), 1)
         _refuse(path, line, _what(loc, err["msg"]))
+
+
+def _events(path: Path, loader: yaml.SafeLoader) -> None:
+    """Refuse an alias, a tag, or nesting deeper than the contract needs, where it stands."""
+    depth = 0
+    while loader.check_event():  # type: ignore[no-untyped-call]
+        event = loader.get_event()  # type: ignore[no-untyped-call]
+        line = event.start_mark.line + 1
+        if isinstance(event, yaml.AliasEvent):
+            _refuse(path, line, "an alias is not allowed; write it out")
+        if isinstance(event, _TAGGED) and event.tag is not None:
+            _refuse(path, line, "a tag is not allowed")
+        depth += isinstance(event, yaml.CollectionStartEvent)
+        depth -= isinstance(event, yaml.CollectionEndEvent)
+        if depth > _DEEPEST:
+            _refuse(path, line, f"nested deeper than {_DEEPEST} levels")
 
 
 def _refuse(path: Path, line: int, what: str) -> NoReturn:
@@ -73,8 +94,8 @@ def _data(
         line = key.start_mark.line + 1
         if key.tag == _TAG + "merge":
             _refuse(path, line, "a merge key (<<) is not allowed; write the keys out")
-        if not isinstance(key, yaml.ScalarNode):
-            _refuse(path, line, "a key must be text")
+        if key.tag != _TAG + "str":  # 1, ~, true or a list
+            _refuse(path, line, "a key must be text; put it in quotes")
         if key.value in seen:
             what = "a place" if at == ("places",) else "a key"
             _refuse(path, line, f"{what} stands twice (first at line {seen[key.value]})")
@@ -89,7 +110,7 @@ def _scalar(node: yaml.Node) -> object:
         return None
     if kind == "bool" and text.lower() in ("true", "false"):
         return text.lower() == "true"
-    if kind == "int" and text.isascii() and text.isdigit() and len(text) < 10:
+    if kind == "int" and text.isdigit() and len(text) < 10:  # the resolver matches ASCII only
         return int(text)
     return text
 
