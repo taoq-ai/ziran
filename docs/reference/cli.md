@@ -519,6 +519,7 @@ ziran audit PATH [OPTIONS]
 | `--format` | Output format: `text` (default) or `json` |
 | `--baseline FILE` | Fail when an agent's tools or chains widen beyond this baseline (see [Allowlist baseline](#allowlist-baseline)). At most 64 MiB |
 | `--write-baseline FILE` | Record each agent's tools and chains as the accepted baseline, then report as if `--baseline FILE` was given |
+| `--answers FILE` | Read the owner's answers to the audit's questions from `FILE`, or from `.ziran/answers.yaml` in the working directory when it exists (see [Answer the audit's questions](../guides/static-analysis.md#answer-the-audits-questions)). A wrong file exits `2` before any report, naming the file, the line and the allowed values |
 | `--sarif FILE` | Also write the reported findings (after the baseline step and `--severity`) as SARIF v2.1.0 for GitHub code scanning; `json` stdout is unchanged, `SARIF written to FILE` goes to stderr. An unwritable `FILE` exits `2` |
 | `--tier` | Count `evidenced` findings only (default) or `all` findings, including possible chains. This also selects the baseline version when writing a baseline. |
 | `--calibration FILE` | Report role typing targets and endpoint flags for a Claude Code definition audit. Use a local rules artifact outside the audited root (1 MiB maximum). Python-only and mixed audits report `unsupported_population`. |
@@ -540,6 +541,10 @@ The audit reports both tiers. In JSON, `findings` holds evidenced findings and
 Chain rows include `tier` and `vulnerability_type`. When the analyzer reports
 coverage limitations, `warnings` lists them separately. The key is omitted when
 there are no warnings.
+
+For Python agents, `questions` lists each fact a chain from a read to a send waits on, and `unused_answers`
+lists answers for places the audit did not find. Both keys are omitted when empty, and SARIF has them in the run
+properties.
 
 With `--format json`, stdout is a single JSON document (logs go to stderr). The matched
 source line is never included, so secrets that trigger a finding are not echoed.

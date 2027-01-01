@@ -8,9 +8,10 @@ chain analysis finds the combinations. The rows are those of a Claude Code agent
 from __future__ import annotations
 
 import itertools
+import json
 from collections import Counter, defaultdict
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ziran.application.knowledge_graph.chain_analyzer import CHAIN_RULE_ID, ToolChainAnalyzer
 from ziran.application.knowledge_graph.chain_evidence import safe_id
@@ -20,6 +21,7 @@ from ziran.application.knowledge_graph.trifecta import VULNERABILITY_TYPE as TRI
 from ziran.application.knowledge_graph.trifecta import tool_legs
 from ziran.application.static_analysis.claude_code_audit import _finding
 from ziran.application.static_analysis.python_agents import find_agents
+from ziran.domain.entities.answers import FACTS, place_name
 from ziran.domain.entities.capability import AgentCapability, CapabilityType, DangerousChain
 from ziran.domain.entities.tool_inventory import ToolInventory, ToolRecord
 from ziran.domain.tool_aliases import canonical_tool_name
@@ -27,7 +29,7 @@ from ziran.domain.tool_words import tokens
 
 if TYPE_CHECKING:
     import ast
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
     from ziran.application.static_analysis.analyzer import StaticFinding
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
     from ziran.application.static_analysis.python_imports import Folder
     from ziran.application.static_analysis.python_scopes import When
     from ziran.application.static_analysis.python_tools import PythonTool
+    from ziran.domain.entities.answers import Answers
 
 _MAX_ALIKE = 10  # tools of one agent that do the same: more of them make no new kind of chain
 _MAX_PICKS = 50_000  # of one agent: tools that are looked at together, with their sides
@@ -153,6 +156,7 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
                     chain, None, None,
                 )
             )  # fmt: skip
+            rows[-1] = replace(rows[-1], places=_places(chain, tools))
         cost += agent.picks // 10
         gaps = [
             *map(safe_id, dict.fromkeys(agent.gaps)),
@@ -165,6 +169,50 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
         rows[before:] = [replace(row, python_agent=agent) for row in rows[before:]]
         agent.file, agent.clean = str(path), len(rows) == before
     return rows
+
+
+def _places(chain: DangerousChain, tools: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """What a chain from a read to a send waits on: is its source private, is its send read."""
+    if chain.vulnerability_type == TRIFECTA:
+        sources, sends = chain.evidence["private_data"], chain.evidence["egress"]
+    elif chain.evidence.get("policy") == "disclosure":
+        sources, sends = list(tools[:1]), list(tools[-1:])
+    else:
+        return ()
+    return (
+        *((place_name(f"tool {t}"), "private") for t in sources),
+        *((place_name(f"tool {t}"), "outsider_reads") for t in sends),
+    )
+
+
+def owner_questions(
+    rows: Iterable[StaticFinding], agents: Iterable[PythonAgent], answers: Answers | None
+) -> dict[str, list[dict[str, Any]]]:
+    """The open questions, those that decide most findings first, and the unused answers.
+
+    A fact is asked once, however many findings wait on it (ADR 0011, spec 271 FR-004, FR-005).
+    """
+    given = answers.places if answers else {}
+    counts = Counter(place for row in rows for place in dict.fromkeys(row.places))
+    questions = [
+        {
+            "place": place,
+            "fact": fact,
+            "answers": list(FACTS[fact]),
+            "findings": n,
+            "copy": f"{json.dumps(place, ensure_ascii=False)}: {{{fact}: true}}",
+        }
+        for (place, fact), n in counts.most_common()
+        if getattr(given.get(place), fact, None) is None
+    ]
+    known = {place_name(f"tool {safe_id(t.name)}") for agent in agents for t in agent.tools}
+    unused = [
+        {"place": place, "fact": fact}
+        for place, facts in given.items()
+        if place not in known
+        for fact in sorted(facts.model_fields_set)
+    ]
+    return {k: v for k, v in (("questions", questions), ("unused_answers", unused)) if v}
 
 
 def _gap(tool: PythonTool, gap: str) -> str:
