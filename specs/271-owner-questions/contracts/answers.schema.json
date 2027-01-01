@@ -12,12 +12,12 @@
     },
     "places": {
       "type": "object",
-      "description": "Each key is a place name as ziran audit prints it in a question, copied exactly. No pattern matching: '*' is part of the name.",
+      "description": "Each key is a place name as ziran audit prints it in a question, copied exactly. No pattern matching: '*' is part of the name. The audit prints no name longer than 500 characters (spec 271, Place names). One line: no line break, and no space at either end.",
       "propertyNames": {
         "type": "string",
         "minLength": 1,
         "maxLength": 500,
-        "pattern": "^\\S(.*\\S)?$"
+        "pattern": "^\\S(?:.*\\S)?(?![\\s\\S])"
       },
       "additionalProperties": {
         "type": "object",

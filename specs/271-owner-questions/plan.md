@@ -8,10 +8,13 @@ loader in `ziran/infrastructure/config/answers.py` composes the YAML with the sa
 that stands twice with its line, validates, and maps a pydantic error back to the line of its node. The
 audit gets the loaded answers or `None`.
 
-The questions come from the facts a finding or a possible finding waits on. `promote_by` in
-`chain_evidence.py` already names, for a chain, the tool and the role that would promote or remove it.
-Each such pair is a question about that tool. `python_agent_audit.py` gathers the questions of a
-team, asks each fact once, and orders them by the number of findings each answer can decide.
+The questions come from the source and send legs of every chain, critical or possible. `promote_by` in
+`chain_evidence.py` is not enough: it gives hints only for possible chains, and skips a leg whose role is
+already evidenced, so a chain critical from tool names would get no question, and no answer could remove
+it (FR-007). `python_agent_audit.py` sees the roles of both tiers before they are reduced, so it reads
+the questions there: the source leg's tool gets `private`, the send leg's tool `outsider_reads`. It asks
+each fact once per team and orders the questions by the number of findings each answer can decide. The
+name of each place goes through one function that applies the spec's rule for long names.
 
 The decision sits where develop decides a chain's tier. An answer replaces the role that the tool name
 gave: `private: true` makes the source leg sure, `private: false` or `own` removes it. `outsider_reads`

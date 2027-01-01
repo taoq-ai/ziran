@@ -11,37 +11,41 @@ proposes a split.
 
 ## ZIRAN-ASK-ANSWERS: ask, and read the answers
 
-Estimate: about 370 lines (170 source, 150 tests, 50 docs). Over 400, the loader goes first on its own.
+Estimate: about 390 lines (190 source, 160 tests, 40 docs). Over 400, the loader goes first on its own.
 Verdicts do not change in this pull request.
 
 Files: `ziran/domain/entities/answers.py` (new), `ziran/infrastructure/config/answers.py` (new),
 `ziran/application/knowledge_graph/chain_evidence.py`, `ziran/application/static_analysis/python_agent_audit.py`,
-`ziran/interfaces/cli/main.py`, `tests/unit/test_audit_answers.py` (new), `docs/guides/static-analysis.md`,
-`docs/reference/cli.md`.
+`ziran/application/cicd/sarif.py`, `ziran/interfaces/cli/main.py`, `tests/unit/test_audit_answers.py` (new),
+`docs/guides/static-analysis.md`, `docs/reference/cli.md`.
 
 - [ ] T101 Write the failing loader tests: a valid file, each refused value with its line and the allowed
   values, a place named twice, a tag, no file. Validate each file against the contract.
 - [ ] T102 Write the failing question tests: a fixture team with a possible read-to-send chain lists each fact
-  once with place, fact and allowed answers; more than 8 questions are ordered; a private tool asks about
-  the answer of its run (FR-010).
+  once with place, fact and allowed answers; a chain already critical from tool names asks its source and
+  send questions, and T201 removes it with the line that question prints; more than 8 questions are
+  ordered; a private tool asks about the answer of its run (FR-010); a name over 500 characters prints
+  as the spec's rule says and loads back.
 - [ ] T103 Add the model and the loader, and `--answers` (FR-001 to FR-003).
-- [ ] T104 Build the questions and the unused answers in JSON, SARIF and the terminal (FR-004, FR-005).
+- [ ] T104 Build the questions and the unused answers in JSON, SARIF and the terminal, also for a team with
+  no finding (FR-004, FR-005).
 - [ ] T105 Run the audit suite at the head: no expected finding or tier changes. Update the docs.
 
 ## ZIRAN-ASK-DECIDE: decide from the answers
 
-Estimate: about 310 lines (120 source, 150 tests, 40 fixtures). After ZIRAN-ASK-ANSWERS.
+Estimate: about 325 lines (135 source, 150 tests, 40 fixtures). After ZIRAN-ASK-ANSWERS.
 
 Files: `ziran/application/knowledge_graph/chain_evidence.py`, `ziran/application/knowledge_graph/trifecta.py`,
 `ziran/application/static_analysis/python_agent_audit.py`, `ziran/application/static_analysis/analyzer.py`,
-`ziran/application/cicd/sarif.py`, `tests/unit/test_audit_answers_decide.py` (new),
+`ziran/application/cicd/sarif.py`, `ziran/interfaces/cli/main.py`, `tests/unit/test_audit_answers_decide.py` (new),
 `tests/fixtures/audit_agents/` (one twin pair, new).
 
 - [ ] T201 Write the failing tests: the twin pair, one critical and one not; a finding critical from tool
   names alone, removed by `private: false` with that answer as its reason; a private tool and an answer
   read by outsiders give `CC001`; SARIF level `error` with the deciding answers.
 - [ ] T202 Apply the answers to the legs and the rule of FR-006 and FR-007, and FR-010's finding.
-- [ ] T203 Put the deciding answers in `evidence.answers` and the SARIF properties (FR-009).
+- [ ] T203 Put the deciding answers in `evidence.answers` and the SARIF properties, and list removed rows in
+  the CLI's JSON and terminal output (FR-007, FR-009).
 - [ ] T204 Run the audit suite without answers: every expected finding and tier equals develop's (FR-008).
 
 ## ZIRAN-ASK-CODE-PLACES: places of plain code

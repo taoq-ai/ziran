@@ -73,13 +73,15 @@ finding shows in review.
 | 2. Rule 1, and an outsider writes the input | The lethal trifecta in full | A leak needs no attacker when the team itself sends private data outside. On development data this term removed such leaks and almost no false alarm |
 | 3. Rule 2, within one agent or agents linked by a hand-off | Data moves only along agents that share it | The answers do not say which agent holds a place, so it could not be scored from them. It keeps rule 2's term |
 
-The three rules were scored on the answers and the known outcomes of development teams, in a note kept
-outside this repository.
+Rules 1 and 2 were scored per team on the answers and the known outcomes of development teams, in a note
+kept outside this repository. Rule 3 was not scored, only bounded: it makes a subset of rule 2's teams
+critical, so it finds no more leaks than rule 2.
 
 Taken: rule 1, applied to the places of one finding. The term of rule 2 cost leaks and bought almost
 nothing. The scope of rule 3 holds without a rule of its own: a finding already covers one agent or the
-agents linked to it, so rule 1 over the places of a finding is rule 3 without rule 2's term. A new locked
-test on teams that no one has seen measures it. `own` as an answer is not private: it stands for the data
+agents linked to it, so rule 1 over the places of a finding is rule 3 without rule 2's term. That
+per-finding form is not measured yet, since the scores are per team. A new locked test on teams that no
+one has seen measures it. `own` as an answer is not private: it stands for the data
 of the person who asks. The false alarms of rule 1 come mostly from how fine a place is, so a code place
 names the field when the code keeps one.
 

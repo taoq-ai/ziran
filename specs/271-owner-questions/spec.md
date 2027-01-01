@@ -37,7 +37,9 @@ build into three pull requests, each under about 400 changed lines.
   listed as unused in the terminal, JSON and SARIF reports. It changes nothing.
 - FR-005: Each question names the place, the fact and the allowed answers, and gives the line to copy into
   the file. A fact is asked once per team, however many findings wait on it. With more than 8 questions,
-  they are ordered by how many findings an answer can decide, most first.
+  they are ordered by how many findings an answer can decide, most first. Every source and send place of a
+  finding or a possible finding is asked about, also when the finding is already critical from tool names,
+  so that an answer can remove it (FR-007).
 - FR-006: A finding is critical when its places include one answered `private: true` and one answered
   `outsider_reads: true` that the data can reach. `own` is not private.
 - FR-007: A finding is removed when every place that could give it private data is answered `false` or
@@ -70,6 +72,12 @@ A place name is printed by the audit and copied by the owner. It is part of the 
 `*` stands for a part that varies: a value from a variable, a setting or the model. When the code keeps one
 field of what a place gives, the name ends in `[field]`, and that field is the place. Names are compared as
 text. A name changes only in a major release.
+
+A name is one line, with no space at either end: line breaks and runs of spaces in what the code shows
+become one space. A name longer than 500 characters is printed as its first 483 characters, `~`, and the
+first 16 hex digits of the SHA-256 of the whole name in UTF-8, 500 characters in all. So a printed name is
+always within the schema's limit, the same at every audit, and distinct from the name of another place
+short of a collision of 64-bit hashes.
 
 ## Edge cases
 
