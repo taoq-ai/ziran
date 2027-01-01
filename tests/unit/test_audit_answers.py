@@ -68,13 +68,14 @@ P = "version: 1\nplaces:\n"
         (P + "  tool a: {private: true}\n  tool a: {private: false}\n", 4, "place stands twice"),
         (P + "  tool a: {private: true, private: false}\n", 3, "key stands twice"),
         (P + "  tool a: {private: !env SECRET}\n", 3, "tag"),
+        (P + "  tool a: &f {private: true}\n  tool b: *f\n", 4, "alias"),
         (P + "  [\n", 4, "YAML"),
     ],
 )
 def test_a_wrong_file_is_refused_with_its_line(
     tmp_path: Path, text: str, line: int, says: str
 ) -> None:
-    if "twice" not in says and "!" not in text and "[" not in text:
+    if not {"twice", "tag", "YAML", "alias"} & set(says.split()):
         assert list(VALID.iter_errors(yaml.safe_load(text)))  # the contract refuses it too
     path = _file(tmp_path, text)
     with pytest.raises(AnswersError) as caught:

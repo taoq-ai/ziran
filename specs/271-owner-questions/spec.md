@@ -86,6 +86,8 @@ short of a collision of 64-bit hashes.
 - Answers for two teams in one folder go in one file. Two tools of different teams with the same name are
   one place: the owner renames one, or audits the teams apart.
 - A YAML tag such as `!env` is refused: the answers are plain data, read with the safe loader.
+- An alias that repeats a mapping is refused with its line, since each use would be read again: a small file
+  could hold more answers than memory.
 
 ## Assumptions
 

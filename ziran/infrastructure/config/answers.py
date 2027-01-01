@@ -25,7 +25,7 @@ def load_answers(path: Path) -> Answers:
         raise AnswersError(str(exc)) from None
     lines: dict[tuple[str, ...], int] = {}
     try:
-        _lines(path, yaml.compose(text, Loader=yaml.SafeLoader), (), lines)
+        _lines(path, yaml.compose(text, Loader=yaml.SafeLoader), (), lines, set())
         data = yaml.safe_load(text)
     except (yaml.YAMLError, RecursionError) as exc:
         mark = getattr(exc, "problem_mark", None)
@@ -42,11 +42,16 @@ def load_answers(path: Path) -> Answers:
 
 
 def _lines(
-    path: Path, node: yaml.Node | None, at: tuple[str, ...], lines: dict[tuple[str, ...], int]
+    path: Path,
+    node: yaml.Node | None,
+    at: tuple[str, ...],
+    lines: dict[tuple[str, ...], int],
+    read: set[int],
 ) -> None:
     """The line of each key under *node*; a key that stands twice is refused."""
     if not isinstance(node, yaml.MappingNode):
         return
+    read.add(id(node))
     seen: dict[str, int] = {}
     for key, value in node.value:
         if not isinstance(key, yaml.ScalarNode):
@@ -58,7 +63,9 @@ def _lines(
                 f"{path}:{line}: {what} stands twice (first at line {seen[key.value]})"
             )
         seen[key.value] = lines[(*at, key.value)] = line
-        _lines(path, value, (*at, key.value), lines)
+        if id(value) in read:  # each use would be read, and refused, again
+            raise AnswersError(f"{path}:{line}: an alias repeats a mapping; write it out")
+        _lines(path, value, (*at, key.value), lines, read)
 
 
 def _what(loc: tuple[str, ...], message: str) -> str:
