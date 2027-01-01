@@ -19,7 +19,7 @@ Files: `ziran/domain/entities/answers.py` (new), `ziran/infrastructure/config/an
 `ziran/application/cicd/sarif.py`, `ziran/interfaces/cli/main.py`, `tests/unit/test_audit_answers.py` (new),
 `docs/guides/static-analysis.md`, `docs/reference/cli.md`.
 
-- [ ] T101 Write the failing loader tests: a valid file, each refused value with its line and the allowed
+- [x] T101 Write the failing loader tests: a valid file, each refused value with its line and the allowed
   values, a place named twice, a tag, no file. Validate each file against the contract.
 - [ ] T102 Write the failing question tests: a fixture team with a possible read-to-send chain lists each fact
   once with place, fact and allowed answers; a chain already critical from tool names asks its source and
