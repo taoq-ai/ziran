@@ -2646,10 +2646,13 @@ def _display_owner_questions(owner: dict[str, list[dict[str, Any]]]) -> None:
     """Each open question with the line to copy into the answers file (ADR 0011)."""
     if owner.get("questions"):
         console.print("\n[bold]Questions for the owner[/bold] (answers go in .ziran/answers.yaml):")
+    shown = set()
     for q in owner.get("questions", []):
         answers = ", ".join(str(a).lower() for a in q["answers"])
         console.print(f"  {term(q['place'])}: {q['fact']}? ({answers}; decides {q['findings']})")
-        console.print(f"    {term(q['copy'])}", soft_wrap=True)
+        if q["copy"] not in shown:  # a place with two questions has one line
+            shown.add(q["copy"])
+            console.print(f"    {term(q['copy'])}", soft_wrap=True)
     for answer in owner.get("unused_answers", []):
         console.print(term(f"Unused answer: {answer['place']}: {answer['fact']}"), soft_wrap=True)
 
@@ -2682,6 +2685,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
         )
         console.print(f"[dim]Files analysed: {report.files_analyzed}[/dim]")
         _display_clean_agents(report.python_agents)
+        _display_owner_questions(report.owner)
         return
 
     # Summary

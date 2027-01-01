@@ -86,8 +86,10 @@ short of a collision of 64-bit hashes.
 - Answers for two teams in one folder go in one file. Two tools of different teams with the same name are
   one place: the owner renames one, or audits the teams apart.
 - A YAML tag such as `!env` is refused: the answers are plain data, read with the safe loader.
-- An alias that repeats a mapping is refused with its line, since each use would be read again: a small file
-  could hold more answers than memory.
+- An alias, a merge key (`<<`) or a tag is refused at its line: an alias or a merge could make a small file
+  hold more than memory, and hide a place named twice.
+- `yes`, `no`, `on` and `off` are no answers: the file takes `true` and `false` only. A date, a long number
+  or a control character is refused at its line too.
 
 ## Assumptions
 

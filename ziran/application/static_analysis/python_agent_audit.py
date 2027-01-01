@@ -156,7 +156,7 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
                     chain, None, None,
                 )
             )  # fmt: skip
-            rows[-1] = replace(rows[-1], places=_places(chain, tools))
+            rows[-1] = replace(rows[-1], places=_places(chain, tools, nodes[chain.tools[-1]][1]))
         cost += agent.picks // 10
         gaps = [
             *map(safe_id, dict.fromkeys(agent.gaps)),
@@ -171,11 +171,17 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
     return rows
 
 
-def _places(chain: DangerousChain, tools: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
-    """What a chain from a read to a send waits on: is its source private, is its send read."""
+def _places(
+    chain: DangerousChain, tools: tuple[str, ...], last: str
+) -> tuple[tuple[str, str], ...]:
+    """What a chain from a read to a send waits on: is its source private, is its send read.
+
+    A chain ends in a send when its policy is disclosure or its last tool is a way out, as
+    ``mcp_file_to_email`` and ``session_hijacking``, which have no policy.
+    """
     if chain.vulnerability_type == TRIFECTA:
         sources, sends = chain.evidence["private_data"], chain.evidence["egress"]
-    elif chain.evidence.get("policy") == "disclosure":
+    elif chain.evidence.get("policy") == "disclosure" or "egress" in tool_legs(last):
         sources, sends = list(tools[:1]), list(tools[-1:])
     else:
         return ()
@@ -193,17 +199,23 @@ def owner_questions(
     A fact is asked once, however many findings wait on it (ADR 0011, spec 271 FR-004, FR-005).
     """
     given = answers.places if answers else {}
-    counts = Counter(place for row in rows for place in dict.fromkeys(row.places))
-    questions = [
-        {
-            "place": place,
-            "fact": fact,
-            "answers": list(FACTS[fact]),
-            "findings": n,
-            "copy": f"{json.dumps(place, ensure_ascii=False)}: {{{fact}: true}}",
-        }
+    counts = Counter(place for row in rows for place in row.places)  # each once in a row
+    asked = [
+        (place, fact, n)
         for (place, fact), n in counts.most_common()
         if getattr(given.get(place), fact, None) is None
+    ]
+    facts: defaultdict[str, list[str]] = defaultdict(list)
+    for place, fact, _ in asked:
+        facts[place].append(fact)
+    # one line for all facts of a place, since a place named twice is refused
+    copy = {
+        place: f"{json.dumps(place, ensure_ascii=False)}: {{{', '.join(f'{f}: true' for f in fs)}}}"
+        for place, fs in facts.items()
+    }
+    questions = [
+        {"place": p, "fact": f, "answers": list(FACTS[f]), "findings": n, "copy": copy[p]}
+        for p, f, n in asked
     ]
     known = {place_name(f"tool {safe_id(t.name)}") for agent in agents for t in agent.tools}
     unused = [

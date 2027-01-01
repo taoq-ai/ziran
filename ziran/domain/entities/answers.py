@@ -19,7 +19,10 @@ FACTS: dict[str, tuple[bool | str, ...]] = {
     "private": (True, False, "own"),
     "outsider_reads": (True, False),
 }
-PlaceName = Annotated[str, StringConstraints(max_length=500, pattern=r"^\S(?:.*\S)?$")]
+# one line as the contract's ECMA "." reads it: no \n, \r, U+2028 or U+2029
+PlaceName = Annotated[
+    str, StringConstraints(max_length=500, pattern="^\\S(?:[^\n\r\u2028\u2029]*\\S)?$")
+]
 
 
 class Facts(BaseModel):
@@ -49,6 +52,13 @@ class Answers(BaseModel):
 
     version: Literal[1]
     places: dict[PlaceName, Facts]
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _number(cls, value: object) -> object:
+        if isinstance(value, bool):  # True == 1 to Literal[1]
+            raise ValueError("version must be 1")
+        return value
 
 
 def allowed(fact: str) -> str:

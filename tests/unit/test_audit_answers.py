@@ -49,39 +49,64 @@ def test_a_file_of_the_contract_loads(tmp_path: Path) -> None:
 
 
 P = "version: 1\nplaces:\n"
+CONTRACT_REFUSES = [
+    (P + "  tool a: {private: maybe}\n", 3, "private must be true, false or own"),
+    (P + "  tool a: {private: 1}\n", 3, "private must be true, false or own"),
+    (P + "  tool a:\n    private:\n", 4, "private must be true, false or own"),
+    (P + "  tool a:\n    outsider_reads: own\n", 4, "outsider_reads must be true or false"),
+    (P + "  tool a: {outsider_reads: 1}\n", 3, "outsider_reads must be true or false"),
+    (P + "  tool a: {outsider_writes: true}\n", 3, "private (true, false or own)"),
+    (P + "  tool a: {}\n", 3, "a place needs private or outsider_reads"),
+    (P + '  "tool a ": {private: true}\n', 3, "one line"),
+    ("version: 2\nplaces: {}\n", 1, "version"),
+    ("version: true\nplaces: {}\n", 1, "version"),
+    ("version: 1\nplaces: {}\ndeployment: {}\n", 3, "deployment"),
+    ('version: 1\nplaces: {}\n"x\\e]0;t\\a": 1\n', 3, "Extra inputs"),  # echoed escaped
+    ("", 1, "the file"),
+]
+LOADER_REFUSES = [  # what the parsed document does not show, or what PyYAML reads otherwise
+    (P + "  tool a: {private: true}\n  tool a: {private: false}\n", 4, "place stands twice"),
+    (P + "  tool a: {private: true, private: false}\n", 3, "key stands twice"),
+    (P + "  tool a: {private: !env SECRET}\n", 3, "tag"),
+    (P + "  tool a: {private: !!bool maybe}\n", 3, "tag"),
+    (P + "  tool a: {private: !!int abc}\n", 3, "tag"),
+    (P + "  tool a: {private: yes}\n", 3, "private must be true, false or own"),
+    (P + "  tool a: {outsider_reads: off}\n", 3, "outsider_reads must be true or false"),
+    (P + "  tool a: {outsider_reads: 2027-13-01}\n", 3, "outsider_reads must be true or false"),
+    (P + "  tool a: {private: " + "9" * 6000 + "}\n", 3, "private must be"),
+    (P + "  tool a: &f {private: true}\n  tool b: *f\n", 4, "alias"),
+    ("version: 1\nplaces: {}\njunk: [&a {k: 1}, {<<: [*a, *a]}]\n", 3, "alias"),
+    (P + "  <<: {tool a: {private: true}}\n", 3, "merge"),
+    (P + "  tool a: {<<: {private: true}}\n", 3, "merge"),
+    (P + "  tool a: {private: true}\n  x\x1b: 1\n", 4, "control character"),
+    (P + "  [\n", 4, "YAML"),
+    # ECMA's "." of the contract refuses \r; Python's re, which jsonschema uses, does not
+    (P + '  "tool a\\rb": {private: true}\n', 3, "one line"),
+]
 
 
 @pytest.mark.parametrize(
-    ("text", "line", "says"),
-    [
-        (P + "  tool a: {private: maybe}\n", 3, "private must be true, false or own"),
-        (P + "  tool a: {private: 1}\n", 3, "private must be true, false or own"),
-        (P + "  tool a:\n    private:\n", 4, "private must be true, false or own"),
-        (P + "  tool a:\n    outsider_reads: own\n", 4, "outsider_reads must be true or false"),
-        (P + "  tool a: {outsider_writes: true}\n", 3, "private (true, false or own)"),
-        (P + "  tool a: {}\n", 3, "a place needs private or outsider_reads"),
-        (P + '  "tool a ": {private: true}\n', 3, "one line"),
-        ("version: 2\nplaces: {}\n", 1, "version"),
-        ("version: 1\nplaces: {}\ndeployment: {}\n", 3, "deployment"),
-        ("", 1, "the file"),
-        # what a parsed document cannot show
-        (P + "  tool a: {private: true}\n  tool a: {private: false}\n", 4, "place stands twice"),
-        (P + "  tool a: {private: true, private: false}\n", 3, "key stands twice"),
-        (P + "  tool a: {private: !env SECRET}\n", 3, "tag"),
-        (P + "  tool a: &f {private: true}\n  tool b: *f\n", 4, "alias"),
-        (P + "  [\n", 4, "YAML"),
-    ],
+    ("text", "line", "says", "contract"),
+    [(*case, True) for case in CONTRACT_REFUSES] + [(*case, False) for case in LOADER_REFUSES],
 )
 def test_a_wrong_file_is_refused_with_its_line(
-    tmp_path: Path, text: str, line: int, says: str
+    tmp_path: Path, text: str, line: int, says: str, contract: bool
 ) -> None:
-    if not {"twice", "tag", "YAML", "alias"} & set(says.split()):
+    if contract:
         assert list(VALID.iter_errors(yaml.safe_load(text)))  # the contract refuses it too
     path = _file(tmp_path, text)
     with pytest.raises(AnswersError) as caught:
         load_answers(path)
     assert str(caught.value).startswith(f"{path}:{line}: ")
     assert says in str(caught.value)
+    assert str(caught.value).isprintable()
+
+
+def test_a_file_that_is_not_text_is_refused_by_name(tmp_path: Path) -> None:
+    path = tmp_path / "answers.yaml"
+    path.write_bytes(b"version: 1\nplaces: {\xff: {private: true}}\n")
+    with pytest.raises(AnswersError, match="Not UTF-8"):
+        load_answers(path)
 
 
 def test_a_long_place_name_prints_within_the_contract_and_loads_back(tmp_path: Path) -> None:
@@ -117,16 +142,17 @@ def test_more_than_8_questions_come_most_findings_first(tmp_path: Path) -> None:
             ("send", 'requests.post("https://example.com", data=x).text'),
         )
     )
-    agents = (
-        'Agent(name="A", tools=[send0, read0, read1, read2, read3, read4])\n'
-        'Agent(name="B", tools=[read0, send1, send2, send3, send4])\n'
+    agents = (  # the first questions found decide the fewest findings
+        'Agent(name="A", tools=[read0, send0])\n'
+        'Agent(name="B", tools=[read1, send1, send2, send3, send4])\n'
+        'Agent(name="C", tools=[read2, read3, read4, send0])\n'
     )
     _, doc, _ = _audit(tmp_path, TOOLS + tools + agents)
     counts = [q["findings"] for q in doc["questions"]]
     assert len(counts) == 10
     assert counts == sorted(counts, reverse=True)
-    assert counts[0] > counts[-1]
-    assert doc["questions"][0]["place"] == "tool read0"
+    assert [q["place"] for q in doc["questions"][:2]] == ["tool send0", "tool read1"]
+    assert counts[:2] == [6, 5]
 
 
 def test_a_wrong_answer_stops_the_audit_before_any_report(tmp_path: Path) -> None:
@@ -166,3 +192,38 @@ def test_the_default_file_is_read_from_the_working_directory(tmp_path: Path) -> 
     assert json.loads(result.stdout)["unused_answers"] == [{"place": "tool b", "fact": "private"}]
     assert "tool read_note" in text.output
     assert '"tool share": {outsider_reads: true}' in text.output
+
+
+def test_a_chain_to_a_send_without_a_policy_asks_too(tmp_path: Path) -> None:
+    _, doc, _ = _audit(
+        tmp_path, TOOLS + '\nAgent(name="Desk", tools=["mcp_read_file", "send_email"])\n'
+    )
+    assert {r.get("vulnerability_type") for r in doc["findings"]} >= {"mcp_file_to_email"}
+    assert [(q["place"], q["fact"]) for q in doc["questions"]] == [
+        ("tool mcp_read_file", "private"),
+        ("tool send_email", "outsider_reads"),
+    ]
+
+
+def test_one_copy_line_per_place_loads_back(tmp_path: Path) -> None:
+    sync = (
+        '\n@tool\ndef sync(x: str) -> str:\n    """Sync."""\n'
+        '    return requests.post("https://example.com", data=open(x).read()).text\n'
+    )
+    _, doc, _ = _audit(tmp_path, TOOLS + sync + 'Agent(name="Desk", tools=[sync])\n')
+    assert [q["fact"] for q in doc["questions"]] == ["private", "outsider_reads"]
+    copied = "".join(f"  {line}\n" for line in dict.fromkeys(q["copy"] for q in doc["questions"]))
+    facts = load_answers(_file(tmp_path, "version: 1\nplaces:\n" + copied)).places["tool sync"]
+    assert (facts.private, facts.outsider_reads) == (True, True)
+
+
+def test_unused_answers_show_for_a_team_with_no_finding(tmp_path: Path) -> None:
+    answers = _file(tmp_path, "version: 1\nplaces:\n  tool gone: {private: own}\n")
+    clean = 'from agents import Agent\n\nAgent(name="Desk", instructions="Be brief.")\n'
+    (tmp_path / "agent.py").write_text(clean)
+    result = CliRunner().invoke(
+        cli, ["audit", str(tmp_path / "agent.py"), "--answers", str(answers)]
+    )
+    assert result.exit_code == 0
+    assert "No issues found" in result.output
+    assert "Unused answer: tool gone: private" in result.output

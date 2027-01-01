@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/taoq-ai/ziran/blob/develop/specs/271-owner-questions/contracts/answers.schema.json",
   "title": "ziran owner answers (.ziran/answers.yaml), version 1",
-  "description": "What the owner of a team of agents states about the places it reads from and sends to. ADR 0011. The loader also refuses a place named twice, which a parsed document cannot show.",
+  "description": "What the owner of a team of agents states about the places it reads from and sends to. ADR 0011. The loader also refuses what a parsed document cannot show: a key or a place named twice, an alias, a merge key (<<) and a tag. It reads yes, no, on, off and dates as text, so no fact takes them.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "places"],
