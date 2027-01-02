@@ -45,9 +45,9 @@ def load_answers(path: Path) -> Answers:
         data = _data(path, yaml.compose(text, Loader=yaml.SafeLoader), (), lines)
     except AnswersError:
         raise
-    except (yaml.YAMLError, ValueError) as exc:  # the scanner raises a bare ValueError too
+    except (yaml.YAMLError, ValueError, OverflowError) as exc:  # the scanner raises bare ones too
         mark = getattr(exc, "problem_mark", None)
-        problem = getattr(exc, "problem", None) or str(exc)[:100]
+        problem = (getattr(exc, "problem", None) or str(exc))[:100]
         _refuse(path, (mark.line if mark else loader.line) + 1, f"not plain YAML: {problem}")
     finally:
         loader.dispose()  # type: ignore[no-untyped-call]
