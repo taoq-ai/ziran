@@ -2099,6 +2099,14 @@ def _display_policy_verdict(verdict: Any) -> None:
     help="Record each agent's tools and chains as the accepted baseline.",
 )
 @click.option(
+    "--answers",
+    "answers_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="The owner's answers to the audit's questions (ADR 0011). "
+    "Default: .ziran/answers.yaml when it exists.",
+)
+@click.option(
     "--sarif",
     "sarif_path",
     type=click.Path(dir_okay=False),
@@ -2158,6 +2166,7 @@ def audit(
     fmt: str,
     baseline_path: str | None,
     write_baseline_path: str | None,
+    answers_path: Path | None,
     sarif_path: str | None,
     typed_chains: bool,
     judge_model: str | None,
@@ -2206,9 +2215,15 @@ def audit(
         build_baseline,
         read_baseline,
     )
+    from ziran.application.static_analysis.python_agent_audit import owner_questions
     from ziran.application.static_analysis.python_agent_baseline import (
         apply_python_baseline,
         record_python_agents,
+    )
+    from ziran.infrastructure.config.answers import (
+        DEFAULT_ANSWERS_PATH,
+        AnswersError,
+        load_answers,
     )
     from ziran.infrastructure.config.claude_code_guards import (
         claude_code_plugin_root,
@@ -2230,6 +2245,12 @@ def audit(
             raise click.UsageError("a baseline holds no typed chains; drop --judge-model")
         judge_client = _audit_judge_client(judge_model)
         typed_chains = True
+    answers = None
+    if answers_path or DEFAULT_ANSWERS_PATH.exists():  # before any report is written
+        try:
+            answers = load_answers(answers_path or DEFAULT_ANSWERS_PATH)
+        except AnswersError as exc:
+            raise click.BadParameter(str(exc), param_hint="--answers") from None
 
     prior = _load_exploit_prior(exploit_prior)  # spec 183: before the plugin loads
     target = Path(path)
@@ -2400,6 +2421,9 @@ def audit(
         ]
 
     calibration_cli.audit_scope(report, before)
+    report.owner = owner_questions(
+        report.findings + report.possible_findings, report.python_agents, answers
+    )
     selected = report.findings + (
         [
             f
@@ -2426,6 +2450,7 @@ def audit(
                         report.chain_analysis,
                         report.denied_tools,
                         report.calibration,
+                        report.owner,
                     ),
                     indent=2,
                 )
@@ -2495,6 +2520,7 @@ def audit(
             doc["tool_inventories"] = [
                 inventory.model_dump() for inventory in report.tool_inventories
             ]
+        doc |= report.owner
         if narrowed is not None:
             doc["baseline"] = {"narrowed": [n.model_dump() for n in narrowed]}
             if accepted_rows:
@@ -2616,6 +2642,23 @@ def _display_clean_agents(agents: list[PythonAgent]) -> None:
         )
 
 
+def _display_owner_questions(owner: dict[str, list[dict[str, Any]]]) -> None:
+    """Each open question with the line to copy into the answers file (ADR 0011)."""
+    if owner.get("questions"):
+        console.print("\n[bold]Questions for the owner[/bold] (answers go in .ziran/answers.yaml):")
+    shown = set()
+    for q in owner.get("questions", []):
+        answers = ", ".join(str(a).lower() for a in q["answers"])
+        line = f"  {term(q['place'])}: {q['fact']}? ({answers}; decides {q['findings']})"
+        console.print(line, emoji=False)
+        if q["copy"] not in shown:  # a place with two questions has one line
+            shown.add(q["copy"])
+            console.print(f"    {term(q['copy'])}", soft_wrap=True, emoji=False)
+    for answer in owner.get("unused_answers", []):
+        line = term(f"Unused answer: {answer['place']}: {answer['fact']}")
+        console.print(line, soft_wrap=True, emoji=False)
+
+
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     """Render an AnalysisReport to the console."""
     console.print()
@@ -2644,6 +2687,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
         )
         console.print(f"[dim]Files analysed: {report.files_analyzed}[/dim]")
         _display_clean_agents(report.python_agents)
+        _display_owner_questions(report.owner)
         return
 
     # Summary
@@ -2715,6 +2759,8 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
     ):
         console.print(term(line))
     _display_clean_agents(report.python_agents)
+
+    _display_owner_questions(report.owner)
 
     # Recommendations
     recs = {f.check_id: f.recommendation for f in report.findings if f.recommendation}
