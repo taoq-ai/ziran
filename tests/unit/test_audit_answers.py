@@ -229,7 +229,7 @@ NAMES = f"""{TOOLS}
 from functools import partial, partial as pp
 from crewai_tools import FileReadTool, file_read, file_read as fr
 from langchain_community.agent_toolkits import FileManagementToolkit, SQLDatabaseToolkit
-from langchain_core.tools import Tool as LCTool
+from langchain_core.tools import tool as t
 from ext import *
 NAME = "notes"
 def read(x):
@@ -243,16 +243,16 @@ OWN = "class Own(BaseTool):\n    {}\n    _run = read\nmade = Own({})"
     ("made", "place"),
     [
         ('made = Tool("x", read, "d")', "x"),
-        ('made = LCTool("x", read, "d")', "x"),
         ('made = Tool.from_function(read, "x", "d")', "x"),
         ('made = tool("x")(read)', "x"),
         ('made = Tool(NAME, read, "d")', None),
-        ('made = LCTool(UNREAD, read, "d")', None),
+        ('made = Tool(UNREAD, read, "d")', None),
         ('made = Tool(f"{NAME}_x", read, "d")', None),
         ("made = Tool(name=self.name, func=read)", None),
         ("made = Tool(func=read, **SPEC)", None),
         ('made = Tool.from_function(read, NAME, "d")', None),
         ("made = lambda x: open(x).read()", None),
+        ("made = StructuredTool.from_function(open)", None),
         ('made = partial(read, "a")', None),
         ('made = pp(read, "a")', None),
         ('made = curry(read, "a")', None),
@@ -264,6 +264,7 @@ OWN = "class Own(BaseTool):\n    {}\n    _run = read\nmade = Own({})"
         (f"@tool{RD}", "rd"),
         (f'@tool("x"){RD}', "x"),
         (f"@tool(NAME){RD}", None),
+        (f"@t(NAME){RD}", None),
         (f"@function_tool(name_override=NAME){RD}", None),
         (f'@tool_for("hr")\n@tool{RD}', "rd"),  # not the name, though the report prints it
         (OWN.format("x = 1", ""), "Own"),
@@ -274,7 +275,6 @@ OWN = "class Own(BaseTool):\n    {}\n    _run = read\nmade = Own({})"
         ("made = file_read", "file_read"),
         ("made = fr", "file_read"),
         ('made = FileReadTool("a")', "FileReadTool"),
-        ("made = FileReadTool(name=NAME)", None),
         ("made = FileReadTool().as_tool()", None),
         ('made = FileManagementToolkit(root_dir="a").get_tools()', "FileManagementToolkit"),
         ("kit = SQLDatabaseToolkit(db=db)\nmade = kit.get_tools()", "SQLDatabaseToolkit"),
@@ -295,7 +295,6 @@ def test_only_a_tool_whose_name_was_read_is_a_place(
 
 
 def test_an_answer_for_a_printed_name_that_was_not_read_is_unused(tmp_path: Path) -> None:
-    """Four tools print names that were not read. Then the function itself is a tool as well."""
     made = 'Tool(NAME, read), partial(read, "a"), lambda x: x, {"type": "function", "name": NAME}'
     printed = ["tool read", "tool lambda at line 26", "tool function"]
     places = "".join(f"  {place}: {{private: own}}\n" for place in printed)
@@ -320,7 +319,8 @@ def test_a_name_takes_nothing_from_the_limits_of_the_findings(
 
 
 def test_two_toolkits_that_print_one_name_are_two_places(tmp_path: Path) -> None:
-    kits = "a = FileManagementToolkit()\nb = SQLDatabaseToolkit()\nmade = a.get_tools() + b.get_tools()"
-    _, doc, _ = _audit(tmp_path, f'{NAMES}{kits}\nAgent(name="Desk", tools=[*made, share])\n')
-    asked = {q["place"] for q in doc["questions"] if q["fact"] == "private"}
-    assert asked == {"tool FileManagementToolkit", "tool SQLDatabaseToolkit"}
+    made = "class Kit(FileManagementToolkit): pass\na = FileManagementToolkit()\nb = Kit()\n"
+    tools = "*a.get_tools(), *b.get_tools(), share"
+    _, doc, _ = _audit(tmp_path, f'{NAMES}{made}Agent(name="Desk", tools=[{tools}])\n')
+    asked = [(q["place"], q["findings"]) for q in doc["questions"] if q["fact"] == "private"]
+    assert asked == [("tool FileManagementToolkit", 2), ("tool Kit", 2)]

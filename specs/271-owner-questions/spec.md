@@ -86,8 +86,8 @@ the name that a report prints for it is unused. The name is the first of these:
 - The text that the code states as the name. When something else stands there (`NAME`, `self.name`, an
   f-string, `**options`), the name was not read.
 - The function or class that is the tool, or the one function that a call makes a tool of. A lambda has none,
-  nor has `partial(read, "a")`, since two tools can come from one function. A class of the team that states no
-  name, or is given one, has none when its objects are made with arguments.
+  nor has `partial(read, "a")`. A class of the team has none when its objects are given a name, or are made
+  with arguments while the class states no name.
 - The name of an imported tool, where it comes from.
 - The class of a ready-made tool or toolkit, for `Kit(...).get_tools()` and `kit.get_tools()` alike, unless it
   is given the code of the tool. All toolkits of one class are one place.
