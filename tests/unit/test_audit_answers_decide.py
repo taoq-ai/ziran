@@ -216,6 +216,8 @@ def test_a_row_waits_on_what_each_row_it_stands_for_waits_on(
 
 
 NOTE = 'from langchain_core.tools import tool\n\n@tool\ndef {}(x):\n    """It."""\n    {}\n'
+OTHER = {"other.py": NOTE.format("other", "return 1")}
+LONG = f"def other(x):\n    return {'n' * 300}\n"
 LEAKS = ("data_exfiltration", "lethal_trifecta")
 NESTED = f"{'[' * 21}read_log{']' * 21}"
 
@@ -223,18 +225,20 @@ NESTED = f"{'[' * 21}read_log{']' * 21}"
 @pytest.mark.parametrize(
     ("more", "files", "limit", "cut"),
     [
-        ("other", {"other.py": NOTE.format("other", "return 1")}, None, False),
+        ("other", OTHER, None, False),
         ("huge", {"huge.py": HUGE}, None, True),
-        ("other", {"other.py": NOTE.format("other", "return 1")}, (python_imports, "_MAX_WORK", 0), True),
-        ("other", {"other.py": NOTE.format("other", "return 1") + "#" * 262_144}, None, True),
-        ("other", {}, (python_imports, "_MAX_FOLDERS", -1), True),
+        ("other", OTHER, (python_imports, "_MAX_WORK", 0), True),
+        ("other", {"other.py": OTHER["other.py"] + "#" * 262_144}, None, True),
+        ("other", OTHER, (python_imports, "_MAX_FOLDERS", -1), True),
         (NESTED, {}, None, True),
         (f"Tool('{'n' * 300}', lambda: 1, 'x')", {}, None, True),
         ("read_log", {}, (python_agent_audit, "_MAX_COST", 1), True),
         ("read_log", {}, (python_agent_audit, "_MAX_PICKS", 5), True),
         (f"o{'.o' * 500}", {}, None, True),
+        # the twin has the same tools when the import is followed, and then only the rows of its file
+        ("other])\ndef twin():\n    return create_react_agent('m', [read_note, share, other", {"other.py": LONG}, None, True),
     ],
-    ids=["none", "steps", "imports", "size", "folders", "depth", "own file", "cost", "picks", "name"],
+    ids=["none", "steps", "imports", "size", "folders", "depth", "own file", "cost", "picks", "name", "twin"],
 )  # fmt: skip
 @pytest.mark.usefixtures("small_limits")
 def test_no_answer_removes_a_finding_of_an_agent_that_a_limit_cut_short(
@@ -244,10 +248,10 @@ def test_no_answer_removes_a_finding_of_an_agent_that_a_limit_cut_short(
     """What the limit left out can leak, so each finding stays and says why."""
     if limit:
         monkeypatch.setattr(*limit)
+    imported = f"import {more}\n" if more.startswith("o.") else ""
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
-    imported = f"from {more} import {more}\n" if more in ("huge", "other") else ""
-    imported += f"import {more}\n" if more.startswith("o.") else ""
+        imported += f"from {name[:-3]} import {name[:-3]}\n"
     source = f'{DESK}\n{imported}Agent(name="Desk", tools=[read_note, share, {more}])\n'
     (tmp_path / "agent.py").write_text(source, encoding="utf-8")
     sarif = tmp_path / "audit.sarif"
@@ -260,7 +264,7 @@ def test_no_answer_removes_a_finding_of_an_agent_that_a_limit_cut_short(
     told = [r for r in told if r.get("vulnerability_type") in LEAKS]
     assert [r["not_removed"] for r in told] == [r["not_removed"] for r in rows]
     output = CliRunner().invoke(cli, args).output
-    assert output.count("so no answer removes this finding): Agent 'Desk': ") == len(rows)
+    assert output.count("so no answer removes this finding): Agent '") == len(rows)
 
 
 @pytest.mark.parametrize(
@@ -282,6 +286,7 @@ def test_the_answers_confirm_a_leak_that_a_limit_kept_from_the_rows(
         found = _decided(tmp_path, tools, said, "from mail import mailer\n")
         assert found
         assert set(found.values()) == {outcome}
+        assert "incomplete_inventory" not in " ".join(found)  # which waits on no answer
 
 
 def test_a_large_agent_holds_the_places_of_its_tools_once(tmp_path: Path) -> None:
@@ -328,6 +333,8 @@ def test_a_large_agent_holds_the_places_of_its_tools_once(tmp_path: Path) -> Non
         ("reader = partial(read, 'hr.txt')", None),
         ("reader = partial(Tool, NAME)(func=lambda x: open(x).read())", None),
         ("reader = with_log(log, read)\ndef log(x): pass", None),
+        ("runs = lambda x: open(x).read()\nreader = StructuredTool(func=runs)", None),
+        ("reader = file_read('hr.txt')", None),
         ("LC = Tool\nreader = LC(func=lambda x: open(x).read())", None),
         ("reader = RunnableLambda(lambda x: open(x).read())", None),
         ("reader = FileReadTool()", "tool FileReadTool"),
@@ -387,11 +394,13 @@ def test_twin_teams_with_the_same_code_differ_by_their_answers(tmp_path: Path) -
 
 
 def test_the_terminal_and_its_exit_code_follow_what_remains(tmp_path: Path) -> None:
-    """Three agents share the places; all six findings are critical from tool names alone."""
-    agents = "".join(f'Agent(name="{n}", tools=[read_note, share])\n' for n in NAMES)
+    """Three agents share the places; all findings are critical from tool names alone."""
+    agents = 'Agent(name="Log", tools=[read_log, post_log])\n' + "".join(
+        f'Agent(name="{n}", tools=[read_note, share])\n' for n in NAMES
+    )
     (tmp_path / "agent.py").write_text(DESK + agents, encoding="utf-8")
     for said, code, line in (
-        ("read_note=no", 0, "Removed by answers (tool read_note: private = false)"),
+        ("read_log=no read_note=no", 0, "Removed by answers (tool read_note: private = false)"),
         (
             "read_note=yes share=read",
             1,
