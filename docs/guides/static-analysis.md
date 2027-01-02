@@ -273,6 +273,29 @@ parts of an agent were not read (`gaps`), and the audit cannot tell when the cod
 agent that a limit cut short fails the audit with a baseline too. `SA001` to `SA010` are never accepted.
 The [CLI reference](../reference/cli.md#python-agents-in-a-baseline) has the format and the rules.
 
+### Answer the audit's questions
+
+Whether a combination leaks can depend on facts outside the code. For each chain of a Python agent from a
+read to a send, the audit asks about two places: is what the source tool gives private, and does an outsider
+read what reaches the send tool. It asks each fact once, with the most findings first, and prints the line to
+copy (ADR 0011):
+
+```yaml
+# .ziran/answers.yaml
+version: 1
+places:
+  "tool read_note": {private: own}     # true, false or own: only the data of the person who asks
+  "tool share": {outsider_reads: true}  # true or false
+```
+
+Give all facts of one place on one line: a place named twice is refused. Leave out a fact nobody knows. A value
+outside the allowed answers stops the audit before any report, with the file and the line. An answer for a place
+the audit does not find is listed in `unused_answers`. The answers change no finding yet.
+
+The audit asks only about a tool whose name it read: a text, a function, an imported name, or the class of a
+ready-made tool or toolkit, such as `SQLDatabaseToolkit`. It does not ask about `Tool(NAME, ...)`, a lambda without
+a name or `partial(read, "a")`. To get the question, write the name as a text: `Tool("read_note", ...)`.
+
 ## Example Output
 
 ```

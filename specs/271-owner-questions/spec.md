@@ -79,6 +79,19 @@ first 16 hex digits of the SHA-256 of the whole name in UTF-8, 500 characters in
 always within the schema's limit, the same at every audit, and distinct from the name of another place
 short of a collision of 64-bit hashes.
 
+A tool is a place only when the audit read its name in the code, which alone decides this. Otherwise one answer
+could speak for two tools. A tool whose name was not read, or not in full, has no question, and an answer for
+the name that a report prints for it is unused. The name is the first of these:
+
+- The text that the code states as the name. When something else stands there (`NAME`, `self.name`, an
+  f-string, `**options`), the name was not read.
+- The function or class that is the tool, or the one function that a call makes a tool of. A lambda has none,
+  nor has `partial(read, "a")`. A class of the team has none when its objects are given a name, or are made
+  with arguments while the class states no name.
+- The name of an imported tool, where it comes from.
+- The class of a ready-made tool or toolkit, for `Kit(...).get_tools()` and `kit.get_tools()` alike, unless it
+  is given the code of the tool. All toolkits of one class are one place.
+
 ## Edge cases
 
 - An empty `places` map is valid and decides nothing.
@@ -86,6 +99,12 @@ short of a collision of 64-bit hashes.
 - Answers for two teams in one folder go in one file. Two tools of different teams with the same name are
   one place: the owner renames one, or audits the teams apart.
 - A YAML tag such as `!env` is refused: the answers are plain data, read with the safe loader.
+- An alias, a merge key (`<<`) or a tag is refused at its line: an alias or a merge could make a small file
+  hold more than memory, and hide a place named twice.
+- `yes`, `no`, `on` and `off` are no answers: the file takes `true` and `false` only, and `version` is
+  written `1`. A date, a long number, a key that YAML reads as no text (`1`, `~`, `true`), nesting deeper
+  than 20 levels and a raw control character are refused at their line. An escaped control character in
+  a quoted name loads; the audit prints names escaped.
 
 ## Assumptions
 

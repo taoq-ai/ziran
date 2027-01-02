@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -25,6 +26,7 @@ from ziran.application.static_analysis.python_scopes import (
     _is_property,
 )
 from ziran.application.static_analysis.python_tools import (
+    _MAKES_TOOL,
     SDK,
     TAKES_CODE,
     PythonTool,
@@ -50,6 +52,11 @@ _PLAIN_MAKER = re.compile(
     r"(?:Realtime|Lite)?Agent(?:Executor)?|ToolNode|bind_tools|from_\w+|(?:create|initialize)_agent"
     r"|create_(?:react|tool_calling|openai_tools|openai_functions|structured_chat|xml|json_chat"
     r"|self_ask_with_search)_agent"
+)
+_NAMES = ("name", "name_override", "tool_name")  # the arguments that state the name of a tool
+# FileReadTool, Kit.from_x and Kit.().get_tools, but no class that makes a tool of what it is given
+_READY_MADE = re.compile(
+    r"(?:.*\.)?(?!(?:Structured|Function)?Tool\b)([A-Z]\w*)(?:\.from_\w+)?(?:\.\(\)\.\w+)*"
 )
 _TOOLS_FIRST = ("initialize_agent", "ToolNode", "bind_tools")  # the others take the model first
 _TOOL_ARGUMENT = re.compile(r"\w*tool(?:s|sets?|kits?)|mcps|mcp_servers|functions")
@@ -130,6 +137,7 @@ class SourceFile(ImportedNames):
     def __init__(self, tree: ast.Module, folder: Folder | None = None, path: Path = Path()) -> None:
         super().__init__(tree, folder, path)
         self._made: dict[int, PythonTool] = {}
+        self._steps_of_names = 0
         self._taken: set[object] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
         self._members = cache(_members)
@@ -396,6 +404,8 @@ class SourceFile(ImportedNames):
         name = self.name(name)
         if not (tool := self._made.get(id(node))):
             tool = PythonTool(name, self.line(node), gaps=[why])
+            # else the type stands for the name in a schema, which was not read
+            tool.place = name if name not in ("function", "custom") else None
             self._made[id(node)] = tool
         self._give(agent, tool)
 
@@ -452,7 +462,12 @@ class SourceFile(ImportedNames):
             return
         for one in used:
             if isinstance(one, ast.ClassDef):
-                self._give(agent, self._tool(one, name))
+                tool = self._tool(one, name)
+                # one of its objects can have another name, and all of them are one tool here
+                named = any(k.arg is None or k.arg in _NAMES for k in node.keywords)
+                if named or ((node.args or node.keywords) and not self._named_in(one)):
+                    tool.place = None
+                self._give(agent, tool)
             else:  # get_tools() and make_search_tool(index)
                 self._collect_returned(agent, node, one, name, depth)
         if used:
@@ -623,8 +638,70 @@ class SourceFile(ImportedNames):
             tool = PythonTool(self._stated_name(node) or name, self.line(node))
             self._made[id(node)] = tool
             read_tool(tool, node, self)
+            # the steps to its name are counted apart, so that no finding is lost to them
+            counted = self._steps, self._steps_of_agent
+            self._steps, self._steps_of_agent = self._steps_of_names, 0
+            with suppress(Exception):  # a limit, and then the name was not read
+                tool.place = self._place_name(node, name)
+            self._steps_of_names = self._steps
+            self._steps, self._steps_of_agent = counted
             self.cut = cut
         return tool
+
+    def _named_in(self, node: ast.AST) -> list[ast.AST]:
+        """What a class sets as the ``name`` of its objects."""
+        return [b.node for b in self._bound.get((id(node), "name"), ()) if b.kind == "value"]
+
+    def _place_name(self, node: ast.AST, name: str) -> str | None:
+        """The name that the code gives the tool, for the answers file; None if it was not read."""
+        if isinstance(node, ast.ClassDef) and (own := self._named_in(node)):
+            return self._text(own[0])
+        # tool("x")(read) is the same as a decorator
+        for call in getattr(node, "decorator_list", [node, getattr(node, "func", None)]):
+            if isinstance(call, ast.Call):
+                made = self.path(call.func).rpartition(".")[2]  # import Tool as LCTool
+                made = made or (self.names(call.func)[1] or [""])[-1]
+                named = [k.value for k in call.keywords if k.arg is None or k.arg in _NAMES]
+                named += call.args[:1] if call is not node or made == "Tool" else []
+                if named and (call is node or _MAKES_TOOL.fullmatch(made)):
+                    return next(filter(None, map(self._text, named)), None)
+        if isinstance(node, ast.Call):
+            return self._wrapped_name(node) or self._ready_made(node.func, node)
+        if isinstance(node, ast.Attribute) and node.attr.endswith("tools"):  # Kit(db).tools
+            return self._ready_made(node)
+        # the name of a definition, or of an import without its ``as``
+        known = getattr(node, "name", None) or self.path(node).rpartition(".")[2] or name
+        return None if isinstance(node, ast.Lambda) else known
+
+    def _wrapped_name(self, node: ast.Call) -> str | None:
+        """The name that *node* gives the one function it makes a tool of, or that of the function.
+
+        Two tools of ``partial(read, "a")`` have one function and read two things, and any call
+        but a known one can do the same with what else it is given.
+        """
+        calls = [node.func, node] if isinstance(node.func, ast.Call) else [node]
+        makers = [o.path.removesuffix(".from_function") for o in self.origins(calls[0].func)]
+        known = all(_MAKES_TOOL.fullmatch(path.rpartition(".")[2]) for path in makers)
+        code = _handed(*calls)
+        if len(code) != 1 or not (known or sum(len(c.args + c.keywords) for c in calls) == 1):
+            return None
+        names = {
+            o.node.name if isinstance(o.node, Function) else None for o in self.origins(code[0])
+        }
+        texts = filter(None, map(self._text, node.args))  # the name, then the description
+        return next(texts, names.pop() if len(names) == 1 else None)
+
+    def _ready_made(self, func: ast.expr, *calls: ast.AST) -> str | None:
+        """The class in ``FileReadTool()`` and ``kit.get_tools()``, unless it is given the code."""
+        kit = func.value if isinstance(func, ast.Attribute) else func
+        given = _handed(*calls, kit, *(b.node for b in self._whole(kit)))
+        if any(isinstance(o.node, Function | ast.Lambda) for v in given for o in self.origins(v)):
+            return None
+        ends = self.origins(func)  # one without a path is a class of the file, or not defined in it
+        paths = [o.path or getattr(o.node, "name", getattr(o.node, "id", "")) for o in ends]
+        names = {found and found[1] for found in map(_READY_MADE.fullmatch, paths)}
+        agent = self.names(func)[1][-1:] == ["as_tool"]
+        return names.pop() if len(names) == 1 and not agent else None
 
     def _stated_name(self, node: ast.AST) -> str | None:
         """The name a tool states: ``@tool("x")``, ``Tool(name="x")``, ``name = "x"`` in a class."""
@@ -641,13 +718,18 @@ class SourceFile(ImportedNames):
             made = (self.names(call.func)[1] or [""])[-1]
             # @tool("x") and Tool("x", ...), but not FileReadTool("notes.txt") or @deprecated("x")
             first = made == "Tool" if call is node else "tool" in made.lower()
-            named = [
-                k.value for k in call.keywords if k.arg in ("name", "name_override", "tool_name")
-            ]
+            named = [k.value for k in call.keywords if k.arg in _NAMES]
             for value in (*named, *(call.args[:1] if first else ())):
                 if name := self._text(value):
                     return name
         return None
+
+
+def _handed(*nodes: ast.AST) -> list[ast.expr]:
+    """What the calls among *nodes* are given that can be the code of a tool."""
+    calls = [node for node in nodes if isinstance(node, ast.Call)]
+    code = [k.value for call in calls for k in call.keywords if k.arg in TAKES_CODE]
+    return [v for call in calls for v in call.args if not isinstance(v, ast.Constant)] + code
 
 
 def _under(items: _Items, key: _Key) -> tuple[list[ast.expr], list[list[ast.expr]]]:
