@@ -546,7 +546,8 @@ For Python agents, `questions` lists each fact a chain from a read to a send wai
 lists answers for places the audit did not find. `removed_findings` holds the findings that the owner's answers
 rule out, which do not count for the exit code. Each of the three keys is omitted when empty, and SARIF has them
 in the run properties. `evidence.answers` names the `place`, `fact` and `answer` that made a finding critical or
-removed it. A removed finding names at most 20, and `evidence.more_answers` counts the others.
+removed it. A removed finding names at most 20, and `evidence.more_answers` counts the others. `evidence.not_removed`
+says why a finding stays that the answers would remove: the agent was not read in full.
 
 With `--format json`, stdout is a single JSON document (logs go to stderr). The matched
 source line is never included, so secrets that trigger a finding are not echoed.

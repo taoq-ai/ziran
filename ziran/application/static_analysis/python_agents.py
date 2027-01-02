@@ -52,6 +52,7 @@ _PLAIN_MAKER = re.compile(
     r"|create_(?:react|tool_calling|openai_tools|openai_functions|structured_chat|xml|json_chat"
     r"|self_ask_with_search)_agent"
 )
+_NAMES = ("name", "name_override", "tool_name")  # the arguments that state the name of a tool
 _TOOLS_FIRST = ("initialize_agent", "ToolNode", "bind_tools")  # the others take the model first
 _TOOL_ARGUMENT = re.compile(r"\w*tool(?:s|sets?|kits?)|mcps|mcp_servers|functions")
 _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render")
@@ -68,6 +69,8 @@ class PythonAgent:
     tools: list[PythonTool] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
     too_large: bool = False  # a limit was hit, so the rest of it is unknown
+    # the same, also where its file alone explains it: then no answer removes a finding of it
+    cut_short: bool = False
     scope: int = 0  # the function or class around it
     call: int = 0  # that makes it, the same in each reading of a tree
     picks: int = 0  # looks at the sides of its tools, for the limit of the analysis
@@ -113,6 +116,7 @@ def find_agents(
     found = [a for call in file.calls if (a := file.agent(call, fallback))]
     for agent in found:
         agent.followed = file.followed
+        agent.cut_short |= file.limited
     file.close()
     kept: dict[object, PythonAgent] = {}
     for agent in sorted(found, key=lambda a: not a.named):
@@ -276,6 +280,7 @@ class SourceFile(ImportedNames):
         line = self.line(node)
         if depth > _MAX_DEPTH:
             agent.gap(f"the tools at line {line} are nested too deep", node)
+            agent.cut_short = True
             return
         when = before = self._when
         if AGAIN not in before:
@@ -316,7 +321,7 @@ class SourceFile(ImportedNames):
             case ast.Constant(value=str(name)):
                 self._by_name(agent, node, name)
             case ast.Lambda():
-                self._give(agent, self._tool(node, f"lambda at line {line}"))
+                self._give(agent, self._tool(node, f"lambda at line {line}", read=False))
             case ast.Name() | ast.Attribute():
                 self._collect_name(agent, node, depth)
             case ast.Call():
@@ -453,7 +458,11 @@ class SourceFile(ImportedNames):
             return
         for one in used:
             if isinstance(one, ast.ClassDef):
-                self._give(agent, self._tool(one, name))
+                tool = self._tool(one, name)
+                # it can have a name of its own, and all objects of the class are one tool here
+                named = any(k.arg is None or k.arg in _NAMES for k in node.keywords)
+                tool.unnamed |= named or (bool(node.args or node.keywords) and tool.name == name)
+                self._give(agent, tool)
             else:  # get_tools() and make_search_tool(index)
                 self._collect_returned(agent, node, one, name, depth)
         if used:
@@ -465,16 +474,22 @@ class SourceFile(ImportedNames):
                 return
         if isinstance(base, ast.Call) and name[:1].islower():  # Kit(db).get_tools()
             name = (self.names(base.func)[1] or [name])[-1]
+        made = self.path(node.func).rpartition(".")[2]
+        code = [k.value for k in node.keywords if k.arg in TAKES_CODE]
+        given = [value for value in node.args if not isinstance(value, ast.Constant)]
+        # FileReadTool(), and no class that makes a tool of what it is given
+        read = made[:1].isupper() and not _MAKES_TOOL.fullmatch(made)
+        read &= not any(isinstance(value, ast.Lambda) for value in given + code)
         for value in (*node.args, *(k.value for k in node.keywords)):
             inner = self.names(value)[1]  # StructuredTool.from_function(search)
             if inner and any(b.kind == "definition" for b in self._whole(value)):
+                read = (given or code[:1]) == [value] and "partial" not in (made, name)
                 name = inner[-1]
                 break
-        tool = self._tool(node, name)
+        tool = self._tool(node, name, read)
         self._give(agent, tool)
         if tool.effects:
             return
-        code = [k.value for k in node.keywords if k.arg in TAKES_CODE]
         for value in (*node.args, *code):  # function_tool(f), in a function that registers f
             if isinstance(value, ast.Name) and any(
                 b.kind == "parameter" for b in self.find(value, [value.id])
@@ -617,13 +632,16 @@ class SourceFile(ImportedNames):
             self._place(agent, holder, [*first, *values], what)
         return {key: [b.node for b in values] for key, values in put.items()}  # type: ignore[misc]
 
-    def _tool(self, node: ast.AST, name: str) -> PythonTool:
-        """The tool that a definition, a call or an imported name stands for."""
+    def _tool(self, node: ast.AST, name: str, read: bool = True) -> PythonTool:
+        """The tool that a definition, a call or an imported name stands for.
+
+        *read* says that *name* stands in the code as the name of the tool. Any other is our own.
+        """
         if not (tool := self._made.get(id(node))):
             cut, self.cut = self.cut, False
             stated = self._stated_name(node)
             tool = PythonTool(stated or name, self.line(node))
-            tool.unnamed = not stated and (stated == "" or bool(_MAKES_TOOL.fullmatch(name)))
+            tool.unnamed = not stated and (stated == "" or not read)
             self._made[id(node)] = tool
             read_tool(tool, node, self)
             self.cut = cut
@@ -647,9 +665,7 @@ class SourceFile(ImportedNames):
             made = (self.names(call.func)[1] or [""])[-1]
             # @tool("x") and Tool("x", ...), but not FileReadTool("notes.txt") or @deprecated("x")
             first = made == "Tool" if call is node else "tool" in made.lower()
-            named = [
-                k.value for k in call.keywords if k.arg in ("name", "name_override", "tool_name")
-            ]
+            named = [k.value for k in call.keywords if k.arg is None or k.arg in _NAMES]
             for value in (*named, *(call.args[:1] if first else ())):
                 if name := self._text(value):
                     return name

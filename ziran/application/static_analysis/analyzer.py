@@ -335,6 +335,9 @@ def _agent_findings(
         if tree is not None and uses_sdk(tree):
             rows = python_agent_findings(tree, path, agents, names, folder)
             if cut:
+                for row in rows:
+                    if row.python_agent:
+                        row.python_agent.cut_short = True
                 why = "an import has a name of 500 parts or more"
                 rows.append(unread(path, None, path.stem, why, large=True))
         elif tree is None and _names_sdk(source):

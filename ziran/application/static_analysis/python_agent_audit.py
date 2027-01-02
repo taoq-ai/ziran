@@ -51,6 +51,10 @@ _SHOWN_GAPS = 3
 _SHOWN_ANSWERS = 20  # of a removed row, which can wait on each tool of a large agent
 _NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
 TOO_LARGE = "too_large"
+_CUT_SHORT = (
+    "a limit or a file that cannot be read kept the audit from all of this agent, "
+    "so no answer removes this finding"
+)
 _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit what it can reach."
 _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent."
 # The chains whose harm is that someone reads what was sent: an answer can remove only these.
@@ -112,40 +116,34 @@ def _with_own(
     found = {agent.call: agent for agent in read}
     alone = {agent.call: agent for agent in own}
     for agent in read:
+        agent.cut_short |= agent.too_large
         same = alone.get(agent.call)
         if agent.too_large and same:  # it ended before the tools that stand in the file
             names = {tool.name for tool in agent.tools}
             agent.tools += [tool for tool in same.tools if tool.name not in names]
         agent.too_large = bool(same and same.too_large)
-    kept: list[StaticFinding] = []
-    there: dict[object, int] = {}  # by the call of the agent and what it is
+    kept = []
+    there: defaultdict[int, set[object]] = defaultdict(set)  # by the call of the agent
     for row in rows:
         assert row.python_agent
-        there.setdefault((row.python_agent.call, what(row)), len(kept))
+        there[row.python_agent.call].add(what(row))
         if row.tier == "possible" and not row.python_agent.too_large:
             row = replace(row, evidence={"completeness": "partial"})
         kept.append(row)
     for row in own_rows:
         assert row.python_agent
         call = row.python_agent.call
-        if (same_row := there.get((call, what(row)))) is not None:
-            kept[same_row] = _waits_on_both(kept[same_row], row)
-            continue
         if row.tier == "possible" and not row.python_agent.too_large:
             continue  # other files explain it, or the row of the followed agent says it
+        if what(row) in there[call]:
+            continue
         if call not in found:  # with other files it had the same tools as another one
             found[call] = row.python_agent
+            row.python_agent.cut_short = any(agent.cut_short for agent in read)  # or that one
             read.append(row.python_agent)
         kept.append(replace(row, python_agent=found[call]))
         found[call].clean = False
     return kept
-
-
-def _waits_on_both(row: StaticFinding, dropped: StaticFinding) -> StaticFinding:
-    """*row*, which now stands for *dropped* as well, so that no answer hides what that one says."""
-    alike = {id(places): places for places in (*row.alike, *dropped.alike)}
-    places = tuple(dict.fromkeys(row.places + dropped.places))
-    return replace(row, places=places, alike=tuple(alike.values()))
 
 
 def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[StaticFinding]:
@@ -202,7 +200,7 @@ def _places(
 
     A chain ends in a send when its policy is disclosure or its last tool is a way out, as
     ``mcp_file_to_email`` and ``session_hijacking``, which have no policy. It stands for the tools
-    that the limits of the analysis left out as well, so it waits on them too.
+    that do the same as ten others as well, so it waits on them too.
     """
     first, last = (_kind(*nodes[n][:2]) for n in (chain.tools[0], chain.tools[-1]))
     if chain.vulnerability_type == TRIFECTA:
@@ -230,32 +228,38 @@ def decide(
     When it is not clear that the answers rule a row out, the row stays.
     """
     kept, removed = [], []
-    shared: dict[int, _Said] = {}  # by the id of places that many rows share
-    tools_at: dict[int, _At] = {}  # by the id of the agent, which has many rows
+    last: PythonAgent | None = None
     for row in rows:
         if (agent := row.python_agent) is None:
             kept.append(row)
             continue
+        if agent is not last:  # its rows follow each other, and a large one takes room
+            last, cut = agent, agent.cut_short or agent.too_large
+            shared: dict[int, _Said] = {}  # by the id of places that many of its rows share
+            at: _At = defaultdict(list)
+            for tool in agent.tools:
+                at[_place(tool)].append(tool)
+            yes = _said([(place, f) for place in at for f in FACTS], answers)
+            yes = {f: {p: a for p, a in leg.items() if a is True} for f, leg in yes.items()}
         said = _said(row.places, answers)
         for places in row.alike:
             if id(places) not in shared:
                 shared[id(places)] = _said(places, answers)
             for fact in FACTS:
                 said[fact] |= shared[id(places)][fact]
-        at = tools_at.setdefault(id(agent), defaultdict(list))
-        for tool in agent.tools if not at else ():
-            at[_place(tool)].append(tool)
         if row.vulnerability_type == TRIFECTA:
             # an agent has one trifecta row, so a tool that only an answer makes a leg counts in it
-            for fact, leg in _said([(place, f) for place in at for f in FACTS], answers).items():
-                said[fact] |= {place: answer for place, answer in leg.items() if answer is True}
+            for fact in FACTS:
+                said[fact] |= yes[fact]
         why = [
             {"place": place, "fact": fact, "answer": answer}
             for fact, leg in said.items()
             if all(answer in (False, "own") for answer in leg.values())
             for place, answer in leg.items()
         ]
-        if why and row.vulnerability_type in _LEAKS:
+        if why and row.vulnerability_type in _LEAKS and cut:
+            row = replace(row, evidence={**row.evidence, "not_removed": _CUT_SHORT})
+        elif why and row.vulnerability_type in _LEAKS:
             more = {"more_answers": len(why) - _SHOWN_ANSWERS} if len(why) > _SHOWN_ANSWERS else {}
             removed.append(
                 {
@@ -272,6 +276,8 @@ def decide(
                 }
             )
             continue
+        if cut and row.places:  # a tool that it does not know can stand between any two
+            said = yes
         # a low row is in test code, which the answers about the team do not make worse
         if row.severity != "low" and (pair := _leak(agent, said, at)):
             evidence = {**row.evidence, "answers": pair}
@@ -399,11 +405,10 @@ def _kind(tool: PythonTool, keyword: str) -> _Kind:
 
 
 def _nodes(agent: PythonAgent) -> tuple[_Nodes, _Alike]:
-    """What the analysis looks at, and the places of the tools that its limits leave out."""
+    """What the analysis looks at, and the places of the tools that do the same as ten others."""
     nodes: _Nodes = {}
     alike: Counter[tuple[object, ...]] = Counter()
     left: defaultdict[_Kind, dict[str, None]] = defaultdict(dict)
-    full = False
     effects = (
         (tool, keyword, line) for tool in agent.tools for keyword, line in tool.effects.items()
     )
@@ -415,14 +420,14 @@ def _nodes(agent: PythonAgent) -> tuple[_Nodes, _Alike]:
         there = *kind, frozenset(agent.when.get(id(tool), _ALWAYS))
         if not keyword:
             continue
-        new = alike[kind] < _MAX_ALIKE or not alike[there]
-        if new and len(nodes) >= _MAX_NODES and not full:
-            agent.gaps.append("it has more tools than one analysis takes")
-            agent.too_large = full = True
-        if full or not new:
+        if alike[kind] >= _MAX_ALIKE and alike[there]:
             left[kind][_place(tool)] = None
             continue
         alike.update((kind, there))
+        if len(nodes) >= _MAX_NODES:
+            agent.gaps.append("it has more tools than one analysis takes")
+            agent.too_large = True
+            break
         nodes[f"{safe_id(tool.name)} [{len(nodes)}: {safe_id(keyword)}]"] = tool, keyword, line
     private, read = FACTS
     return nodes, {

@@ -2651,17 +2651,20 @@ def _display_owner(report: Any) -> None:
     """What the owner's answers decided, and each open question with its line to copy (ADR 0011)."""
     owner = report.owner
     decided = [("Removed", row) for row in owner.get("removed_findings", [])] + [
-        ("Critical", vars(f) | {"file": f.file_path, "line": f.line_number})
+        (what, vars(f) | {"file": f.file_path, "line": f.line_number})
         for f in report.findings
-        if "answers" in f.evidence
+        for what, key in (("Critical", "answers"), ("Not removed", "not_removed"))
+        if key in f.evidence
     ]
     for what, row in decided:
         why = ", ".join(
             f"{a['place']}: {a['fact']} = {str(a['answer']).lower()}"
-            for a in row["evidence"]["answers"]
+            for a in row["evidence"].get("answers", [])
         )
         if more := row["evidence"].get("more_answers"):
             why += f", and {more} more"
+        if what == "Not removed":
+            why = row["evidence"]["not_removed"]
         line = f"{what} by answers ({why}): {row['message']} ({row['file']}:{row['line']})"
         console.print(term(line), soft_wrap=True, emoji=False)
     if owner.get("questions"):

@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from tests.unit.audit_agent_cases import TOOLS
 from tests.unit.test_audit_answers import _audit
 from tests.unit.test_audit_cross_file import HUGE, small_limits
+from ziran.application.static_analysis import python_agent_audit, python_imports
 from ziran.application.static_analysis.analyzer import StaticAnalyzer
 from ziran.application.static_analysis.python_agent_audit import decide
 from ziran.infrastructure.config.answers import load_answers
@@ -56,9 +57,9 @@ def _answers(tmp_path: Path, said: str) -> str:
     return str(path)
 
 
-def _decided(tmp_path: Path, tools: str, said: str) -> dict[str, str]:
+def _decided(tmp_path: Path, tools: str, said: str, more: str = "") -> dict[str, str]:
     """Each combination of an agent: its severity or ``removed``, and the answers that decided."""
-    source = f'{DESK}\nAgent(name="Desk", tools=[{tools}])\n'
+    source = f'{DESK}\n{more}Agent(name="Desk", tools=[{tools}])\n'
     if "huge" in tools:  # it takes more steps than one reading has
         (tmp_path / "helpers.py").write_text(HUGE, encoding="utf-8")
         source = f"from helpers import huge\n{source}"
@@ -122,6 +123,9 @@ def _decided(tmp_path: Path, tools: str, said: str) -> dict[str, str]:
         # the audit could not read its name, so an answer can be about another tool
         ("Tool(NAME, lambda x: open(x).read(), 'x'), share", "Tool=no", "lethal_trifecta", "critical"),
         ("Tool(NAME, lambda x: open(x).read(), 'x'), share", "Tool=yes share=read", "lethal_trifecta", "critical"),
+        ("Tool.from_function(lambda x: open(x).read(), NAME, 'x'), share", "from_function=no", "lethal_trifecta", "critical"),
+        # one row for two tools that are printed alike, of which one has this name
+        ("Tool('Tool', lambda x: open(x).read(), 'x'), Tool(NAME, lambda x: open(x).read(), 'x'), share", "Tool=no", "data_exfiltration", "critical"),
         # a chain is decided by its own places
         (FOUR, "read_note=no read_log=yes", "data_exfiltration read_note share", "removed read_note=no"),
         (FOUR, "read_note=no read_log=yes share=read", "data_exfiltration read_log share", "critical read_log=yes share=read"),
@@ -176,12 +180,12 @@ def _ten(*bodies: str) -> str:
         # two chains of one kind with the same tools are one row, and a limit can cut both
         (f"{_ten(READ, QUERY)}, {_tool('t10', READ, QUERY)}, {_tool('z', READ)}, {_tool('to', MAIL)}", "t0", "z", "data_exfiltration t0"),
         (f"{_ten(SEND, MAIL)}, {_tool('t10', SEND, MAIL)}, {_tool('z', SEND)}, {_tool('of', ENV)}", "t0", "z", "env_secret_exfiltration of t0"),
-        # the file alone gives a row again, with tools that the cut-short reading did not come to
+        # the cut-short reading did not come to the last tool, so no answer removes the row
         (f"read_note, {_tool('to', SEND)}, huge, {_tool('z', READ)}", "read_note", "z", "lethal_trifecta"),
         (f"{_tool('of', READ)}, share, huge, {_tool('z', SEND)}", "share", "z", "lethal_trifecta"),
         (f"{_ten(READ)}, {_tool('to', SEND)}, huge, {_tool('z', READ)}", "t0", "z", "data_exfiltration t0"),
         (f"{_ten(SEND)}, {_tool('of', READ)}, huge, {_tool('z', SEND)}", "t0", "z", "data_exfiltration of t0"),
-        # an agent with more than the 100 things that one analysis takes
+        # nor in an agent with more than the 100 things that one analysis takes
         (f"read_note, {_tool('to', SEND)}, {NOOPS}, 'read_file_z'", "read_note", "read_file_z", "lethal_trifecta"),
         (f"{_tool('of', READ)}, share, {NOOPS}, 'send_email_z'", "share", "send_email_z", "lethal_trifecta"),
     ],
@@ -192,6 +196,7 @@ def test_a_row_waits_on_what_each_row_it_stands_for_waits_on(
     tmp_path: Path, tools: str, first: str, last: str, finding: str
 ) -> None:
     """The last tool has no row of its own, so the ones that are ruled out must not hide it."""
+    all_out = "removed" if '"t10"' in tools else "critical"
     source = '"to"' in tools  # the other side is then the one send, else the one source
     no, yes = ("no", f"{last}=yes to=read") if source else ("unread", f"of=yes {last}=read")
     names = [f"t{i}" for i in range(11) if f'"t{i}"' in tools] or [first]
@@ -199,7 +204,7 @@ def test_a_row_waits_on_what_each_row_it_stands_for_waits_on(
     for said, outcome in (
         (ruled_out, "critical"),
         (f"{ruled_out} {yes}", f"critical {yes}"),
-        (f"{ruled_out} {last}={no}", "removed"),
+        (f"{ruled_out} {last}={no}", all_out),
     ):
         found = _decided(tmp_path, tools, said)
         (got,) = (v for k, v in found.items() if k.startswith(finding))
@@ -210,6 +215,75 @@ def test_a_row_waits_on_what_each_row_it_stands_for_waits_on(
             assert got == outcome, said
 
 
+NOTE = 'from langchain_core.tools import tool\n\n@tool\ndef {}(x):\n    """It."""\n    {}\n'
+LEAKS = ("data_exfiltration", "lethal_trifecta")
+NESTED = f"{'[' * 21}read_log{']' * 21}"
+
+
+@pytest.mark.parametrize(
+    ("more", "files", "limit", "cut"),
+    [
+        ("other", {"other.py": NOTE.format("other", "return 1")}, None, False),
+        ("huge", {"huge.py": HUGE}, None, True),
+        ("other", {"other.py": NOTE.format("other", "return 1")}, (python_imports, "_MAX_WORK", 0), True),
+        ("other", {"other.py": NOTE.format("other", "return 1") + "#" * 262_144}, None, True),
+        ("other", {}, (python_imports, "_MAX_FOLDERS", -1), True),
+        (NESTED, {}, None, True),
+        (f"Tool('{'n' * 300}', lambda: 1, 'x')", {}, None, True),
+        ("read_log", {}, (python_agent_audit, "_MAX_COST", 1), True),
+        ("read_log", {}, (python_agent_audit, "_MAX_PICKS", 5), True),
+        (f"o{'.o' * 500}", {}, None, True),
+    ],
+    ids=["none", "steps", "imports", "size", "folders", "depth", "own file", "cost", "picks", "name"],
+)  # fmt: skip
+@pytest.mark.usefixtures("small_limits")
+def test_no_answer_removes_a_finding_of_an_agent_that_a_limit_cut_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, more: str, files: dict[str, str],
+    limit: tuple[Any, str, int] | None, cut: bool,
+) -> None:  # fmt: skip
+    """What the limit left out can leak, so each finding stays and says why."""
+    if limit:
+        monkeypatch.setattr(*limit)
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    imported = f"from {more} import {more}\n" if more in ("huge", "other") else ""
+    imported += f"import {more}\n" if more.startswith("o.") else ""
+    source = f'{DESK}\n{imported}Agent(name="Desk", tools=[read_note, share, {more}])\n'
+    (tmp_path / "agent.py").write_text(source, encoding="utf-8")
+    sarif = tmp_path / "audit.sarif"
+    args = ["audit", str(tmp_path), "--sarif", str(sarif), "--answers"]
+    args.append(_answers(tmp_path, "read_note=no read_log=no"))
+    doc = json.loads(CliRunner().invoke(cli, [*args, "--format", "json"]).stdout)
+    rows = [r["evidence"] for r in doc["findings"] if r.get("vulnerability_type") in LEAKS]
+    assert (bool(rows), "removed_findings" in doc) == (cut, not cut)
+    told = [r.get("properties", {}) for r in json.loads(sarif.read_text())["runs"][0]["results"]]
+    told = [r for r in told if r.get("vulnerability_type") in LEAKS]
+    assert [r["not_removed"] for r in told] == [r["not_removed"] for r in rows]
+    output = CliRunner().invoke(cli, args).output
+    assert output.count("so no answer removes this finding): Agent 'Desk': ") == len(rows)
+
+
+@pytest.mark.parametrize(
+    ("first", "before"), [("read_note", "critical"), ('"search_users"', "high")]
+)
+@pytest.mark.usefixtures("small_limits")
+def test_the_answers_confirm_a_leak_that_a_limit_kept_from_the_rows(
+    tmp_path: Path, first: str, before: str
+) -> None:
+    """`crm` is read in the file alone, which does not show what the imported `mailer` does."""
+    send = f"import smtplib\n    return {MAIL}"
+    (tmp_path / "mail.py").write_text(NOTE.format("mailer", send), encoding="utf-8")
+    tools = f"{first}, mailer, huge, {_tool('crm', READ)}"
+    name = first.strip('"')
+    for said, outcome in (
+        (f"{name}=no", before),
+        (f"{name}=no crm=yes mailer=read", "critical crm=yes mailer=read"),
+    ):
+        found = _decided(tmp_path, tools, said, "from mail import mailer\n")
+        assert found
+        assert set(found.values()) == {outcome}
+
+
 def test_a_large_agent_holds_the_places_of_its_tools_once(tmp_path: Path) -> None:
     """Also in the report: a removed row names 20 of its answers and says how many more decided."""
     tools = f"{', '.join(_tool(f't{i}', READ) for i in range(40))}, share"
@@ -218,6 +292,8 @@ def test_a_large_agent_holds_the_places_of_its_tools_once(tmp_path: Path) -> Non
     rows = [row for row in StaticAnalyzer().analyze_file(path) if row.places]
     assert len(rows) == 11
     assert len({id(places) for row in rows for places in row.alike}) == 1
+    asked = json.loads(CliRunner().invoke(cli, ["audit", str(path), "--format", "json"]).stdout)
+    assert {q["place"]: q["findings"] for q in asked["questions"]}["tool t39"] == 11
     args = ["audit", str(path), "--answers"]
     args.append(_answers(tmp_path, " ".join(f"t{i}=no" for i in range(40))))
     removed = json.loads(CliRunner().invoke(cli, [*args, "--format", "json"]).stdout)
@@ -239,11 +315,32 @@ def test_a_large_agent_holds_the_places_of_its_tools_once(tmp_path: Path) -> Non
         ("@tool(NAME)\ndef reader(x):\n    return open(x).read()", None),
         ("@logged_tool(log)\n@tool\ndef reader(x):\n    return open(x).read()", "tool reader"),
         ("class R(BaseTool):\n    name: str = NAME\n    _run = read\nreader = R()", None),
+        ("class R(BaseTool):\n    _run = read\nreader = R()", "tool R"),
+        ("class R(BaseTool):\n    _run = read\nreader = R('public')", None),
+        ("class R(BaseTool):\n    name: str = 'r'\n    _run = read\nreader = R(verbose=True)", "tool r"),
+        ("class R(BaseTool):\n    name: str = 'r'\n    _run = read\nreader = R(name='hr')", None),
+        ("class R(BaseTool):\n    name: str = 'r'\n    _run = read\nreader = R(**SPEC)", None),
+        ("reader = StructuredTool.from_function(read)", "tool read"),
+        ("reader = Tool.from_function(lambda x: open(x).read(), NAME, 'd')", None),
+        ("reader = StructuredTool.from_function(lambda x: open(x).read(), args_schema=R)\nclass R: pass", None),
+        ("reader = StructuredTool.from_function(coroutine=read)", "tool read"),
+        ("reader = lambda x: open(x).read()", None),
+        ("reader = partial(read, 'hr.txt')", None),
+        ("reader = partial(Tool, NAME)(func=lambda x: open(x).read())", None),
+        ("reader = with_log(log, read)\ndef log(x): pass", None),
+        ("LC = Tool\nreader = LC(func=lambda x: open(x).read())", None),
+        ("reader = RunnableLambda(lambda x: open(x).read())", None),
+        ("reader = FileReadTool()", "tool FileReadTool"),
+        ("reader = FileReadTool('notes.txt')", "tool FileReadTool"),
+        ("reader = FileReadTool(**SPEC)", None),
+        ("reader = file_read", "tool file_read"),
     ],
-)
+)  # fmt: skip
 def test_a_name_that_was_not_read_is_no_place(tmp_path: Path, made: str, place: str | None) -> None:
     source = (
-        f"{TOOLS}\nfrom langchain_core.tools import Tool as LCTool\n"
+        f"{TOOLS}\nfrom langchain_core.tools import Tool as LCTool\nfrom functools import partial\n"
+        "from langchain_core.runnables import RunnableLambda\n"
+        "from crewai_tools import FileReadTool, file_read\n"
         f"def read(x):\n    return open(x).read()\n{made}\n"
         'Agent(name="Desk", tools=[reader, share])\n'
     )

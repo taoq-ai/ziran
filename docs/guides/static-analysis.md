@@ -297,13 +297,17 @@ The answers decide the findings that wait on them:
 - A finding becomes critical when a source is `private: true` and a send it can reach is `outsider_reads: true`.
 - It is removed when each of its sources is `false` or `own`, or each of its sends is `outsider_reads: false`. It
   then stands in `removed_findings` and no longer fails the audit.
-- Else it stays as it is. A finding whose harm is not a leak, such as a file that is run as code, is never removed,
-  but the same two answers make it critical.
+- Else it stays as it is. A finding whose harm is not a leak, such as a file that is run as code, is never removed.
+  When its last tool can send, the same two answers make it critical.
+
+Answers cannot remove a finding when a limit, or an imported file that cannot be read, kept the audit from all of the
+agent: `evidence.not_removed` then says so.
 
 `evidence.answers` names the answers that decided: at most 20 for a removed finding, with the number of the others in
 `more_answers`. Review a change of the file as you review a baseline: a wrong `false` hides a finding.
 
-A tool whose name the audit cannot read, as in `Tool(NAME, ...)`, has no question, and no answer counts for it. The
+A tool whose name the audit cannot read has no question, and no answer counts for it: `Tool(NAME, ...)`, a lambda
+without a name, `partial(read, "x")`, or an object of your own class that gets its name where it is made. The
 audit does not ask yet who reads the reply of a run. An audit that you start inside a folder somebody else wrote reads
 the `.ziran/answers.yaml` of that folder; to ignore it, pass `--answers` with a file whose map is empty (`places: {}`).
 
