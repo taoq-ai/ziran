@@ -84,6 +84,10 @@ class StaticFinding:
     exploit_prior: ExploitPrior | None = None  # spec 183: chain findings only
     unconfirmed: bool = False  # spec 183: a static chain finding no attack confirmed
     python_agent: PythonAgent | None = field(default=None, compare=False, repr=False)
+    # ADR 0011: the place and the fact of each question that the finding waits on
+    places: tuple[tuple[str, str], ...] = field(default=(), compare=False, repr=False)
+    # those of tools that have no row, since enough others do the same: held once for an agent
+    alike: tuple[tuple[tuple[str, str], ...], ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass
@@ -111,6 +115,7 @@ class AnalysisReport:
     calibration: CalibrationBlock | None = None
     python_agents: list[PythonAgent] = field(default_factory=list)  # all that were read
     accepted: list[StaticFinding] = field(default_factory=list)  # by a baseline (spec 255)
+    owner: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # questions (ADR 0011)
     # spec 260: what a judge can be asked about. The prompts may hold secrets: never serialise it
     typed_agents: list[tuple[ClaudeCodeAgent, list[DangerousChain]]] = field(
         default_factory=list, repr=False

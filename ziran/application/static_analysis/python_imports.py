@@ -127,6 +127,13 @@ class ImportedNames(Names):
     def followed(self) -> bool:
         return len(self._places) > 1
 
+    @property
+    def limited(self) -> bool:
+        """Whether an import may lead to more: a limit, or a file that was not read, ended it."""
+        return bool(self._refused or self._refusals or None in self._opened.values()) or (
+            self._folder is not None and any(len(p.parts) > _MAX_FOLDERS + 1 for p in self._opened)
+        )
+
     def close(self) -> None:
         """Count the work, once the agents of the file are read."""
         if self._folder and self.followed:

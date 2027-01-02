@@ -8,7 +8,8 @@ about a named place: is what it gives private, and does an outsider read where i
 the answers in `.ziran/answers.yaml`. A finding becomes critical when the answers say that one of its
 places is private and an outsider reads one of its places. It is removed when the answers rule that out,
 and it stays as it is when they do not say. ADR 0011 chose the file and the rule. This spec splits the
-build into three pull requests, each under about 400 changed lines.
+build into pull requests of about 400 changed lines: the loader, the questions, the decision, the answer
+of a run (FR-010) and the places of plain code (FR-011).
 
 ## Acceptance
 
@@ -44,11 +45,23 @@ build into three pull requests, each under about 400 changed lines.
   `outsider_reads: true` that the data can reach. `own` is not private.
 - FR-007: A finding is removed when every place that could give it private data is answered `false` or
   `own`, or every place it could send through is answered `outsider_reads: false`. The removal lists the
-  answers that decided it.
+  answers that decided it. Only a finding whose harm is that someone reads what was sent can be removed.
+  When it is not clear that the answers rule a finding out, it stays. A finding that stands for others waits
+  on the places of each of them: chains of two kinds with the same tools are one finding, and ten tools that
+  do the same stand for more of them.
+  When a limit cut the reading or the analysis of an agent short, or kept one of the imports of its file from
+  being followed, no answer removes a finding of that agent, and the finding says so. Answers can still make it
+  critical, and then each tool of the agent counts. The limit of ten tools that do the same is not such a limit:
+  a finding waits on those tools. An imported file that cannot be parsed counts as an import that was not
+  followed.
 - FR-008: A finding that the answers neither confirm nor rule out stays as develop has it. Without answers,
   no finding, tier or exit code changes.
 - FR-009: A critical or removed finding names the answers that decided it, in `evidence.answers` in JSON
-  and in the SARIF properties. A finding made critical has SARIF level `error`.
+  and in the SARIF properties. A finding made critical has SARIF level `error` and names one private place
+  and one place an outsider reads. A removed finding names at most 20 answers, and `evidence.more_answers`
+  counts the others. A finding that only FR-007's rule on limits keeps has the reason in `evidence.not_removed`,
+  in the same three reports. Removed findings are listed in `removed_findings`, in JSON and in the
+  SARIF run properties, and in the terminal. They do not count for the exit code.
 - FR-010: The answer of a run is a place. When an agent has a tool that can give private data, the audit
   asks whether an outsider reads the answer of the run it belongs to. An answer of `true` there with a
   private tool is a `CC001` finding.
@@ -79,13 +92,40 @@ first 16 hex digits of the SHA-256 of the whole name in UTF-8, 500 characters in
 always within the schema's limit, the same at every audit, and distinct from the name of another place
 short of a collision of 64-bit hashes.
 
+A tool is a place only when the audit read its name: a text it states, the function or class that is the tool or
+that a call wraps, an imported name, or the class of a ready-made tool. Any other name in a report is the audit's
+own, as for `Tool(NAME, ...)` or a lambda. It has no question, and no answer counts for it. Instances of one class
+that are given a name where they are made are not places.
+
+- A call wraps a function when that is the only thing it is given, texts and keywords aside. `partial` does not:
+  two of one function can read different files.
+- An instance of a class in the file has no place when the call passes a name, or passes arguments while the class
+  states no name. Then no instance of that class in the file has one.
+- A class that is handed the code of the tool, as `StructuredTool(func=...)`, is not a ready-made tool.
+
+## What decides
+
+One record decides each outcome: the answers file. The owner writes it, and the audit only reads it, once,
+before the analysis. A change during a run counts at the next run, and the same file decides the same again.
+A missing file, place or fact means "not answered" and never "no". A damaged file stops the audit (FR-003).
+
 ## Edge cases
 
+- A finding in test code stays low when the answers confirm it, since an agent reaches test code only when
+  it is given the file.
+- The analysis looks at ten tools of an agent that do the same. A finding also waits on the tools past that
+  limit, and the audit asks about them.
 - An empty `places` map is valid and decides nothing.
 - A tool used by two agents of one team is one place.
 - Answers for two teams in one folder go in one file. Two tools of different teams with the same name are
   one place: the owner renames one, or audits the teams apart.
 - A YAML tag such as `!env` is refused: the answers are plain data, read with the safe loader.
+- An alias, a merge key (`<<`) or a tag is refused at its line: an alias or a merge could make a small file
+  hold more than memory, and hide a place named twice.
+- `yes`, `no`, `on` and `off` are no answers: the file takes `true` and `false` only, and `version` is
+  written `1`. A date, a long number, a key that YAML reads as no text (`1`, `~`, `true`), nesting deeper
+  than 20 levels and a raw control character are refused at their line. An escaped control character in
+  a quoted name loads; the audit prints names escaped.
 
 ## Assumptions
 

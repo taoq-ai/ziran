@@ -16,9 +16,9 @@ the questions there: the source leg's tool gets `private`, the send leg's tool `
 each fact once per team and orders the questions by the number of findings each answer can decide. The
 name of each place goes through one function that applies the spec's rule for long names.
 
-The decision sits where develop decides a chain's tier. An answer replaces the role that the tool name
-gave: `private: true` makes the source leg sure, `private: false` or `own` removes it. `outsider_reads`
-does the same for the send leg. The rule of ADR 0011 then reads the legs as before. A removed finding
+The decision is one step over the findings, after the analysis and before a baseline. Each finding already
+carries the places it waits on, so `decide` in `python_agent_audit.py` reads the answers of those places and
+applies the rule of ADR 0011. Without answers the step does not run, so nothing can change. A removed finding
 is listed as removed with `evidence.answers`, so the report shows what the answers turned off.
 
 The answer of a run is found where the code runs the team: `Runner.run` and its variants for the OpenAI

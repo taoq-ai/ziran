@@ -515,13 +515,15 @@ def generate_audit_sarif(
     chain_analysis: Mapping[str, Any] | None = None,
     denied_tools: Sequence[Mapping[str, Any]] = (),
     calibration: CalibrationBlock | None = None,
+    owner: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Generate a SARIF v2.1.0 document for ``ziran audit`` rows.
 
     One result per finding in report order; one rule per distinct
     ``check_id`` (first-seen order) carrying the highest severity seen.
     ``StaticFinding.context`` is never read. An incomplete *chain_analysis* (spec 181) is
-    written to the run properties.
+    written to the run properties, as are the owner's questions, the unused answers and the
+    findings that the answers removed (ADR 0011).
     """
     rules: dict[str, dict[str, Any]] = {}
     top: dict[str, str] = {}
@@ -587,6 +589,7 @@ def generate_audit_sarif(
     run.update({"calibration": calibration.model_dump(mode="json")} if calibration else {})
     if denied_tools:
         run["denied_tools"] = [dict(d) for d in denied_tools]
+    run.update(owner or {})
     return _sarif_document(list(rules.values()), results, run or None)
 
 

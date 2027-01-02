@@ -157,6 +157,8 @@ class PythonTool:
     #: each statement it gives a database is a fixed SELECT, so nothing can be put into one
     selects: bool = False
     too_large: bool = False
+    #: the name it states was not read, so the owner cannot name it in an answer
+    unnamed: bool = False
     #: the expressions behind a gap, since two on one line give the same text
     unread: dict[str, set[int]] = field(default_factory=dict)
 

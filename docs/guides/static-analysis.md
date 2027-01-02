@@ -273,6 +273,44 @@ parts of an agent were not read (`gaps`), and the audit cannot tell when the cod
 agent that a limit cut short fails the audit with a baseline too. `SA001` to `SA010` are never accepted.
 The [CLI reference](../reference/cli.md#python-agents-in-a-baseline) has the format and the rules.
 
+### Answer the audit's questions
+
+Whether a combination leaks can depend on facts outside the code. For each chain of a Python agent from a
+read to a send, the audit asks about two places: is what the source tool gives private, and does an outsider
+read what reaches the send tool. It asks each fact once, with the most findings first, and prints the line to
+copy (ADR 0011):
+
+```yaml
+# .ziran/answers.yaml
+version: 1
+places:
+  "tool read_note": {private: own}     # true, false or own: only the data of the person who asks
+  "tool share": {outsider_reads: true}  # true or false
+```
+
+Give all facts of one place on one line: a place named twice is refused. Leave out a fact nobody knows. A value
+outside the allowed answers stops the audit before any report, with the file and the line. An answer for a place
+the audit does not find is listed in `unused_answers`.
+
+The answers decide the findings that wait on them:
+
+- A finding becomes critical when a source is `private: true` and a send it can reach is `outsider_reads: true`.
+- It is removed when each of its sources is `false` or `own`, or each of its sends is `outsider_reads: false`. It
+  then stands in `removed_findings` and no longer fails the audit.
+- Else it stays as it is. A finding whose harm is not a leak, such as a file that is run as code, is never removed.
+  When its last tool can send, the same two answers make it critical.
+
+Answers cannot remove a finding when a limit, or an imported file that cannot be read, kept the audit from all of the
+agent: `evidence.not_removed` then says so.
+
+`evidence.answers` names the answers that decided: at most 20 for a removed finding, with the number of the others in
+`more_answers`. Review a change of the file as you review a baseline: a wrong `false` hides a finding.
+
+A tool whose name the audit cannot read has no question, and no answer counts for it: `Tool(NAME, ...)`, a lambda
+without a name, `partial(read, "x")`, or an object of your own class that gets its name where it is made. The
+audit does not ask yet who reads the reply of a run. An audit that you start inside a folder somebody else wrote reads
+the `.ziran/answers.yaml` of that folder; to ignore it, pass `--answers` with a file whose map is empty (`places: {}`).
+
 ## Example Output
 
 ```

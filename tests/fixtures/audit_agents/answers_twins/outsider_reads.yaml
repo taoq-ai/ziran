@@ -1,0 +1,4 @@
+version: 1
+places:
+  "tool search_users": {private: true}
+  "tool send_email": {outsider_reads: true}
