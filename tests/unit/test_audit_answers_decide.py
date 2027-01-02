@@ -173,9 +173,9 @@ def _ten(*bodies: str) -> str:
 @pytest.mark.parametrize(
     ("tools", "first", "last", "finding"),
     [
-        # two chains of one kind with the same tools are one row
-        (f"{_ten(READ, QUERY)}, {_tool('z', READ)}, {_tool('to', MAIL)}", "t0", "z", "data_exfiltration t0"),
-        (f"{_ten(SEND, MAIL)}, {_tool('z', SEND)}, {_tool('of', ENV)}", "t0", "z", "env_secret_exfiltration of t0"),
+        # two chains of one kind with the same tools are one row, and a limit can cut both
+        (f"{_ten(READ, QUERY)}, {_tool('t10', READ, QUERY)}, {_tool('z', READ)}, {_tool('to', MAIL)}", "t0", "z", "data_exfiltration t0"),
+        (f"{_ten(SEND, MAIL)}, {_tool('t10', SEND, MAIL)}, {_tool('z', SEND)}, {_tool('of', ENV)}", "t0", "z", "env_secret_exfiltration of t0"),
         # the file alone gives a row again, with tools that the cut-short reading did not come to
         (f"read_note, {_tool('to', SEND)}, huge, {_tool('z', READ)}", "read_note", "z", "lethal_trifecta"),
         (f"{_tool('of', READ)}, share, huge, {_tool('z', SEND)}", "share", "z", "lethal_trifecta"),
@@ -194,16 +194,20 @@ def test_a_row_waits_on_what_each_row_it_stands_for_waits_on(
     """The last tool has no row of its own, so the ones that are ruled out must not hide it."""
     source = '"to"' in tools  # the other side is then the one send, else the one source
     no, yes = ("no", f"{last}=yes to=read") if source else ("unread", f"of=yes {last}=read")
-    names = [f"t{i}" for i in range(10)] if first == "t0" else [first]
+    names = [f"t{i}" for i in range(11) if f'"t{i}"' in tools] or [first]
     ruled_out = " ".join(f"{name}={no}" for name in names)
     for said, outcome in (
         (ruled_out, "critical"),
         (f"{ruled_out} {yes}", f"critical {yes}"),
-        (f"{ruled_out} {last}={no}", f"removed {first}={no} {last}={no}"),
+        (f"{ruled_out} {last}={no}", "removed"),
     ):
         found = _decided(tmp_path, tools, said)
         (got,) = (v for k, v in found.items() if k.startswith(finding))
-        assert sorted(got.split()) == sorted(outcome.split()), said
+        if outcome == "removed":
+            assert got.startswith(outcome)
+            assert {f"{first}={no}", f"{last}={no}"} <= {*got.split()} <= {outcome, *said.split()}
+        else:
+            assert got == outcome, said
 
 
 def test_a_large_agent_holds_the_places_of_its_tools_once(tmp_path: Path) -> None:
