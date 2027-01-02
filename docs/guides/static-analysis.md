@@ -292,6 +292,10 @@ Give all facts of one place on one line: a place named twice is refused. Leave o
 outside the allowed answers stops the audit before any report, with the file and the line. An answer for a place
 the audit does not find is listed in `unused_answers`. The answers change no finding yet.
 
+The audit asks only about a tool whose name it read: a text, a function, an imported name, or the class of a
+ready-made tool or toolkit, such as `SQLDatabaseToolkit`. It does not ask about `Tool(NAME, ...)`, a lambda without
+a name or `partial(read, "a")`. To get the question, write the name as a text: `Tool("read_note", ...)`.
+
 ## Example Output
 
 ```

@@ -50,6 +50,7 @@ _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit w
 _REC_GAP = "Read the named tools by hand, or keep them in the file of the agent."
 
 _Nodes = dict[str, tuple["PythonTool", str, int | str]]  # id -> the tool, what it does, where
+_Chain = tuple["DangerousChain", tuple[str, ...], dict[tuple[str, str], None]]  # and its places
 _ALWAYS: frozenset[When] = frozenset({frozenset()})  # the way to a tool without an if around it
 _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that they need
 
@@ -136,7 +137,7 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
             agent.gaps.append("the file has more agents than one analysis takes")
             agent.too_large = True
         name = safe_id(agent.name)
-        for chain, tools in _chains(agent, nodes):
+        for chain, tools, places in _chains(agent, nodes):
             does = [_does(*nodes[n]) for n in chain.tools]
             what = f"{chain.vulnerability_type} via {' -> '.join(does)}"
             if chain.vulnerability_type == TRIFECTA:
@@ -156,7 +157,7 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
                     chain, None, None,
                 )
             )  # fmt: skip
-            rows[-1] = replace(rows[-1], places=_places(chain, tools, nodes[chain.tools[-1]][1]))
+            rows[-1] = replace(rows[-1], places=tuple(places))
         cost += agent.picks // 10
         gaps = [
             *map(safe_id, dict.fromkeys(agent.gaps)),
@@ -171,24 +172,25 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
     return rows
 
 
-def _places(
-    chain: DangerousChain, tools: tuple[str, ...], last: str
-) -> tuple[tuple[str, str], ...]:
+def _place(tool: PythonTool) -> str | None:
+    return place_name(f"tool {safe_id(tool.place)}") if tool.place else None
+
+
+def _places(chain: DangerousChain, nodes: _Nodes) -> dict[tuple[str, str], None]:
     """What a chain from a read to a send waits on: is its source private, is its send read.
 
     A chain ends in a send when its policy is disclosure or its last tool is a way out, as
     ``mcp_file_to_email`` and ``session_hijacking``, which have no policy.
     """
+    last = nodes[chain.tools[-1]][1]
     if chain.vulnerability_type == TRIFECTA:
         sources, sends = chain.evidence["private_data"], chain.evidence["egress"]
     elif chain.evidence.get("policy") == "disclosure" or "egress" in tool_legs(last):
-        sources, sends = list(tools[:1]), list(tools[-1:])
+        sources, sends = chain.tools[:1], chain.tools[-1:]
     else:
-        return ()
-    return (
-        *((place_name(f"tool {t}"), "private") for t in sources),
-        *((place_name(f"tool {t}"), "outsider_reads") for t in sends),
-    )
+        return {}
+    ends = zip(FACTS, (sources, sends), strict=True)
+    return {(p, f): None for f, end in ends for n in end if (p := _place(nodes[n][0]))}
 
 
 def owner_questions(
@@ -225,7 +227,7 @@ def owner_questions(
         {"place": p, "fact": f, "answers": list(FACTS[f]), "findings": n, "copy": copy[p]}
         for p, f, n in asked
     ]
-    known = {place_name(f"tool {safe_id(t.name)}") for agent in agents for t in agent.tools}
+    known = {_place(tool) for agent in agents for tool in agent.tools}
     unused = [
         {"place": place, "fact": fact}
         for place, facts in given.items()
@@ -298,7 +300,7 @@ def _nodes(agent: PythonAgent) -> _Nodes:
     return nodes
 
 
-def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tuple[str, ...]]]:
+def _chains(agent: PythonAgent, nodes: _Nodes) -> list[_Chain]:
     if len(nodes) < 2:
         return []
     graph = AttackKnowledgeGraph()
@@ -325,7 +327,7 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
     if not analysis.status["complete"]:
         agent.gaps.append("its tools make more combinations than one analysis takes")
         agent.too_large = True
-    found: dict[tuple[str, tuple[str, ...]], DangerousChain] = {}
+    found: dict[tuple[str, tuple[str, ...]], _Chain] = {}
     for chain in analysis.evidenced + analysis.possible:
         legs = [[n] for n in chain.tools]
         if chain.vulnerability_type == TRIFECTA:
@@ -345,12 +347,13 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
         if not picked:
             agent.gaps += why
             continue
+        row = found.setdefault((chain.vulnerability_type, tools), (chain, tools, {}))
+        row[2].update(_places(chain, nodes))  # two tools that print one name can be two places
         for leg in ("private_data", "untrusted_content", "egress"):
             if leg in chain.evidence:
                 named = (safe_id(nodes[n][0].name) for n in chain.evidence[leg])
                 chain.evidence[leg] = list(dict.fromkeys(named))
-        found.setdefault((chain.vulnerability_type, tools), chain)
-    return [(chain, tools) for (_, tools), chain in found.items()]
+    return list(found.values())
 
 
 def _at_once(
