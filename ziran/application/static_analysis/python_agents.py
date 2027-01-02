@@ -57,6 +57,7 @@ _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render"
 _SAME_TOOLS = ("list", "tuple", "set", "sorted", "reversed", "filter", "copy", "values", "dict")
 
 _ENDED = "it is too large to read in full"
+Kind = tuple[str, bool, bool, bool]  # what a tool does, and how the analysis sees it
 
 
 @dataclass
@@ -79,6 +80,8 @@ class PythonAgent:
     file: str = ""
     clean: bool = False  # no combination and no gap
     unread: dict[str, set[int]] = field(default_factory=dict)  # as that of a tool
+    # the names of the tools that the analysis left out, since enough others do the same
+    alike: dict[Kind, list[str]] = field(default_factory=dict)
 
     def gap(self, reason: str, node: ast.AST) -> None:
         self.gaps.append(reason)

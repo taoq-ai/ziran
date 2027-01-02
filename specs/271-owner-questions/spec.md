@@ -44,11 +44,14 @@ build into three pull requests, each under about 400 changed lines.
   `outsider_reads: true` that the data can reach. `own` is not private.
 - FR-007: A finding is removed when every place that could give it private data is answered `false` or
   `own`, or every place it could send through is answered `outsider_reads: false`. The removal lists the
-  answers that decided it.
+  answers that decided it. Only a finding whose harm is that someone reads what was sent can be removed.
+  When it is not clear that the answers rule a finding out, it stays.
 - FR-008: A finding that the answers neither confirm nor rule out stays as develop has it. Without answers,
   no finding, tier or exit code changes.
 - FR-009: A critical or removed finding names the answers that decided it, in `evidence.answers` in JSON
-  and in the SARIF properties. A finding made critical has SARIF level `error`.
+  and in the SARIF properties. A finding made critical has SARIF level `error` and names one private place
+  and one place an outsider reads. Removed findings are listed in `removed_findings`, in JSON and in the
+  SARIF run properties, and in the terminal. They do not count for the exit code.
 - FR-010: The answer of a run is a place. When an agent has a tool that can give private data, the audit
   asks whether an outsider reads the answer of the run it belongs to. An answer of `true` there with a
   private tool is a `CC001` finding.
@@ -79,8 +82,18 @@ first 16 hex digits of the SHA-256 of the whole name in UTF-8, 500 characters in
 always within the schema's limit, the same at every audit, and distinct from the name of another place
 short of a collision of 64-bit hashes.
 
+## What decides
+
+One record decides each outcome: the answers file. The owner writes it, and the audit only reads it, once,
+before the analysis. A change during a run counts at the next run, and the same file decides the same again.
+A missing file, place or fact means "not answered" and never "no". A damaged file stops the audit (FR-003).
+
 ## Edge cases
 
+- A finding in test code stays low when the answers confirm it, since an agent reaches test code only when
+  it is given the file.
+- The analysis looks at ten tools of an agent that do the same. A finding also waits on the tools past that
+  limit, and the audit asks about them.
 - An empty `places` map is valid and decides nothing.
 - A tool used by two agents of one team is one place.
 - Answers for two teams in one folder go in one file. Two tools of different teams with the same name are

@@ -140,15 +140,11 @@ def test_one_copy_line_per_place_loads_back(tmp_path: Path) -> None:
     assert (facts.private, facts.outsider_reads) == (True, True)
     # partly answered: the line keeps the answer, so it replaces the old line
     answers = _file(tmp_path, 'version: 1\nplaces:\n  "tool sync": {private: own}\n')
-    _, doc, _ = _audit(
-        tmp_path, TOOLS + sync + 'Agent(name="Desk", tools=[sync])\n', "--answers", str(answers)
-    )
-    assert [q["copy"] for q in doc["questions"]] == [
-        '"tool sync": {private: own, outsider_reads: true}'
-    ]
-    facts = load_answers(
-        _file(tmp_path, f"version: 1\nplaces:\n  {doc['questions'][0]['copy']}\n")
-    ).places["tool sync"]
+    desk = 'Agent(name="Desk", tools=[read_note, sync])\n'  # read_note still waits on its send
+    _, doc, _ = _audit(tmp_path, TOOLS + sync + desk, "--answers", str(answers))
+    (copy,) = (q["copy"] for q in doc["questions"] if q["place"] == "tool sync")
+    assert copy == '"tool sync": {private: own, outsider_reads: true}'
+    facts = load_answers(_file(tmp_path, f"version: 1\nplaces:\n  {copy}\n")).places["tool sync"]
     assert (facts.private, facts.outsider_reads) == ("own", True)
 
 

@@ -522,7 +522,8 @@ def generate_audit_sarif(
     One result per finding in report order; one rule per distinct
     ``check_id`` (first-seen order) carrying the highest severity seen.
     ``StaticFinding.context`` is never read. An incomplete *chain_analysis* (spec 181) is
-    written to the run properties, as are the owner's questions and unused answers (ADR 0011).
+    written to the run properties, as are the owner's questions, the unused answers and the
+    findings that the answers removed (ADR 0011).
     """
     rules: dict[str, dict[str, Any]] = {}
     top: dict[str, str] = {}

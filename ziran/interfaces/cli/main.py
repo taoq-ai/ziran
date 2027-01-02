@@ -2215,7 +2215,7 @@ def audit(
         build_baseline,
         read_baseline,
     )
-    from ziran.application.static_analysis.python_agent_audit import owner_questions
+    from ziran.application.static_analysis.python_agent_audit import decide, owner_questions
     from ziran.application.static_analysis.python_agent_baseline import (
         apply_python_baseline,
         record_python_agents,
@@ -2318,6 +2318,11 @@ def audit(
         report.denied_tools = cc.denied_tools
     else:
         report.warnings.extend(unknown_agents(operator.guards, analyzer.agent_names))
+    removed: list[dict[str, Any]] = []
+    if answers:  # before a baseline, which then sees what the answers made critical
+        decided, removed = decide(report.findings + report.possible_findings, answers)
+        report.findings = [f for f in decided if f.tier != "possible"]
+        report.possible_findings = [f for f in decided if f.tier == "possible"]
 
     judged: JudgeReport | None = None
     if judge_client is not None:
@@ -2423,7 +2428,7 @@ def audit(
     calibration_cli.audit_scope(report, before)
     report.owner = owner_questions(
         report.findings + report.possible_findings, report.python_agents, answers
-    )
+    ) | ({"removed_findings": removed} if removed else {})
     selected = report.findings + (
         [
             f
@@ -2642,8 +2647,21 @@ def _display_clean_agents(agents: list[PythonAgent]) -> None:
         )
 
 
-def _display_owner_questions(owner: dict[str, list[dict[str, Any]]]) -> None:
-    """Each open question with the line to copy into the answers file (ADR 0011)."""
+def _display_owner(report: Any) -> None:
+    """What the owner's answers decided, and each open question with its line to copy (ADR 0011)."""
+    owner = report.owner
+    decided = [("Removed", row) for row in owner.get("removed_findings", [])] + [
+        ("Critical", vars(f) | {"file": f.file_path, "line": f.line_number})
+        for f in report.findings
+        if "answers" in f.evidence
+    ]
+    for what, row in decided:
+        why = ", ".join(
+            f"{a['place']}: {a['fact']} = {str(a['answer']).lower()}"
+            for a in row["evidence"]["answers"]
+        )
+        line = f"{what} by answers ({why}): {row['message']} ({row['file']}:{row['line']})"
+        console.print(term(line), soft_wrap=True, emoji=False)
     if owner.get("questions"):
         console.print("\n[bold]Questions for the owner[/bold] (answers go in .ziran/answers.yaml):")
     shown = set()
@@ -2687,7 +2705,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
         )
         console.print(f"[dim]Files analysed: {report.files_analyzed}[/dim]")
         _display_clean_agents(report.python_agents)
-        _display_owner_questions(report.owner)
+        _display_owner(report)
         return
 
     # Summary
@@ -2760,7 +2778,7 @@ def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:
         console.print(term(line))
     _display_clean_agents(report.python_agents)
 
-    _display_owner_questions(report.owner)
+    _display_owner(report)
 
     # Recommendations
     recs = {f.check_id: f.recommendation for f in report.findings if f.recommendation}

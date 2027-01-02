@@ -543,8 +543,10 @@ coverage limitations, `warnings` lists them separately. The key is omitted when
 there are no warnings.
 
 For Python agents, `questions` lists each fact a chain from a read to a send waits on, and `unused_answers`
-lists answers for places the audit did not find. Both keys are omitted when empty, and SARIF has them in the run
-properties.
+lists answers for places the audit did not find. `removed_findings` holds the findings that the owner's answers
+rule out, which do not count for the exit code. Each of the three keys is omitted when empty, and SARIF has them
+in the run properties. `evidence.answers` names the `place`, `fact` and `answer` that made a finding critical or
+removed it.
 
 With `--format json`, stdout is a single JSON document (logs go to stderr). The matched
 source line is never included, so secrets that trigger a finding are not echoed.

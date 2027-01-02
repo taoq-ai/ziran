@@ -40,13 +40,18 @@ Files: `ziran/application/knowledge_graph/chain_evidence.py`, `ziran/application
 `ziran/application/cicd/sarif.py`, `ziran/interfaces/cli/main.py`, `tests/unit/test_audit_answers_decide.py` (new),
 `tests/fixtures/audit_agents/` (one twin pair, new).
 
-- [ ] T201 Write the failing tests: the twin pair, one critical and one not; a finding critical from tool
-  names alone, removed by `private: false` with that answer as its reason; a private tool asks about the
-  answer of its run, and that answer read by outsiders gives `CC001` (FR-010); SARIF level `error` with the deciding answers.
-- [ ] T202 Apply the answers to the legs and the rule of FR-006 and FR-007, and FR-010's finding.
-- [ ] T203 Put the deciding answers in `evidence.answers` and the SARIF properties, and list removed rows in
+- [x] T201 Write the failing tests: the twin pair, one critical and one not; a finding critical from tool
+  names alone, removed by `private: false` with that answer as its reason; SARIF level `error` with the
+  deciding answers.
+- [x] T202 Apply the answers to the places of each finding with the rule of FR-006 and FR-007.
+- [x] T203 Put the deciding answers in `evidence.answers` and the SARIF properties, and list removed rows in
   the CLI's JSON and terminal output (FR-007, FR-009).
-- [ ] T204 Run the audit suite without answers: every expected finding and tier equals develop's (FR-008).
+- [x] T204 Run the audit suite without answers: every expected finding and tier equals develop's (FR-008).
+
+In a pull request of its own, since the four tasks above take about 400 lines:
+
+- [ ] T205 A private tool asks about the answer of its run, and that answer read by outsiders gives `CC001`
+  (FR-010): read `Runner.run`, `invoke` and `kickoff`, with the failing tests first.
 
 ## ZIRAN-ASK-CODE-PLACES: places of plain code
 

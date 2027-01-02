@@ -290,7 +290,17 @@ places:
 
 Give all facts of one place on one line: a place named twice is refused. Leave out a fact nobody knows. A value
 outside the allowed answers stops the audit before any report, with the file and the line. An answer for a place
-the audit does not find is listed in `unused_answers`. The answers change no finding yet.
+the audit does not find is listed in `unused_answers`.
+
+The answers decide the findings that wait on them:
+
+- A finding becomes critical when a source is `private: true` and a send it can reach is `outsider_reads: true`.
+- It is removed when each of its sources is `false` or `own`, or each of its sends is `outsider_reads: false`. It
+  then stands in `removed_findings` and no longer fails the audit.
+- Else it stays as it is, as does a finding whose harm is not a leak, such as a file that is run as code.
+
+`evidence.answers` names the answers that decided. Review a change of the file as you review a baseline: a wrong
+`false` hides a finding.
 
 ## Example Output
 
