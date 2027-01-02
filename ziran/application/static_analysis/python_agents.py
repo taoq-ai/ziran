@@ -137,6 +137,7 @@ class SourceFile(ImportedNames):
     def __init__(self, tree: ast.Module, folder: Folder | None = None, path: Path = Path()) -> None:
         super().__init__(tree, folder, path)
         self._made: dict[int, PythonTool] = {}
+        self._steps_of_names = 0
         self._taken: set[object] = set()  # what the lists of the current agent hold
         self._around: set[int] = set()  # the call that makes the current agent
         self._members = cache(_members)
@@ -637,8 +638,13 @@ class SourceFile(ImportedNames):
             tool = PythonTool(self._stated_name(node) or name, self.line(node))
             self._made[id(node)] = tool
             read_tool(tool, node, self)
+            # the steps to its name are counted apart, so that no finding is lost to them
+            counted = self._steps, self._steps_of_agent
+            self._steps, self._steps_of_agent = self._steps_of_names, 0
             with suppress(Exception):  # a limit, and then the name was not read
                 tool.place = self._place_name(node, name)
+            self._steps_of_names = self._steps
+            self._steps, self._steps_of_agent = counted
             self.cut = cut
         return tool
 
@@ -682,8 +688,7 @@ class SourceFile(ImportedNames):
         names = {
             o.node.name if isinstance(o.node, Function) else None for o in self.origins(code[0])
         }
-        # a text comes before the description
-        texts = filter(None, map(self._text, node.args))
+        texts = filter(None, map(self._text, node.args))  # the name, then the description
         return next(texts, names.pop() if len(names) == 1 else None)
 
     def _ready_made(self, func: ast.expr, *calls: ast.AST) -> str | None:

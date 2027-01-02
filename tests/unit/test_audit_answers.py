@@ -10,6 +10,8 @@ import pytest
 from click.testing import CliRunner
 
 from tests.unit.audit_agent_cases import TOOLS
+from ziran.application.static_analysis import python_scopes
+from ziran.application.static_analysis.python_agents import SourceFile
 from ziran.infrastructure.config.answers import load_answers
 from ziran.interfaces.cli.main import cli
 
@@ -276,7 +278,7 @@ OWN = "class Own(BaseTool):\n    {}\n    _run = read\nmade = Own({})"
         ("made = FileReadTool().as_tool()", None),
         ('made = FileManagementToolkit(root_dir="a").get_tools()', "FileManagementToolkit"),
         ("kit = SQLDatabaseToolkit(db=db)\nmade = kit.get_tools()", "SQLDatabaseToolkit"),
-        ("made = SQLDatabaseToolkit.from_llm(llm).get_tools()", "SQLDatabaseToolkit"),
+        ("made = SQLDatabaseToolkit.from_x(x).get_tools()", "SQLDatabaseToolkit"),
         ("made = SQLDatabaseToolkit(db=db).tools", "SQLDatabaseToolkit"),
         ("made = SQLDatabaseToolkit(read).get_tools()", None),
         ("class Kit(SQLDatabaseToolkit): pass\nkit = Kit()\nmade = kit.get_tools()", "Kit"),
@@ -293,25 +295,32 @@ def test_only_a_tool_whose_name_was_read_is_a_place(
 
 
 def test_an_answer_for_a_printed_name_that_was_not_read_is_unused(tmp_path: Path) -> None:
-    """Three tools print names that were not read. Then the function itself is a tool as well."""
-    both = (
-        'a = Tool(NAME, read, "d")\nb = partial(read, "hr")\nc = {"type": "function", "name": NAME}'
-    )
-    answers = _file(
-        tmp_path,
-        "version: 1\nplaces:\n  tool read: {private: false}\n  tool function: {private: own}\n",
-    )
-    for more, unused in (("", ["tool read"]), ("function_tool(read), ", [])):
-        source = f'{NAMES}{both}\nAgent(name="Desk", tools=[a, b, c, {more}share])\n'
-        code, doc, _ = _audit(tmp_path, source, "--answers", str(answers))
-        assert code == 1
-        assert [one["place"] for one in doc["unused_answers"]] == [*unused, "tool function"]
+    """Four tools print names that were not read. Then the function itself is a tool as well."""
+    made = 'Tool(NAME, read), partial(read, "a"), lambda x: x, {"type": "function", "name": NAME}'
+    printed = ["tool read", "tool lambda at line 26", "tool function"]
+    places = "".join(f"  {place}: {{private: own}}\n" for place in printed)
+    answers = str(_file(tmp_path, f"version: 1\nplaces:\n{places}"))
+    for more, unused in (("", printed), ("function_tool(read), ", printed[1:])):
+        source = f'{NAMES}Agent(name="Desk", tools=[{made}, {more}share])\n'
+        code, doc, _ = _audit(tmp_path, source, "--answers", answers)
+        assert (code, [one["place"] for one in doc["unused_answers"]]) == (1, unused)
         assert [q["place"] for q in doc["questions"]] == ["tool share"]
 
 
+def test_a_name_takes_nothing_from_the_limits_of_the_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(python_scopes, "_MAX_STEPS", 2000)
+    kits = ", ".join(["*Toolset([read, share] * 20).get_tools()"] * 40)
+    source = f'{NAMES}Agent(name="Desk", tools=[{kits}])\n'
+    _, doc, _ = _audit(tmp_path, source)
+    monkeypatch.setattr(SourceFile, "_place_name", lambda *_: None)
+    assert "too large" in json.dumps(doc)
+    assert doc == _audit(tmp_path, source)[1]
+
+
 def test_two_toolkits_that_print_one_name_are_two_places(tmp_path: Path) -> None:
-    kits = "a = FileManagementToolkit()\nb = SQLDatabaseToolkit(db=db)\n"
-    tools = "*a.get_tools(), *b.get_tools(), share"
-    _, doc, _ = _audit(tmp_path, f'{NAMES}{kits}Agent(name="Desk", tools=[{tools}])\n')
+    kits = "a = FileManagementToolkit()\nb = SQLDatabaseToolkit()\nmade = a.get_tools() + b.get_tools()"
+    _, doc, _ = _audit(tmp_path, f'{NAMES}{kits}\nAgent(name="Desk", tools=[*made, share])\n')
     asked = {q["place"] for q in doc["questions"] if q["fact"] == "private"}
     assert asked == {"tool FileManagementToolkit", "tool SQLDatabaseToolkit"}
