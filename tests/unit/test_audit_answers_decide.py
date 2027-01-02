@@ -95,19 +95,9 @@ def _decided(tmp_path: Path, tools: str, said: str) -> dict[str, str]:
         (FOUR, "read_note=no share=unread", "lethal_trifecta", "critical"),
         (FOUR, "read_note=no read_log=own", "lethal_trifecta", "removed *"),
         (FOUR, "share=unread post_log=unread", "lethal_trifecta", "removed *"),
-        (
-            FOUR,
-            "read_note=no read_log=yes share=unread post_log=read",
-            "lethal_trifecta",
-            "critical read_log=yes post_log=read",
-        ),
+        (FOUR, "read_note=no read_log=yes share=unread post_log=read", "lethal_trifecta", "critical read_log=yes post_log=read"),
         # no run has both the private source and the send that an outsider reads
-        (
-            "read_log, post_log] + [*([read_note] if ON else [share])",
-            "read_note=yes share=read",
-            "lethal_trifecta",
-            "critical",
-        ),
+        ("read_log, post_log] + [*([read_note] if ON else [share])", "read_note=yes share=read", "lethal_trifecta", "critical"),
         # its name says nothing, the owner does
         (f'{FOUR}, "x"', "read_note=no read_log=no x=yes", "lethal_trifecta", "critical"),
         # a chain is decided by its own places
