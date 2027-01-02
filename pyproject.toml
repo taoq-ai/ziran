@@ -96,7 +96,7 @@ langfuse = [
 promptfoo = []
 # Spec 071: the hostile MCP server (ziran mcp-hostile-server); same range as the override.
 mcp = [
-    "mcp>=1.30,<2",
+    "mcp>=1.30,<3",
 ]
 # WebSocket targets (ws_handler.py).
 streaming = [
@@ -166,7 +166,7 @@ test = [
     # The EmailStr recipient in the forced-call tests (spec 184).
     "email-validator>=2,<3",
     "markdown>=3.3,<4",
-    "pymdown-extensions>=10,<14",
+    "pymdown-extensions>=10,<15",
 ]
 
 [tool.uv]
