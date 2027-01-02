@@ -76,6 +76,12 @@ LOADER_REFUSES = [  # what the parsed document does not show, or what PyYAML rea
     (P + "  tool a: {private: true}\n  x\x1b: 1\n", 4, "control character"),
     (P + "  [\n", 4, "YAML"),
     (P + '  "tool \\U00110000": {private: true}\n', 3, "not plain YAML"),
+    # chr() raises OverflowError, not ValueError, for these before Python 3.13
+    (P + '  "tool \\U80000000": {private: true}\n', 3, "not plain YAML"),
+    (P + '  "tool \\UFFFFFFFF": {private: true}\n', 3, "not plain YAML"),
+    (P + '  tool a: {private: "\\U80000000"}\n', 3, "not plain YAML"),
+    (P + '  tool a: {private: "\\UFFFFFFFF"}\n', 3, "not plain YAML"),
+    (P + "  tool a: {private: !" + "x" * 500 + "!y 1}\n", 3, "undefined tag handle"),  # echoed cut
     ("%YAML " + "1" * 5000 + ".1\n---\nversion: 1\n", 1, "not plain YAML"),
     (P + "  tool a: " + "[" * 40 + "\n", 3, "deeper than"),
     (P + "  tool a:\n" + "".join("  " * i + "  - \n" for i in range(40)), 22, "deeper than"),
@@ -102,6 +108,11 @@ def test_a_wrong_file_is_refused_with_its_line(
     assert says in message.removeprefix(f"{path}:{line}: ")
     assert message.isprintable()
     assert len(message) < len(str(path)) + 200
+
+
+def test_many_places_are_not_deep(tmp_path: Path) -> None:
+    text = P + "".join(f"  tool t{i}: {{private: true}}\n" for i in range(50))
+    assert len(load_answers(_file(tmp_path, text)).places) == 50
 
 
 def test_a_file_that_cannot_be_read_is_refused_by_name(tmp_path: Path) -> None:
