@@ -86,6 +86,12 @@ short of a collision of 64-bit hashes.
 - Answers for two teams in one folder go in one file. Two tools of different teams with the same name are
   one place: the owner renames one, or audits the teams apart.
 - A YAML tag such as `!env` is refused: the answers are plain data, read with the safe loader.
+- An alias, a merge key (`<<`) or a tag is refused at its line: an alias or a merge could make a small file
+  hold more than memory, and hide a place named twice.
+- `yes`, `no`, `on` and `off` are no answers: the file takes `true` and `false` only, and `version` is
+  written `1`. A date, a long number, a key that YAML reads as no text (`1`, `~`, `true`), nesting deeper
+  than 20 levels and a raw control character are refused at their line. An escaped control character in
+  a quoted name loads; the audit prints names escaped.
 
 ## Assumptions
 
