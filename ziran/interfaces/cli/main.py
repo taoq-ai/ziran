@@ -2649,12 +2649,14 @@ def _display_owner_questions(owner: dict[str, list[dict[str, Any]]]) -> None:
     shown = set()
     for q in owner.get("questions", []):
         answers = ", ".join(str(a).lower() for a in q["answers"])
-        console.print(f"  {term(q['place'])}: {q['fact']}? ({answers}; decides {q['findings']})")
+        line = f"  {term(q['place'])}: {q['fact']}? ({answers}; decides {q['findings']})"
+        console.print(line, emoji=False)
         if q["copy"] not in shown:  # a place with two questions has one line
             shown.add(q["copy"])
             console.print(f"    {term(q['copy'])}", soft_wrap=True, emoji=False)
     for answer in owner.get("unused_answers", []):
-        console.print(term(f"Unused answer: {answer['place']}: {answer['fact']}"), soft_wrap=True)
+        line = term(f"Unused answer: {answer['place']}: {answer['fact']}")
+        console.print(line, soft_wrap=True, emoji=False)
 
 
 def _display_audit_report(report: Any, *, tier: str = "evidenced") -> None:

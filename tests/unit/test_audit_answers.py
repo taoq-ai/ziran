@@ -69,14 +69,23 @@ def test_more_than_8_questions_come_most_findings_first(tmp_path: Path) -> None:
     assert counts[:2] == [6, 5]
 
 
-def test_a_wrong_answer_stops_the_audit_before_any_report(tmp_path: Path) -> None:
-    answers = _file(tmp_path, "version: 1\nplaces:\n  tool share: {outsider_reads: maybe}\n")
+@pytest.mark.parametrize(
+    ("value", "says"),
+    [
+        ("maybe", "outsider_reads must be true or false"),
+        ('"\\UFFFFFFFF"', "not plain YAML"),  # OverflowError in PyYAML before Python 3.13
+    ],
+)
+def test_a_wrong_answer_stops_the_audit_before_any_report(
+    tmp_path: Path, value: str, says: str
+) -> None:
+    answers = _file(tmp_path, f"version: 1\nplaces:\n  tool share: {{outsider_reads: {value}}}\n")
     sarif = tmp_path / "audit.sarif"
     code, doc, output = _audit(tmp_path, DESK, "--answers", str(answers), "--sarif", str(sarif))
-    assert code not in (0, 1)
+    assert code == 2
     assert doc == {}
     assert not sarif.exists()
-    assert f"{answers}:3: outsider_reads must be true or false" in " ".join(output.split())
+    assert f"{answers}:3: {says}" in " ".join(output.split())
 
 
 def test_an_answer_for_a_place_the_team_lacks_is_unused(tmp_path: Path) -> None:
@@ -188,13 +197,15 @@ def test_a_crafted_tool_name_stays_one_place_and_inert(tmp_path: Path, name: str
     copied = _file(tmp_path, f"version: 1\nplaces:\n  {question['copy']}\n")
     assert list(load_answers(copied).places) == [question["place"]]
     answers = _file(
-        tmp_path, 'version: 1\nplaces:\n  "tool \\e]0;pwn\\a\\u202e": {private: true}\n'
+        tmp_path, 'version: 1\nplaces:\n  "tool :smile: \\e]0;pwn\\a\\u202e": {private: true}\n'
     )
     agent = tmp_path / "agent.py"
     text = CliRunner().invoke(cli, ["audit", str(agent), "--answers", str(answers)]).output
-    assert "Unused answer" in text
+    assert "Unused answer: tool :smile: " in text
     assert question["copy"] in text  # printed as it loads back
     assert not set(text) & {"\x1b", "\x07", "\x9b", "\x7f", "\u202e"}
+    if "smile" in name:
+        assert "tool read_file:smile:: private?" in text
     if "link" in name:  # Rich markup stays text on the question and on the copy line
         asked = text[text.index("Questions for the owner") :]
         assert asked.count("[link=https://evil.example]") == 2
