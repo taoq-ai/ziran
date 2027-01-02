@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ziran.application.static_analysis.analyzer import StaticFinding
-    from ziran.application.static_analysis.python_agents import Kind, PythonAgent
+    from ziran.application.static_analysis.python_agents import PythonAgent
     from ziran.application.static_analysis.python_imports import Folder
     from ziran.application.static_analysis.python_scopes import When
     from ziran.application.static_analysis.python_tools import PythonTool
@@ -48,6 +48,7 @@ _MAX_PICKS = 50_000  # of one agent: tools that are looked at together, with the
 _MAX_NODES = 100  # of one agent; the chain analysis is quadratic in them
 _MAX_COST = 60_000  # over all agents of a file, a few seconds
 _SHOWN_GAPS = 3
+_SHOWN_ANSWERS = 20  # of a removed row, which can wait on each tool of a large agent
 _NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
 TOO_LARGE = "too_large"
 _REC_CHAIN = "Remove one tool of the chain, give it to another agent, or limit what it can reach."
@@ -60,6 +61,11 @@ _LEAKS = {p["type"] for p in DANGEROUS_PATTERNS.values() if p.get("policy") == "
 }
 
 _Nodes = dict[str, tuple["PythonTool", str, int | str]]  # id -> the tool, what it does, where
+_Kind = tuple[str, bool, bool, bool]  # what a tool does, and how the analysis sees it
+_Places = tuple[tuple[str, str], ...]  # each with the fact that is asked about it
+_Alike = dict[_Kind, tuple[_Places, _Places]]  # the tools without a node, for each fact
+_At = defaultdict[str, list["PythonTool"]]  # the tools by their place in the answers file
+_Said = dict[str, dict[str, bool | str | None]]  # by the fact and the place
 _ALWAYS: frozenset[When] = frozenset({frozenset()})  # the way to a tool without an if around it
 _Picked = tuple[tuple[str, ...], "When"]  # nodes, and the sides of an if that they need
 
@@ -111,21 +117,22 @@ def _with_own(
             names = {tool.name for tool in agent.tools}
             agent.tools += [tool for tool in same.tools if tool.name not in names]
         agent.too_large = bool(same and same.too_large)
-    kept = []
-    there: defaultdict[int, set[object]] = defaultdict(set)  # by the call of the agent
+    kept: list[StaticFinding] = []
+    there: dict[object, int] = {}  # by the call of the agent and what it is
     for row in rows:
         assert row.python_agent
-        there[row.python_agent.call].add(what(row))
+        there.setdefault((row.python_agent.call, what(row)), len(kept))
         if row.tier == "possible" and not row.python_agent.too_large:
             row = replace(row, evidence={"completeness": "partial"})
         kept.append(row)
     for row in own_rows:
         assert row.python_agent
         call = row.python_agent.call
+        if (same_row := there.get((call, what(row)))) is not None:
+            kept[same_row] = _waits_on_both(kept[same_row], row)
+            continue
         if row.tier == "possible" and not row.python_agent.too_large:
             continue  # other files explain it, or the row of the followed agent says it
-        if what(row) in there[call]:
-            continue
         if call not in found:  # with other files it had the same tools as another one
             found[call] = row.python_agent
             read.append(row.python_agent)
@@ -134,19 +141,26 @@ def _with_own(
     return kept
 
 
+def _waits_on_both(row: StaticFinding, dropped: StaticFinding) -> StaticFinding:
+    """*row*, which now stands for *dropped* as well, so that no answer hides what that one says."""
+    alike = {id(places): places for places in (*row.alike, *dropped.alike)}
+    places = tuple(dict.fromkeys(row.places + dropped.places))
+    return replace(row, places=places, alike=tuple(alike.values()))
+
+
 def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[StaticFinding]:
     rows: list[StaticFinding] = []
     cost = 0
     for agent in agents:
         before = len(rows)
         names.add(agent.name)
-        nodes = _nodes(agent) if cost < _MAX_COST else {}
+        nodes, alike = _nodes(agent) if cost < _MAX_COST else ({}, {})
         cost += 50 + len(nodes) ** 2 if len(nodes) > 1 else 0
         if cost > _MAX_COST:
             agent.gaps.append("the file has more agents than one analysis takes")
             agent.too_large = True
         name = safe_id(agent.name)
-        for chain, tools in _chains(agent, nodes):
+        for chain, tools, places, shared in _chains(agent, nodes, alike):
             does = [_does(*nodes[n]) for n in chain.tools]
             what = f"{chain.vulnerability_type} via {' -> '.join(does)}"
             if chain.vulnerability_type == TRIFECTA:
@@ -166,7 +180,7 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
                     chain, None, None,
                 )
             )  # fmt: skip
-            rows[-1] = replace(rows[-1], places=_places(chain, tools, agent, nodes))
+            rows[-1] = replace(rows[-1], places=places, alike=shared)
         cost += agent.picks // 10
         gaps = [
             *map(safe_id, dict.fromkeys(agent.gaps)),
@@ -182,28 +196,30 @@ def _read(agents: list[PythonAgent], path: Path, names: set[str]) -> list[Static
 
 
 def _places(
-    chain: DangerousChain, tools: tuple[str, ...], agent: PythonAgent, nodes: _Nodes
-) -> tuple[tuple[str, str], ...]:
+    chain: DangerousChain, nodes: _Nodes, alike: _Alike
+) -> tuple[_Places, tuple[_Places, ...]]:
     """What a chain from a read to a send waits on: is its source private, is its send read.
 
     A chain ends in a send when its policy is disclosure or its last tool is a way out, as
     ``mcp_file_to_email`` and ``session_hijacking``, which have no policy. It stands for the tools
-    that the limit of those alike left out as well, so it waits on them too.
+    that the limits of the analysis left out as well, so it waits on them too.
     """
     first, last = (_kind(*nodes[n][:2]) for n in (chain.tools[0], chain.tools[-1]))
     if chain.vulnerability_type == TRIFECTA:
-        sources, sends = list(chain.evidence["private_data"]), list(chain.evidence["egress"])
-        for (keyword, _, closed, _), names in agent.alike.items():
-            legs = tool_legs(keyword)
-            sources += names if "private_data" in legs else []
-            sends += names if "egress" in legs and not closed else []
+        ends = chain.evidence["private_data"], chain.evidence["egress"]
+        kinds = (
+            [kind for kind in alike if "private_data" in tool_legs(kind[0])],
+            [kind for kind in alike if "egress" in tool_legs(kind[0]) and not kind[2]],
+        )
     elif chain.evidence.get("policy") == "disclosure" or "egress" in tool_legs(last[0]):
-        sources = [*tools[:1], *agent.alike.get(first, ())]
-        sends = [*tools[-1:], *agent.alike.get(last, ())]
+        ends = chain.tools[:1], chain.tools[-1:]
+        kinds = [first], [last]
     else:
-        return ()
-    places = [(t, "private") for t in sources] + [(t, "outsider_reads") for t in sends]
-    return tuple(dict.fromkeys((place_name(f"tool {t}"), fact) for t, fact in places))
+        return (), ()
+    return (
+        tuple((_place(nodes[n][0]), f) for f, end in zip(FACTS, ends, strict=True) for n in end),
+        tuple(alike[kind][i] for i in (0, 1) for kind in kinds[i] if kind in alike),
+    )
 
 
 def decide(
@@ -214,11 +230,33 @@ def decide(
     When it is not clear that the answers rule a row out, the row stays.
     """
     kept, removed = [], []
+    shared: dict[int, _Said] = {}  # by the id of places that many rows share
+    tools_at: dict[int, _At] = {}  # by the id of the agent, which has many rows
     for row in rows:
-        said = _said(row, answers)
-        legs = [[a for a in said if a["fact"] == fact] for fact in FACTS]
-        why = [a for leg in legs if all(a["answer"] in (False, "own") for a in leg) for a in leg]
+        if (agent := row.python_agent) is None:
+            kept.append(row)
+            continue
+        said = _said(row.places, answers)
+        for places in row.alike:
+            if id(places) not in shared:
+                shared[id(places)] = _said(places, answers)
+            for fact in FACTS:
+                said[fact] |= shared[id(places)][fact]
+        at = tools_at.setdefault(id(agent), defaultdict(list))
+        for tool in agent.tools if not at else ():
+            at[_place(tool)].append(tool)
+        if row.vulnerability_type == TRIFECTA:
+            # an agent has one trifecta row, so a tool that only an answer makes a leg counts in it
+            for fact, leg in _said([(place, f) for place in at for f in FACTS], answers).items():
+                said[fact] |= {place: answer for place, answer in leg.items() if answer is True}
+        why = [
+            {"place": place, "fact": fact, "answer": answer}
+            for fact, leg in said.items()
+            if all(answer in (False, "own") for answer in leg.values())
+            for place, answer in leg.items()
+        ]
         if why and row.vulnerability_type in _LEAKS:
+            more = {"more_answers": len(why) - _SHOWN_ANSWERS} if len(why) > _SHOWN_ANSWERS else {}
             removed.append(
                 {
                     "rule": row.check_id,
@@ -230,47 +268,44 @@ def decide(
                     "tools": list(row.tools),
                     "tier": row.tier,
                     "vulnerability_type": row.vulnerability_type,
-                    "evidence": {**row.evidence, "answers": why},
+                    "evidence": {**row.evidence, "answers": why[:_SHOWN_ANSWERS], **more},
                 }
             )
             continue
         # a low row is in test code, which the answers about the team do not make worse
-        if row.severity != "low" and (pair := _leak(row, legs)):
+        if row.severity != "low" and (pair := _leak(agent, said, at)):
             evidence = {**row.evidence, "answers": pair}
             row = replace(row, severity="critical", tier="evidenced", evidence=evidence)
         kept.append(row)
     return kept, removed
 
 
-def _said(row: StaticFinding, answers: Answers) -> list[dict[str, Any]]:
-    """The answer about each place of *row*, None where there is none."""
-
-    def said(place: str, fact: str) -> dict[str, Any]:
-        answer = getattr(answers.places.get(place), fact, None)
-        return {"place": place, "fact": fact, "answer": answer}
-
-    found = [said(place, fact) for place, fact in row.places]
-    if row.vulnerability_type == TRIFECTA and row.python_agent:
-        # an agent has one trifecta row, so a tool that only an answer makes a leg counts in it
-        more = (said(_place(tool), fact) for tool in row.python_agent.tools for fact in FACTS)
-        found += [a for a in more if a["answer"] is True and a not in found]
-    return found
+def _said(places: Iterable[tuple[str, str]], answers: Answers) -> _Said:
+    """The answer about each of *places*, by fact; None where there is none."""
+    said: _Said = {fact: {} for fact in FACTS}
+    for place, fact in places:
+        said[fact][place] = getattr(answers.places.get(place), fact, None)
+    return said
 
 
-def _leak(row: StaticFinding, legs: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """A private place and a place an outsider reads that the agent has in one run, if any."""
-    yes = [{a["place"]: a for a in leg if a["answer"] is True} for leg in legs]
-    if not all(yes) or row.python_agent is None:
+def _leak(agent: PythonAgent, said: _Said, at: _At) -> list[dict[str, Any]]:
+    """A private place and a place an outsider reads that *agent* has in one run, if any."""
+    yes = [[place for place, answer in leg.items() if answer is True] for leg in said.values()]
+    if not all(yes):
         return []
-    nodes: _Nodes = {str(i): (tool, "", 0) for i, tool in enumerate(row.python_agent.tools)}
-    at = {node: _place(tool) for node, (tool, _, _) in nodes.items()}
-    agent = replace(row.python_agent, picks=0)  # a limit here says nothing about the agent
-    picked, _ = _at_once(agent, nodes, [[n for n in nodes if at[n] in leg] for leg in yes])
-    return [leg[at[node]] for leg, node in zip(yes, picked, strict=False)]
+    nodes: _Nodes = {str(id(t)): (t, place, 0) for leg in yes for place in leg for t in at[place]}
+    legs = [[str(id(tool)) for place in leg for tool in at[place]] for leg in yes]
+    # a limit here says nothing about the agent
+    picked, _ = _at_once(replace(agent, picks=0), nodes, legs)
+    return [
+        {"place": nodes[node][1], "fact": fact, "answer": True}
+        for fact, node in zip(FACTS, picked, strict=False)
+    ]
 
 
 def _place(tool: PythonTool) -> str:
-    return place_name(f"tool {safe_id(tool.name)}")
+    """Its name in the answers file. Empty, which no file can hold, when its name was not read."""
+    return "" if tool.unnamed else place_name(f"tool {safe_id(tool.name)}")
 
 
 def owner_questions(
@@ -281,11 +316,13 @@ def owner_questions(
     A fact is asked once, however many findings wait on it (ADR 0011, spec 271 FR-004, FR-005).
     """
     given = answers.places if answers else {}
-    counts = Counter(place for row in rows for place in row.places)  # each once in a row
+    counts: Counter[tuple[str, str]] = Counter()
+    for row in rows:  # each place once in a row
+        counts.update(iter(dict.fromkeys(itertools.chain(row.places, *row.alike))))
     asked = [
         (place, fact, n)
         for (place, fact), n in counts.most_common()
-        if getattr(given.get(place), fact, None) is None
+        if place and getattr(given.get(place), fact, None) is None
     ]
     facts: defaultdict[str, list[str]] = defaultdict(list)
     for place, fact, _ in asked:
@@ -357,13 +394,16 @@ def _words(name: str) -> str:
     return known if known != name or "_" in name else "_".join(tokens(name))
 
 
-def _kind(tool: PythonTool, keyword: str) -> Kind:
+def _kind(tool: PythonTool, keyword: str) -> _Kind:
     return keyword, keyword in tool.effects, tool.closed, tool.selects
 
 
-def _nodes(agent: PythonAgent) -> _Nodes:
+def _nodes(agent: PythonAgent) -> tuple[_Nodes, _Alike]:
+    """What the analysis looks at, and the places of the tools that its limits leave out."""
     nodes: _Nodes = {}
     alike: Counter[tuple[object, ...]] = Counter()
+    left: defaultdict[_Kind, dict[str, None]] = defaultdict(dict)
+    full = False
     effects = (
         (tool, keyword, line) for tool in agent.tools for keyword, line in tool.effects.items()
     )
@@ -375,19 +415,26 @@ def _nodes(agent: PythonAgent) -> _Nodes:
         there = *kind, frozenset(agent.when.get(id(tool), _ALWAYS))
         if not keyword:
             continue
-        if alike[kind] >= _MAX_ALIKE and alike[there]:
-            agent.alike.setdefault(kind, []).append(safe_id(tool.name))
+        new = alike[kind] < _MAX_ALIKE or not alike[there]
+        if new and len(nodes) >= _MAX_NODES and not full:
+            agent.gaps.append("it has more tools than one analysis takes")
+            agent.too_large = full = True
+        if full or not new:
+            left[kind][_place(tool)] = None
             continue
         alike.update((kind, there))
-        if len(nodes) >= _MAX_NODES:
-            agent.gaps.append("it has more tools than one analysis takes")
-            agent.too_large = True
-            break
         nodes[f"{safe_id(tool.name)} [{len(nodes)}: {safe_id(keyword)}]"] = tool, keyword, line
-    return nodes
+    private, read = FACTS
+    return nodes, {
+        kind: (tuple((p, private) for p in places), tuple((p, read) for p in places))
+        for kind, places in left.items()
+    }
 
 
-def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tuple[str, ...]]]:
+def _chains(
+    agent: PythonAgent, nodes: _Nodes, alike: _Alike
+) -> list[tuple[DangerousChain, tuple[str, ...], _Places, tuple[_Places, ...]]]:
+    """Each combination with its tools and what it waits on, which its row then holds."""
     if len(nodes) < 2:
         return []
     graph = AttackKnowledgeGraph()
@@ -415,6 +462,8 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
         agent.gaps.append("its tools make more combinations than one analysis takes")
         agent.too_large = True
     found: dict[tuple[str, tuple[str, ...]], DangerousChain] = {}
+    # one row stands for all chains of a kind with the same tools, and waits on what each waits on
+    waits: dict[object, tuple[dict[tuple[str, str], None], dict[int, _Places]]] = {}
     for chain in analysis.evidenced + analysis.possible:
         legs = [[n] for n in chain.tools]
         if chain.vulnerability_type == TRIFECTA:
@@ -431,6 +480,11 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
         last, keyword, _ = nodes[chain.tools[-1]]
         if keyword == "database_query" and last.selects and "private_data" not in chain.evidence:
             continue
+        key = chain.vulnerability_type, tools
+        places, shared = _places(chain, nodes, alike)
+        waited = waits.setdefault(key, ({}, {}))
+        waited[0].update(dict.fromkeys(places))
+        waited[1].update((id(one), one) for one in shared)
         if not picked:
             agent.gaps += why
             continue
@@ -438,8 +492,11 @@ def _chains(agent: PythonAgent, nodes: _Nodes) -> list[tuple[DangerousChain, tup
             if leg in chain.evidence:
                 named = (safe_id(nodes[n][0].name) for n in chain.evidence[leg])
                 chain.evidence[leg] = list(dict.fromkeys(named))
-        found.setdefault((chain.vulnerability_type, tools), chain)
-    return [(chain, tools) for (_, tools), chain in found.items()]
+        found.setdefault(key, chain)
+    return [
+        (chain, key[1], tuple(waits[key][0]), tuple(waits[key][1].values()))
+        for key, chain in found.items()
+    ]
 
 
 def _at_once(

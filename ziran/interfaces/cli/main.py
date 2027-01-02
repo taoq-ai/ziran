@@ -2660,6 +2660,8 @@ def _display_owner(report: Any) -> None:
             f"{a['place']}: {a['fact']} = {str(a['answer']).lower()}"
             for a in row["evidence"]["answers"]
         )
+        if more := row["evidence"].get("more_answers"):
+            why += f", and {more} more"
         line = f"{what} by answers ({why}): {row['message']} ({row['file']}:{row['line']})"
         console.print(term(line), soft_wrap=True, emoji=False)
     if owner.get("questions"):

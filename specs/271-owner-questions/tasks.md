@@ -7,7 +7,7 @@ proposes a split.
 
 - [x] T001 Compare three homes for the answers and three rules in ADR 0011, and take one of each.
 - [x] T002 Write the contract `contracts/answers.schema.json` and a test that checks it.
-- [x] T003 Split the build into the three pull requests below.
+- [x] T003 Split the build into the pull requests below.
 
 ## ZIRAN-ASK-ANSWERS: ask, and read the answers
 
@@ -35,8 +35,8 @@ Files: `ziran/domain/entities/answers.py` (new), `ziran/infrastructure/config/an
 
 Estimate: about 325 lines (135 source, 150 tests, 40 fixtures). After ZIRAN-ASK-ANSWERS.
 
-Files: `ziran/application/knowledge_graph/chain_evidence.py`, `ziran/application/knowledge_graph/trifecta.py`,
-`ziran/application/static_analysis/python_agent_audit.py`, `ziran/application/static_analysis/analyzer.py`,
+Files: `ziran/application/static_analysis/python_agent_audit.py`, `ziran/application/static_analysis/analyzer.py`,
+`ziran/application/static_analysis/python_agents.py`, `ziran/application/static_analysis/python_tools.py`,
 `ziran/application/cicd/sarif.py`, `ziran/interfaces/cli/main.py`, `tests/unit/test_audit_answers_decide.py` (new),
 `tests/fixtures/audit_agents/` (one twin pair, new).
 

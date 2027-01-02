@@ -86,6 +86,8 @@ class StaticFinding:
     python_agent: PythonAgent | None = field(default=None, compare=False, repr=False)
     # ADR 0011: the place and the fact of each question that the finding waits on
     places: tuple[tuple[str, str], ...] = field(default=(), compare=False, repr=False)
+    # those of tools that have no row, since enough others do the same: held once for an agent
+    alike: tuple[tuple[tuple[str, str], ...], ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass

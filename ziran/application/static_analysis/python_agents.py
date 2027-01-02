@@ -25,6 +25,7 @@ from ziran.application.static_analysis.python_scopes import (
     _is_property,
 )
 from ziran.application.static_analysis.python_tools import (
+    _MAKES_TOOL,
     SDK,
     TAKES_CODE,
     PythonTool,
@@ -57,7 +58,6 @@ _TEXT_CALLS = ("format", "format_messages", "format_prompt", "partial", "render"
 _SAME_TOOLS = ("list", "tuple", "set", "sorted", "reversed", "filter", "copy", "values", "dict")
 
 _ENDED = "it is too large to read in full"
-Kind = tuple[str, bool, bool, bool]  # what a tool does, and how the analysis sees it
 
 
 @dataclass
@@ -80,8 +80,6 @@ class PythonAgent:
     file: str = ""
     clean: bool = False  # no combination and no gap
     unread: dict[str, set[int]] = field(default_factory=dict)  # as that of a tool
-    # the names of the tools that the analysis left out, since enough others do the same
-    alike: dict[Kind, list[str]] = field(default_factory=dict)
 
     def gap(self, reason: str, node: ast.AST) -> None:
         self.gaps.append(reason)
@@ -623,21 +621,26 @@ class SourceFile(ImportedNames):
         """The tool that a definition, a call or an imported name stands for."""
         if not (tool := self._made.get(id(node))):
             cut, self.cut = self.cut, False
-            tool = PythonTool(self._stated_name(node) or name, self.line(node))
+            stated = self._stated_name(node)
+            tool = PythonTool(stated or name, self.line(node))
+            tool.unnamed = not stated and (stated == "" or bool(_MAKES_TOOL.fullmatch(name)))
             self._made[id(node)] = tool
             read_tool(tool, node, self)
             self.cut = cut
         return tool
 
     def _stated_name(self, node: ast.AST) -> str | None:
-        """The name a tool states: ``@tool("x")``, ``Tool(name="x")``, ``name = "x"`` in a class."""
+        """The name a tool states: ``@tool("x")``, ``Tool(name="x")``, ``name = "x"`` in a class.
+
+        Empty when what it states is not a text, as in ``Tool(NAME, ...)``.
+        """
         for part in node.body if isinstance(node, ast.ClassDef) else ():
             match part:
                 case (
                     ast.Assign(targets=[ast.Name(id="name")])
                     | ast.AnnAssign(target=ast.Name(id="name"))
                 ):
-                    return self._text(part.value)
+                    return (self._text(part.value) or "") if part.value else None
         for call in getattr(node, "decorator_list", [node]):
             if not isinstance(call, ast.Call):
                 continue
@@ -650,6 +653,10 @@ class SourceFile(ImportedNames):
             for value in (*named, *(call.args[:1] if first else ())):
                 if name := self._text(value):
                     return name
+            made = self.path(call.func).rpartition(".")[2] or made  # import Tool as LCTool
+            named += call.args[:1] if call is not node or made == "Tool" else ()
+            if named and (call is node or _MAKES_TOOL.fullmatch(made)):
+                return ""
         return None
 
 
